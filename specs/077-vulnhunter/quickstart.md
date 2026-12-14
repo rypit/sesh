@@ -2,12 +2,27 @@
 
 Once, in github.com/rypit/sesh:
 
-1. **The key.** Settings → Secrets and variables → Actions → New
-   repository secret: `ANTHROPIC_API_KEY`, an Anthropic API key from
-   console.anthropic.com. Give it its own workspace with a monthly spend
-   limit: each weekly run is a long Opus session. VulnHunter asks that the
-   account be enrolled in Anthropic's Cyber Verification Program first,
-   or its scans may be blocked and flagged.
+1. **Anthropic, without a key.** In the Claude Console, Settings →
+   Workload identity (platform.claude.com/keys/workload-identity) →
+   Connect workload → GitHub Actions. The wizard registers GitHub's
+   issuer (`https://token.actions.githubusercontent.com`, discovery),
+   makes a service account and a federation rule. Make the rule:
+   - subject prefix `repo:rypit/sesh:ref:refs/heads/main`, audience
+     `https://api.anthropic.com`;
+   - claims `repository_id` `1463611672`, `repository_owner_id`
+     `191847`, `ref` `refs/heads/main` and `workflow_ref`
+     `rypit/sesh/.github/workflows/vulnhunter.yml@refs/heads/main`;
+   - scope `workspace:inference`, in a workspace of its own with a
+     monthly spend limit (each weekly run is a long Opus session), the
+     service account a member of it.
+   Then Settings → Secrets and variables → Actions → Variables:
+   `ANTHROPIC_FEDERATION_RULE_ID` (`fdrl_…`), `ANTHROPIC_ORGANIZATION_ID`
+   (Console → Settings → Organization) and `ANTHROPIC_SERVICE_ACCOUNT_ID`
+   (`svac_…`). Once a run works, delete the secret `ANTHROPIC_API_KEY`,
+   which is used only while no rule is set. A refused exchange shows its
+   reason in the Console's authentication history. VulnHunter asks that
+   the account be enrolled in Anthropic's Cyber Verification Program
+   first, or its scans may be blocked and flagged.
 2. **Actions may open pull requests.** Settings → Actions → General →
    Workflow permissions: tick "Allow GitHub Actions to create and approve
    pull requests". The default token can stay read-only: each job asks

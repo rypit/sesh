@@ -97,6 +97,17 @@ the hole open, so a person decides each merge.
    which runs every job, names its gate `ci-ok` too: only when it was
    started by `github-actions[bot]` on a `vulnhunter/` branch. Anyone
    else's manual run keeps the suffixed name.
+10. **Anthropic by federation, not a stored key.** `scan` and `fix` ask
+   GitHub for an identity token (`id-token: write`, no other job does)
+   and the Claude Code action trades it for a short-lived Anthropic
+   token under a federation rule, named by the repository variables
+   `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID` and
+   `ANTHROPIC_SERVICE_ACCOUNT_ID`. The rule matches only this
+   repository's `vulnhunter.yml` on `main` (by repository and owner id,
+   `ref` and `workflow_ref`) and grants `workspace:inference`. A stored
+   key would win over the rule, so `ANTHROPIC_API_KEY` is passed only
+   while no rule is set; once one is, the secret can be deleted. Claude
+   has no shell, so it can't ask for an identity token of its own.
 
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
@@ -114,8 +125,10 @@ name reaches any other manual run if any of this is undone; `make vulnhunter-che
 - In a dry run, anyone can see that a scan ran and how many findings it
   had, not what they are. Only someone with the results key can read
   them, so the key is kept outside GitHub too (a password manager).
-- Each run is a long Opus session billed to the repository's
-  `ANTHROPIC_API_KEY`. VulnHunter warns that an account outside
+- Each run is a long Opus session billed to the workspace of the
+  federation rule's service account (or of `ANTHROPIC_API_KEY` until a
+  rule is set). No key sits in the repository to leak; a run that
+  isn't this workflow on `main` gets no token. VulnHunter warns that an account outside
   Anthropic's Cyber Verification Program may have scans blocked by
   real-time safeguards and flagged.
 - The scan can't run exploit tests (no shell), so a finding rests on a

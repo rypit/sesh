@@ -1117,6 +1117,9 @@ fn vulnhunter_pin(pin: &str) -> Option<String> {
 /// started only by the schedule or by hand, never by a pull request; its
 /// token holds nothing by default; a job that runs Claude has a token
 /// that can only read, keeps no git credential and gives Claude no shell;
+/// it reaches Anthropic by workload identity federation, the API key only
+/// while no federation rule is set, and only such a job may ask GitHub
+/// for an identity token;
 /// VulnHunter is fetched only at the pinned commit, which is checked; a
 /// patch is checked before it is uploaded and again before it is pushed;
 /// and a fix's branch gets its `ci` run.
@@ -1129,12 +1132,31 @@ fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
         found.push("gives its token something by default".to_string());
     }
     for (name, body) in jobs(workflow) {
+        let identity = body.lines().any(|l| l.trim() == "id-token: write");
         if !body.contains("anthropics/claude-code-action@") {
+            if identity {
+                found.push(format!(
+                    "{name} asks for an identity token without running Claude"
+                ));
+            }
             continue;
+        }
+        let federated = identity
+            && body
+                .contains("anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}")
+            && body.contains("anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}");
+        let keys = body.matches("secrets.ANTHROPIC_API_KEY").count();
+        let key_only_without_a_rule = body.contains(
+            "anthropic_api_key: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID == '' && secrets.ANTHROPIC_API_KEY || '' }}",
+        );
+        if !federated || keys != usize::from(key_only_without_a_rule) || keys != 1 {
+            found.push(format!(
+                "{name} doesn't reach Anthropic by federation, with the key only as a fallback"
+            ));
         }
         let writes = body.lines().any(|l| {
             let l = l.trim();
-            !l.starts_with('#') && l.ends_with(": write")
+            !l.starts_with('#') && l.ends_with(": write") && l != "id-token: write"
         });
         if writes {
             found.push(format!("{name} runs Claude with a token that can write"));
@@ -1192,8 +1214,8 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
     assert!(breaks.is_empty(), "{breaks:#?}");
     // It fails on each one planted.
     let planted = workflow.replace(
-        "    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout",
-        "    permissions:\n      contents: write\n    steps:\n      - uses: actions/checkout",
+        "    permissions:\n      contents: read\n      # An identity token",
+        "    permissions:\n      contents: write\n      # An identity token",
     );
     assert!(
         vulnhunter_workflow_breaks(&planted)
@@ -1220,6 +1242,31 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
     assert_eq!(
         vulnhunter_workflow_breaks(&planted),
         vec!["doesn't fetch VulnHunter at its pinned commit"]
+    );
+    let planted = workflow.replace(
+        "anthropic_api_key: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID == '' && secrets.ANTHROPIC_API_KEY || '' }}",
+        "anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}",
+    );
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("with the key only as a fallback")),
+        "a key passed beside a federation rule wins over it"
+    );
+    let planted = workflow.replacen("      id-token: write\n", "", 1);
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("with the key only as a fallback"))
+    );
+    let planted = workflow.replace(
+        "      issues: write\n",
+        "      issues: write\n      id-token: write\n",
+    );
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("asks for an identity token without running Claude"))
     );
     let planted = workflow.replace("on:\n", "on:\n  pull_request:\n");
     assert_eq!(
