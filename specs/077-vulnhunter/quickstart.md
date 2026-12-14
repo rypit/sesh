@@ -23,8 +23,8 @@ Once, in github.com/rypit/sesh:
    (`svac_…`). Once a run works, delete the secret `ANTHROPIC_API_KEY`,
    which is used only while no rule is set. A refused exchange shows its
    reason in the Console's authentication history; when Claude is refused
-   after signing in, the step "Say why Claude stopped" prints the reason. VulnHunter asks that
-   the account be enrolled in Anthropic's Cyber Verification Program
+   after signing in, the step "Say how Claude's run went" prints the
+   reason. VulnHunter asks that the account be enrolled in Anthropic's Cyber Verification Program
    first, or its scans may be blocked and flagged.
 2. **Actions may open pull requests.** Settings → Actions → General →
    Workflow permissions: tick "Allow GitHub Actions to create and approve
