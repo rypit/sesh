@@ -7,6 +7,7 @@
 [![rust](https://img.shields.io/badge/rust-1.97-orange?logo=rust)](rust-toolchain.toml)
 [![last commit](https://img.shields.io/github/last-commit/rypit/sesh)](https://github.com/rypit/sesh/commits/main)
 [![issues](https://img.shields.io/github/issues/rypit/sesh)](https://github.com/rypit/sesh/issues)
+[![dependency updates](https://img.shields.io/github/issues-pr/rypit/sesh/dependencies?label=dependency%20updates)](https://github.com/rypit/sesh/pulls?q=is%3Apr+is%3Aopen+label%3Adependencies)
 
 </div>
 
