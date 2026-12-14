@@ -95,6 +95,6 @@ fail if any of this is undone; `make vulnhunter-check` tests the script.
   work; once this workflow has run, it can stop.
 - Outside reporters use `SECURITY.md`, which sends them to GitHub's
   private vulnerability reporting. The scan can't read private advisories,
-  so it may file publicly a problem someone reported privately; the
-  maintainer fixes reported problems before the next Monday's run or
-  holds the run.
+  so it may file publicly a problem someone reported privately. While a
+  private report is open, the maintainer can disable the workflow until
+  the fix is on `main`.
