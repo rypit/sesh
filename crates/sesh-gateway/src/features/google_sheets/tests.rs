@@ -10,6 +10,7 @@ use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
 use crate::core::testing::fakes::{Asked, FakeService};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -249,7 +250,7 @@ impl Gs {
 
     /// Asks as ana's agent and draws the ask's card.
     async fn asked(&self, action: &str, args: Value) -> String {
-        let r = self.act("a1", action, args).await.unwrap();
+        let r = self.act(A1, action, args).await.unwrap();
         assert_eq!(r["asked"], true, "{r}");
         let d = self
             .w
@@ -258,7 +259,7 @@ impl Gs {
             .await;
         let card = self
             .w
-            .delivered("ana", "a1", d.last().unwrap())
+            .delivered("ana", A1, d.last().unwrap())
             .await
             .unwrap();
         self.w.draw(&card).await.unwrap()
@@ -355,7 +356,7 @@ fn the_declaration_is_what_it_should_be() {
 async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields() {
     // FR-004, FR-007, FR-008; contracts/google-sheets-tools.md
     let g = served().await;
-    let r = g.act("a1", "get", json!({"id": BOOK})).await.unwrap();
+    let r = g.act(A1, "get", json!({"id": BOOK})).await.unwrap();
     assert_eq!(
         g.sent("get_spreadsheet"),
         json!({"spreadsheetId": BOOK, "fields": [
@@ -375,7 +376,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     );
 
     let r = g
-        .act("a1", "read", json!({"id": BOOK, "range": "2027!a1:c3"}))
+        .act(A1, "read", json!({"id": BOOK, "range": "2027!a1:c3"}))
         .await
         .unwrap();
     assert_eq!(
@@ -391,7 +392,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
         ]})
     );
     // A tab alone, quoted by sesh whatever its name holds.
-    g.act("a1", "read", json!({"id": BOOK, "range": "It's ours"}))
+    g.act(A1, "read", json!({"id": BOOK, "range": "It's ours"}))
         .await
         .unwrap();
     assert_eq!(g.sent("get_values")["range"], "'It''s ours'");
@@ -400,7 +401,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     let wide: Vec<Value> = (0..500).map(|n| json!(n)).collect();
     g.mode.lock().unwrap().values = Some(json!(vec![wide; 6]));
     let r = g
-        .act("a1", "read", json!({"id": BOOK, "range": "2027"}))
+        .act(A1, "read", json!({"id": BOOK, "range": "2027"}))
         .await
         .unwrap();
     assert_eq!(r["cut"], true);
@@ -408,7 +409,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
 
     let all = format!(
         "{r} {}",
-        g.act("a1", "get", json!({"id": BOOK})).await.unwrap()
+        g.act(A1, "get", json!({"id": BOOK})).await.unwrap()
     );
     for never in [
         "SECRETLINK",
@@ -547,7 +548,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
             json!({"id": BOOK, "tab": "2027", "what": "rows", "before": "1", "sheetId": 0}),
         ),
     ] {
-        let e = g.act("a1", action, args.clone()).await.unwrap_err();
+        let e = g.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert!(g.all().is_empty());
@@ -563,7 +564,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     // FR-002, FR-009: ben has no grant, and ana's is never his.
     let g = served().await;
-    let r = g.act("b1", "get", json!({"id": BOOK})).await.unwrap();
+    let r = g.act(B1, "get", json!({"id": BOOK})).await.unwrap();
     assert_eq!(r["connected"], false);
     assert!(g.all().is_empty());
     let d =
@@ -572,13 +573,11 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
             .await;
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].kind, DeliveryKind::Connect);
-    let card = g.w.delivered("ben", "b1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ben", B1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Connect Google Sheets"), "{html}");
     // A change of ben's is not asked about either: he connects first.
-    let r = g
-        .act("b1", "add_tab", json!({"id": BOOK, "name": "x"}))
-        .await;
+    let r = g.act(B1, "add_tab", json!({"id": BOOK, "name": "x"})).await;
     assert!(g.all().is_empty(), "{r:?}");
     // The operator's status: each person's own.
     let status = |who: &'static str| {
@@ -606,7 +605,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     assert_eq!(status("ana").await["missing"], json!(["update_formulas"]));
     g.mode.lock().unwrap().lacks = None;
     // Ana's agent reads with ana's grant.
-    g.act("a1", "get", json!({"id": BOOK})).await.unwrap();
+    g.act(A1, "get", json!({"id": BOOK})).await.unwrap();
     assert_eq!(g.server.last().bearer.as_deref(), Some("at-sheets"));
 }
 
@@ -614,7 +613,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
 async fn the_servers_failing_is_said_in_fixed_words() {
     let g = served().await;
     g.mode.lock().unwrap().fails = Some(500);
-    let e = g.act("a1", "get", json!({"id": BOOK})).await.unwrap_err();
+    let e = g.act(A1, "get", json!({"id": BOOK})).await.unwrap_err();
     assert_eq!(e.status, 502);
     assert!(!e.message.contains("oops"));
     *g.mode.lock().unwrap() = Mode {
@@ -622,7 +621,7 @@ async fn the_servers_failing_is_said_in_fixed_words() {
         ..Mode::default()
     };
     let e = g
-        .act("a1", "read", json!({"id": BOOK, "range": "A1"}))
+        .act(A1, "read", json!({"id": BOOK, "range": "A1"}))
         .await
         .unwrap_err();
     assert!(e.message.contains("administrator"), "{}", e.message);
@@ -681,7 +680,7 @@ async fn a_write_an_append_and_a_clear_ask_first_with_every_cell_on_the_card() {
     // Without the flag, text that starts with = is refused before anyone
     // is asked: whether Google reads it as a formula is unknown (F18).
     let text = json!({"id": BOOK, "range": "A1", "rows": [["=not a formula"]]});
-    let e = g.act("a1", "write", text).await.unwrap_err();
+    let e = g.act(A1, "write", text).await.unwrap_err();
     assert_eq!(e.status, 400, "{}", e.message);
     assert!(e.message.contains("formulas true"), "{}", e.message);
     assert_eq!(g.count("update_values"), 1, "nothing more was sent");
@@ -783,7 +782,7 @@ async fn googles_own_confirmation_is_the_persons_after_seshs_ask() {
             .unwrap();
     assert_eq!(o.result["asked"], true);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let ask = g.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let ask = g.w.delivered("ana", A1, &d[0]).await.unwrap();
     let Pressed::Opened(card) = g.w.press(&ask, "yes", json!({})).await.unwrap() else {
         panic!("Google's confirmation in the ask's place")
     };

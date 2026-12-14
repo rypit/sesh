@@ -13,6 +13,7 @@ use crate::core::declare::{Ask, Does, Feature, ToolIn};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Authorised, Refused, Settings};
 use crate::core::testing::fakes::says;
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{World, world, world_serving};
 use crate::features::library::LIBRARY;
 use serde_json::{Value, json};
@@ -878,7 +879,7 @@ async fn the_conversations_files_come_from_the_chats_own_record() {
         );
     }
     let ana = Owner("ana".into());
-    let run = chat_run(&w, "a1", Some("chat-ana")).await;
+    let run = chat_run(&w, A1, Some("chat-ana")).await;
     let text = w
         .kernel
         .before_turn(&ana, run, "what do I owe?", true)
@@ -902,21 +903,21 @@ async fn the_conversations_files_come_from_the_chats_own_record() {
     assert_eq!(entries(&w, "ana").await.len(), 2);
     assert!(entries(&w, "ben").await.is_empty());
     // Ben's agent naming ana's chat is told nothing.
-    let bens_run = chat_run(&w, "b1", Some("chat-ana")).await;
+    let bens_run = chat_run(&w, B1, Some("chat-ana")).await;
     let none = w
         .kernel
         .before_turn(&Owner("ben".into()), bens_run, "hello", false)
         .await;
     assert!(none.is_none(), "{none:?}");
     // A chat that isn't stored: said, when something was attached.
-    let temp = chat_run(&w, "a1", None).await;
+    let temp = chat_run(&w, A1, None).await;
     let said = w
         .kernel
         .before_turn(&ana, temp, "see this", true)
         .await
         .unwrap();
     assert!(said.contains(UNREACHABLE));
-    let temp = chat_run(&w, "a1", None).await;
+    let temp = chat_run(&w, A1, None).await;
     assert!(
         w.kernel
             .before_turn(&ana, temp, "hello", false)
@@ -1014,11 +1015,11 @@ async fn a_background_runs_hand_overs_ride_on_its_posted_result() {
     let bens = entries(&w, "ben").await[0].0.clone();
     w.db.admin(
         "INSERT INTO probe_due (owner, id, agent, kind, request, chat, post) \
-         VALUES ('ana', 's1', 'a1', 'schedule', 'Write it.', NULL, true)",
+         VALUES ('ana', 's1', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'Write it.', NULL, true)",
     )
     .await;
     let k = w.kernel.clone();
-    rt.then("a1", move |req| {
+    rt.then(A1, move |req| {
         Box::pin(async move {
             let who = k.agent("tok-a1", req.run).unwrap();
             let made = k

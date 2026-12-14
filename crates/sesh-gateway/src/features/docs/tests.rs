@@ -9,7 +9,7 @@ use super::client::{TaskState, task_state};
 use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::kernel::{Authorised, Refused, Settings};
 use crate::core::testing::fakes::{Asked, FakeService};
-use crate::core::testing::world::{World, world};
+use crate::core::testing::world::{A1, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -583,7 +583,7 @@ async fn a_documents_bytes_go_only_to_an_owner_who_may_read_it() {
         let id = format!("{n:032}");
         w.db.admin(&format!(
             "INSERT INTO file_refs (id, owner, agent, feature, key, name, mime, size, created_at, \
-             expires_at) VALUES ('{id}', 'ana', 'a1', 'docs', '{key}', 'x.pdf', 'application/pdf', \
+             expires_at) VALUES ('{id}', 'ana', '{A1}', 'docs', '{key}', 'x.pdf', 'application/pdf', \
              6, 0, 9999999999)"
         ))
         .await;

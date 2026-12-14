@@ -32,7 +32,7 @@ CREATE TABLE browser_chat_sites (
 -- standing rule for the site, takes the row away.
 CREATE TABLE browser_person_sites (
     owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
-    agent text NOT NULL CHECK (char_length(agent) BETWEEN 1 AND 200),
+    agent uuid NOT NULL,
     host  text NOT NULL CHECK (char_length(host) BETWEEN 1 AND 253),
     at    bigint NOT NULL,
     PRIMARY KEY (owner, agent, host)
@@ -44,7 +44,7 @@ CREATE TABLE browser_person_sites (
 CREATE TABLE browser_downloads (
     owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
     key   text NOT NULL CHECK (key ~ '^[0-9a-f]{32}$'),
-    agent text NOT NULL,
+    agent uuid NOT NULL,
     ref   text NOT NULL,
     name  text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 255),
     mime  text NOT NULL,

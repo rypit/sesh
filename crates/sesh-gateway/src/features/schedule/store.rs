@@ -9,7 +9,7 @@
 
 use super::trigger::Trigger;
 use crate::core::cx::Refusal;
-use crate::core::data::{self, FromRow, Row, Rows};
+use crate::core::data::{self, AgentRef, FromRow, Row, Rows};
 use serde_json::Value;
 
 /// One schedule.
@@ -57,7 +57,7 @@ impl FromRow for Schedule {
         let trigger: String = data::col(r, "trigger")?;
         Ok(Schedule {
             id: data::col(r, "id")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col(r, "agent")?,
             name: data::col(r, "name")?,
             request: data::col(r, "request")?,
             trigger: serde_json::from_str::<Value>(&trigger)
@@ -107,7 +107,7 @@ pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
          VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10, $11)",
         &[
             &s.id,
-            &s.agent,
+            &AgentRef(s.agent),
             &s.name,
             &s.request,
             &trigger,

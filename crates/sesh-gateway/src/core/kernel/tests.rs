@@ -5,6 +5,7 @@
 use super::*;
 use crate::core::cx::Effect;
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{A1, A2, B1};
 use crate::core::testing::world::{START, World, world};
 use serde_json::json;
 use std::sync::atomic::Ordering;
@@ -156,7 +157,7 @@ async fn an_agent_whose_owner_is_gone_gets_no_scope() {
     let a1 = w.agent("a1", 1);
     for gone in ["household", "", "carl"] {
         w.dir
-            .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().owner = gone.into());
+            .change(|a, _| a.agents.iter_mut().find(|x| x.id == A1).unwrap().owner = gone.into());
         let e = w
             .kernel
             .act(&a1, "probe", "list", json!({}))
@@ -169,7 +170,7 @@ async fn an_agent_whose_owner_is_gone_gets_no_scope() {
         );
     }
     // Removed from the agents file, its next call is refused.
-    w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
+    w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
     let e = w
         .kernel
         .act(&a1, "probe", "list", json!({}))
@@ -274,7 +275,7 @@ async fn every_refusal_at_the_boundary_has_its_status_and_one_audit_row() {
     let last = w.db.audit_rows().await.pop().unwrap();
     assert_eq!(
         (last["actor"].as_str(), last["agent"].as_str()),
-        (Some("agent"), Some("a1"))
+        (Some("agent"), Some(A1))
     );
 }
 
@@ -302,7 +303,7 @@ async fn a_change_is_audited_before_and_after_and_a_read_once() {
                 r["owner"].as_str(),
                 r["run"].as_i64()
             ),
-            (Some("agent"), Some("a1"), Some("ana"), Some(7))
+            (Some("agent"), Some(A1), Some("ana"), Some(7))
         );
     }
     assert_eq!(rows[2]["outcome"], "allowed");
@@ -428,7 +429,7 @@ async fn the_audit_log_names_the_agent_by_its_id() {
     let w = w().await;
     add(&w, &w.agent("a1", 1), "x").await;
     let rows = w.db.audit_rows().await;
-    assert!(rows.iter().all(|r| r["agent"] == "a1"));
+    assert!(rows.iter().all(|r| r["agent"] == A1));
     assert!(
         !format!("{rows:?}").contains("Robin"),
         "never the display name"
@@ -907,9 +908,9 @@ async fn a_changed_call_or_another_agent_needs_its_own_approval() {
         .await
         .unwrap();
     for (who, args) in [
-        ("a1", json!({"url": "https://x.example/", "text": "other"})),
-        ("a1", json!({"url": "https://y.example/", "text": "t"})),
-        ("b1", args.clone()),
+        (A1, json!({"url": "https://x.example/", "text": "other"})),
+        (A1, json!({"url": "https://y.example/", "text": "t"})),
+        (B1, args.clone()),
     ] {
         let o = w
             .kernel
@@ -937,7 +938,7 @@ async fn before_a_stored_call_runs_it_is_checked_again() {
             .unwrap(),
     );
     w.dir
-        .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().features = vec![]);
+        .change(|a, _| a.agents.iter_mut().find(|x| x.id == A1).unwrap().features = vec![]);
     assert_eq!(
         w.kernel
             .answer(&id, &w.channel.owner(&id), Answer::Yes)
@@ -974,7 +975,7 @@ async fn an_ask_runs_only_under_the_owner_it_was_made_for() {
     );
     // The agent moves to ben before ana says yes.
     w.dir
-        .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().owner = "ben".into());
+        .change(|a, _| a.agents.iter_mut().find(|x| x.id == A1).unwrap().owner = "ben".into());
     assert_eq!(
         w.kernel
             .answer(&id, &w.channel.owner(&id), Answer::Yes)
@@ -1121,7 +1122,7 @@ async fn a_person_is_asked_only_so_many_times_whichever_agent_asks() {
     // L-APR-037
     let w = world(REG, |s| s.pending_max = 2).await;
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.id == "a2") {
+        for x in a.agents.iter_mut().filter(|x| x.id == A2) {
             x.features = vec!["probe".into()];
         }
     });
@@ -1262,7 +1263,7 @@ async fn standing_rules_decide_only_calls_that_would_ask() {
         )
         .await
         .unwrap();
-    let r = send(&w, "a1", "https://www.shop.example/basket").await;
+    let r = send(&w, A1, "https://www.shop.example/basket").await;
     assert_eq!(
         r.unwrap().result,
         json!({"sent": true}),
@@ -1282,9 +1283,7 @@ async fn standing_rules_decide_only_calls_that_would_ask() {
         )
         .await
         .unwrap();
-    let e = send(&w, "a1", "https://www.shop.example/")
-        .await
-        .unwrap_err();
+    let e = send(&w, A1, "https://www.shop.example/").await.unwrap_err();
     assert_eq!(
         (e.status, e.message.as_str()),
         (
@@ -1311,7 +1310,7 @@ async fn standing_rules_decide_only_calls_that_would_ask() {
         )
         .await
         .unwrap();
-    send(&w, "a1", "https://shop.example/").await.unwrap();
+    send(&w, A1, "https://shop.example/").await.unwrap();
     let last = w.db.audit_rows().await.pop().unwrap();
     assert!(last["reason"].as_str().unwrap().contains(&exact.id));
     // Only the calling agent's owner's rules apply.
@@ -1322,22 +1321,22 @@ async fn standing_rules_decide_only_calls_that_would_ask() {
         )
         .await
         .unwrap();
-    assert!(asked(&send(&w, "a1", "https://ben.example/").await));
-    assert!(!asked(&send(&w, "b1", "https://ben.example/").await));
+    assert!(asked(&send(&w, A1, "https://ben.example/").await));
+    assert!(!asked(&send(&w, B1, "https://ben.example/").await));
     // A rule for one agent only applies to that agent.
     let mut only_a2 = rule("probe.send", json!({"site": ["*.two.example"]}), "allow");
-    only_a2.agent = Some("a2".into());
+    only_a2.agent = Some(A2.into());
     w.kernel.make_rule(&ana, only_a2).await.unwrap();
-    assert!(asked(&send(&w, "a1", "https://two.example/").await));
+    assert!(asked(&send(&w, A1, "https://two.example/").await));
     // A revoked or expired rule does not apply.
     w.kernel.revoke_rule(&ana, &allow.id).await.unwrap();
-    assert!(asked(&send(&w, "a1", "https://deep.shop.example/").await));
+    assert!(asked(&send(&w, A1, "https://deep.shop.example/").await));
     let mut soon = rule("probe.send", json!({"site": ["*.soon.example"]}), "allow");
     soon.expires_at = Some(START + 10);
     w.kernel.make_rule(&ana, soon).await.unwrap();
-    assert!(!asked(&send(&w, "a1", "https://soon.example/").await));
+    assert!(!asked(&send(&w, A1, "https://soon.example/").await));
     w.clock.set(START + 10);
-    assert!(asked(&send(&w, "a1", "https://a.soon.example/").await));
+    assert!(asked(&send(&w, A1, "https://a.soon.example/").await));
 }
 
 #[tokio::test]
@@ -1357,7 +1356,7 @@ async fn when_the_rules_cant_be_read_the_call_asks() {
     ))
     .await;
     assert!(
-        asked(&send(&w, "a1", "https://shop.example/").await),
+        asked(&send(&w, A1, "https://shop.example/").await),
         "never allowed"
     );
     assert!(items(&w).await.is_empty());
@@ -1374,8 +1373,8 @@ async fn a_rule_covers_a_call_only_when_every_value_matches() {
         )
         .await
         .unwrap();
-    assert!(!asked(&send(&w, "a1", "https://shop.example/").await));
-    assert!(!asked(&send(&w, "a1", "https://a.b.shop.example/").await));
+    assert!(!asked(&send(&w, A1, "https://shop.example/").await));
+    assert!(!asked(&send(&w, A1, "https://a.b.shop.example/").await));
     for url in [
         "https://evilshop.example/",
         "https://shop.example.evil.org/",
@@ -1384,7 +1383,7 @@ async fn a_rule_covers_a_call_only_when_every_value_matches() {
         "not a url",
         "file:///shop.example",
     ] {
-        assert!(asked(&send(&w, "a1", url).await), "{url} is not covered");
+        assert!(asked(&send(&w, A1, url).await), "{url} is not covered");
     }
 }
 
@@ -1392,7 +1391,7 @@ async fn a_rule_covers_a_call_only_when_every_value_matches() {
 async fn always_allow_saves_its_rule_first_within_the_offer() {
     // L-APR-046, L-APR-048
     let w = w().await;
-    let id = ask_of(&send(&w, "a1", "https://www.shop.example/").await.unwrap());
+    let id = ask_of(&send(&w, A1, "https://www.shop.example/").await.unwrap());
     let by = w.channel.owner(&id);
     let standing = |scope: Value| Standing {
         scope,
@@ -1478,7 +1477,7 @@ async fn always_allow_saves_its_rule_first_within_the_offer() {
     assert_eq!(rows[n - 3]["outcome"], "approved");
     assert_eq!(rows[n - 2]["outcome"], "attempted");
     // And the next call like it runs without asking.
-    assert!(!asked(&send(&w, "a1", "https://shop.example/").await));
+    assert!(!asked(&send(&w, A1, "https://shop.example/").await));
     let rules = w.kernel.rules(&w.person("ana"), false).await.unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].created_by, "person");
@@ -1522,7 +1521,7 @@ async fn only_a_person_or_the_operator_makes_a_rule() {
     );
     let rows = w.db.audit_rows().await;
     assert_eq!(rows.len(), 4, "each refusal audited");
-    assert_eq!(rows[0]["agent"], "a1");
+    assert_eq!(rows[0]["agent"], A1);
     // And no table a handler can reach holds them: they are the core's.
     assert!(!PROBE.schema.owner_tables.contains(&"standing_rules"));
     w.kernel.make_rule(&w.person("ana"), req()).await.unwrap();
@@ -1538,7 +1537,7 @@ async fn the_operators_rule_commands_check_every_value() {
     let w = w().await;
     let ana = w.operator("ana").await;
     let mut for_b1 = rule("probe.send", json!({"site": ["*.shop.example"]}), "allow");
-    for_b1.agent = Some("b1".into());
+    for_b1.agent = Some(B1.into());
     let mut for_nobody = for_b1.clone();
     for_nobody.agent = Some("zz".into());
     for (req, why) in [
@@ -1658,7 +1657,7 @@ async fn rules_are_immutable_and_revoked_by_a_timestamp() {
     for sql in [
         "UPDATE standing_rules SET effect = 'allow'",
         "UPDATE standing_rules SET scope = '{}'::jsonb",
-        "UPDATE standing_rules SET agent = 'a2'",
+        "UPDATE standing_rules SET agent = '00000000-0000-4000-8000-0000000000a2'",
         "DELETE FROM standing_rules",
     ] {
         let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
@@ -1908,7 +1907,7 @@ async fn an_approved_call_meets_its_check_again_before_it_runs() {
     // may have changed by their yes; the stored call is checked again.
     use crate::core::testing::probe::SENDS_STOPPED;
     let w = w().await;
-    let id = ask_of(&send(&w, "a1", "https://www.shop.example/").await.unwrap());
+    let id = ask_of(&send(&w, A1, "https://www.shop.example/").await.unwrap());
     let by = w.channel.owner(&id);
     w.db.admin(&format!(
         "INSERT INTO probe_items (owner, text) VALUES ('ana', '{SENDS_STOPPED}')"
@@ -1930,8 +1929,8 @@ async fn identical_calls_at_the_same_moment_make_one_ask() {
     // Threat model F29: one pending ask a call; the other call holds on it.
     let w = w().await;
     let (a, b) = tokio::join!(
-        send(&w, "a1", "https://www.shop.example/"),
-        send(&w, "a1", "https://www.shop.example/"),
+        send(&w, A1, "https://www.shop.example/"),
+        send(&w, A1, "https://www.shop.example/"),
     );
     let (a, b) = (a.unwrap(), b.unwrap());
     assert_eq!(
@@ -1959,7 +1958,7 @@ async fn an_always_allow_that_loses_to_a_no_saves_no_rule() {
     let mut won = 0;
     for i in 0..8 {
         let host = format!("www.shop{i}.example");
-        let id = ask_of(&send(&w, "a1", &format!("https://{host}/")).await.unwrap());
+        let id = ask_of(&send(&w, A1, &format!("https://{host}/")).await.unwrap());
         let by = w.channel.owner(&id);
         let always = Standing {
             scope: json!({"site": [format!("*.shop{i}.example")]}),
@@ -2112,7 +2111,7 @@ mod rule_if {
         assert!(asked(&kept), "{kept:?}");
         let id = ask_of(&kept.unwrap());
         // Its card offers no rule, and an answer can't make one.
-        let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
+        let card = w.card("ana", "core", "ask", Some(&id), Some(A1)).await;
         let html = w.draw(&card).await.unwrap();
         assert!(!html.contains("Or decide for calls like it"), "{html}");
         let by = w.channel.owner(&id);

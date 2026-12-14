@@ -38,6 +38,10 @@ tar = { version = "0.4", default-features = false }
 flate2 = "1.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "signal", "io-util"] }
 tokio-postgres = "0.7"
+# ADR 0073: an agent column is a Postgres uuid, written by sesh's own
+# ToSql; that trait writes into bytes' buffer. Already in the tree
+# through tokio-postgres.
+bytes = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 base64 = "0.23"

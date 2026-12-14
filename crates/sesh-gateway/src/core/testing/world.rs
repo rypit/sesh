@@ -108,19 +108,53 @@ pub(crate) struct World {
 
 /// The id of agent `name`'s chat run `n`.
 pub(crate) fn chat_run(name: &str, n: i64) -> i64 {
-    match name {
+    match short(name) {
         "a2" => 100 + n,
         "b1" => 200 + n,
         _ => n,
     }
 }
 
-/// Agent `name`: its id in the world is its short name (the in-memory
-/// directory checks no id's shape); a1 is called Robin, the others
-/// `sesh`, so ana's two agents and ben's share a name across owners only.
+/// Agent `a1`'s id. An agent's id is a UUID and every agent column is a
+/// Postgres `uuid` (ADR 0073), so each of the world's agents has one,
+/// ending in its short name; tests name an agent by that short name.
+pub(crate) const A1: &str = "00000000-0000-4000-8000-0000000000a1";
+/// Agent `a2`'s id.
+pub(crate) const A2: &str = "00000000-0000-4000-8000-0000000000a2";
+/// Agent `b1`'s id.
+pub(crate) const B1: &str = "00000000-0000-4000-8000-0000000000b1";
+
+/// The id of the world's agent `name` (`a1`, `a2`, `b1`).
+pub(crate) fn id(name: &str) -> &'static str {
+    match name {
+        "a1" => A1,
+        "a2" => A2,
+        "b1" => B1,
+        _ => panic!("no agent {name} in the world"),
+    }
+}
+
+/// The short name of the world's agent `name`, given its short name or
+/// its id.
+fn short(name: &str) -> &str {
+    match name {
+        A1 => "a1",
+        A2 => "a2",
+        B1 => "b1",
+        _ => name,
+    }
+}
+
+/// The token of the world's agent `name`, given its short name or its id.
+pub(crate) fn token(name: &str) -> String {
+    format!("tok-{}", short(name))
+}
+
+/// Agent `name`: a1 is called Robin, the others `sesh`, so ana's two
+/// agents and ben's share a name across owners only.
 fn agent(name: &str, owner: &str, features: &[&str]) -> Agent {
     Agent {
-        id: name.into(),
+        id: id(name).into(),
         name: if name == "a1" { "Robin" } else { "sesh" }.into(),
         token_sha256: token_hash(&format!("tok-{name}")),
         features: features.iter().map(|s| s.to_string()).collect(),
@@ -239,9 +273,10 @@ pub(crate) async fn world_serving(
     db.admin(&format!(
         "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, \
            queued_at, started_at) OVERRIDING SYSTEM VALUE \
-         SELECT base + n, owner, agent, 'chat', 'chat', 'chat-' || agent || '-' || n, \
-           'chat-' || agent || '-' || n, 'running', {START}, {START} \
-         FROM (VALUES (0, 'ana', 'a1'), (100, 'ana', 'a2'), (200, 'ben', 'b1')) AS a(base, owner, agent), \
+         SELECT base + n, owner, agent, 'chat', 'chat', 'chat-' || short || '-' || n, \
+           'chat-' || short || '-' || n, 'running', {START}, {START} \
+         FROM (VALUES (0, 'ana', 'a1', '{A1}'::uuid), (100, 'ana', 'a2', '{A2}'::uuid), \
+           (200, 'ben', 'b1', '{B1}'::uuid)) AS a(base, owner, short, agent), \
            generate_series(1, 9) AS n;
          SELECT setval(pg_get_serial_sequence('runs', 'id'), 999);"
     ))
@@ -259,24 +294,25 @@ pub(crate) async fn world_serving(
 }
 
 impl World {
-    /// Agent `name` (`a1`, `a2`, `b1`), in its chat run `n` (1 to 9).
+    /// Agent `name` (`a1`, `a2`, `b1`, or its id), in its chat run `n`
+    /// (1 to 9).
     pub fn agent(&self, name: &str, n: i64) -> Authorised {
         self.kernel
-            .agent(&format!("tok-{name}"), RunId(chat_run(name, n)))
+            .agent(&format!("tok-{}", short(name)), RunId(chat_run(name, n)))
             .expect("a known agent")
     }
 
     /// Agent `name` in run `run`, which the core started.
     pub fn agent_in(&self, name: &str, run: RunId) -> Authorised {
         self.kernel
-            .agent(&format!("tok-{name}"), run)
+            .agent(&format!("tok-{}", short(name)), run)
             .expect("a known agent")
     }
 
     /// Agent `name` as the agents file has it.
     pub fn dir_agent(&self, name: &str) -> sesh_core::Agent {
         use crate::core::directory::Directory;
-        self.dir.agent(name).expect("a known agent")
+        self.dir.agent(id(short(name))).expect("a known agent")
     }
 
     /// The operator, for `owner`.

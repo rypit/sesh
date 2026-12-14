@@ -18,7 +18,7 @@
 //! chat's reply or on a background run's posted result.
 
 use super::cx::{Actor, AgentId, Cx, FileRef, Owner, Refusal};
-use super::data::{self, Rows};
+use super::data::{self, AgentRef, Rows};
 use super::declare::{Feature, Words};
 use super::kernel::Kernel;
 use futures_util::future::BoxFuture;
@@ -263,7 +263,7 @@ impl<'a> Files<'a> {
                 &[
                     &id,
                     &self.owner.as_str(),
-                    &agent.0,
+                    agent,
                     &self.f.id,
                     &file.key,
                     &file.name,
@@ -289,7 +289,7 @@ impl<'a> Files<'a> {
             .query_opt(
                 "SELECT feature, key, name, mime, size FROM file_refs \
                  WHERE id = $1 AND agent = $2 AND expires_at > $3",
-                &[&r, &agent.0, &self.now],
+                &[&r, agent, &self.now],
             )
             .await?
             .ok_or(Refusal::NotFound)?;
@@ -451,7 +451,7 @@ impl Kernel {
                     rows.query(
                         "SELECT id, stored, name, mime, size FROM file_refs \
                          WHERE id = ANY($1) AND agent = $2 AND stored IS NOT NULL",
-                        &[&wanted, &agent],
+                        &[&wanted, &AgentRef(&agent)],
                     )
                     .await
                 })

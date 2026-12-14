@@ -11,6 +11,7 @@ use crate::core::seams::keys::Keys;
 use crate::core::seams::runtime::Runtimes;
 use crate::core::seams::webui::{Webui, fake};
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, world};
 use axum::Json;
 use axum::extract::Path as P;
@@ -172,7 +173,7 @@ async fn fake_runtime(agent_base: String) -> (String, Arc<Mutex<RuntimeSeen>>) {
                         // A tool called directly, then a script (the
                         // agent is granted them), whose call comes
                         // back through the executor port.
-                        let tok = format!("tok-{agent}");
+                        let tok = crate::core::testing::world::token(&agent);
                         let shown =
                             mcp_call(&agent_base, &tok, "probe_show", json!({"card": "items"}))
                                 .await;
@@ -232,7 +233,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     .await;
     // a1 may send scripts (ADR 0044 d3): the executor port is its.
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.id == "a1") {
+        for x in a.agents.iter_mut().filter(|x| x.id == A1) {
             x.scripts = true;
         }
     });
@@ -252,7 +253,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         s.new_chat("ana", "ana-chat");
     }
     let webui_base = fake::serve(st.clone()).await;
-    let keys = Arc::new(Keys::fixed(&[("a1", "rk-a1")], &[("ana", "ck-ana")]));
+    let keys = Arc::new(Keys::fixed(&[(A1, "rk-a1")], &[("ana", "ck-ana")]));
     let (rt, seen) = fake_runtime(agent_base.clone()).await;
     let runtimes = Arc::new(Runtimes::new(&format!("{rt}/{{agent}}"), keys.clone()));
     let k = w.kernel.clone();
@@ -292,11 +293,11 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
 
     // A message in: the owner's chat, through the chat port.
     let sse = c
-        .post(format!("{chat_base}/agent/a1/v1/chat/completions"))
+        .post(format!("{chat_base}/agent/{A1}/v1/chat/completions"))
         .bearer_auth("runtime-key")
         .header(USER_HEADER, jwt("webui-ana"))
         .header("x-openwebui-chat-id", "ana-chat")
-        .json(&json!({"model": "a1", "stream": true, "messages": [{"role": "user", "content": "tidy up"}]}))
+        .json(&json!({"model": A1, "stream": true, "messages": [{"role": "user", "content": "tidy up"}]}))
         .send()
         .await
         .unwrap()
@@ -368,11 +369,11 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     };
     assert_eq!(milk().await, 1);
     let send = |as_who: &'static str| {
-        c.post(format!("{chat_base}/agent/a1/v1/chat/completions"))
+        c.post(format!("{chat_base}/agent/{A1}/v1/chat/completions"))
             .bearer_auth("runtime-key")
             .header(USER_HEADER, jwt(as_who))
             .header("x-openwebui-chat-id", "ana-chat")
-            .json(&json!({"model": "a1", "stream": true, "messages": [
+            .json(&json!({"model": A1, "stream": true, "messages": [
                 {"role": "user", "content": "tidy up"},
                 {"role": "assistant", "content": "I asked you."},
                 {"role": "user", "content": words},
@@ -568,8 +569,8 @@ fn the_egress_port_binds_on_each_agents_container_network_only() {
     // default route or a wildcard; none without a session container.
     let route = Some(IpAddr::from([172, 20, 0, 5]));
     let egress = vec![
-        ("a1".to_string(), vec![IpAddr::from([10, 3, 0, 2])]),
-        ("b1".to_string(), vec![IpAddr::from([10, 3, 1, 2])]),
+        (A1.to_string(), vec![IpAddr::from([10, 3, 0, 2])]),
+        (B1.to_string(), vec![IpAddr::from([10, 3, 1, 2])]),
     ];
     let p = plan(&Where {
         route_ip: route,
@@ -581,8 +582,8 @@ fn the_egress_port_binds_on_each_agents_container_network_only() {
     assert_eq!(
         p.egress,
         vec![
-            ("a1".to_string(), s("10.3.0.2:7004")),
-            ("b1".to_string(), s("10.3.1.2:7004"))
+            (A1.to_string(), s("10.3.0.2:7004")),
+            (B1.to_string(), s("10.3.1.2:7004"))
         ]
     );
     let none = plan(&Where {
@@ -591,7 +592,7 @@ fn the_egress_port_binds_on_each_agents_container_network_only() {
     })
     .unwrap();
     assert!(none.egress.is_empty());
-    let bad = vec![("a1".to_string(), vec![IpAddr::from([0, 0, 0, 0])])];
+    let bad = vec![(A1.to_string(), vec![IpAddr::from([0, 0, 0, 0])])];
     assert!(
         plan(&Where {
             egress_nets: &bad,

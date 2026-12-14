@@ -10,6 +10,7 @@ use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
 use crate::core::testing::fakes::{Asked, FakeService};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -306,7 +307,7 @@ fn the_declaration_is_what_it_should_be() {
 async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields() {
     // FR-011, FR-012, FR-014; contracts/google-calendar-tools.md
     let c = served().await;
-    let r = c.act("a1", "calendars", json!({})).await.unwrap();
+    let r = c.act(A1, "calendars", json!({})).await.unwrap();
     assert_eq!(c.sent("list_calendars"), json!({"pageSize": 50}));
     assert_eq!(
         r,
@@ -318,7 +319,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
 
     let r = c
         .act(
-            "a1",
+            A1,
             "events",
             json!({"from": "2026-04-30T00:00", "to": "2026-05-01T00:00:00", "zone": "Europe/Zurich",
                 "calendar": "club@group.calendar.example", "words": "walk", "limit": 2}),
@@ -371,23 +372,20 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     }
 
     // With nothing given, nothing but the bound and the order is sent.
-    c.act("a1", "events", json!({})).await.unwrap();
+    c.act(A1, "events", json!({})).await.unwrap();
     assert_eq!(
         c.sent("list_events"),
         json!({"pageSize": 10, "orderBy": "startTime"})
     );
 
-    let r = c.act("a1", "event", json!({"id": "ev1"})).await.unwrap();
+    let r = c.act(A1, "event", json!({"id": "ev1"})).await.unwrap();
     assert_eq!(c.sent("get_event"), json!({"eventId": "ev1"}));
     assert_eq!(
         (r["id"].as_str(), r["calendar"].is_null()),
         (Some("ev1"), true)
     );
 
-    let r = c
-        .act("a1", "find", json!({"query": "boots"}))
-        .await
-        .unwrap();
+    let r = c.act(A1, "find", json!({"query": "boots"})).await.unwrap();
     assert_eq!(
         c.sent("search_events"),
         json!({"query": "boots", "pageSize": 10})
@@ -396,7 +394,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
 
     let r = c
         .act(
-            "a1",
+            A1,
             "free",
             json!({"from": "2026-04-30T09:00", "to": "2026-04-30T18:00", "minutes": 45,
                 "people": ["mira@harbour.example"]}),
@@ -466,7 +464,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
             json!({"from": "2026-04-30T09:00", "to": "2026-04-30T18:00", "people": ["mir\u{0430}@allotment.example"]}),
         ),
     ] {
-        let e = c.act("a1", action, args.clone()).await.unwrap_err();
+        let e = c.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert_eq!(c.calls(), 0);
@@ -477,7 +475,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     // FR-001, FR-002, SC-002: ben has no grant, and ana's is never his.
     let c = served().await;
-    let r = c.act("b1", "events", json!({})).await.unwrap();
+    let r = c.act(B1, "events", json!({})).await.unwrap();
     assert_eq!(r["connected"], false);
     assert_eq!(c.calls(), 0);
     let d =
@@ -486,7 +484,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
             .await;
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].kind, DeliveryKind::Connect);
-    let card = c.w.delivered("ben", "b1", &d[0]).await.unwrap();
+    let card = c.w.delivered("ben", B1, &d[0]).await.unwrap();
     let html = c.w.draw(&card).await.unwrap();
     assert!(html.contains("Connect Google Calendar"));
     // The operator's status: each person's own.
@@ -514,7 +512,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     c.mode.lock().unwrap().lacks = Some("suggest_time");
     assert_eq!(status("ana").await["missing"], json!(["suggest_time"]));
     // Ana's agent reads with ana's grant.
-    c.act("a1", "calendars", json!({})).await.unwrap();
+    c.act(A1, "calendars", json!({})).await.unwrap();
     assert_eq!(c.server.last().bearer.as_deref(), Some("at-cal"));
 }
 
@@ -522,18 +520,18 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
 async fn the_server_failing_is_said_in_fixed_words() {
     let c = served().await;
     c.mode.lock().unwrap().fails = Some(500);
-    let e = c.act("a1", "events", json!({})).await.unwrap_err();
+    let e = c.act(A1, "events", json!({})).await.unwrap_err();
     assert_eq!(e.status, 502);
     assert!(!e.message.contains("oops"));
     *c.mode.lock().unwrap() = Mode {
         reason: Some("AdminPolicyBlock"),
         ..Mode::default()
     };
-    let e = c.act("a1", "events", json!({})).await.unwrap_err();
+    let e = c.act(A1, "events", json!({})).await.unwrap_err();
     assert!(e.message.contains("administrator"), "{}", e.message);
     // A reply that isn't an event is not passed on.
     *c.mode.lock().unwrap() = Mode::default();
-    let e = c.act("a1", "event", json!({"id": "nothing"})).await;
+    let e = c.act(A1, "event", json!({"id": "nothing"})).await;
     assert!(e.is_ok());
 }
 
@@ -548,11 +546,11 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
         "people": ["mira@allotment.example"], "repeats": ["RRULE:FREQ=MONTHLY;BYDAY=1MO"],
     });
     // Asked: nothing is sent until the person says yes.
-    let asked = c.act("a1", "add", add.clone()).await.unwrap();
+    let asked = c.act(A1, "add", add.clone()).await.unwrap();
     assert_eq!(asked["asked"], true, "{asked}");
     assert_eq!(c.calls(), 0);
     let d = c.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card = c.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let card = c.w.delivered("ana", A1, &d[0]).await.unwrap();
     let html = c.w.draw(&card).await.unwrap();
     assert!(html.contains("Add this to your Google Calendar?"));
     assert!(html.contains("mira@allotment.example") && html.contains("Allotment committee"));
@@ -644,7 +642,7 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
         ("respond", json!({"id": "ev1", "answer": "accepted"})),
         ("remove", json!({"id": "../ev1"})),
     ] {
-        let e = c.act("a1", action, args.clone()).await.unwrap_err();
+        let e = c.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert_eq!(c.calls(), before);
@@ -680,7 +678,7 @@ async fn googles_own_confirmation_is_the_persons_after_seshs_ask() {
             .unwrap();
     assert_eq!(o.result["asked"], true);
     let d = c.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let ask = c.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let ask = c.w.delivered("ana", A1, &d[0]).await.unwrap();
     let Pressed::Opened(card) = c.w.press(&ask, "yes", json!({})).await.unwrap() else {
         panic!("Google's confirmation in the ask's place")
     };
@@ -781,11 +779,11 @@ async fn a_change_removal_or_answer_card_names_the_event_and_its_people() {
         ),
     ] {
         let before = c.calls();
-        let asked = c.act("a1", action, args).await.unwrap();
+        let asked = c.act(A1, action, args).await.unwrap();
         assert_eq!(asked["asked"], true, "{asked}");
         assert_eq!(c.calls(), before, "nothing is read until the card is drawn");
         let d = c.w.kernel.deliveries(&owner, RunId(1)).await;
-        let card = c.w.delivered("ana", "a1", d.last().unwrap()).await.unwrap();
+        let card = c.w.delivered("ana", A1, d.last().unwrap()).await.unwrap();
         let html = c.w.draw(&card).await.unwrap();
         assert!(html.contains(word), "{action}: {html}");
         assert_eq!(c.sent("get_event")["eventId"], "ev1", "{action}");
@@ -807,7 +805,7 @@ async fn a_change_removal_or_answer_card_names_the_event_and_its_people() {
     }
     // A change says who will see what: the event's notes and its link.
     let d = c.w.kernel.deliveries(&owner, RunId(1)).await;
-    let card = c.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let card = c.w.delivered("ana", A1, &d[0]).await.unwrap();
     let html = c.w.draw(&card).await.unwrap();
     assert!(html.contains("its notes and its meeting link"), "{html}");
 }

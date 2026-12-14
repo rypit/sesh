@@ -295,6 +295,7 @@ mod tests {
     use crate::core::cx::{AskRef, CardRef, RunId};
     use crate::core::effects::DeliveryKind;
     use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::A1;
     use crate::core::testing::world::world;
     use serde_json::json;
 
@@ -405,11 +406,11 @@ mod tests {
         let w = world(REG, |_| {}).await;
         let ana = Owner("ana".into());
         let _ = w.agent("a1", 2);
-        w.kernel.reached("a1", "news.example");
-        w.kernel.reached("a1", "cdn.news.example");
-        w.kernel.reached("a1", "news.example");
-        w.kernel.take_over_for_test("probe", "a1", "g");
-        w.kernel.reached("a1", "where-the-person-went.example");
+        w.kernel.reached(A1, "news.example");
+        w.kernel.reached(A1, "cdn.news.example");
+        w.kernel.reached(A1, "news.example");
+        w.kernel.take_over_for_test("probe", A1, "g");
+        w.kernel.reached(A1, "where-the-person-went.example");
         w.kernel.after_turn(&ana, RunId(2)).await;
         let rows: Vec<_> =
             w.db.audit_rows()
@@ -421,7 +422,7 @@ mod tests {
         let r = &rows[0];
         assert_eq!(
             (r["actor"].as_str(), r["agent"].as_str()),
-            (Some("core"), Some("a1"))
+            (Some("core"), Some(A1))
         );
         assert_eq!(r["owner"], "ana");
         assert_eq!(r["run"], 2);

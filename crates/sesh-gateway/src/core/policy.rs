@@ -18,7 +18,7 @@
 //!   (never an agent's call); they are never changed but to be revoked
 //!   or to note when one last matched, which the table's grants enforce.
 
-use super::data::{self, Error, FromRow, Row, Rows};
+use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -430,7 +430,7 @@ impl FromRow for Rule {
         Ok(Rule {
             id: data::col(r, "id")?,
             owner: data::col(r, "owner")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col_opt(r, "agent")?,
             action: data::col(r, "action")?,
             // An unreadable scope names nothing, so it covers nothing.
             scope: serde_json::from_str(&scope).unwrap_or_default(),
@@ -491,7 +491,7 @@ pub(in crate::core) async fn insert(
         &[
             &id,
             &owner,
-            &r.agent,
+            &r.agent.map(AgentRef),
             &r.action,
             &scope,
             &r.effect.as_str(),

@@ -33,6 +33,7 @@ use super::model::{
     ScheduleView, SiteView, Style, Target, Value as Shown,
 };
 use super::{Opened, bad};
+use crate::core::data::AgentRef;
 use crate::core::declare::{CHOICES_MAX, ChoiceKind, Does, Prompt, Shows};
 use crate::core::kernel::{Answer, Kernel, Refused, Standing};
 use crate::core::policy;
@@ -698,7 +699,7 @@ impl Kernel {
                         rows.query_opt(
                             "SELECT name, mime, size FROM file_refs \
                              WHERE id = $1 AND agent = $2 AND expires_at > $3",
-                            &[&r, &agent, &now],
+                            &[&r, &AgentRef(&agent), &now],
                         )
                         .await
                     })

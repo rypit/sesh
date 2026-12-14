@@ -51,3 +51,6 @@ and the operator had to keep the id and the name apart.
   id.
 - FR-008 Every name built from an id fits a DNS label (63).
 - FR-009 What a person sees names the agent by its name only.
+- FR-010 Every gateway column that holds an agent's id is a Postgres
+  `uuid`; binding anything but an agent id to one is refused before the
+  query runs (ADR 0073 d6).

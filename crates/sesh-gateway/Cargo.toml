@@ -21,6 +21,7 @@ sesh-core.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true
+bytes.workspace = true
 toml.workspace = true
 url.workspace = true
 tracing.workspace = true

@@ -49,6 +49,14 @@ notifications and `sesh agent list`.
    gateway and the CLI refuse it with how to start over (remove the
    file and the `agents` folder, then add the agents again). Nothing is
    migrated (ADR 0043 d30; sesh has no installs to keep).
+6. **The database keeps the id as a `uuid`.** Every gateway column
+   that holds an agent's id (`agent` in the core's tables and in each
+   feature's) is a Postgres `uuid`, so Postgres itself refuses anything
+   else. The gateway binds and reads one only through `AgentRef` and
+   `AgentId` in `core/data.rs`, which turn the agents file's lowercase,
+   hyphenated text into the 16 bytes and back, and refuse text that is
+   not such an id before a query runs. A column with no agent (an
+   action by the person, the operator or the core) stays NULL.
 
 ## Consequences
 
@@ -58,6 +66,10 @@ notifications and `sesh agent list`.
   first so the id needn't be read.
 - Container and network names are longer and unreadable to a person;
   `docker ps` needs `sesh agent list` beside it.
+- A mistake that puts a name, a label or a feature's own text in an
+  agent column fails at once, in a test, not later in a lookup that
+  finds nothing. Raw SQL that reads such a column as text casts it
+  (`agent::text`).
 - Nothing changes for whom an agent acts or what it may reach: the
   gateway still derives every scope from the agent's owner.
 - A person's phone notification and their status page name the agent

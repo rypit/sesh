@@ -16,7 +16,7 @@
 //! - The gateway's role may insert rows and run `audit_prune` (rows older
 //!   than at least 30 days); it can't read, change or delete one.
 
-use super::data::{Error, Pool};
+use super::data::{AgentRef, Error, Pool};
 use serde_json::{Map, Value, json};
 
 /// What a row says happened. Their words are a kept interface: the
@@ -154,7 +154,7 @@ impl Audit {
                     INSERT,
                     &[
                         &e.who.kind(),
-                        &e.agent,
+                        &e.agent.as_deref().map(AgentRef),
                         &e.owner,
                         &e.run,
                         &e.feature,
