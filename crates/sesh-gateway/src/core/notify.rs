@@ -157,11 +157,11 @@ impl Limited {
         }
     }
 
-    /// The agent as a notification names it: its display name with its
-    /// id, or "Agent <id>" for one no longer in the agents file.
+    /// The agent as a notification names it: its name (one of a
+    /// person's agents has it, ADR 0072 d3), or "Agent <id>" for one no
+    /// longer in the agents file.
     fn asker(&self, agent: &AgentId) -> String {
         match self.directory.agent(&agent.0) {
-            Some(a) if a.shown() != a.name => format!("{} ({})", a.shown(), a.name),
             Some(a) => a.name,
             None => format!("Agent {}", agent.0),
         }
@@ -639,7 +639,7 @@ mod tests {
         assert_eq!(m.len(), 1, "the held one waits, and the limit holds");
         assert_eq!(
             m[0].message,
-            "Robin (a1) posted a result in your chat. Tap to read."
+            "Robin posted a result in your chat. Tap to read."
         );
     }
 
@@ -651,18 +651,18 @@ mod tests {
         let (l, sent) = limited(&w);
         l.send(&ask("ana")).await.unwrap();
         l.send(&posted("ana")).await.unwrap();
-        w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+        w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
         l.send(&posted("ben")).await.unwrap();
         let m = sent.0.lock().unwrap().clone();
         assert_eq!(m[0].topic, "topic-ana");
         assert_eq!(
             m[0].message,
-            "Robin (a1) asks to use probe.remove. Tap to decide."
+            "Robin asks to use probe.remove. Tap to decide."
         );
         assert_eq!(m[0].link, "http://people.test/c/core/ask/ask1#s3cret");
         assert_eq!(
             m[1].message,
-            "Robin (a1) posted a result in your chat. Tap to read."
+            "Robin posted a result in your chat. Tap to read."
         );
         assert_eq!(m[1].link, "http://chat.test/c/chat-1");
         assert_eq!(m[2].topic, "topic-ben", "to its owner's topic only");

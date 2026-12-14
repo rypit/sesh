@@ -71,7 +71,6 @@ pub async fn status(State(k): State<Arc<Kernel>>, Path(id): Path<String>) -> Res
         return page(StatusCode::NOT_FOUND, "There is no such request.");
     };
     let asker = match k.directory.agent(&a.agent) {
-        Some(ag) if ag.shown() != ag.name => format!("{} ({})", ag.shown(), ag.name),
         Some(ag) => ag.name,
         None => format!("Agent {}", a.agent),
     };

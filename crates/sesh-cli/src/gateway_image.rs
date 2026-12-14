@@ -36,7 +36,7 @@ impl Served {
         // outside service's) holds hyphens.
         let names = |k: &str| -> Result<Vec<String>> {
             let plain: fn(&str) -> bool = if k == "outside" {
-                sesh_core::valid_agent_name
+                sesh_core::valid_slug
             } else {
                 sesh_core::valid_feature_id
             };

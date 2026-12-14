@@ -464,9 +464,9 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
     "Instant",
 ];
 
-/// Where `identity::block` may be called (the relay and the eval), and
-/// where an agent's display name may be read (specs/024 contracts,
-/// "Where the display name is shown").
+/// Where `identity::block` may be called (the relay and the eval). An
+/// agent's name is free text that repeats across owners (ADR 0072), so
+/// nothing could key by it; only its id, a UUID, keys.
 const BLOCK_CALLERS: &[(&str, &[&str])] = &[
     (
         "sesh-gateway",
@@ -474,20 +474,6 @@ const BLOCK_CALLERS: &[(&str, &[&str])] = &[
     ),
     ("sesh-cli", &["eval/"]),
 ];
-const SHOWN_READERS: &[(&str, &[&str])] = &[
-    ("sesh-core", &["lib.rs", "identity.rs"]),
-    (
-        "sesh-gateway",
-        &[
-            "core/runs/post.rs",
-            "core/notify.rs",
-            "core/agents/status.rs",
-            "core/cx.rs",
-        ],
-    ),
-    ("sesh-cli", &["webui.rs", "agent.rs"]),
-];
-
 /// Uses of `what` outside the files `map` allows, per crate.
 fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) -> Vec<String> {
     let mut out = vec![];
@@ -529,8 +515,6 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
     let no_core: Vec<(&str, Sources)> = all[1..].to_vec();
     let found = stray_uses(&calls, BLOCK_CALLERS, &no_core);
     assert!(found.is_empty(), "the block's callers: {found:#?}");
-    let found = stray_uses(&[".shown()"], SHOWN_READERS, &all);
-    assert!(found.is_empty(), "the display name's readers: {found:#?}");
 
     // Each check fails on a planted violation.
     let planted = [(
@@ -541,10 +525,6 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
                 "let b = sesh_core::identity::block(&a, &u, now, None, Kind::Chat);".to_string(),
             ),
             (
-                "core/agents/auth.rs".to_string(),
-                "agents.iter().find(|a| a.shown() == name)".to_string(),
-            ),
-            (
                 "core/relay/mod.rs".to_string(),
                 "identity::block(a, u, t, z, k)".to_string(),
             ),
@@ -553,10 +533,6 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
     assert_eq!(
         stray_uses(&calls, BLOCK_CALLERS, &planted),
         vec!["identity::block( in sesh-gateway/src/features/memory/actions.rs"]
-    );
-    assert_eq!(
-        stray_uses(&[".shown()"], SHOWN_READERS, &planted),
-        vec![".shown() in sesh-gateway/src/core/agents/auth.rs"]
     );
 }
 

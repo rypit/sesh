@@ -32,10 +32,18 @@ pub const GATEWAY_DB_ROLE: &str = "sesh_gateway";
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// One agent: its name, the SHA-256 of its token, and the features it may use.
+/// One agent: its id, its name, the SHA-256 of its token, and the
+/// features it may use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Agent {
+    /// A UUID `sesh agent add` makes (specs/074, ADR 0072): the token's
+    /// identity, the model id, the services, networks and keys, audit
+    /// rows and runs. Nobody types or changes it.
+    pub id: String,
+    /// What the person calls it: any text on one line, unique among its
+    /// owner's agents ignoring case (ADR 0072 d2, d3). Only shown and
+    /// used by the operator to find it: never an identifier.
     pub name: String,
     pub token_sha256: String,
     pub features: Vec<String>,
@@ -51,10 +59,6 @@ pub struct Agent {
     /// turns it on; the gateway and `sesh up` both read it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scripts: bool,
-    /// The name the model and the person see (specs/024, ADR 0031); unset
-    /// means `sesh`. Only shown: nothing looks an agent up by it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
     /// The operator's line on the agent's role and manner (specs/024);
     /// unset means [`identity::default_persona`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,26 +66,15 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The name to show for this agent: its display name, or `sesh`
-    /// (specs/024 FR-002). Never an identifier.
-    pub fn shown(&self) -> &str {
-        self.display_name
-            .as_deref()
-            .unwrap_or(identity::DEFAULT_DISPLAY_NAME)
-    }
-
-    /// Why this agent's display name or persona breaks its rule
-    /// (specs/024 data-model.md), if either does.
+    /// Why this agent's name or persona breaks its rule (specs/024
+    /// data-model.md, specs/074), if either does.
     pub fn validate_identity(&self, limits: &IdentitySettings) -> Result<()> {
-        if let Some(n) = &self.display_name {
-            let len = n.chars().count();
-            if len == 0 || len > limits.display_name_max_chars || !one_line(n) || n.trim() != n {
-                bail!(
-                    "agent {}'s display name must be 1-{} characters on one line, with no control characters or spaces around it",
-                    self.name,
-                    limits.display_name_max_chars
-                );
-            }
+        if !valid_agent_name(&self.name, limits.name_max_chars) {
+            bail!(
+                "agent {}'s name must be 1-{} characters on one line, with no control characters or spaces around it",
+                self.id,
+                limits.name_max_chars
+            );
         }
         if let Some(p) = &self.persona {
             let len = p.chars().count();
@@ -92,7 +85,7 @@ impl Agent {
             {
                 bail!(
                     "agent {}'s persona must be 1-{} characters, with no control characters",
-                    self.name,
+                    self.id,
                     limits.persona_max_chars
                 );
             }
@@ -105,6 +98,19 @@ impl Agent {
 fn one_line(s: &str) -> bool {
     !s.chars().any(char::is_control)
 }
+
+/// An agent's name: 1 to `max` characters on one line, with no control
+/// characters and no spaces around it (ADR 0072 d2).
+pub fn valid_agent_name(n: &str, max: usize) -> bool {
+    let len = n.chars().count();
+    len > 0 && len <= max && one_line(n) && n.trim() == n
+}
+
+/// The most characters an agent's name may have under any setting.
+pub const AGENT_NAME_MAX: usize = 64;
+
+/// The name `sesh agent add` gives an agent unless told another.
+pub const DEFAULT_AGENT_NAME: &str = "sesh";
 
 /// The units a user's agents use (specs/024 data-model.md).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,7 +325,40 @@ pub struct AgentsFile {
     pub agents: Vec<Agent>,
 }
 
-pub fn valid_agent_name(name: &str) -> bool {
+/// Whether `id` is an agent's id: a UUID, lowercase, with hyphens
+/// (`8-4-4-4-12`), as [`new_agent_id`] writes it (ADR 0072 d1).
+pub fn valid_agent_id(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_digit() || ('a'..='f').contains(&c)
+            }
+        })
+}
+
+/// A new agent id: a random (version 4) UUID.
+pub fn new_agent_id() -> Result<String> {
+    let mut b: [u8; 16] = util::random_bytes(16)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("16 random bytes"))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    ))
+}
+
+/// A plain name: 1-32 characters of a-z, 0-9 and -, not starting with
+/// - (an outside service's name).
+pub fn valid_slug(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 32
         && name
@@ -350,6 +389,15 @@ pub fn token_hash(token: &str) -> String {
 
 impl AgentsFile {
     pub fn parse(text: &str) -> Result<Self> {
+        if let Ok(v) = toml::from_str::<toml::Table>(text)
+            && v.get("agent")
+                .and_then(|a| a.as_array())
+                .is_some_and(|a| a.iter().any(|x| x.get("id").is_none()))
+        {
+            bail!(
+                "agents.toml is from before agents had ids (specs/074): remove it and the agents folder beside the gateway's, then add the agents again"
+            );
+        }
         let f: AgentsFile = toml::from_str(text).context("agents.toml is not valid")?;
         f.validate()?;
         Ok(f)
@@ -371,22 +419,36 @@ impl AgentsFile {
 
     pub fn validate(&self) -> Result<()> {
         let mut seen = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
         for a in &self.agents {
-            if !valid_agent_name(&a.name) {
+            if !valid_agent_id(&a.id) {
                 bail!(
-                    "agent name {:?} must be 1-32 characters of a-z, 0-9 and -",
+                    "agent id {:?} isn't a UUID; `sesh agent add` makes each agent's id",
+                    a.id
+                );
+            }
+            if !seen.insert(&a.id) {
+                bail!("agent {} is listed twice", a.id);
+            }
+            if !valid_agent_name(&a.name, AGENT_NAME_MAX) {
+                bail!(
+                    "agent {}'s name must be 1-{AGENT_NAME_MAX} characters on one line, with no control characters or spaces around it",
+                    a.id
+                );
+            }
+            if !names.insert((a.owner.as_str(), a.name.to_lowercase())) {
+                bail!(
+                    "{} has two agents called {:?}; each of a person's agents needs its own name",
+                    a.owner,
                     a.name
                 );
             }
-            if !seen.insert(&a.name) {
-                bail!("agent {} is listed twice", a.name);
-            }
             if a.token_sha256.len() != 64 || !a.token_sha256.chars().all(|c| c.is_ascii_hexdigit())
             {
-                bail!("agent {} has an invalid token hash", a.name);
+                bail!("agent {} has an invalid token hash", a.id);
             }
             if a.features.is_empty() {
-                bail!("agent {} has no features", a.name);
+                bail!("agent {} has no features", a.id);
             }
         }
         Ok(())
@@ -397,10 +459,55 @@ impl AgentsFile {
         self.agents.iter().find(|a| a.token_sha256 == h)
     }
 
-    pub fn get(&self, name: &str) -> Option<&Agent> {
-        self.agents.iter().find(|a| a.name == name)
+    /// The agent with id `id`.
+    pub fn get(&self, id: &str) -> Option<&Agent> {
+        self.agents.iter().find(|a| a.id == id)
+    }
+
+    /// The one agent `reference` names (ADR 0072 d4): `<owner>/<name>`
+    /// (the name ignoring case), its whole id, or at least
+    /// [`ID_PREFIX_MIN`] of the id's first characters. Refused, saying
+    /// why, when it names none or more than one.
+    pub fn find(&self, reference: &str) -> Result<&Agent> {
+        let found: Vec<&Agent> = if let Some((owner, name)) = reference.split_once('/') {
+            let name = name.to_lowercase();
+            self.agents
+                .iter()
+                .filter(|a| a.owner == owner && a.name.to_lowercase() == name)
+                .collect()
+        } else if valid_agent_id(reference) {
+            self.agents.iter().filter(|a| a.id == reference).collect()
+        } else if reference.len() >= ID_PREFIX_MIN
+            && reference
+                .chars()
+                .all(|c| c == '-' || c.is_ascii_digit() || ('a'..='f').contains(&c))
+        {
+            self.agents
+                .iter()
+                .filter(|a| a.id.starts_with(reference))
+                .collect()
+        } else {
+            bail!(
+                "{reference:?} names no agent: give <owner>/<name>, the agent's id or at least {ID_PREFIX_MIN} of its first characters (see `sesh agent list`)"
+            );
+        };
+        match found.as_slice() {
+            [one] => Ok(one),
+            [] => bail!("no agent {reference}; see `sesh agent list`"),
+            many => bail!(
+                "{reference} fits {} agents ({}); give more of the id",
+                many.len(),
+                many.iter()
+                    .map(|a| format!("{}/{} {}", a.owner, a.name, a.id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
     }
 }
+
+/// The fewest of an id's first characters that name an agent.
+pub const ID_PREFIX_MIN: usize = 8;
 
 /// One action of an [`OfferedFeature`]: what an agent is told of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -539,7 +646,7 @@ mod tests {
         // doesn't load.
         assert!(
             AgentsFile::parse(&format!(
-                "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\n",
+                "[[agent]]\nid = \"0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b\"\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\n",
                 "0".repeat(64)
             ))
             .is_err()
@@ -614,12 +721,15 @@ mod tests {
     fn agent(name: &str) -> Agent {
         Agent {
             owner: "ana".into(),
+            id: format!(
+                "{}-0000-4000-8000-000000000000",
+                &util::sha256_hex(name.as_bytes())[..8]
+            ),
             name: name.into(),
             token_sha256: token_hash(&format!("tok-{name}")),
             features: vec!["search".into()],
             runtime: None,
             scripts: false,
-            display_name: None,
             persona: None,
         }
     }
@@ -641,7 +751,7 @@ mod tests {
     fn scripts_are_off_and_omitted_unless_granted() {
         // specs/038 data-model.md, Agent.scripts.
         let plain = format!(
-            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
+            "[[agent]]\nid = \"0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b\"\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
             token_hash("t")
         );
         let f = AgentsFile::parse(&plain).unwrap();
@@ -657,7 +767,7 @@ mod tests {
     #[test]
     fn the_runtime_is_optional_and_omitted_when_absent() {
         let plain = format!(
-            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
+            "[[agent]]\nid = \"0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b\"\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
             token_hash("t")
         );
         let f = AgentsFile::parse(&plain).unwrap();
@@ -681,8 +791,11 @@ mod tests {
         dup.agents.push(agent("alice"));
         assert!(dup.validate().is_err());
         let mut bad = f.clone();
-        bad.agents[0].name = "Alice".into();
+        bad.agents[0].id = "alice".into();
         assert!(bad.validate().is_err());
+        let mut named = f.clone();
+        named.agents[0].name = "Alice".into();
+        assert!(named.validate().is_ok(), "a name is any text");
         let mut none = f;
         none.agents[0].features.clear();
         assert!(none.validate().is_err());
@@ -1176,14 +1289,15 @@ impl SearchSettings {
 #[serde(deny_unknown_fields, default)]
 pub struct IdentitySettings {
     pub persona_max_chars: usize,
-    pub display_name_max_chars: usize,
+    /// The most characters in an agent's name (ADR 0072 d2).
+    pub name_max_chars: usize,
 }
 
 impl Default for IdentitySettings {
     fn default() -> Self {
         IdentitySettings {
             persona_max_chars: 500,
-            display_name_max_chars: 32,
+            name_max_chars: 32,
         }
     }
 }
@@ -1397,8 +1511,8 @@ impl GatewaySettings {
         if !(1..=2000).contains(&i.persona_max_chars) {
             bail!("gateway.identity.persona_max_chars must be 1-2000");
         }
-        if !(1..=64).contains(&i.display_name_max_chars) {
-            bail!("gateway.identity.display_name_max_chars must be 1-64");
+        if !(1..=AGENT_NAME_MAX).contains(&i.name_max_chars) {
+            bail!("gateway.identity.name_max_chars must be 1-{AGENT_NAME_MAX}");
         }
         if let Some(z) = &self.time_zone
             && jiff::tz::TimeZone::get(z).is_err()
@@ -1420,17 +1534,15 @@ mod identity_tests {
         f.agents[0].clone()
     }
 
-    const AN_AGENT: &str = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nfeatures = [\"memory\"]\nowner = \"ana\"\n";
+    const ANA_ID: &str = "0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b";
+    const AN_AGENT: &str = "[[agent]]\nid = \"0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b\"\nname = \"sesh\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nfeatures = [\"memory\"]\nowner = \"ana\"\n";
 
     #[test]
     fn identity_and_profile_settings_default_and_validate() {
-        // specs/024 data-model.md, "Gateway settings".
+        // specs/024 data-model.md, "Gateway settings"; specs/074 FR-006.
         let s = GatewaySettings::default();
         assert_eq!(
-            (
-                s.identity.persona_max_chars,
-                s.identity.display_name_max_chars
-            ),
+            (s.identity.persona_max_chars, s.identity.name_max_chars),
             (500, 32)
         );
         assert!(s.validate().is_ok());
@@ -1448,8 +1560,8 @@ mod identity_tests {
         for bad in [
             with(|g| g.identity.persona_max_chars = 0),
             with(|g| g.identity.persona_max_chars = 2001),
-            with(|g| g.identity.display_name_max_chars = 0),
-            with(|g| g.identity.display_name_max_chars = 65),
+            with(|g| g.identity.name_max_chars = 0),
+            with(|g| g.identity.name_max_chars = 65),
         ] {
             assert!(bad.validate().is_err(), "{:?}", bad.identity);
         }
@@ -1457,29 +1569,156 @@ mod identity_tests {
     }
 
     #[test]
-    fn an_agent_from_before_the_split_loads_and_shows_as_sesh() {
-        // FR-035, FR-002.
+    fn an_agent_has_a_uuid_and_a_name_and_no_persona_unless_given() {
+        // specs/074 FR-001.
         let a = agent(AN_AGENT);
-        assert_eq!((a.display_name.clone(), a.persona.clone()), (None, None));
-        assert_eq!(a.shown(), "sesh");
+        assert_eq!((a.id.as_str(), a.name.as_str()), (ANA_ID, "sesh"));
+        assert_eq!(a.persona, None);
         assert!(a.validate_identity(&IdentitySettings::default()).is_ok());
-        // Unset fields stay out of the file.
         let f = AgentsFile { agents: vec![a] };
         let text = toml::to_string_pretty(&f).unwrap();
-        assert!(!text.contains("display_name") && !text.contains("persona"));
+        assert!(!text.contains("persona") && !text.contains("display_name"));
+        assert!(AgentsFile::parse(&text).is_ok());
     }
 
     #[test]
-    fn a_display_name_is_shown_as_written_and_held_to_its_rule() {
+    fn an_id_is_a_lowercase_uuid_and_new_ones_differ() {
+        // specs/074 FR-001, ADR 0072 d1.
+        let a = new_agent_id().unwrap();
+        let b = new_agent_id().unwrap();
+        assert!(valid_agent_id(&a) && valid_agent_id(&b), "{a} {b}");
+        assert_ne!(a, b);
+        assert_eq!(&a[14..15], "4", "version 4: {a}");
+        assert!("89ab".contains(&a[19..20]), "the RFC 4122 variant: {a}");
+        for bad in [
+            "",
+            "ana-main",
+            "0B7C2A4E-5F61-4D3A-9E8B-1C2D3E4F5A6B",
+            "0b7c2a4e5f614d3a9e8b1c2d3e4f5a6b",
+            "0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6",
+            "0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6bb",
+            "0b7c2a4e-5f61-4d3a-9e8b_1c2d3e4f5a6b",
+            "gb7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b",
+        ] {
+            assert!(!valid_agent_id(bad), "{bad}");
+            let text = AN_AGENT.replace(ANA_ID, bad);
+            let e = AgentsFile::parse(&text).unwrap_err().to_string();
+            assert!(e.contains("isn't a UUID"), "{bad}: {e}");
+        }
+    }
+
+    /// `AN_AGENT` as `owner`'s, with `id` and `name`.
+    fn other(id: &str, owner: &str, name: &str) -> Agent {
+        Agent {
+            id: id.into(),
+            owner: owner.into(),
+            name: name.into(),
+            ..agent(AN_AGENT)
+        }
+    }
+
+    const BEN_ID: &str = "6f1e9d20-3a4b-4c5d-8e6f-7a8b9c0d1e2f";
+    const ANA_MAX: &str = "0b7c9999-0000-4000-8000-000000000000";
+
+    #[test]
+    fn a_name_repeats_across_owners_but_not_for_one() {
+        // specs/074 US2, FR-001; ADR 0072 d3.
+        let both = AgentsFile {
+            agents: vec![agent(AN_AGENT), other(BEN_ID, "ben", "sesh")],
+        };
+        assert!(both.validate().is_ok(), "ana and ben may both have sesh");
+        for twin in ["sesh", "Sesh", "SESH"] {
+            let f = AgentsFile {
+                agents: vec![agent(AN_AGENT), other(ANA_MAX, "ana", twin)],
+            };
+            let e = f.validate().unwrap_err().to_string();
+            assert!(e.contains("ana has two agents called"), "{twin}: {e}");
+        }
+        let same_id = AgentsFile {
+            agents: vec![agent(AN_AGENT), other(ANA_ID, "ben", "max")],
+        };
+        assert!(
+            same_id
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("listed twice")
+        );
+    }
+
+    #[test]
+    fn an_agents_file_without_ids_is_refused_with_how_to_start_over() {
+        // specs/074 FR-002, ADR 0072 d5.
+        let old = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nfeatures = [\"memory\"]\nowner = \"ana\"\ndisplay_name = \"max\"\n";
+        let e = AgentsFile::parse(old).unwrap_err().to_string();
+        assert!(
+            e.contains("before agents had ids") && e.contains("add the agents again"),
+            "{e}"
+        );
+        assert!(AgentsFile::parse("").unwrap().agents.is_empty());
+    }
+
+    #[test]
+    fn the_operator_finds_an_agent_by_owner_and_name_or_by_its_id() {
+        // specs/074 US3, FR-004; ADR 0072 d4.
+        let f = AgentsFile {
+            agents: vec![
+                agent(AN_AGENT),
+                other(ANA_MAX, "ana", "Max Power"),
+                other(BEN_ID, "ben", "sesh"),
+            ],
+        };
+        let id = |r: &str| f.find(r).map(|a| a.id.clone());
+        assert_eq!(id("ana/sesh").unwrap(), ANA_ID);
+        assert_eq!(id("ana/SESH").unwrap(), ANA_ID, "the name ignoring case");
+        assert_eq!(id("ben/sesh").unwrap(), BEN_ID);
+        assert_eq!(id("ana/max power").unwrap(), ANA_MAX, "a name with a space");
+        assert_eq!(id(BEN_ID).unwrap(), BEN_ID);
+        assert_eq!(id("6f1e9d20").unwrap(), BEN_ID, "8 characters are enough");
+        assert_eq!(id("6f1e9d20-3a4b").unwrap(), BEN_ID);
+        // Ana's two ids start alike: 8 characters fit one, 4 fit both.
+        assert_eq!(id("0b7c2a4e").unwrap(), ANA_ID);
+        let e = id("0b7c").unwrap_err().to_string();
+        assert!(e.contains("at least 8"), "too short to try: {e}");
+        let twins = AgentsFile {
+            agents: vec![
+                agent(AN_AGENT),
+                other("0b7c2a4e-0000-4000-8000-000000000000", "ben", "x"),
+            ],
+        };
+        let e = twins.find("0b7c2a4e").unwrap_err().to_string();
+        assert!(
+            e.contains("fits 2 agents") && e.contains("ana/sesh") && e.contains("ben/x"),
+            "{e}"
+        );
+        for none in [
+            "ana/nobody",
+            "cy/sesh",
+            "ffffffff",
+            ANA_ID.replace('0', "1").as_str(),
+        ] {
+            let e = id(none).unwrap_err().to_string();
+            assert!(e.contains("no agent"), "{none}: {e}");
+        }
+        for not_a_reference in ["sesh", "ana", "", "../x"] {
+            assert!(id(not_a_reference).is_err(), "{not_a_reference}");
+        }
+        assert!(
+            f.get(ANA_ID).is_some() && f.get("ana/sesh").is_none(),
+            "get takes an id"
+        );
+    }
+
+    #[test]
+    fn a_name_is_kept_as_written_and_held_to_its_rule() {
         let limits = IdentitySettings::default();
         let named = |n: &str| Agent {
-            display_name: Some(n.into()),
+            name: n.into(),
             ..agent(AN_AGENT)
         };
-        assert_eq!(named("max").shown(), "max");
-        assert_eq!(named("Sesh").shown(), "Sesh", "stored as written");
         assert!(named(&"m".repeat(32)).validate_identity(&limits).is_ok());
         assert!(named("Måns Ø").validate_identity(&limits).is_ok());
+        assert!(named("a/b").validate_identity(&limits).is_ok());
         for bad in [
             "",
             &"m".repeat(33),
@@ -1493,16 +1732,21 @@ mod identity_tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                e.contains("ana-main") && e.contains("1-32 characters on one line"),
+                e.contains(ANA_ID) && e.contains("1-32 characters on one line"),
                 "{bad:?}: {e}"
             );
         }
-        // The name round-trips through the file.
+        // The name round-trips through the file as written.
         let f = AgentsFile {
-            agents: vec![named("max")],
+            agents: vec![named("Max")],
         };
         let back = AgentsFile::parse(&toml::to_string_pretty(&f).unwrap()).unwrap();
-        assert_eq!(back.agents[0].shown(), "max");
+        assert_eq!(back.agents[0].name, "Max");
+        // The file holds any name up to the most a setting allows.
+        let long = AgentsFile {
+            agents: vec![named(&"m".repeat(AGENT_NAME_MAX + 1))],
+        };
+        assert!(long.validate().is_err());
     }
 
     #[test]
@@ -1530,7 +1774,7 @@ mod identity_tests {
         }
         let tight = IdentitySettings {
             persona_max_chars: 10,
-            display_name_max_chars: 3,
+            name_max_chars: 4,
         };
         assert!(with("eleven chars").validate_identity(&tight).is_err());
     }

@@ -561,7 +561,7 @@ impl Kernel {
     pub fn agent(&self, token: &str, run: RunId) -> Result<Authorised, Refused> {
         match self.directory.agent_by_token(token) {
             Some(a) => Ok(Authorised(Actor::Agent {
-                agent: AgentId(a.name),
+                agent: AgentId(a.id),
                 run,
             })),
             None => Err(refused(401, "unknown agent token")),
@@ -578,7 +578,7 @@ impl Kernel {
             .is_some_and(|t| !t.is_empty() && asks::ct_eq(t, token));
         if !ok {
             if let Some(a) = self.directory.agent_by_token(token) {
-                let mut e = Entry::new(Who::Agent(a.name), Logged::Refused);
+                let mut e = Entry::new(Who::Agent(a.id), Logged::Refused);
                 e.reason = Some("an agent's token used as the operator's".into());
                 return Err(match self.audit.write(&e).await {
                     Ok(()) => refused(403, "an agent's token is not the operator's"),

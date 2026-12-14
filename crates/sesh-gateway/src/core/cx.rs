@@ -317,8 +317,8 @@ impl Kernel {
     pub(in crate::core) fn agent_of(&self, owner: &Owner, id: &str) -> Option<AgentOf> {
         let a = self.directory.agent(id)?;
         (a.owner == owner.0).then(|| AgentOf {
-            id: AgentId(a.name.clone()),
-            shown: a.shown().to_string(),
+            id: AgentId(a.id.clone()),
+            shown: a.name.clone(),
         })
     }
 }

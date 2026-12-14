@@ -155,9 +155,8 @@ async fn an_agent_whose_owner_is_gone_gets_no_scope() {
     let w = w().await;
     let a1 = w.agent("a1", 1);
     for gone in ["household", "", "carl"] {
-        w.dir.change(|a, _| {
-            a.agents.iter_mut().find(|x| x.name == "a1").unwrap().owner = gone.into()
-        });
+        w.dir
+            .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().owner = gone.into());
         let e = w
             .kernel
             .act(&a1, "probe", "list", json!({}))
@@ -170,7 +169,7 @@ async fn an_agent_whose_owner_is_gone_gets_no_scope() {
         );
     }
     // Removed from the agents file, its next call is refused.
-    w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+    w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
     let e = w
         .kernel
         .act(&a1, "probe", "list", json!({}))
@@ -949,13 +948,8 @@ async fn before_a_stored_call_runs_it_is_checked_again() {
             .await
             .unwrap(),
     );
-    w.dir.change(|a, _| {
-        a.agents
-            .iter_mut()
-            .find(|x| x.name == "a1")
-            .unwrap()
-            .features = vec![]
-    });
+    w.dir
+        .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().features = vec![]);
     assert_eq!(
         w.kernel
             .answer(&id, &w.channel.secret(&id), Answer::Yes)
@@ -992,7 +986,7 @@ async fn an_ask_runs_only_under_the_owner_it_was_made_for() {
     );
     // The agent moves to ben before ana says yes.
     w.dir
-        .change(|a, _| a.agents.iter_mut().find(|x| x.name == "a1").unwrap().owner = "ben".into());
+        .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().owner = "ben".into());
     assert_eq!(
         w.kernel
             .answer(&id, &w.channel.secret(&id), Answer::Yes)

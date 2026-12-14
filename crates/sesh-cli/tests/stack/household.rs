@@ -13,8 +13,8 @@
 
 use super::*;
 
-pub(crate) const SAM: &str = "sam-agent";
-pub(crate) const BEN: &str = "ben-agent";
+pub(crate) const SAM: &AgentName = &AgentName("sam-agent");
+pub(crate) const BEN: &AgentName = &AgentName("ben-agent");
 const ENV: [(&str, &str); 1] = [("STUB_SCRIPT", "agent")];
 
 /// The stack, sam's and ben's Open WebUI sessions, and what sesh printed.
@@ -175,12 +175,12 @@ fn each_person_sees_their_own(h: &H) {
     );
     assert_eq!(
         shown_model_ids(&h.sam),
-        vec![SAM],
+        vec![SAM.id()],
         "specs/052: sam's picker"
     );
     assert_eq!(
         shown_model_ids(&h.ben),
-        vec![BEN],
+        vec![BEN.id()],
         "specs/052: ben's picker"
     );
     assert!(
@@ -1202,7 +1202,7 @@ fn an_agents_name(h: &H) {
         "after `sesh agent set` and `sesh up`, the model is told the new name and Open WebUI shows it; sam's is unchanged",
     );
     assert_eq!(model_name(&h.ben, BEN), "sesh");
-    s.sesh_ok(&["agent", "set", BEN, "--display-name", "max"]);
+    s.sesh_ok(&["agent", "set", BEN, "--name", "max"]);
     h.printed(s.up(&ENV));
     let who = webui_chat(&h.ben, BEN, "[agent:whoami]");
     assert!(
@@ -1236,10 +1236,10 @@ fn rotations(h: &H) {
             "NTFY_OPERATOR_PASSWORD",
             "NTFY_PASSWORD_SAM",
             "NTFY_PASSWORD_BEN",
-            "AGENT_SAM_AGENT_API_KEY",
-            "AGENT_SAM_AGENT_ROUTER_KEY",
-            "AGENT_BEN_AGENT_API_KEY",
-            "AGENT_BEN_AGENT_ROUTER_KEY",
+            "AGENT_<sam-agent>_API_KEY",
+            "AGENT_<sam-agent>_ROUTER_KEY",
+            "AGENT_<ben-agent>_API_KEY",
+            "AGENT_<ben-agent>_ROUTER_KEY",
         ],
         |name| {
             // A rotation that signs everyone out needs new sessions; the

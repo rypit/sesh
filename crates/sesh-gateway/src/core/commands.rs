@@ -97,7 +97,7 @@ impl Kernel {
             return Ok(());
         }
         if let Some(a) = self.directory.agent_by_token(token) {
-            let mut e = Entry::new(Who::Agent(a.name), Logged::Refused);
+            let mut e = Entry::new(Who::Agent(a.id), Logged::Refused);
             e.reason = Some("an agent's token used as the operator's".into());
             return Err(match self.audit.write(&e).await {
                 Ok(()) => Refused {

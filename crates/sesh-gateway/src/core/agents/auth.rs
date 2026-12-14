@@ -163,7 +163,7 @@ pub async fn require_agent(
 ) -> Result<Response, StatusCode> {
     let token = bearer(req.headers());
     if let Some(agent) = token.and_then(|t| s.kernel.directory.agent_by_token(t)) {
-        req.extensions_mut().insert(AgentId(agent.name));
+        req.extensions_mut().insert(AgentId(agent.id));
         return Ok(next.run(req).await);
     }
     let peer = req

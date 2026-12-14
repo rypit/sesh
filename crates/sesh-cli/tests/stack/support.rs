@@ -5,6 +5,69 @@
 
 use super::*;
 
+/// An agent a stack test adds, by the name it gives it. `sesh agent add`
+/// makes its id, a UUID (ADR 0072), and [`Stack::agent`] records it; the
+/// agent is then passed, shown and compared as that id.
+pub(crate) struct AgentName(pub &'static str);
+
+static AGENT_IDS: std::sync::Mutex<std::collections::BTreeMap<&str, &'static str>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+impl AgentName {
+    /// Its id, once [`Stack::agent`] has added it.
+    pub(crate) fn id(&self) -> &'static str {
+        AGENT_IDS
+            .lock()
+            .unwrap()
+            .get(self.0)
+            .copied()
+            .unwrap_or_else(|| panic!("agent {} isn't added yet", self.0))
+    }
+}
+
+/// `name` with an `<agent name>` in it as the agent's own key name, as
+/// `secrets::agent_key` writes it from the agent's id.
+pub(crate) fn agent_key_name(name: &str) -> String {
+    match (name.find('<'), name.find('>')) {
+        (Some(a), Some(b)) if a < b => {
+            let label = &name[a + 1..b];
+            let id = AGENT_IDS
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| **k == label)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| panic!("agent {label} isn't added yet"));
+            format!(
+                "{}{}{}",
+                &name[..a],
+                id.to_ascii_uppercase().replace('-', "_"),
+                &name[b + 1..]
+            )
+        }
+        _ => name.to_string(),
+    }
+}
+
+impl std::ops::Deref for AgentName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.id()
+    }
+}
+
+impl std::fmt::Display for AgentName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
+impl serde::Serialize for AgentName {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
 pub(crate) const WEBUI: &str = "http://127.0.0.1:3000";
 pub(crate) const ROUTER: &str = "http://127.0.0.1:4000";
 pub(crate) const GATEWAY: &str = "http://127.0.0.1:7000/mcp";
@@ -125,40 +188,52 @@ impl Stack {
         }
     }
 
-    /// `sesh agent add <name> --owner <owner> --features …` (with a
-    /// runtime if `runtime`), once.
-    pub(crate) fn agent(&self, name: &str, owner: &str, features: &str, runtime: bool) {
-        self.agent_env(&[], name, owner, features, runtime);
+    /// `sesh agent add --name <name> --owner <owner> --features …` (with
+    /// a runtime if `runtime`), once; `a` is then its id.
+    pub(crate) fn agent(&self, a: &AgentName, owner: &str, features: &str, runtime: bool) {
+        self.agent_env(&[], a, owner, features, runtime);
     }
 
     pub(crate) fn agent_env(
         &self,
         env: &[(&str, &str)],
-        name: &str,
+        a: &AgentName,
         owner: &str,
         features: &str,
         runtime: bool,
     ) {
-        let listed = self.sesh_ok(&["agent", "list"]);
-        if listed
-            .lines()
-            .any(|l| l.split_whitespace().next() == Some(name))
-        {
-            return;
+        let reference = format!("{owner}/{}", a.0);
+        if self.listed_id(&reference).is_none() {
+            let mut args = vec![
+                "agent",
+                "add",
+                "--name",
+                a.0,
+                "--owner",
+                owner,
+                "--features",
+                features,
+            ];
+            if runtime {
+                args.extend(["--runtime", "agents-sdk"]);
+            }
+            self.sesh_env_ok(env, &args);
         }
-        let mut args = vec![
-            "agent",
-            "add",
-            name,
-            "--owner",
-            owner,
-            "--features",
-            features,
-        ];
-        if runtime {
-            args.extend(["--runtime", "agents-sdk"]);
-        }
-        self.sesh_env_ok(env, &args);
+        let id = self
+            .listed_id(&reference)
+            .unwrap_or_else(|| panic!("`sesh agent list` shows no {reference}"));
+        AGENT_IDS
+            .lock()
+            .unwrap()
+            .insert(a.0, Box::leak(id.into_boxed_str()));
+    }
+
+    /// The id `sesh agent list` shows for `<owner>/<name>`.
+    fn listed_id(&self, reference: &str) -> Option<String> {
+        self.sesh_ok(&["agent", "list"]).lines().find_map(|l| {
+            let mut w = l.split("  ");
+            (w.next() == Some(reference)).then(|| w.next().unwrap_or_default().to_string())
+        })
     }
 
     /// `docker compose` with the same project, env file and files `sesh` uses.
@@ -521,10 +596,10 @@ impl Stack {
         self.in_run(agent, |m| m.execute(code))
     }
 
-    /// `sesh agent set <name> --scripts on`, before the `sesh up` that
+    /// `sesh agent set <id> --scripts on`, before the `sesh up` that
     /// starts its executor (ADR 0044).
-    pub(crate) fn grant_scripts(&self, name: &str) {
-        self.sesh_ok(&["agent", "set", name, "--scripts", "on"]);
+    pub(crate) fn grant_scripts(&self, agent: &str) {
+        self.sesh_ok(&["agent", "set", agent, "--scripts", "on"]);
     }
 
     /// `agent` makes a one-page file, takes its reference and uploads it
@@ -1603,6 +1678,11 @@ impl Stack {
         // also apply any change the test made before, and L-OPS-022
         // counts only the secret's readers.
         self.up(env);
+        // An agent's keys are named by its id, made by `sesh agent add`:
+        // `AGENT_<sam-agent>_API_KEY` names the agent added as sam-agent.
+        let resolved: Vec<String> = names.iter().map(|n| agent_key_name(n)).collect();
+        let names: Vec<&str> = resolved.iter().map(String::as_str).collect();
+        let names = names.as_slice();
         let chosen = if all_rotations() {
             names.to_vec()
         } else {

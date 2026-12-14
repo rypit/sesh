@@ -299,9 +299,8 @@ enum EvalCommand {
 
 #[derive(Subcommand)]
 enum AgentCommand {
-    /// Add an agent and generate its token (never printed).
+    /// Add an agent: sesh makes its id and its token (never printed).
     Add {
-        name: String,
         /// Features the agent may use, comma-separated: those the gateway serves (`sesh agent add` names them when one is unknown).
         #[arg(long, value_delimiter = ',', required = true)]
         features: Vec<String>,
@@ -311,9 +310,9 @@ enum AgentCommand {
         /// Also run an agent runtime for it (agents-sdk), chatting in Open WebUI.
         #[arg(long)]
         runtime: Option<String>,
-        /// The name it is shown under, to the model and in the chat (default: sesh).
+        /// What its owner calls it, any text on one line (default: sesh); one of their agents only.
         #[arg(long)]
-        display_name: Option<String>,
+        name: Option<String>,
         /// A line or two on its role and manner.
         #[arg(long)]
         persona: Option<String>,
@@ -321,17 +320,14 @@ enum AgentCommand {
         #[arg(long)]
         scripts: bool,
     },
-    /// Change the name an agent is shown under, its persona, or whether
-    /// it may send scripts. Its id, token and data don't change.
+    /// Change an agent's name, its persona, or whether it may send
+    /// scripts. Its id, token and data don't change.
     Set {
-        /// The agent's id.
-        name: String,
-        /// The name it is shown under, to the model and in the chat.
-        #[arg(long, conflicts_with = "no_display_name")]
-        display_name: Option<String>,
-        /// Back to the default name, sesh.
+        /// The agent: <owner>/<name>, its id, or 8 or more of the id's first characters.
+        agent: String,
+        /// Its new name, any text on one line.
         #[arg(long)]
-        no_display_name: bool,
+        name: Option<String>,
         /// A line or two on its role and manner.
         #[arg(long, conflicts_with = "no_persona")]
         persona: Option<String>,
@@ -343,8 +339,11 @@ enum AgentCommand {
         scripts: Option<String>,
     },
     /// Remove an agent; its token stops working at once.
-    Remove { name: String },
-    /// List agents: id, owner, features, runtime and the name each is shown under.
+    Remove {
+        /// The agent: <owner>/<name>, its id, or 8 or more of the id's first characters.
+        agent: String,
+    },
+    /// List agents: owner/name, id, features, runtime and scripts.
     List,
 }
 
@@ -644,30 +643,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Agent { command } => match command {
             AgentCommand::Add {
-                name,
                 features,
                 owner,
                 runtime,
-                display_name,
+                name,
                 persona,
                 scripts,
             } => println!(
                 "{}",
                 agent::add_with(
                     &dir,
-                    &name,
+                    name.as_deref().unwrap_or(sesh_core::DEFAULT_AGENT_NAME),
                     &features,
                     &gateway_image::features(&compose_for(&dir)?)?,
                     owner.as_deref().unwrap_or(""),
                     runtime.as_deref(),
-                    &agent::Identity::from_options(display_name, false, persona, false)
+                    &agent::Identity::from_options(None, persona, false)
                         .with_scripts(scripts.then_some(true)),
                 )?
             ),
             AgentCommand::Set {
+                agent: reference,
                 name,
-                display_name,
-                no_display_name,
                 persona,
                 no_persona,
                 scripts,
@@ -675,17 +672,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 "{}",
                 agent::set(
                     &dir,
-                    &name,
-                    &agent::Identity::from_options(
-                        display_name,
-                        no_display_name,
-                        persona,
-                        no_persona
-                    )
-                    .with_scripts(scripts.map(|s| s == "on")),
+                    &reference,
+                    &agent::Identity::from_options(name, persona, no_persona)
+                        .with_scripts(scripts.map(|s| s == "on")),
                 )?
             ),
-            AgentCommand::Remove { name } => println!("{}", agent::remove(&dir, &name)?),
+            AgentCommand::Remove { agent: reference } => {
+                println!("{}", agent::remove(&dir, &reference)?)
+            }
             AgentCommand::List => {
                 for line in agent::list(&dir)? {
                     println!("{line}");
@@ -771,12 +765,12 @@ fn doctor_checks(dir: &Path) -> Result<Vec<doctor::Check>> {
     let runtimes: Vec<String> = all
         .iter()
         .filter(|a| a.runtime.is_some())
-        .map(|a| a.name.clone())
+        .map(|a| a.id.clone())
         .collect();
     let browsers: Vec<String> = all
         .iter()
         .filter(|a| a.features.iter().any(|c| c == "browser"))
-        .map(|a| a.name.clone())
+        .map(|a| a.id.clone())
         .collect();
     let runtime_owners: Vec<String> = all
         .iter()
@@ -786,7 +780,7 @@ fn doctor_checks(dir: &Path) -> Result<Vec<doctor::Check>> {
     let scripted: Vec<String> = all
         .iter()
         .filter(|a| a.scripts)
-        .map(|a| a.name.clone())
+        .map(|a| a.id.clone())
         .collect();
     let users = user::load(dir)?;
     Ok(doctor::run_with(

@@ -2489,13 +2489,13 @@ mod tests {
     fn whoami_answers_from_the_gateways_block() {
         // specs/024 T013: the stack tests see the block through this reply.
         let agent = sesh_core::Agent {
-            name: "ana-main".into(),
+            id: "0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b".into(),
+            name: "sesh".into(),
             token_sha256: "0".repeat(64),
             features: vec!["web".into()],
             owner: "ana".into(),
             runtime: None,
             scripts: false,
-            display_name: None,
             persona: None,
         };
         let ana = sesh_core::User {
@@ -2521,7 +2521,7 @@ mod tests {
         // A scheduled run, with the schedule's own text after the block,
         // and a named agent.
         let named = sesh_core::Agent {
-            display_name: Some("max".into()),
+            name: "max".into(),
             ..agent
         };
         let run = block(&named, &ana, 1_796_130_300, None, Kind::ScheduledRun);

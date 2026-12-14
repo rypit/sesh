@@ -13,8 +13,8 @@ use super::eval::{eval_json, eval_project_gone, reasons};
 use super::*;
 
 const STRICT: (&str, &str) = ("SESH_STUB_STRICT", "1");
-const SAM: &str = "sam-agent";
-const BEN: &str = "ben-agent";
+const SAM: &AgentName = &AgentName("sam-agent");
+const BEN: &AgentName = &AgentName("ben-agent");
 
 /// (role, database, the service that uses it, its password's key).
 const DB_ROLES: [(&str, &str, &str, &str); 6] = [
@@ -90,6 +90,7 @@ fn strict(s: &Stack) -> Vec<String> {
         &[
             "agent",
             "add",
+            "--name",
             "tester",
             "--features",
             "testgate",
@@ -109,7 +110,7 @@ fn strict(s: &Stack) -> Vec<String> {
     // Granted by hand anyway: the gateway still serves no test feature.
     let gateway_dir = s.dir.join("gateway");
     let mut agents = sesh_core::AgentsFile::load(&gateway_dir).unwrap();
-    let sam = agents.agents.iter_mut().find(|a| a.name == SAM).unwrap();
+    let sam = agents.agents.iter_mut().find(|a| a.id == SAM.id()).unwrap();
     if !sam.features.iter().any(|f| f == "testgate") {
         sam.features.push("testgate".into());
         agents.save(&gateway_dir).unwrap();
@@ -351,9 +352,10 @@ fn the_browser_and_news_keep_to_public_addresses(s: &Stack) {
 
 /// The install the stack test made, for the layout's per-install parts.
 fn install() -> layout::Install<'static> {
+    let ids: &'static [&'static str] = Box::leak(Box::new([SAM.id(), BEN.id()]));
     layout::Install {
-        runtimes: &[SAM, BEN],
-        browsers: &[SAM],
+        runtimes: ids,
+        browsers: &ids[..1],
         inference_stack: false,
     }
 }

@@ -112,15 +112,18 @@ pub(crate) fn chat_run(name: &str, n: i64) -> i64 {
     }
 }
 
+/// Agent `name`: its id in the world is its short name (the in-memory
+/// directory checks no id's shape); a1 is called Robin, the others
+/// `sesh`, so ana's two agents and ben's share a name across owners only.
 fn agent(name: &str, owner: &str, features: &[&str]) -> Agent {
     Agent {
-        name: name.into(),
+        id: name.into(),
+        name: if name == "a1" { "Robin" } else { "sesh" }.into(),
         token_sha256: token_hash(&format!("tok-{name}")),
         features: features.iter().map(|s| s.to_string()).collect(),
         runtime: Some("agents-sdk".into()),
         scripts: false,
         owner: owner.into(),
-        display_name: (name == "a1").then(|| "Robin".to_string()),
         persona: None,
     }
 }

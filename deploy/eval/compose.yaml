@@ -90,8 +90,8 @@ services:
       eval-edge: {}
       eval-fakes: {}
       eval-db: {}
-      browser-eval:
-        aliases: [gateway-browser-eval]
+      browser-00000000-0000-4000-8000-00000000e7a1:
+        aliases: [gateway-browser-00000000-0000-4000-8000-00000000e7a1]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -127,13 +127,13 @@ services:
   # The eval agent's browser (specs/013 R6): the household browser's
   # image and hardening, on one internal network with the eval gateway,
   # whose egress proxy allows only the fake sites.
-  browser-eval:
+  browser-00000000-0000-4000-8000-00000000e7a1:
     image: ${SESH_BROWSER_IMAGE:-sesh-browser:dev}
     environment:
-      SESH_PROXY: http://gateway-browser-eval:7004
+      SESH_PROXY: http://gateway-browser-00000000-0000-4000-8000-00000000e7a1:7004
     volumes:
-      - browser-eval-profile:/profile
-    networks: [browser-eval]
+      - browser-00000000-0000-4000-8000-00000000e7a1-profile:/profile
+    networks: [browser-00000000-0000-4000-8000-00000000e7a1]
     read_only: true
     tmpfs: [/tmp, "/home/browser:uid=10001,gid=10001"]
     shm_size: 512m
@@ -151,7 +151,7 @@ services:
         condition: service_healthy
 
 volumes:
-  browser-eval-profile: {}
+  browser-00000000-0000-4000-8000-00000000e7a1-profile: {}
 
 networks:
   # Only the gateway: so its agent port can be published on loopback.
@@ -167,7 +167,7 @@ networks:
     driver_opts:
       # No address on the host's side (specs/054, ADR 0052).
       com.docker.network.bridge.gateway_mode_ipv4: isolated
-  browser-eval:
+  browser-00000000-0000-4000-8000-00000000e7a1:
     internal: true
     driver_opts:
       # No address on the host's side (specs/054, ADR 0052).
