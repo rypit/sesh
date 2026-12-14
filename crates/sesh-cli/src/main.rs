@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn a_new_agent_is_called_sesh_unless_named() {
-        // ADR 0072: what an agent is called when its owner gives no name.
+        // ADR 0073: what an agent is called when its owner gives no name.
         let name = |args: &[&str]| {
             let c = Cli::try_parse_from(args).unwrap();
             let Command::Agent {

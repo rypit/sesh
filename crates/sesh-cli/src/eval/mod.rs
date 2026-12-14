@@ -44,7 +44,7 @@ pub const EVAL_ADMIN_PORT: u16 = 7105;
 pub const EVAL_NTFY_PORT: u16 = 7190;
 pub const EVAL_TOPIC: &str = "sesh-eval-approvals";
 /// The eval's agent's id: fixed, as `deploy/eval/compose.yaml` names its
-/// browser by it (ADR 0072 d1).
+/// browser by it (ADR 0073 d1).
 pub const EVAL_AGENT: &str = "00000000-0000-4000-8000-00000000e7a1";
 /// The eval agent's owner (specs/016: every agent is a user's), whose
 /// documents and feeds the fakes serve.

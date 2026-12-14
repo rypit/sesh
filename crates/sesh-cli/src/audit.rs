@@ -87,7 +87,7 @@ pub fn query(dir: &Path, f: &Filter) -> Result<String> {
         if NOT_AGENTS.contains(&agent.as_str()) {
             wh.push(format!("actor = '{agent}'"));
         } else {
-            // <owner>/<name>, an id or its start (ADR 0072 d4); only an
+            // <owner>/<name>, an id or its start (ADR 0073 d4); only an
             // id (a UUID) reaches the query.
             let file = crate::agent::load(dir)?;
             let id = match file.find(agent) {
@@ -150,7 +150,7 @@ pub fn rows(dir: &Path, compose: &dyn Compose, f: &Filter) -> Result<Vec<Value>>
         anyhow::bail!("the audit log's answer wasn't understood");
     };
     // The id orders the rows; it isn't shown. An agent is named as the
-    // operator names it, beside its id (ADR 0072 d4).
+    // operator names it, beside its id (ADR 0073 d4).
     let agents = crate::agent::load(dir)?;
     Ok(rows
         .into_iter()

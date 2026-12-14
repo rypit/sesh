@@ -1,8 +1,8 @@
 # Spec: Agent ids are UUIDs; names are the person's
 
-- **Feature**: 074-agent-ids
+- **Feature**: 075-agent-ids
 - **Date**: 2026-12-14
-- **Decision**: ADR 0072; the owner's "agent ids should be uuids, and the
+- **Decision**: ADR 0073; the owner's "agent ids should be uuids, and the
   names should be whatever people want to call them"
 
 ## Why

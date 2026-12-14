@@ -522,7 +522,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 **Rules**
 
 - An agent never uses another user's accounts, memory or documents.
-- **Identity** (ADR 0031, ADR 0072): an agent has an id, a UUID `sesh
+- **Identity** (ADR 0031, ADR 0073): an agent has an id, a UUID `sesh
   agent add` makes and nothing changes (token identity, model id,
   service, network and secret names, audit rows, runs), and a name, any
   text on one line, `sesh` unless the operator gives another. A name

@@ -162,7 +162,7 @@ impl Limited {
     }
 
     /// The agent as a notification names it: its name (one of a
-    /// person's agents has it, ADR 0072 d3), or "Agent <id>" for one no
+    /// person's agents has it, ADR 0073 d3), or "Agent <id>" for one no
     /// longer in the agents file.
     fn asker(&self, agent: &AgentId) -> String {
         match self.directory.agent(&agent.0) {
