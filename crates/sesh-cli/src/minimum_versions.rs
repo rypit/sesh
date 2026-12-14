@@ -71,7 +71,7 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
     },
     Minimum {
         component: "LiteLLM",
-        minimum: "1.113.3",
+        minimum: "1.113.4",
         why: "routes every model call, holding the inference keys and limiting each key to its aliases",
         image: Some(("litellm", "")),
         read: Read::Tag,
