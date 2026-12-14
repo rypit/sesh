@@ -31,9 +31,9 @@ pub enum Place {
 /// weakens. `SESH_STUB_STRICT=1` applies none of them.
 pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
-        "FETCHER_ALLOW_PRIVATE_NETWORKS",
+        "feeds-out",
         Place::ComposeRelax,
-        "Miniflux's refusal to fetch private addresses (ADR 0009)",
+        "Miniflux's proxy's refusal of private addresses (ADR 0009, specs/073): it opens the fake publisher too",
     ),
     (
         "SESH_GATEWAY_TEST_FEATURES",
@@ -462,6 +462,13 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
         generated_overlay(&agents, has_zim_files(dir)),
     )?;
     files.push(cdir.join("generated.yaml"));
+    // What ntfy's proxy opens, and the router's way to the household's
+    // inference server (specs/073).
+    std::fs::write(
+        cdir.join(crate::ways_out::FILE),
+        crate::ways_out::overlay(config)?,
+    )?;
+    files.push(cdir.join(crate::ways_out::FILE));
     Ok(files)
 }
 

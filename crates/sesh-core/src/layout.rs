@@ -45,22 +45,32 @@ pub const NETWORKS: &[Net] = &[
     // The gateway's model channel (specs/026, ADR 0033).
     net("gateway-model", true, &["gateway", "litellm"]),
     // Edge networks: one member each, for its published port and its
-    // outbound access. Open WebUI and Infisical need no outbound access,
-    // so their ports are held by forwarders (specs/054, ADR 0052).
+    // outbound access. Only the gateway is on one itself: every other
+    // service's port is held by a forwarder (specs/054, ADR 0052; the
+    // router's and ntfy's since specs/073, ADR 0071).
     net("webui-edge", false, &["webui-port"]),
-    net("litellm-edge", false, &["litellm"]),
+    net("router-edge", false, &["router-port"]),
     net("gateway-edge", false, &["gateway"]),
     net("infisical-edge", false, &["infisical-port"]),
-    net("ntfy-edge", false, &["ntfy"]),
+    net("ntfy-edge", false, &["ntfy-port"]),
     // A forwarder and the one service whose port it holds.
     net("webui-front", true, &["webui-port", "open-webui"]),
     net("infisical-front", true, &["infisical-port", "infisical"]),
+    net("router-front", true, &["router-port", "litellm"]),
+    net("ntfy-front", true, &["ntfy-port", "ntfy"]),
     // Resource networks (features 002, 005, 006), unchanged.
     net("search", true, &["gateway", "searxng"]),
-    net("searxng-egress", false, &["searxng"]),
     net("docs", true, &["gateway", "paperless"]),
     net("feeds", true, &["gateway", "miniflux"]),
-    net("feeds-egress", false, &["miniflux"]),
+    // A service that fetches from the internet reaches it only through
+    // its own proxy (specs/073, ADR 0071): the pair network to the proxy,
+    // and the proxy's egress network, its one member's way out.
+    net("ntfy-proxy", true, &["ntfy", "ntfy-out"]),
+    net("ntfy-egress", false, &["ntfy-out"]),
+    net("searxng-proxy", true, &["searxng", "searxng-out"]),
+    net("searxng-egress", false, &["searxng-out"]),
+    net("feeds-proxy", true, &["miniflux", "feeds-out"]),
+    net("feeds-egress", false, &["feeds-out"]),
     // Each service's own Redis (feature 007), unchanged.
     net("openwebui-redis", true, &["redis-openwebui", "open-webui"]),
     net("infisical-redis", true, &["redis-infisical", "infisical"]),
@@ -91,6 +101,11 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("infisical", 8080),
     ("webui-port", 8080),
     ("infisical-port", 8080),
+    ("router-port", 8080),
+    ("ntfy-port", 8080),
+    ("ntfy-out", PROXY_PORT),
+    ("searxng-out", PROXY_PORT),
+    ("feeds-out", PROXY_PORT),
     ("ntfy", 80),
     ("paperless", 8000),
     ("miniflux", 8080),
@@ -143,6 +158,12 @@ pub const USED: &[(&str, &str, u16)] = &[
     // The forwarders (specs/054): each to the one service it fronts.
     ("webui-port", "open-webui", 8080),
     ("infisical-port", "infisical", 8080),
+    ("router-port", "litellm", 4000),
+    ("ntfy-port", "ntfy", 80),
+    // The proxies (specs/073): each from the one service it serves.
+    ("ntfy", "ntfy-out", PROXY_PORT),
+    ("searxng", "searxng-out", PROXY_PORT),
+    ("miniflux", "feeds-out", PROXY_PORT),
     ("paperless", "postgres", 5432),
     ("paperless", "redis-paperless", 6379),
     ("miniflux", "postgres", 5432),
@@ -152,15 +173,40 @@ pub const USED: &[(&str, &str, u16)] = &[
 pub const USED_STUB: &[(&str, &str, u16)] = &[
     ("litellm", "stub-llm", 8000),
     ("gateway", "stub-llm", 8000),
-    ("miniflux", "stub-llm", 8000),
+    // The fake publisher, which Miniflux reaches through its proxy.
+    ("feeds-out", "stub-llm", 8000),
 ];
 
 /// The forwarders that hold the ports of services with no way out
-/// (specs/054, ADR 0052): each forwarder and the service it fronts.
-pub const FORWARDERS: &[(&str, &str)] = &[
-    ("webui-port", "open-webui"),
-    ("infisical-port", "infisical"),
+/// (specs/054, ADR 0052; specs/073, ADR 0071): each forwarder, the
+/// service it fronts and that service's port. Each listens on 8080.
+pub const FORWARDERS: &[(&str, &str, u16)] = &[
+    ("webui-port", "open-webui", 8080),
+    ("infisical-port", "infisical", 8080),
+    ("router-port", "litellm", 4000),
+    ("ntfy-port", "ntfy", 80),
 ];
+
+/// The proxies that are the only way out of the services that fetch from
+/// the internet (specs/073, ADR 0071): each proxy and the one service it
+/// serves. Each is the gateway's binary (`sesh-gateway proxy`).
+pub const PROXIES: &[(&str, &str)] = &[
+    ("ntfy-out", "ntfy"),
+    ("searxng-out", "searxng"),
+    ("feeds-out", "miniflux"),
+];
+
+/// The port each proxy listens on.
+pub const PROXY_PORT: u16 = 3128;
+
+/// The household's forwarder to its inference server (specs/073, ADR
+/// 0071): the router's one way out, on the inference server's own port.
+/// Per install ([`Install::router_out`]), and never in stub mode, whose
+/// models are the stub's or the test-only inference stack's.
+pub const ROUTER_OUT: &str = "router-out";
+/// Its pair network with the router, and its egress network.
+pub const ROUTER_OUT_NETWORK: &str = "router-out";
+pub const ROUTER_EGRESS_NETWORK: &str = "router-egress";
 
 /// Services that run only while a `sesh` command uses them, and are
 /// stopped otherwise (specs/067): Infisical's loopback port.
@@ -171,8 +217,17 @@ pub const ON_DEMAND: &[&str] = &["infisical-port"];
 pub const ON_DEMAND_PROFILE: &str = "secret-setup";
 
 /// Services with no network but internal ones: no route to the internet,
-/// the host or the household's network (specs/054).
-pub const NO_WAY_OUT: &[&str] = &["open-webui", "infisical"];
+/// the host or the household's network (specs/054; the router, ntfy,
+/// SearXNG and Miniflux since specs/073, each through its forwarder or
+/// proxy only).
+pub const NO_WAY_OUT: &[&str] = &[
+    "open-webui",
+    "infisical",
+    "litellm",
+    "ntfy",
+    "searxng",
+    "miniflux",
+];
 
 /// Every service, in a stable order.
 pub fn services(stub: bool) -> Vec<&'static str> {
@@ -232,6 +287,25 @@ pub struct Install<'a> {
     /// The test-only inference stack is in this stack (specs/025):
     /// stub mode with `SESH_INFERENCE_STACK` only, never a household's.
     pub inference_stack: bool,
+    /// The port of [`ROUTER_OUT`], the router's way to the household's
+    /// inference server (specs/073): outside stub mode only.
+    pub router_out: Option<u16>,
+}
+
+/// [`ROUTER_OUT`]'s networks: a pair with the router, and its own way out.
+pub fn router_out_nets() -> Vec<DynNet> {
+    vec![
+        DynNet {
+            name: ROUTER_OUT_NETWORK.into(),
+            internal: true,
+            members: vec![ROUTER_OUT.into(), "litellm".into()],
+        },
+        DynNet {
+            name: ROUTER_EGRESS_NETWORK.into(),
+            internal: false,
+            members: vec![ROUTER_OUT.into()],
+        },
+    ]
 }
 
 /// The test-only inference stack's service, its one network (shared
@@ -318,6 +392,9 @@ pub fn nets(stub: bool, i: &Install) -> Vec<DynNet> {
     if i.inference_stack && stub {
         out.extend(inference_nets());
     }
+    if i.router_out.is_some() && !stub {
+        out.extend(router_out_nets());
+    }
     out
 }
 
@@ -327,6 +404,9 @@ pub fn services_with(stub: bool, i: &Install) -> Vec<String> {
     out.extend(i.browsers.iter().map(|a| browser_service(a)));
     if i.inference_stack && stub {
         out.push(INFERENCE_SERVICE.into());
+    }
+    if i.router_out.is_some() && !stub {
+        out.push(ROUTER_OUT.into());
     }
     out
 }
@@ -359,6 +439,9 @@ pub fn listens_with(i: &Install) -> Vec<(String, u16)> {
                 .iter()
                 .map(|p| (INFERENCE_SERVICE.to_string(), *p)),
         );
+    }
+    if let Some(p) = i.router_out {
+        out.push((ROUTER_OUT.to_string(), p));
     }
     out
 }
@@ -501,38 +584,121 @@ mod tests {
     }
 
     #[test]
-    fn open_webui_and_infisical_have_no_way_out() {
-        // specs/054 FR-001: only internal networks, in every mode; a
-        // forwarder holds each one's port.
+    fn services_with_no_way_out_are_only_on_internal_networks() {
+        // specs/054 FR-001, specs/073 US1: only internal networks, in every
+        // mode; a forwarder holds each one's port, a proxy is its way out.
+        let household = Install {
+            router_out: Some(11434),
+            ..Default::default()
+        };
         for stub in [false, true] {
+            let all = nets(stub, &household);
             for s in NO_WAY_OUT {
-                for n in networks_of(s, stub) {
-                    let net = NETWORKS.iter().find(|x| x.name == n).unwrap();
+                for n in networks_of_with(s, stub, &household) {
+                    let net = all.iter().find(|x| x.name == n).unwrap();
                     assert!(net.internal, "{s} is on {n}, which isn't internal");
                 }
             }
         }
-        for (fwd, svc) in FORWARDERS {
+        let members = |n: &str| NETWORKS.iter().find(|x| x.name == n).unwrap().members;
+        let sorted = |mut v: Vec<&'static str>| {
+            v.sort();
+            v
+        };
+        for (fwd, svc, port) in FORWARDERS {
             assert!(NO_WAY_OUT.contains(svc), "{svc}");
             let nets = networks_of(fwd, false);
             assert_eq!(nets.len(), 2, "{fwd}: its edge and its front: {nets:?}");
             let edge = nets.iter().find(|n| n.ends_with("-edge")).unwrap();
             let front = nets.iter().find(|n| n.ends_with("-front")).unwrap();
-            let members = |n: &str| NETWORKS.iter().find(|x| x.name == n).unwrap().members;
             assert_eq!(members(edge), &[*fwd], "{edge} holds only {fwd}");
-            let mut m = members(front).to_vec();
-            m.sort();
-            let mut want = vec![*fwd, *svc];
-            want.sort();
-            assert_eq!(m, want, "{front} holds only {fwd} and {svc}");
+            assert_eq!(
+                sorted(members(front).to_vec()),
+                sorted(vec![*fwd, *svc]),
+                "{front} holds only {fwd} and {svc}"
+            );
             // It reaches its own service and no other service.
-            for (to, port) in LISTENS {
+            for (to, p) in LISTENS {
                 if to != svc && to != fwd {
-                    assert!(!reachable(fwd, to, *port, false), "{fwd} -> {to}:{port}");
+                    assert!(!reachable(fwd, to, *p, false), "{fwd} -> {to}:{p}");
                 }
             }
-            assert!(reachable(fwd, svc, 8080, false));
+            assert!(reachable(fwd, svc, *port, false), "{fwd} -> {svc}:{port}");
+            assert!(LISTENS.contains(&(*fwd, 8080)), "{fwd} listens on 8080");
         }
+        for (proxy, svc) in PROXIES {
+            assert!(NO_WAY_OUT.contains(svc), "{svc}");
+            let nets = networks_of(proxy, false);
+            assert_eq!(nets.len(), 2, "{proxy}: its pair and its egress: {nets:?}");
+            let egress = nets.iter().find(|n| n.ends_with("-egress")).unwrap();
+            let pair = nets.iter().find(|n| n.ends_with("-proxy")).unwrap();
+            assert!(
+                !NETWORKS
+                    .iter()
+                    .find(|n| n.name == *egress)
+                    .unwrap()
+                    .internal
+            );
+            assert_eq!(members(egress), &[*proxy], "{egress} holds only {proxy}");
+            assert_eq!(
+                sorted(members(pair).to_vec()),
+                sorted(vec![*proxy, *svc]),
+                "{pair} holds only {proxy} and {svc}"
+            );
+            // Only its own service reaches it.
+            for from in services(false) {
+                assert_eq!(
+                    reachable(from, proxy, PROXY_PORT, false),
+                    from == *svc,
+                    "{from} -> {proxy}"
+                );
+            }
+        }
+        // The services that have a way out of their own: the gateway, the
+        // forwarders and the proxies (and, per install, the router's).
+        for s in services(false) {
+            let out = networks_of(s, false)
+                .into_iter()
+                .any(|n| !NETWORKS.iter().find(|x| x.name == n).unwrap().internal);
+            let expected = s == "gateway"
+                || FORWARDERS.iter().any(|(f, _, _)| *f == s)
+                || PROXIES.iter().any(|(p, _)| *p == s);
+            assert_eq!(out, expected, "{s}'s way out");
+        }
+    }
+
+    #[test]
+    fn the_router_reaches_the_inference_server_only_through_its_forwarder() {
+        // specs/073 US1: a household's router has no way out but
+        // `router-out`, on the inference server's port, and nothing else
+        // reaches that forwarder.
+        let i = Install {
+            router_out: Some(11434),
+            ..Default::default()
+        };
+        assert_eq!(
+            networks_of_with(ROUTER_OUT, false, &i),
+            vec![ROUTER_OUT_NETWORK, ROUTER_EGRESS_NETWORK]
+        );
+        assert!(reachable_with("litellm", ROUTER_OUT, 11434, false, &i));
+        for from in services_with(false, &i) {
+            assert_eq!(
+                reachable_with(&from, ROUTER_OUT, 11434, false, &i),
+                from == "litellm",
+                "{from} -> {ROUTER_OUT}"
+            );
+        }
+        for (to, port) in LISTENS {
+            if *to != "litellm" {
+                assert!(
+                    !reachable_with(ROUTER_OUT, to, *port, false, &i),
+                    "{ROUTER_OUT} -> {to}:{port}"
+                );
+            }
+        }
+        // Never in stub mode, nor without an inference server.
+        assert!(!services_with(true, &i).contains(&ROUTER_OUT.to_string()));
+        assert!(!services_with(false, &Install::default()).contains(&ROUTER_OUT.to_string()));
     }
 
     #[test]
@@ -603,6 +769,7 @@ mod tests {
         runtimes: AGENTS,
         browsers: AGENTS,
         inference_stack: false,
+        router_out: None,
     };
 
     #[test]

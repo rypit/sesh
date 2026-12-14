@@ -3,9 +3,11 @@
 //!
 //! The archive (data-model.md) holds a `pg_dump` of each database, each
 //! data volume, sesh's files, and a manifest with versions and a SHA-256 per
-//! entry. It holds every secret, so it is written for the operator only,
-//! and nothing here prints a value. It is staged first and packed last, so
-//! a failure never leaves a partial archive.
+//! entry. It holds every secret but the secret store's key, so it is
+//! written for the operator only, encrypted with a passphrase they keep
+//! outside the data folder (specs/073 US2, ADR 0071), and nothing here
+//! prints a value. It is staged first and packed last, so a failure never
+//! leaves a partial archive.
 
 use crate::host::compose::Compose;
 use crate::secrets::{self, Secrets, refuse};
@@ -36,6 +38,142 @@ pub const FILES: [&str; 6] = [
     // The operator's stylesheet (specs/035).
     sesh_core::THEME_FILE,
 ];
+/// An archive's name ends so: a gzip-compressed tar, encrypted with age.
+pub const SUFFIX: &str = ".tar.gz.age";
+/// The key that never goes into an archive (specs/073 US2): with it and
+/// the archive, every credential in the secret store could be read.
+pub const STORE_KEY: &str = "INFISICAL_ENCRYPTION_KEY";
+/// The shortest passphrase sesh takes.
+const MIN_PASSPHRASE: usize = 16;
+
+/// Where the passphrase is kept: `$XDG_CONFIG_HOME/sesh/backup-passphrase`,
+/// else `~/.config/sesh/backup-passphrase`, outside the data folder. In
+/// unit tests, in a folder of their own beside their data folder, so the
+/// folder made private is theirs and never the shared temp folder.
+pub fn passphrase_file(dir: &Path) -> Result<PathBuf> {
+    if cfg!(test) {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        return Ok(dir
+            .with_file_name(format!("{name}.config"))
+            .join("backup-passphrase"));
+    }
+    let config = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(c) => PathBuf::from(c),
+        None => PathBuf::from(
+            std::env::var_os("HOME").context("HOME isn't set, so there is no ~/.config")?,
+        )
+        .join(".config"),
+    };
+    Ok(config.join("sesh").join("backup-passphrase"))
+}
+
+/// The passphrase that encrypts and opens archives, and where it is.
+pub struct Passphrase {
+    secret: age::secrecy::SecretString,
+    pub path: PathBuf,
+    /// Made by this backup, so the operator must keep a copy.
+    pub made: bool,
+}
+
+/// Whether `path` is inside `dir` (both as they resolve, where they can).
+fn inside(path: &Path, dir: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let parent = path.parent().map(real).unwrap_or_default();
+    parent.starts_with(real(dir))
+}
+
+impl Passphrase {
+    /// Reads the passphrase at `path`: outside the data folder, the
+    /// owner's alone, and long enough.
+    pub fn read(dir: &Path, path: &Path) -> Result<Passphrase> {
+        if inside(path, dir) {
+            return Err(refuse(format!(
+                "the backup passphrase {} is inside the data folder, which the archive copies; keep it elsewhere",
+                path.display()
+            )));
+        }
+        let meta = std::fs::metadata(path).with_context(|| {
+            format!(
+                "can't read the backup passphrase {}; give the file with --passphrase-file",
+                path.display()
+            )
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(refuse(format!(
+                    "the backup passphrase {} can be read by others: run `chmod 600 {}`",
+                    path.display(),
+                    path.display()
+                )));
+            }
+        }
+        let _ = meta;
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("can't read {}", path.display()))?;
+        let text = text.trim_end_matches(['\n', '\r']);
+        if text.chars().count() < MIN_PASSPHRASE {
+            return Err(refuse(format!(
+                "the backup passphrase in {} is shorter than {MIN_PASSPHRASE} characters",
+                path.display()
+            )));
+        }
+        Ok(Passphrase {
+            secret: age::secrecy::SecretString::from(text.to_string()),
+            path: path.to_path_buf(),
+            made: false,
+        })
+    }
+
+    /// The passphrase at `path`, made there (32 random bytes, hex, the
+    /// owner's alone) when there is none.
+    pub fn read_or_make(dir: &Path, path: &Path) -> Result<Passphrase> {
+        if !path.exists() && !inside(path, dir) {
+            if let Some(parent) = path.parent() {
+                secrets::ensure_private_dir(parent)?;
+            }
+            let value = sesh_core::util::random_hex(32)?;
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.mode(0o600);
+            }
+            match o.open(path) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    f.write_all(format!("{value}\n").as_bytes())?;
+                    f.sync_all()?;
+                    let mut p = Passphrase::read(dir, path)?;
+                    p.made = true;
+                    return Ok(p);
+                }
+                // Another sesh made it meanwhile.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => {
+                    return Err(e).with_context(|| format!("can't create {}", path.display()));
+                }
+            }
+        }
+        Passphrase::read(dir, path)
+    }
+
+    fn recipient(&self) -> age::scrypt::Recipient {
+        #[allow(unused_mut)]
+        let mut r = age::scrypt::Recipient::new(self.secret.clone());
+        // A unit test's archives needn't resist guessing.
+        #[cfg(test)]
+        r.set_work_factor(4);
+        r
+    }
+
+    fn identity(&self) -> age::scrypt::Identity {
+        age::scrypt::Identity::new(self.secret.clone())
+    }
+}
+
 /// Automatic archives made before a schema step that are kept.
 pub const KEEP_PRE_UPGRADE: usize = 5;
 pub const PRE_UPGRADE: &str = "-pre-upgrade";
@@ -201,21 +339,35 @@ pub struct Written {
     pub size: u64,
     pub databases: usize,
     pub volumes: usize,
+    /// The passphrase file, and whether this backup made it.
+    pub passphrase: PathBuf,
+    pub made_passphrase: bool,
 }
 
 impl Written {
     pub fn report(&self, dir: &Path) -> Vec<String> {
         let shown = self.path.strip_prefix(dir).unwrap_or(&self.path);
-        vec![
+        let mut lines = vec![format!(
+            "backed up to {} ({} MB): {} databases, {} volumes, sesh's files",
+            shown.display(),
+            self.size.div_ceil(1 << 20),
+            self.databases,
+            self.volumes
+        )];
+        if self.made_passphrase {
+            lines.push(format!(
+                "made a backup passphrase in {}: keep a copy away from this machine, or no archive can be opened without it",
+                self.passphrase.display()
+            ));
+        }
+        lines.extend([
             format!(
-                "backed up to {} ({} MB): {} databases, {} volumes, sesh's files",
-                shown.display(),
-                self.size.div_ceil(1 << 20),
-                self.databases,
-                self.volumes
+                "encrypted with the passphrase in {}; it holds every secret but the secret store's key ({STORE_KEY}), which you keep yourself",
+                self.passphrase.display()
             ),
-            "keep it as safe as the server: it holds every secret".into(),
-        ]
+            "the data folder itself isn't encrypted: keep the server as safe as the archive, and leave the folder out of any machine backup (Time Machine's too) or encrypt that backup".into(),
+        ]);
+        lines
     }
 }
 
@@ -234,6 +386,8 @@ pub fn backup_unlocked(dir: &Path, compose: &dyn Compose, label: &str) -> Result
 }
 
 fn backup_locked(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Written> {
+    // Before anything is dumped: a backup with no passphrase stops here.
+    let passphrase = Passphrase::read_or_make(dir, &passphrase_file(dir)?)?;
     secrets::ensure_private_dir(&dir.join(DIR))?;
     let stage = Staging::new(dir, "backup")?;
     let s = &stage.0;
@@ -283,6 +437,13 @@ fn backup_locked(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Writt
         for f in FILES {
             copy_tree(&dir.join(f), &s.join("files").join(f))?;
         }
+        // The secret store's key stays on this machine (specs/073 US2).
+        let files = s.join("files");
+        if files.join(secrets::FILE_NAME).exists() {
+            let mut staged = Secrets::load(&files)?;
+            staged.remove(STORE_KEY);
+            staged.save(&files)?;
+        }
         Ok((DATABASES.iter().map(|d| d.to_string()).collect(), volumes))
     })();
     if started {
@@ -320,9 +481,9 @@ fn backup_locked(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Writt
     }
     let path = dir
         .join(DIR)
-        .join(format!("sesh-{}{label}.tar.gz", timestamp(now)));
+        .join(format!("sesh-{}{label}{SUFFIX}", timestamp(now)));
     let partial = path.with_extension("partial");
-    let packed = pack(s, &partial);
+    let packed = pack(s, &partial, &passphrase);
     if let Err(e) = packed {
         let _ = std::fs::remove_file(&partial);
         return Err(e);
@@ -336,13 +497,20 @@ fn backup_locked(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Writt
         path,
         databases: manifest.databases.len(),
         volumes: manifest.volumes.len(),
+        passphrase: passphrase.path,
+        made_passphrase: passphrase.made,
     })
 }
 
-/// The staged folder as a gzip-compressed tar, created 0600 (R4).
-fn pack(stage: &Path, out: &Path) -> Result<()> {
+/// The staged folder as a gzip-compressed tar, encrypted with the
+/// passphrase (specs/073 US2), created 0600 (R4).
+fn pack(stage: &Path, out: &Path, passphrase: &Passphrase) -> Result<()> {
     let f = secrets::create_private_file(out)?;
-    let gz = flate2::write::GzEncoder::new(f, flate2::Compression::default());
+    let recipient = passphrase.recipient();
+    let sealed = age::Encryptor::with_recipients(std::iter::once(&recipient as _))
+        .context("can't encrypt the archive")?
+        .wrap_output(std::io::BufWriter::new(f))?;
+    let gz = flate2::write::GzEncoder::new(sealed, flate2::Compression::default());
     let mut t = tar::Builder::new(gz);
     t.mode(tar::HeaderMode::Complete);
     t.follow_symlinks(false);
@@ -352,7 +520,13 @@ fn pack(stage: &Path, out: &Path) -> Result<()> {
             t.append_path_with_name(stage.join(&f), &f)?;
         }
     }
-    t.into_inner()?.finish()?.sync_all()?;
+    let f = t
+        .into_inner()?
+        .finish()?
+        .finish()?
+        .into_inner()
+        .map_err(|e| e.into_error())?;
+    f.sync_all()?;
     Ok(())
 }
 
@@ -363,7 +537,7 @@ fn prune(dir: &Path) -> Result<()> {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("sesh-") && n.ends_with(&format!("{PRE_UPGRADE}.tar.gz"))
+                n.starts_with("sesh-") && n.ends_with(&format!("{PRE_UPGRADE}{SUFFIX}"))
             })
         })
         .collect();
@@ -387,9 +561,14 @@ pub struct Checked {
     pub manifest: Manifest,
 }
 
-/// Unpacks `archive` into a private staging folder and checks every
-/// checksum and both versions, changing nothing else (FR-004).
-pub fn check(dir: &Path, archive: &Path) -> Result<Checked> {
+/// Unpacks `archive`, opened with the passphrase at `passphrase` (by
+/// default [`passphrase_file`]), into a private staging folder and checks
+/// every checksum and both versions, changing nothing else (FR-004).
+pub fn check(dir: &Path, archive: &Path, passphrase: Option<&Path>) -> Result<Checked> {
+    let passphrase = match passphrase {
+        Some(p) => Passphrase::read(dir, p)?,
+        None => Passphrase::read(dir, &passphrase_file(dir)?)?,
+    };
     // On a clean machine the data folder is made here, private, as `sesh init` makes it.
     secrets::ensure_private_dir(dir)?;
     secrets::ensure_private_dir(&dir.join(DIR))?;
@@ -401,7 +580,19 @@ pub fn check(dir: &Path, archive: &Path) -> Result<Checked> {
     };
     let f = std::fs::File::open(archive)
         .with_context(|| format!("can't read {}", archive.display()))?;
-    let mut t = tar::Archive::new(flate2::read::GzDecoder::new(f));
+    let opened = age::Decryptor::new(std::io::BufReader::new(f))
+        .map_err(|_| damaged("not a sesh archive"))?
+        .decrypt(std::iter::once(&passphrase.identity() as _))
+        .map_err(|e| match e {
+            age::DecryptError::DecryptionFailed
+            | age::DecryptError::KeyDecryptionFailed
+            | age::DecryptError::NoMatchingKeys => refuse(format!(
+                "the passphrase in {} doesn't open this archive; nothing was changed",
+                passphrase.path.display()
+            )),
+            _ => damaged("its header"),
+        })?;
+    let mut t = tar::Archive::new(flate2::read::GzDecoder::new(opened));
     t.set_preserve_permissions(true);
     t.set_overwrite(false);
     for e in t.entries().map_err(|_| damaged("not a sesh archive"))? {
@@ -458,8 +649,13 @@ pub fn check(dir: &Path, archive: &Path) -> Result<Checked> {
 }
 
 /// Puts sesh's files back into the data directory, with their modes.
+/// The secret store's key stays this machine's own, when it has one
+/// (specs/073 US2): the archive holds none.
 pub fn restore_files(dir: &Path, c: &Checked) -> Result<()> {
     std::fs::create_dir_all(dir)?;
+    let key = Secrets::load(dir)
+        .ok()
+        .and_then(|s| s.get(STORE_KEY).map(str::to_string));
     for f in FILES {
         let from = c.stage.0.join("files").join(f);
         let to = dir.join(f);
@@ -467,6 +663,11 @@ pub fn restore_files(dir: &Path, c: &Checked) -> Result<()> {
             std::fs::remove_dir_all(&to)?;
         }
         copy_tree(&from, &to)?;
+    }
+    if let Some(key) = key {
+        let mut s = Secrets::load(dir)?;
+        s.set(STORE_KEY, &key);
+        s.save(dir)?;
     }
     Ok(())
 }
@@ -528,18 +729,23 @@ pub fn restore_data(dir: &Path, compose: &dyn Compose, c: &Checked) -> Result<()
 }
 
 /// `sesh restore`'s report.
-pub fn restored(archive: &Path, c: &Checked) -> Vec<String> {
-    vec![
-        format!(
-            "restored from {} (sesh {}, schema {}): {} databases, {} volumes, sesh's files",
-            archive.display(),
-            c.manifest.sesh,
-            c.manifest.schema,
-            c.manifest.databases.len(),
-            c.manifest.volumes.len()
-        ),
-        "run `sesh up` to start it".into(),
-    ]
+pub fn restored(dir: &Path, archive: &Path, c: &Checked) -> Vec<String> {
+    let mut lines = vec![format!(
+        "restored from {} (sesh {}, schema {}): {} databases, {} volumes, sesh's files",
+        archive.display(),
+        c.manifest.sesh,
+        c.manifest.schema,
+        c.manifest.databases.len(),
+        c.manifest.volumes.len()
+    )];
+    let has_key = Secrets::load(dir).is_ok_and(|s| s.get(STORE_KEY).is_some());
+    if !has_key {
+        lines.push(format!(
+            "the archive holds no {STORE_KEY}: add the line from your own copy of secrets.env, or start the secret store again with `sesh secret reset-store --yes` (deletes every stored credential)"
+        ));
+    }
+    lines.push("run `sesh up` to start it".into());
+    lines
 }
 
 /// The refusal when this machine already holds data (FR-004).
@@ -558,6 +764,7 @@ mod tests {
     fn home(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sesh-backup-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(passphrase_file(&d).unwrap().parent().unwrap());
         secrets::ensure_private_dir(&d).unwrap();
         let mut s = Secrets::default();
         s.set("GATEWAY_DB_PASSWORD", "gw-pw-1");
@@ -565,6 +772,7 @@ mod tests {
             s.set(k, "svc-pw-1");
         }
         s.set("SESH_GATEWAY_ADMIN_TOKEN", "tok-value-1");
+        s.set(STORE_KEY, "store-key-value-1");
         s.save(&d).unwrap();
         std::fs::write(d.join("sesh.toml"), "x = 1\n").unwrap();
         std::fs::create_dir_all(d.join("gateway")).unwrap();
@@ -662,7 +870,7 @@ mod tests {
             .collect();
         assert_eq!(left.len(), 1, "{left:?}");
         // The archive checks out, holds the files and not the generated ones.
-        let checked = check(&d, &w.path).unwrap();
+        let checked = check(&d, &w.path, None).unwrap();
         assert_eq!(checked.manifest.schema, sesh_core::SCHEMA_VERSION);
         let keys: Vec<&String> = checked.manifest.entries.keys().collect();
         assert!(keys.contains(&&"files/secrets.env".to_string()));
@@ -695,9 +903,9 @@ mod tests {
         let mut bytes = std::fs::read(&w.path).unwrap();
         let mid = bytes.len() / 2;
         bytes[mid] ^= 0xff;
-        let bad = d.join("bad.tar.gz");
+        let bad = d.join("bad.tar.gz.age");
         std::fs::write(&bad, &bytes).unwrap();
-        let e = check(&d, &bad).err().expect("refused");
+        let e = check(&d, &bad, None).err().expect("refused");
         assert!(
             e.downcast_ref::<secrets::Refusal>().is_some(),
             "exit 2: {e}"
@@ -705,7 +913,7 @@ mod tests {
         assert!(e.to_string().contains("damaged"), "{e}");
         // A truncated one.
         std::fs::write(&bad, &std::fs::read(&w.path).unwrap()[..200]).unwrap();
-        assert!(check(&d, &bad).is_err());
+        assert!(check(&d, &bad, None).is_err());
         // Nothing staged is left behind.
         let left = std::fs::read_dir(d.join(DIR))
             .unwrap()
@@ -726,7 +934,7 @@ mod tests {
         let d = home("newer");
         let c = stack();
         let w = backup(&d, &c, "").unwrap();
-        let checked = check(&d, &w.path).unwrap();
+        let checked = check(&d, &w.path, None).unwrap();
         let mut m = checked.manifest.clone();
         m.schema = sesh_core::SCHEMA_VERSION + 1;
         let stage = &checked.stage.0;
@@ -735,9 +943,13 @@ mod tests {
             serde_json::to_string(&m).unwrap(),
         )
         .unwrap();
-        let repacked = d.join("newer.tar.gz");
-        pack(stage, &repacked).unwrap();
-        let e = check(&d, &repacked).err().expect("refused").to_string();
+        let repacked = d.join("newer.tar.gz.age");
+        let p = Passphrase::read(&d, &passphrase_file(&d).unwrap()).unwrap();
+        pack(stage, &repacked, &p).unwrap();
+        let e = check(&d, &repacked, None)
+            .err()
+            .expect("refused")
+            .to_string();
         assert!(
             e.contains(&format!("schema {}", sesh_core::SCHEMA_VERSION + 1))
                 && e.contains("install the newer sesh"),
@@ -750,7 +962,7 @@ mod tests {
         let d = home("rd");
         let c = stack();
         let w = backup(&d, &c, "").unwrap();
-        let checked = check(&d, &w.path).unwrap();
+        let checked = check(&d, &w.path, None).unwrap();
         // A clean machine.
         let fresh = std::env::temp_dir().join(format!("sesh-backup-fresh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&fresh);
@@ -770,6 +982,16 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600, "secrets keep their mode");
         }
+        // A clean machine has no store key: the report says where it comes from.
+        assert!(
+            Secrets::load(&fresh).unwrap().get(STORE_KEY).is_none(),
+            "the archive holds no store key"
+        );
+        let report = restored(&fresh, &w.path, &checked).join("\n");
+        assert!(
+            report.contains(&format!("holds no {STORE_KEY}")) && report.contains("reset-store"),
+            "{report}"
+        );
         restore_data(&fresh, &empty, &checked).unwrap();
         let calls = empty.calls.borrow().clone();
         let at = |s: &str| {
@@ -817,12 +1039,16 @@ mod tests {
         for i in 0..7 {
             std::fs::write(
                 d.join(DIR)
-                    .join(format!("sesh-2026010{i}T000000Z{PRE_UPGRADE}.tar.gz")),
+                    .join(format!("sesh-2026010{i}T000000Z{PRE_UPGRADE}{SUFFIX}")),
                 "x",
             )
             .unwrap();
         }
-        std::fs::write(d.join(DIR).join("sesh-20250101T000000Z.tar.gz"), "mine").unwrap();
+        std::fs::write(
+            d.join(DIR).join(format!("sesh-20250101T000000Z{SUFFIX}")),
+            "mine",
+        )
+        .unwrap();
         prune(&d).unwrap();
         let mut left: Vec<String> = std::fs::read_dir(d.join(DIR))
             .unwrap()
@@ -831,9 +1057,124 @@ mod tests {
         left.sort();
         assert_eq!(left.len(), 6, "{left:?}");
         assert!(
-            left.contains(&"sesh-20250101T000000Z.tar.gz".to_string()),
+            left.contains(&format!("sesh-20250101T000000Z{SUFFIX}")),
             "never the operator's"
         );
-        assert!(!left.contains(&format!("sesh-20260100T000000Z{PRE_UPGRADE}.tar.gz")));
+        assert!(!left.contains(&format!("sesh-20260100T000000Z{PRE_UPGRADE}{SUFFIX}")));
+    }
+    #[test]
+    fn an_archive_is_encrypted_and_holds_no_store_key() {
+        // specs/073 US2 (F14).
+        let d = home("sealed");
+        let c = stack();
+        let w = backup(&d, &c, "").unwrap();
+        assert!(w.path.to_string_lossy().ends_with(SUFFIX));
+        let bytes = std::fs::read(&w.path).unwrap();
+        assert!(bytes.starts_with(b"age-encryption.org/v1\n"), "an age file");
+        for plain in ["tok-value-1", "agent-token-1", "store-key-value-1"] {
+            assert!(
+                !bytes.windows(plain.len()).any(|x| x == plain.as_bytes()),
+                "{plain} in the clear"
+            );
+        }
+        // The first backup made the passphrase, outside the data folder,
+        // the owner's alone, and said so.
+        assert!(w.made_passphrase && !w.passphrase.starts_with(&d));
+        let report = w.report(&d).join("\n");
+        assert!(
+            report.contains("made a backup passphrase")
+                && report.contains("keep a copy away from this machine")
+                && report.contains("isn't encrypted"),
+            "{report}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&w.passphrase)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // A second backup uses it.
+        let again = backup(&d, &c, "").unwrap();
+        assert!(!again.made_passphrase && again.passphrase == w.passphrase);
+        // Opened, it holds every secret but the store's key.
+        let checked = check(&d, &w.path, None).unwrap();
+        let staged = Secrets::load(&checked.stage.0.join("files")).unwrap();
+        assert_eq!(staged.get("SESH_GATEWAY_ADMIN_TOKEN"), Some("tok-value-1"));
+        assert_eq!(staged.get(STORE_KEY), None);
+        // This machine keeps its own on a restore over it.
+        restore_files(&d, &checked).unwrap();
+        assert_eq!(
+            Secrets::load(&d).unwrap().get(STORE_KEY),
+            Some("store-key-value-1")
+        );
+        assert!(
+            !restored(&d, &w.path, &checked)
+                .join(" ")
+                .contains("holds no")
+        );
+    }
+
+    #[test]
+    fn another_passphrase_doesnt_open_an_archive() {
+        let d = home("other");
+        let w = backup(&d, &stack(), "").unwrap();
+        let other = d.with_file_name(format!("sesh-backup-other-pass-{}", std::process::id()));
+        std::fs::write(&other, "a different passphrase entirely\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let e = check(&d, &w.path, Some(&other)).err().expect("refused");
+        assert!(
+            e.downcast_ref::<secrets::Refusal>().is_some(),
+            "exit 2: {e}"
+        );
+        assert!(e.to_string().contains("doesn't open this archive"), "{e}");
+        let _ = std::fs::remove_file(&other);
+    }
+
+    #[test]
+    fn a_passphrase_must_be_private_long_and_outside_the_data_folder() {
+        let d = home("rules");
+        let file = d.with_file_name(format!("sesh-backup-rules-pass-{}", std::process::id()));
+        let write = |text: &str, mode: u32| {
+            std::fs::write(&file, text).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
+        };
+        write("short\n", 0o600);
+        let e = Passphrase::read(&d, &file).err().unwrap().to_string();
+        assert!(e.contains("shorter than 16"), "{e}");
+        #[cfg(unix)]
+        {
+            write("long enough to be a passphrase\n", 0o644);
+            let e = Passphrase::read(&d, &file).err().unwrap().to_string();
+            assert!(e.contains("chmod 600"), "{e}");
+        }
+        write("long enough to be a passphrase\n", 0o600);
+        assert!(Passphrase::read(&d, &file).is_ok());
+        // Inside the data folder, which the archive copies: refused, and
+        // never made there.
+        let within = d.join("gateway").join("backup-passphrase");
+        let e = Passphrase::read_or_make(&d, &within)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("inside the data folder"), "{e}");
+        assert!(!within.exists());
+        // None at all, on restore: refused, naming --passphrase-file.
+        let missing = d.with_file_name("sesh-backup-no-such-passphrase");
+        let e = Passphrase::read(&d, &missing).err().unwrap().to_string();
+        assert!(e.contains("--passphrase-file"), "{e}");
+        let _ = std::fs::remove_file(&file);
     }
 }

@@ -115,9 +115,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Compile the binaries
         run: scripts/ci-binaries.sh
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the stub model server image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/sesh.Dockerfile
@@ -128,7 +128,7 @@ jobs:
           cache-from: type=gha,scope=stub
           cache-to: type=gha,scope=stub,mode=max
       - name: Build the gateway image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/sesh.Dockerfile
@@ -139,7 +139,7 @@ jobs:
           cache-from: type=gha,scope=gateway
           cache-to: type=gha,scope=gateway,mode=max
       - name: Build the executor image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/sesh.Dockerfile
@@ -150,7 +150,7 @@ jobs:
           cache-from: type=gha,scope=executor
           cache-to: type=gha,scope=executor,mode=max
       - name: Build the agent runtime image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/sesh.Dockerfile
@@ -160,7 +160,7 @@ jobs:
           build-args: BINARIES=prebuilt
           cache-from: type=gha,scope=runtime
           cache-to: type=gha,scope=runtime,mode=max
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sesh-images
           path: /tmp/sesh-*.tar
@@ -175,9 +175,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the browser image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/browser.Dockerfile
@@ -186,7 +186,7 @@ jobs:
           cache-from: type=gha,scope=browser
           cache-to: type=gha,scope=browser,mode=max
       - name: Build the inference stack image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/inference.Dockerfile
@@ -194,12 +194,12 @@ jobs:
           outputs: type=docker,dest=/tmp/inference/sesh-inference.tar
           cache-from: type=gha,scope=inference
           cache-to: type=gha,scope=inference,mode=max
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sesh-browser
           path: /tmp/browser/sesh-browser.tar
           retention-days: 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sesh-inference
           path: /tmp/inference/sesh-inference.tar
@@ -252,7 +252,7 @@ jobs:
       - name: make screenshots-check
         if: steps.diff.outputs.cards == 'true'
         run: make screenshots-check
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && steps.diff.outputs.cards == 'true'
         with:
           name: card-screenshots
@@ -266,9 +266,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the gateway image, compiling in the build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/sesh.Dockerfile

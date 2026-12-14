@@ -562,6 +562,13 @@ pub fn reset_store(ctx: &Ctx, yes: bool) -> Result<Vec<String>> {
     for k in STORE_SETUP_KEYS {
         s.remove(k);
     }
+    // An archive restored on a clean machine holds no store key (specs/073
+    // US2): the empty store starts with a new one.
+    let key = crate::backup::STORE_KEY;
+    if s.get(key).is_none() {
+        s.set(key, &secrets::new_value(key)?);
+        report.push(format!("made a new {key}"));
+    }
     s.save(dir)?;
     report.extend(crate::up::run(dir, ctx.compose, ctx.http)?);
     report.push(
@@ -847,6 +854,7 @@ mod tests {
             s.set(k, "x");
         }
         s.save(&dir).unwrap();
+        let key = s.get(crate::backup::STORE_KEY).unwrap().to_string();
         let compose = up_compose(&[]);
         let ctx = Ctx {
             dir: &dir,
@@ -879,5 +887,36 @@ mod tests {
                 .contains_key(secrets::INFISICAL_ADMIN_TOKEN),
             "removed on purpose, so the up guard doesn't stop on it"
         );
+        // The store's key is kept: what's left encrypted stays readable.
+        assert_eq!(s.get(crate::backup::STORE_KEY), Some(key.as_str()));
+    }
+
+    #[test]
+    fn reset_store_makes_a_new_store_key_when_there_is_none() {
+        // specs/073 US2: an archive restored on a clean machine holds no
+        // store key, and the store starts again with a new one.
+        let dir = tempdir("reset-key");
+        let mut s = Secrets::load(&dir).unwrap();
+        s.remove(crate::backup::STORE_KEY);
+        s.save(&dir).unwrap();
+        let compose = up_compose(&[]);
+        // A stack with data, which the up guard protects.
+        *compose.volumes.borrow_mut() = vec![crate::up::POSTGRES_VOLUME.to_string()];
+        let ctx = Ctx {
+            dir: &dir,
+            compose: &compose,
+            http: &none(),
+        };
+        let e = reset_store(&ctx, true)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(!e.contains("missing keys"), "the up guard stopped it: {e}");
+        let key = Secrets::load(&dir)
+            .unwrap()
+            .get(crate::backup::STORE_KEY)
+            .map(str::to_string)
+            .expect("a new store key");
+        assert_eq!(key.len(), 32, "16 random bytes, hex");
     }
 }

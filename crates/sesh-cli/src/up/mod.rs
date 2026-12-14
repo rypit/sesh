@@ -148,7 +148,7 @@ fn newest_backup(dir: &Path) -> String {
         .flatten()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("sesh-") && n.ends_with(".tar.gz"))
+        .filter(|n| n.starts_with("sesh-") && n.ends_with(crate::backup::SUFFIX))
         .collect();
     all.sort();
     all.last()
@@ -379,7 +379,8 @@ impl<'a> Up<'a> {
     fn write_files(&mut self) -> Result<Written> {
         let dir = self.dir;
         let stack = crate::inference_stack::selected(&self.config)?;
-        let litellm = render::litellm_config_with(&self.config, &stack);
+        // The inference server through the router's forwarder (specs/073).
+        let litellm = render::litellm_config_with(&crate::ways_out::routed(&self.config)?, &stack);
         std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
         // The constitution's pinned minimum versions (specs/037 d28): the
         // Compose files just written, before anything starts.
@@ -490,7 +491,7 @@ impl<'a> Up<'a> {
         if !unknown.is_empty() {
             return Err(secrets::refuse(format!(
                 "the stored data is newer than this sesh: its gateway image ({}) doesn't know {}; install the newer sesh and its image, or restore {}",
-                crate::gateway_image::image(),
+                compose.gateway_image(),
                 unknown.join(", "),
                 newest_backup(self.dir)
             )));
@@ -558,7 +559,17 @@ impl<'a> Up<'a> {
             "ntfy",
             "paperless",
             "miniflux",
+            // Their ports and ways out (specs/073): Compose would start
+            // each with its service; named, so each is waited for too.
+            "router-port",
+            "ntfy-port",
+            "ntfy-out",
+            "searxng-out",
+            "feeds-out",
         ];
+        if crate::ways_out::household_router_out(&self.config)?.is_some() {
+            base.push(crate::layout::ROUTER_OUT);
+        }
         base.extend(executors.iter().map(String::as_str));
         // A first start: the gateway's login to the secret store and its
         // router key reach it only in its environment, and neither exists
@@ -739,7 +750,7 @@ impl<'a> Up<'a> {
         let (_, url, master) = self.router();
         match self.secrets.get(name) {
             None => {
-                let key = create_client_key(self.http, &url, &master, label, aliases)?;
+                let key = create_client_key(self.http, &url, &master, label, aliases, CHAT_ROUTES)?;
                 self.secrets.set(name, &key);
                 self.secrets.save(self.dir)?;
                 self.report
@@ -747,7 +758,7 @@ impl<'a> Up<'a> {
             }
             Some(key) => {
                 let key = key.to_string();
-                update_client_key(self.http, &url, &master, &key, aliases)?;
+                update_client_key(self.http, &url, &master, &key, aliases, CHAT_ROUTES)?;
             }
         }
         Ok(())
@@ -774,7 +785,14 @@ impl<'a> Up<'a> {
         let channel: Vec<&str> = channel.iter().map(String::as_str).collect();
         match self.secrets.get(secrets::GATEWAY_ROUTER_KEY) {
             None => {
-                let key = create_client_key(self.http, &url, &master, GATEWAY_KEY_LABEL, &channel)?;
+                let key = create_client_key(
+                    self.http,
+                    &url,
+                    &master,
+                    GATEWAY_KEY_LABEL,
+                    &channel,
+                    GATEWAY_ROUTES,
+                )?;
                 self.secrets.set(secrets::GATEWAY_ROUTER_KEY, &key);
                 self.secrets.save(self.dir)?;
                 self.report.push(
@@ -784,7 +802,7 @@ impl<'a> Up<'a> {
             }
             Some(key) => {
                 let key = key.to_string();
-                update_client_key(self.http, &url, &master, &key, &channel)?;
+                update_client_key(self.http, &url, &master, &key, &channel, GATEWAY_ROUTES)?;
                 Ok(false)
             }
         }
@@ -813,6 +831,7 @@ impl<'a> Up<'a> {
                         &master,
                         &format!("agent-{}", a.name),
                         &aliases,
+                        CHAT_ROUTES,
                     )?;
                     self.secrets.set(&name, &key);
                     self.secrets.save(dir)?;
@@ -821,7 +840,7 @@ impl<'a> Up<'a> {
                         a.name
                     ));
                 }
-                Some(key) => update_client_key(http, &url, &master, key, &aliases)?,
+                Some(key) => update_client_key(http, &url, &master, key, &aliases, CHAT_ROUTES)?,
             }
         }
         // A removed agent's router key (its API key went with `sesh agent remove`).
@@ -1039,10 +1058,28 @@ pub(crate) fn eval_router_keys(
         v.iter().map(String::as_str).collect()
     }
     Ok(EvalRouterKeys {
-        eval: create_client_key(http, url, master, EVAL_KEY_LABEL, &refs(&chat))?,
-        gateway: create_client_key(http, url, master, GATEWAY_KEY_LABEL, &refs(&channel))?,
+        eval: create_client_key(http, url, master, EVAL_KEY_LABEL, &refs(&chat), CHAT_ROUTES)?,
+        gateway: create_client_key(
+            http,
+            url,
+            master,
+            GATEWAY_KEY_LABEL,
+            &refs(&channel),
+            GATEWAY_ROUTES,
+        )?,
     })
 }
+
+/// The routes a client's router key may call (specs/073 US4): a chat
+/// client lists its models and chats, nothing of the router's own API.
+const CHAT_ROUTES: &[&str] = &["/v1/chat/completions", "/v1/models"];
+/// The routes the gateway's model channel calls (specs/026): one for each
+/// kind of channel alias.
+const GATEWAY_ROUTES: &[&str] = &[
+    sesh_core::ChannelKind::Text.route(),
+    sesh_core::ChannelKind::Vectors.route(),
+    sesh_core::ChannelKind::Scores.route(),
+];
 
 /// The router's labels for the eval's and the gateway's keys.
 const EVAL_KEY_LABEL: &str = "sesh-eval";
@@ -1084,8 +1121,9 @@ fn create_client_key(
     master: &str,
     alias: &str,
     models: &[&str],
+    routes: &[&str],
 ) -> Result<String> {
-    let body = json!({"key_alias": alias, "models": models});
+    let body = json!({"key_alias": alias, "models": models, "allowed_routes": routes});
     let r = router_post(http, &format!("{url}/key/generate"), master, &body)
         .context("can't reach the router to create a key")?;
     if r.status != 200 {
@@ -1140,12 +1178,13 @@ fn update_client_key(
     master: &str,
     key: &str,
     models: &[&str],
+    routes: &[&str],
 ) -> Result<()> {
     let r = router_post(
         http,
         &format!("{url}/key/update"),
         master,
-        &json!({"key": key, "models": models}),
+        &json!({"key": key, "models": models, "allowed_routes": routes}),
     )?;
     if r.status != 200 {
         bail!(
@@ -1188,10 +1227,12 @@ mod tests {
             });
             match path {
                 "/key/generate" => {
-                    create_client_key(&http, "http://r", "m", "a", &["agent-main"]).unwrap();
+                    create_client_key(&http, "http://r", "m", "a", &["agent-main"], CHAT_ROUTES)
+                        .unwrap();
                 }
                 "/key/update" => {
-                    update_client_key(&http, "http://r", "m", "k", &["agent-main"]).unwrap();
+                    update_client_key(&http, "http://r", "m", "k", &["agent-main"], CHAT_ROUTES)
+                        .unwrap();
                     retire_client_key(&http, "http://r", "m", "k", "old").unwrap();
                 }
                 _ => delete_client_key(&http, "http://r", "m", "k").unwrap(),
@@ -1205,7 +1246,8 @@ mod tests {
             n.set(n.get() + 1);
             (503, json!({"error": {"type": "no_db_connection"}}))
         });
-        let e = update_client_key(&http, "http://r", "m", "k", &["agent-main"]).unwrap_err();
+        let e = update_client_key(&http, "http://r", "m", "k", &["agent-main"], CHAT_ROUTES)
+            .unwrap_err();
         assert!(e.to_string().contains("503"), "{e}");
         assert_eq!(asked.get(), ROUTER_TRIES);
         // Any other refusal is not asked again.
@@ -1215,7 +1257,9 @@ mod tests {
             n.set(n.get() + 1);
             (401, json!({}))
         });
-        assert!(update_client_key(&http, "http://r", "m", "k", &["agent-main"]).is_err());
+        assert!(
+            update_client_key(&http, "http://r", "m", "k", &["agent-main"], CHAT_ROUTES).is_err()
+        );
         assert_eq!(asked.get(), 1);
     }
 
@@ -1347,10 +1391,46 @@ mod tests {
 
     #[test]
     fn only_the_stub_lets_miniflux_fetch_private_addresses() {
-        // ADR 0009: the household stack keeps Miniflux's default refusal
-        // of private, loopback and link-local addresses.
-        assert!(!super::COMPOSE_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
-        assert!(super::COMPOSE_RELAX_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        // ADR 0009, specs/073: the household's Miniflux reaches public
+        // addresses only, through its proxy; only a relaxed stub stack's
+        // proxy opens the fake publisher too.
+        let y = super::COMPOSE_YAML;
+        assert!(!y.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        assert!(block(y, "miniflux").contains("      HTTPS_PROXY: http://feeds-out:3128\n"));
+        assert!(block(y, "feeds-out").contains("    command: [\"proxy\", \"3128\", \"public\"]\n"));
+        let r = super::COMPOSE_RELAX_YAML;
+        assert!(!r.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        assert!(r.contains(
+            "  feeds-out:\n    command: [\"proxy\", \"3128\", \"public\", \"stub-llm:8000\"]\n"
+        ));
+    }
+
+    #[test]
+    fn searxng_and_ntfy_go_out_only_through_their_proxies() {
+        // specs/073 US1.
+        let y = super::COMPOSE_YAML;
+        assert!(
+            block(y, "searxng-out").contains("    command: [\"proxy\", \"3128\", \"public\"]\n")
+        );
+        assert!(
+            super::SEARXNG_SETTINGS
+                .contains("outgoing:\n  proxies:\n    all://:\n      - http://searxng-out:3128\n")
+        );
+        assert!(block(y, "ntfy").contains("      HTTPS_PROXY: http://ntfy-out:3128\n"));
+        // Opens nothing until `sesh up` names ntfy's upstream.
+        assert!(block(y, "ntfy-out").contains("    command: [\"proxy\", \"3128\", \"none\"]\n"));
+        for (proxy, _) in crate::layout::PROXIES {
+            let b = block(y, proxy);
+            assert!(b.contains("    <<: *proxy\n"), "{proxy}");
+            assert!(
+                !b.contains("ports:") && !b.contains("environment:") && !b.contains("volumes:"),
+                "{proxy}"
+            );
+        }
+        assert!(
+            !y.contains("host-gateway"),
+            "no service reaches the host by name"
+        );
     }
 
     #[test]
@@ -1410,13 +1490,17 @@ mod tests {
             );
         }
         assert_eq!(changed.len(), 5, "{changed:?}");
+        // A variable, or a proxy's command (specs/073).
         let yaml_names = super::COMPOSE_RELAX_YAML
             .lines()
-            .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_uppercase()))
+            .map(str::trim_start)
+            .filter(|l| {
+                l.starts_with(|c: char| c.is_ascii_uppercase()) || l.starts_with("command:")
+            })
             .count();
         assert_eq!(
             yaml_names, 2,
-            "compose.relax.yaml sets a variable TEST_RELAXATIONS doesn't list"
+            "compose.relax.yaml sets something TEST_RELAXATIONS doesn't list"
         );
     }
 
@@ -1632,9 +1716,17 @@ mod tests {
             "stub-llm".into(),
             service_blocks(COMPOSE_STUB_YAML)["stub-llm"].clone(),
         );
+        // A household's forwarder to its inference server (specs/073).
+        let household = Config::new("http://host.docker.internal:8000/v1", "m");
+        all.insert(
+            crate::layout::ROUTER_OUT.into(),
+            service_blocks(&crate::ways_out::overlay(&household).unwrap())
+                [crate::layout::ROUTER_OUT]
+                .clone(),
+        );
         assert!(all.len() >= 13, "{:?}", all.keys());
         for (name, block) in &all {
-            let b = match ["redis", "forwarder"]
+            let b = match ["redis", "forwarder", "proxy"]
                 .into_iter()
                 .find(|a| block.contains(&format!("<<: *{a}")))
             {
@@ -1853,7 +1945,10 @@ mod tests {
         agents.agents[0].scripts = true;
         agents.agents[0].features.push("browser".into());
         let overlay = compose::generated_overlay(&agents, true);
+        let ways_out =
+            crate::ways_out::overlay(&Config::new("http://192.168.1.20:8000/v1", "m")).unwrap();
         for (file, y) in [
+            ("ways-out.yaml", ways_out.as_str()),
             ("compose.yaml", COMPOSE_YAML),
             ("compose.stub.yaml", COMPOSE_STUB_YAML),
             (
@@ -1878,17 +1973,21 @@ mod tests {
     }
 
     #[test]
-    fn open_webui_and_infisical_publish_nothing_themselves() {
-        // specs/054 FR-001, FR-003: their ports are their forwarders',
-        // each the gateway's image forwarding to the one service.
+    fn services_with_no_way_out_publish_nothing_themselves() {
+        // specs/054 FR-001, FR-003, specs/073: their ports are their
+        // forwarders', each the gateway's image forwarding to the one
+        // service.
         let y = COMPOSE_YAML;
-        for (fwd, svc) in crate::layout::FORWARDERS {
+        for svc in crate::layout::NO_WAY_OUT {
             assert!(!block(y, svc).contains("    ports:"), "{svc} publishes");
+            assert!(!block(y, svc).contains("extra_hosts"), "{svc}");
+        }
+        for (fwd, svc, port) in crate::layout::FORWARDERS {
             let f = block(y, fwd);
             assert!(f.contains("    <<: *forwarder\n"), "{fwd}");
             assert!(
                 f.contains(&format!(
-                    "    command: [\"forward\", \"8080\", \"{svc}:8080\"]\n"
+                    "    command: [\"forward\", \"8080\", \"{svc}:{port}\"]\n"
                 )),
                 "{fwd} forwards to {svc}"
             );
@@ -2045,10 +2144,23 @@ mod tests {
                         body["models"],
                         json!(["sesh-embed", "sesh-rerank", "sesh-vision"])
                     );
+                    // specs/073 US4: and only the routes its model channel calls.
+                    assert_eq!(
+                        body["allowed_routes"],
+                        json!(["/v1/chat/completions", "/v1/embeddings", "/v1/rerank"])
+                    );
                 } else {
                     assert_eq!(body["models"], json!(["agent-main"]));
+                    assert_eq!(
+                        body["allowed_routes"],
+                        json!(["/v1/chat/completions", "/v1/models"])
+                    );
                 }
                 (200, json!({"key": "sk-client"}))
+            } else if url.ends_with("/key/update") && body.unwrap().get("models").is_some() {
+                // Bringing a key in step sets its routes too.
+                assert!(body.unwrap()["allowed_routes"].is_array(), "{body:?}");
+                (200, json!({}))
             } else if url.ends_with("/api/v1/auths/signin") {
                 (200, json!({"token": "webui-admin"}))
             } else if url.contains("/api/v1/users/") {
@@ -2124,6 +2236,11 @@ mod tests {
         assert!(e.downcast_ref::<secrets::Refusal>().is_some(), "{e}");
         assert!(
             e.to_string().contains("INFISICAL_ENCRYPTION_KEY (keep)"),
+            "{e}"
+        );
+        // specs/073 US2: no archive holds it, so the guard names the way on.
+        assert!(
+            e.to_string().contains("sesh secret reset-store --yes"),
             "{e}"
         );
         assert!(
@@ -2546,10 +2663,10 @@ mod tests {
                 // Everything is set going without being waited for. Open
                 // WebUI joins as soon as the router answers and its key
                 // exists, and starts while the rest come up.
-                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 "up litellm",
                 "start open-webui",
-                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 // Infisical's loopback port, open only while sesh sets the
                 // store up (specs/067).
                 "up infisical-port",
