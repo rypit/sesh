@@ -575,6 +575,7 @@ const BAD_SETTINGS: crate::core::declare::Words = crate::core::declare::Words::n
 mod tests {
     use super::*;
     use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::{A1, A2};
     use crate::core::testing::world::{START, World, world};
     use std::sync::Mutex;
 
@@ -608,7 +609,7 @@ mod tests {
     fn ask(owner: &str) -> Notification {
         Notification::Ask {
             owner: Owner(owner.into()),
-            agent: AgentId("a1".into()),
+            agent: AgentId(A1.into()),
             feature: "probe",
             action: "remove",
             ask: "ask1".into(),
@@ -619,7 +620,7 @@ mod tests {
     fn posted(owner: &str) -> Notification {
         Notification::Posted {
             owner: Owner(owner.into()),
-            agent: AgentId("a1".into()),
+            agent: AgentId(A1.into()),
             chat: "chat-1".into(),
             rings: false,
         }
@@ -645,7 +646,7 @@ mod tests {
         w.clock.set(START + 14 * 3600);
         let rings = Notification::Posted {
             owner: Owner("ana".into()),
-            agent: AgentId("a1".into()),
+            agent: AgentId(A1.into()),
             chat: "chat-1".into(),
             rings: true,
         };
@@ -668,7 +669,7 @@ mod tests {
         let (l, sent) = limited(&w);
         l.send(&ask("ana")).await.unwrap();
         l.send(&posted("ana")).await.unwrap();
-        w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
+        w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
         l.send(&posted("ben")).await.unwrap();
         let m = sent.0.lock().unwrap().clone();
         assert_eq!(m[0].topic, "topic-ana");
@@ -683,11 +684,11 @@ mod tests {
         );
         assert_eq!(m[1].link, "http://chat.test/c/chat-1");
         assert_eq!(m[2].topic, "topic-ben", "to its owner's topic only");
-        assert!(m[2].message.starts_with("Agent a1 "));
+        assert!(m[2].message.starts_with(&format!("Agent {A1} ")));
         // An ask with no stored chat opens the chats.
         let temporary = Notification::Ask {
             owner: Owner("ana".into()),
-            agent: AgentId("a2".into()),
+            agent: AgentId(A2.into()),
             feature: "probe",
             action: "remove",
             ask: "ask2".into(),

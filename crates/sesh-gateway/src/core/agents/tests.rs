@@ -8,6 +8,7 @@ use super::*;
 use crate::core::cx::{AgentId, Owner, RunId};
 use crate::core::seams::executor::{Ran, Script};
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{A1, A2};
 use crate::core::testing::world::{World, world};
 use futures_util::future::BoxFuture;
 use std::net::IpAddr;
@@ -150,7 +151,7 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
     // L-ISO-013, L-AUD-009 (each refusal audited), L-SEC-006 (no
     // capability in the audit log)
     let w = world(REG, |_| {}).await;
-    grant(&w, "a1");
+    grant(&w, A1);
     let s = Arc::new(Surface::new(
         w.kernel.clone(),
         Arc::new(Loopback {
@@ -162,7 +163,7 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
             ..Settings::default()
         },
     ));
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let cap = s
         .caps
         .issue(&a1, "exec_t", RunId(1), Duration::from_secs(30));
@@ -255,9 +256,9 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     // L-UNT-021, L-UNT-045, L-SEC-043, L-APR-033 (an ask is no error),
     // L-APR-035 (pointed at the status page while it waits)
     let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
-    grant(&w, "a1");
+    grant(&w, A1);
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     let script = json!([
         call("probe", "show", json!({"card": "items"})),
@@ -326,20 +327,15 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
 async fn without_a_run_in_progress_nothing_runs() {
     // L-RUN-025 (an agent acts only in a run of its own in progress)
     let w = world(REG, |_| {}).await;
-    grant(&w, "a2");
+    grant(&w, A2);
     let s = surface(&w, Duration::ZERO);
     w.db.admin(
-        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = 'a2'",
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = '00000000-0000-4000-8000-0000000000a2'",
     )
     .await;
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
-        .execute(
-            &AgentId("a2".into()),
-            &script,
-            std::future::pending(),
-            &Plain,
-        )
+        .execute(&AgentId(A2.into()), &script, std::future::pending(), &Plain)
         .await;
     assert!(err);
     assert!(out.contains("no run in progress"));
@@ -349,12 +345,12 @@ async fn without_a_run_in_progress_nothing_runs() {
 async fn a_cancelled_request_stops_waiting_at_once() {
     // L-APR-032 (cancelling the wait)
     let w = world(REG, |_| {}).await;
-    grant(&w, "a1");
+    grant(&w, A1);
     let s = surface(&w, Duration::from_secs(30));
     let started = std::time::Instant::now();
     let (err, out) = s
         .execute(
-            &AgentId("a1".into()),
+            &AgentId(A1.into()),
             "[]",
             tokio::time::sleep(Duration::from_millis(50)),
             &Plain,
@@ -370,7 +366,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     // holds and is pointed at, notices, the refusals and their audit.
     let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     let never = std::future::pending::<()>;
     let (err, out) = s
@@ -447,13 +443,13 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         w.db.audit_rows()
             .await
             .iter()
-            .filter(|r| r["outcome"] == "refused" && r["agent"] == "a1")
+            .filter(|r| r["outcome"] == "refused" && r["agent"] == A1)
             .count();
     assert!(refused >= 4, "each refusal audited: {refused}");
     // Another agent's features are not this one's.
     let (err, _) = s
         .direct(
-            &AgentId("a2".into()),
+            &AgentId(A2.into()),
             "probe_list",
             json!({}),
             never(),
@@ -482,10 +478,10 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
     w.db.admin(
-        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = 'a1'",
+        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = '00000000-0000-4000-8000-0000000000a1'",
     )
     .await;
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     assert!(!run.is_chat());
     let record = w.dir_agent("a1");
@@ -520,7 +516,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let started = std::time::Instant::now();
     let (err, out) = s
         .direct(
-            &AgentId("a1".into()),
+            &AgentId(A1.into()),
             "probe_remove",
             json!({"text": "milk"}),
             tokio::time::sleep(Duration::from_millis(100)),
@@ -530,12 +526,12 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     assert!(err && out.contains("cancelled"), "{out}");
     assert!(started.elapsed() < Duration::from_secs(5));
     w.db.admin(
-        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = 'a2'",
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = '00000000-0000-4000-8000-0000000000a2'",
     )
     .await;
     let (err, out) = s
         .direct(
-            &AgentId("a2".into()),
+            &AgentId(A2.into()),
             "probe_list",
             json!({}),
             std::future::pending(),
@@ -552,7 +548,7 @@ async fn scripts_are_a_grant() {
     // tools.
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
         .execute(&a1, &script, std::future::pending(), &Plain)
@@ -578,7 +574,7 @@ async fn scripts_are_a_grant() {
             "{reason}: {rows:#?}"
         );
     }
-    grant(&w, "a1");
+    grant(&w, A1);
     let two = json!([
         call("probe", "add", json!({"text": "tea"})),
         call("probe", "list", json!({})),
@@ -855,7 +851,7 @@ async fn the_agent_port_takes_a_known_token_and_limits_a_flood_of_bad_ones() {
         "no token in the audit log"
     );
     // A removed agent's token is refused at its next request.
-    w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
+    w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
     assert_ne!(get("tok-a1").await, 200);
 }
 
@@ -931,7 +927,7 @@ fn a_tools_name_is_looked_up_never_split() {
 async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
     let w = world(TWO, |s| s.hold = Duration::ZERO).await;
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let listed = tools(&offered(TWO, &w.dir_agent("a1"), true));
     assert!(listed.iter().any(|t| t.name == "two_words_read_it"));
     let (err, out) = s

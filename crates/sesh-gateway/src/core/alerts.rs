@@ -132,6 +132,7 @@ mod tests {
     use super::*;
     use crate::core::audit::{Audit, Entry, Outcome, Who};
     use crate::core::effects::NotifyDown;
+    use crate::core::testing::world::A1;
     use futures_util::future::BoxFuture;
 
     #[test]
@@ -203,25 +204,23 @@ mod tests {
             refused(Who::Core),
             refused(Who::Operator),
             refused(Who::Person),
-            Entry::new(Who::Agent("a1".into()), Outcome::Allowed),
-            refused(Who::Agent("a1".into())),
+            Entry::new(Who::Agent(A1.into()), Outcome::Allowed),
+            refused(Who::Agent(A1.into())),
         ] {
             audit.write(&e).await.unwrap();
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(kept.0.lock().unwrap().is_empty());
-        audit
-            .write(&refused(Who::Agent("a1".into())))
-            .await
-            .unwrap();
-        audit
-            .write(&refused(Who::Agent("a1".into())))
-            .await
-            .unwrap();
+        audit.write(&refused(Who::Agent(A1.into()))).await.unwrap();
+        audit.write(&refused(Who::Agent(A1.into()))).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
         let got = kept.0.lock().unwrap().clone();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].topic, "sesh_operator");
-        assert!(got[0].message.starts_with("a1 was refused 2 times"));
+        assert!(
+            got[0]
+                .message
+                .starts_with(&format!("{A1} was refused 2 times"))
+        );
     }
 }

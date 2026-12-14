@@ -4,6 +4,7 @@
 use super::*;
 use crate::core::seams::keys::Keys;
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::A1;
 use crate::core::testing::world::{World, world};
 use axum::Json;
 use axum::extract::Path as P;
@@ -59,7 +60,7 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
                 }
                 // The agent's calls, in its run in progress.
                 let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
-                let who = k.agent(&format!("tok-{agent}"), run.id).unwrap();
+                let who = k.agent(&crate::core::testing::world::token(&agent), run.id).unwrap();
                 for (action, args) in [("show", json!({"card": "items"})), ("pin", json!({"text": "p"}))] {
                     let o = k.act(&who, "probe", action, args).await.unwrap();
                     seen.lock().unwrap().results.push(json!({"r": o.result, "t": o.told.iter().map(|w| w.text()).collect::<Vec<_>>()}).to_string());
@@ -100,7 +101,7 @@ async fn relay(w: &World, mode: Mode, wait: Duration) -> (String, Arc<Mutex<Seen
 async fn send(base: &str, account: Option<&str>, chat: Option<&str>, body: Value) -> (u16, String) {
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let mut r = http
-        .post(format!("{base}/agent/a1/v1/chat/completions"))
+        .post(format!("{base}/agent/{A1}/v1/chat/completions"))
         .bearer_auth("runtime-key")
         .json(&body);
     if let Some(a) = account {
@@ -114,7 +115,7 @@ async fn send(base: &str, account: Option<&str>, chat: Option<&str>, body: Value
 }
 
 fn chat_body() -> Value {
-    json!({"model": "a1", "stream": true,
+    json!({"model": A1, "stream": true,
         "tools": [{"type": "function"}], "tool_choice": "auto",
         "messages": [
             {"role": "system", "content": "You are Robin, says the chat app."},
@@ -313,7 +314,7 @@ async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
         let m = s.bodies[0]["messages"].as_array().unwrap().clone();
         let identity = m[0]["content"].as_str().unwrap();
         assert!(
-            identity.contains("Robin") && !identity.contains("a1"),
+            identity.contains("Robin") && !identity.contains(A1),
             "{identity}"
         );
         let context = m[1]["content"].as_str().unwrap();
@@ -429,7 +430,7 @@ async fn a_chat_waits_for_the_agents_background_run() {
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
     w.db.admin(
         "INSERT INTO runs (owner, agent, started_by, source_kind, source, state, queued_at, started_at) \
-         VALUES ('ana', 'a1', 'schedule', 'schedule', 's1', 'running', 1, 1)",
+         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 1, 1)",
     )
     .await;
     let (base, seen) = relay(&w, Mode::Act, Duration::from_millis(300)).await;
@@ -473,7 +474,7 @@ async fn an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the
         )
         .unwrap();
     let body = |text: &str| {
-        json!({"model": "a1", "stream": true, "messages": [
+        json!({"model": A1, "stream": true, "messages": [
             {"role": "user", "content": "send it"},
             {"role": "assistant", "content": "I asked you."},
             {"role": "user", "content": text}]})

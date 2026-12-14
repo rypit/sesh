@@ -4,7 +4,7 @@
 //! row-level security shows each statement that owner's rows only.
 
 use crate::core::cx::{Actor, Cx, Refusal};
-use crate::core::data::{self, FromRow, Row, Rows};
+use crate::core::data::{self, AgentRef, FromRow, Row, Rows};
 use crate::core::runs::SourceKind;
 
 /// The changes kept for one memory: the newest.
@@ -54,7 +54,7 @@ impl FromRow for Change {
         Ok(Change {
             memory: data::col(r, "memory")?,
             kind: data::col(r, "kind")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col_opt(r, "agent")?,
             place: data::col(r, "place")?,
             at: data::col(r, "at")?,
         })
@@ -263,7 +263,14 @@ pub async fn record(cx: &Cx<'_>, id: i64, kind: &str) -> Result<(), Refusal> {
         .execute(
             "INSERT INTO memory_changes (memory, kind, agent, place, run, at) \
              VALUES ($1, $2, $3, $4, $5, $6)",
-            &[&id, &kind, &agent, &place, &run, &cx.now],
+            &[
+                &id,
+                &kind,
+                &agent.as_deref().map(AgentRef),
+                &place,
+                &run,
+                &cx.now,
+            ],
         )
         .await?;
     cx.rows

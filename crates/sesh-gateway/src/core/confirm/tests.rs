@@ -4,6 +4,7 @@
 use crate::core::cx::{Owner, RunId};
 use crate::core::effects::DeliveryKind;
 use crate::core::testing::linked::{Asks, Linked, MESSAGE, linked};
+use crate::core::testing::world::A1;
 use crate::core::testing::world::{ADMIN, Pressed, TestCard};
 use serde_json::{Value, json};
 
@@ -36,7 +37,7 @@ async fn card(l: &Linked, n: i64) -> (TestCard, String) {
             .into_iter()
             .find(|d| d.kind == DeliveryKind::Confirm)
             .expect("a confirmation on the run");
-    (l.w.delivered("ana", "a1", &d).await.unwrap(), d.key)
+    (l.w.delivered("ana", A1, &d).await.unwrap(), d.key)
 }
 
 async fn row(l: &Linked, id: &str) -> (String, Option<String>, Option<String>) {

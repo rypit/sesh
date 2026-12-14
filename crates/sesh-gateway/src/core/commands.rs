@@ -855,6 +855,7 @@ mod tests {
     use super::*;
     use crate::core::declare::Feature;
     use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::A1;
     use crate::core::testing::world::{ADMIN, World, world};
     use std::time::Duration;
 
@@ -898,7 +899,7 @@ mod tests {
         let base = serve(&w, None).await;
         let start = format!("{base}/admin/test/chat");
         let end = format!("{base}/admin/test/chat/end");
-        let body = json!({"agent": "a1", "message": "hello"});
+        let body = json!({"agent": A1, "message": "hello"});
         assert_eq!(post(&start, "tok-a1", body.clone()).await.0, 403);
         assert_eq!(post(&start, "wrong", body.clone()).await.0, 401);
         let (s, v) = post(&start, ADMIN, json!({"agent": "nobody"})).await;
@@ -907,11 +908,7 @@ mod tests {
         assert_eq!(s, 200, "{v}");
         let run = v["run"].as_i64().unwrap();
         // The agent's run in progress is this one, its owner's.
-        let now = w
-            .kernel
-            .run_in_progress(&AgentId("a1".into()))
-            .await
-            .unwrap();
+        let now = w.kernel.run_in_progress(&AgentId(A1.into())).await.unwrap();
         assert_eq!((now.id.0, now.owner.0.as_str()), (run, "ana"));
         assert!(now.is_chat());
         let rows = w.db.audit_rows().await;
@@ -923,19 +920,19 @@ mod tests {
                 &started["owner"],
                 &started["run"]
             ),
-            (&json!("operator"), &json!("a1"), &json!("ana"), &json!(run))
+            (&json!("operator"), &json!(A1), &json!("ana"), &json!(run))
         );
-        let (s, v) = post(&end, ADMIN, json!({"agent": "a1", "run": run})).await;
+        let (s, v) = post(&end, ADMIN, json!({"agent": A1, "run": run})).await;
         assert_eq!((s, v["end"].as_str()), (200, Some("finished")), "{v}");
         // (The world's own chats, runs 1 to 9, are still in progress.)
-        let left = w.kernel.run_in_progress(&AgentId("a1".into())).await;
+        let left = w.kernel.run_in_progress(&AgentId(A1.into())).await;
         assert!(left.is_some_and(|r| r.id.0 < run));
         // A household's gateway has no such route.
         let home = world(REG, |_| {}).await;
         let base = serve(&home, None).await;
         let (s, _) = post(&format!("{base}/admin/test/chat"), ADMIN, body).await;
         assert_eq!(s, 404);
-        let left = home.kernel.run_in_progress(&AgentId("a1".into())).await;
+        let left = home.kernel.run_in_progress(&AgentId(A1.into())).await;
         assert!(left.is_some_and(|r| r.id.0 < 1000), "no run started");
     }
 
@@ -1005,7 +1002,7 @@ mod tests {
         let rows = w.db.audit_rows().await;
         assert!(
             rows.iter()
-                .any(|r| r["agent"] == "a1" && r["outcome"] == "refused")
+                .any(|r| r["agent"] == A1 && r["outcome"] == "refused")
         );
         let (s, b) = get(&list, ADMIN).await;
         assert_eq!(s, 200);

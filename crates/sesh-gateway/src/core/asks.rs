@@ -15,7 +15,7 @@
 //! follows it: denied or expired here, and the stored call's outcome when
 //! it ran.
 
-use super::data::{self, Error, FromRow, Row, Rows};
+use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
 /// One ask, as stored.
@@ -62,7 +62,7 @@ impl FromRow for Ask {
         Ok(Ask {
             id: data::col(r, "id")?,
             owner: data::col(r, "owner")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col(r, "agent")?,
             run: data::col(r, "run")?,
             feature: data::col(r, "feature")?,
             action: data::col(r, "action")?,
@@ -145,7 +145,7 @@ pub(in crate::core) async fn insert(rows: &Rows<'_>, a: &Ask) -> Result<(), Erro
         &[
             &a.id,
             &a.owner,
-            &a.agent,
+            &AgentRef(&a.agent),
             &a.run,
             &a.feature,
             &a.action,
@@ -174,7 +174,7 @@ pub(in crate::core) async fn latest(
         &format!(
             "SELECT {COLS} FROM asks WHERE agent = $1 AND identity = $2 ORDER BY seq DESC LIMIT 1"
         ),
-        &[&agent, &identity],
+        &[&AgentRef(agent), &identity],
     )
     .await
 }
@@ -355,7 +355,7 @@ pub(in crate::core) async fn take_settled(
                  AND state IN ('done', 'denied', 'expired') \
                  RETURNING seq, feature, action, state, outcome"
             ),
-            &[&agent, &now],
+            &[&AgentRef(agent), &now],
         )
         .await?;
     let mut out: Vec<(i64, Settled)> = found

@@ -349,11 +349,10 @@ async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, R
 /// One download, kept for the calling agent as a file reference.
 async fn keep(cx: &mut Cx<'_>, d: Captured) -> Result<Value, Refusal> {
     let key = sesh_core::util::random_hex(16).map_err(|_| Refusal::Invalid(UNREADABLE))?;
-    let agent = cx
-        .agent
-        .as_ref()
-        .map(|a| a.id.0.clone())
-        .unwrap_or_default();
+    // A download is kept only for an agent: its rows say whose.
+    let Some(agent) = agent_of(cx) else {
+        return Err(Refusal::Invalid(UNREADABLE));
+    };
     let r = cx
         .files
         .issue(NewFile {
@@ -537,11 +536,9 @@ pub fn snapshot<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 /// `browser.downloads`: the downloads the agent still holds.
 pub fn downloads<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let agent = cx
-            .agent
-            .as_ref()
-            .map(|a| a.id.0.clone())
-            .unwrap_or_default();
+        let Some(agent) = agent_of(cx) else {
+            return Ok(Outcome::result(json!([])));
+        };
         let mut out = vec![];
         for h in store::held(&cx.rows, &agent).await? {
             // Only a reference the agent can still use.

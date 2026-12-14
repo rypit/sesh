@@ -10,6 +10,7 @@ use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
 use crate::core::testing::fakes::{Asked, FakeService};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -343,7 +344,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     // FR-004, FR-008; contracts/google-docs-tools.md
     let g = served().await;
     let r = g
-        .act("a1", "find", json!({"words": "  boiler service "}))
+        .act(A1, "find", json!({"words": "  boiler service "}))
         .await
         .unwrap();
     assert_eq!(
@@ -384,7 +385,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     // A kind, a bound and a page are the only other things sent.
     let r = g
         .act(
-            "a1",
+            A1,
             "find",
             json!({"words": "log", "kind": "sheet", "limit": 2, "page": "PAGE2"}),
         )
@@ -400,7 +401,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
 
     // The person's words stay inside the query's one quoted string.
     g.act(
-        "a1",
+        A1,
         "find",
         json!({"words": "x' or trashed = true or name contains '\\\n"}),
     )
@@ -411,14 +412,14 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
         "fullText contains 'x\\' or trashed = true or name contains \\'\\\\'"
     );
 
-    let r = g.act("a1", "recent", json!({"limit": 3})).await.unwrap();
+    let r = g.act(A1, "recent", json!({"limit": 3})).await.unwrap();
     assert_eq!(
         g.sent("list_recent_files"),
         json!({"pageSize": 3, "snippetVerbosity": "BRIEF"})
     );
     assert_eq!(r["files"].as_array().unwrap().len(), 3);
 
-    let r = g.act("a1", "read", json!({"id": "f1"})).await.unwrap();
+    let r = g.act(A1, "read", json!({"id": "f1"})).await.unwrap();
     assert_eq!(g.sent("read_file_content"), json!({"fileId": "f1"}));
     assert_eq!(
         r,
@@ -429,10 +430,10 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     // A long file comes in windows, nothing lost between them.
     let long: String = ('a'..='z').cycle().take(client::WINDOW + 5).collect();
     g.mode.lock().unwrap().content = Some(long.clone());
-    let first = g.act("a1", "read", json!({"id": "f1"})).await.unwrap();
+    let first = g.act(A1, "read", json!({"id": "f1"})).await.unwrap();
     assert_eq!(first["next"], client::WINDOW);
     let rest = g
-        .act("a1", "read", json!({"id": "f1", "from": client::WINDOW}))
+        .act(A1, "read", json!({"id": "f1", "from": client::WINDOW}))
         .await
         .unwrap();
     assert_eq!(rest["next"], Value::Null);
@@ -446,7 +447,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     );
     // A file with no text is said so, in fixed words.
     g.mode.lock().unwrap().content = Some(String::new());
-    let e = g.act("a1", "read", json!({"id": "f1"})).await.unwrap_err();
+    let e = g.act(A1, "read", json!({"id": "f1"})).await.unwrap_err();
     assert!(
         e.message.contains("can't give that file as text"),
         "{}",
@@ -514,7 +515,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
             json!({"id": "f1", "find": "x", "with": "y", "searchByRegex": true}),
         ),
     ] {
-        let e = g.act("a1", action, args.clone()).await.unwrap_err();
+        let e = g.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert_eq!(g.calls(), 0);
@@ -530,7 +531,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     // FR-009, FR-011: ben has no grant, and ana's is never his.
     let g = served().await;
-    let r = g.act("b1", "find", json!({"words": "log"})).await.unwrap();
+    let r = g.act(B1, "find", json!({"words": "log"})).await.unwrap();
     assert_eq!(r["connected"], false);
     assert_eq!(g.calls(), 0);
     let d =
@@ -539,12 +540,12 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
             .await;
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].kind, DeliveryKind::Connect);
-    let card = g.w.delivered("ben", "b1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ben", B1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Connect Google Drive and Docs"), "{html}");
     // A change of ben's is not asked about either: he connects first.
     let r = g
-        .act("b1", "create", json!({"title": "x", "text": "y"}))
+        .act(B1, "create", json!({"title": "x", "text": "y"}))
         .await;
     assert_eq!(g.calls(), 0, "{r:?}");
     // The operator's status: each person's own.
@@ -573,7 +574,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     assert_eq!(status("ana").await["missing"], json!(["update_doc"]));
     g.mode.lock().unwrap().lacks = None;
     // Ana's agent reads with ana's grant.
-    g.act("a1", "recent", json!({})).await.unwrap();
+    g.act(A1, "recent", json!({})).await.unwrap();
     assert_eq!(g.drive.last().bearer.as_deref(), Some("at-docs"));
 }
 
@@ -581,14 +582,14 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
 async fn the_servers_failing_is_said_in_fixed_words() {
     let g = served().await;
     g.mode.lock().unwrap().fails = Some(500);
-    let e = g.act("a1", "recent", json!({})).await.unwrap_err();
+    let e = g.act(A1, "recent", json!({})).await.unwrap_err();
     assert_eq!(e.status, 502);
     assert!(!e.message.contains("oops"));
     *g.mode.lock().unwrap() = Mode {
         reason: Some("AdminPolicyBlock"),
         ..Mode::default()
     };
-    let e = g.act("a1", "read", json!({"id": "f1"})).await.unwrap_err();
+    let e = g.act(A1, "read", json!({"id": "f1"})).await.unwrap_err();
     assert!(e.message.contains("administrator"), "{}", e.message);
 }
 
@@ -598,11 +599,11 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
     let g = served().await;
     let create = json!({"title": " Packing list ", "text": "Tent\n\nStove"});
     // Asked: nothing is sent until the person says yes.
-    let asked = g.act("a1", "create", create.clone()).await.unwrap();
+    let asked = g.act(A1, "create", create.clone()).await.unwrap();
     assert_eq!(asked["asked"], true, "{asked}");
     assert_eq!(g.calls(), 0);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card = g.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ana", A1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Create this document in your Google Drive?"));
     assert!(html.contains("Packing list") && html.contains("Stove"));
@@ -622,10 +623,10 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
     // An edit's card names the document as Drive does, read as the
     // person when it is drawn; the text is whole.
     let append = json!({"id": "f1", "text": "12 May: serviced."});
-    g.act("a1", "append", append.clone()).await.unwrap();
+    g.act(A1, "append", append.clone()).await.unwrap();
     assert_eq!(g.count("update_doc"), 0);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card = g.w.delivered("ana", "a1", d.last().unwrap()).await.unwrap();
+    let card = g.w.delivered("ana", A1, d.last().unwrap()).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Add this to the end of your document?"));
     assert!(html.contains("12 May: serviced.") && html.contains("House log"));
@@ -731,7 +732,7 @@ async fn googles_own_confirmation_is_the_persons_after_seshs_ask() {
             .unwrap();
     assert_eq!(o.result["asked"], true);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let ask = g.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let ask = g.w.delivered("ana", A1, &d[0]).await.unwrap();
     let Pressed::Opened(card) = g.w.press(&ask, "yes", json!({})).await.unwrap() else {
         panic!("Google's confirmation in the ask's place")
     };
@@ -768,7 +769,7 @@ async fn a_shared_files_read_waits_for_the_person_and_goes_with_the_next_same_ca
     // FR-001: Google asks before a file someone else shared is read.
     let g = served().await;
     g.mode.lock().unwrap().asks = Some("read_file_content");
-    let r = g.act("a1", "read", json!({"id": "f1"})).await.unwrap();
+    let r = g.act(A1, "read", json!({"id": "f1"})).await.unwrap();
     assert_eq!(r["confirming"], true, "{r}");
     assert!(!r.to_string().contains("boiler"));
     let d =
@@ -778,7 +779,7 @@ async fn a_shared_files_read_waits_for_the_person_and_goes_with_the_next_same_ca
             .into_iter()
             .find(|d| d.kind == DeliveryKind::Confirm)
             .expect("a confirmation");
-    let card = g.w.delivered("ana", "a1", &d).await.unwrap();
+    let card = g.w.delivered("ana", A1, &d).await.unwrap();
     let Pressed::Said(said) = g.w.press(&card, "allow", json!({})).await.unwrap() else {
         panic!("words")
     };
@@ -788,7 +789,7 @@ async fn a_shared_files_read_waits_for_the_person_and_goes_with_the_next_same_ca
         1,
         "nothing is read on the answer"
     );
-    let r = g.act("a1", "read", json!({"id": "f1"})).await.unwrap();
+    let r = g.act(A1, "read", json!({"id": "f1"})).await.unwrap();
     assert_eq!(r["title"], "House log");
     let last = g.drive.last().json();
     assert_eq!(last["params"]["requestState"], "st-1");

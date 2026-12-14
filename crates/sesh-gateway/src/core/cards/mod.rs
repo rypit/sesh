@@ -31,7 +31,7 @@ pub mod routes;
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::{Actor, AgentId, Cx, Grant, Owner, Refusal};
-use super::data::{self, Scope};
+use super::data::{self, AgentRef, Scope};
 use super::declare::{Feature, Words};
 use super::effects::{Delivery, DeliveryKind};
 use super::kernel::{Kernel, Refused};
@@ -249,7 +249,7 @@ impl Kernel {
                 rows.execute(
                     "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
                      created_at, expires_at, one_use) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-                    &[&rid, &o, &f, &c, &about, &agent, &sha, &now, &(now + lifetime), &one_use],
+                    &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &one_use],
                 )
                 .await
             })
@@ -410,7 +410,7 @@ impl Kernel {
             feature: feature.into(),
             card: card.into(),
             about: g.get("about"),
-            agent: g.get("agent"),
+            agent: data::agent_col_opt(&g, "agent").map_err(|_| bad())?,
             used: g.get::<_, Option<i64>>("used_at").is_some(),
         };
         // The person must still be one.

@@ -10,6 +10,7 @@ use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
 use crate::core::testing::fakes::{Asked, FakeService};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -236,7 +237,7 @@ impl Gc {
 
     /// Calls a change as ana's agent: it asks. The card it put up.
     async fn asked(&self, action: &str, args: Value) -> String {
-        let o = self.act("a1", action, args).await.expect("it asks");
+        let o = self.act(A1, action, args).await.expect("it asks");
         assert_eq!(o["asked"], true, "{o}");
         let d = self
             .w
@@ -245,7 +246,7 @@ impl Gc {
             .await;
         let card = self
             .w
-            .delivered("ana", "a1", d.last().unwrap())
+            .delivered("ana", A1, d.last().unwrap())
             .await
             .unwrap();
         self.w.draw(&card).await.unwrap()
@@ -332,7 +333,7 @@ async fn each_read_sends_only_its_contracts_request_and_maps_only_its_fields() {
     // FR-005, FR-008; contracts/people-api.md
     let g = served().await;
     let r = g
-        .act("a1", "find", json!({"words": " Jonas & co=1 "}))
+        .act(A1, "find", json!({"words": " Jonas & co=1 "}))
         .await
         .unwrap();
     let sent = g.sent("GET");
@@ -370,7 +371,7 @@ async fn each_read_sends_only_its_contracts_request_and_maps_only_its_fields() {
 
     // With no words: a page of all of them, by first name.
     let r = g
-        .act("a1", "find", json!({"limit": 2, "page": "PAGE1"}))
+        .act(A1, "find", json!({"limit": 2, "page": "PAGE1"}))
         .await
         .unwrap();
     let sent = g.sent("GET").pop().unwrap();
@@ -388,7 +389,7 @@ async fn each_read_sends_only_its_contracts_request_and_maps_only_its_fields() {
     assert_eq!(r["contacts"].as_array().unwrap().len(), 2);
     assert_eq!(r["next"], "PAGE2");
 
-    let r = g.act("a1", "get", json!({"id": "c1"})).await.unwrap();
+    let r = g.act(A1, "get", json!({"id": "c1"})).await.unwrap();
     let sent = g.sent("GET").pop().unwrap();
     assert_eq!(sent.path, "/v1/people/c1");
     assert_eq!(
@@ -457,10 +458,7 @@ async fn a_search_that_found_nothing_is_warmed_and_tried_once_more() {
     // contracts/people-api.md: Google's search cache fills lazily.
     let g = served().await;
     g.mode.lock().unwrap().cold = true;
-    let r = g
-        .act("a1", "find", json!({"words": "Jonas"}))
-        .await
-        .unwrap();
+    let r = g.act(A1, "find", json!({"words": "Jonas"})).await.unwrap();
     assert_eq!(r["contacts"].as_array().unwrap().len(), 2);
     let sent = g.sent("GET");
     assert_eq!(sent.len(), 3);
@@ -470,10 +468,7 @@ async fn a_search_that_found_nothing_is_warmed_and_tried_once_more() {
     );
     assert_eq!(query(&sent[2]), query(&sent[0]));
     // Nobody by that name: three requests, and no more.
-    let r = g
-        .act("a1", "find", json!({"words": "nobody"}))
-        .await
-        .unwrap();
+    let r = g.act(A1, "find", json!({"words": "nobody"})).await.unwrap();
     assert_eq!(r, json!({"contacts": [], "next": null}));
     assert_eq!(g.sent("GET").len(), 6);
 }
@@ -519,7 +514,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
         ("remove", json!({"id": "people/c1"})),
         ("remove", json!({"id": "c1", "forever": true})),
     ] {
-        let e = g.act("a1", action, args.clone()).await.unwrap_err();
+        let e = g.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert!(g.server.seen().is_empty());
@@ -535,7 +530,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     // FR-004; SC-003: ben has no grant, and ana's is never his.
     let g = served().await;
-    let r = g.act("b1", "find", json!({})).await.unwrap();
+    let r = g.act(B1, "find", json!({})).await.unwrap();
     assert_eq!(r["connected"], false);
     assert!(g.server.seen().is_empty());
     let d =
@@ -544,7 +539,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
             .await;
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].kind, DeliveryKind::Connect);
-    let card = g.w.delivered("ben", "b1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ben", B1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Connect Google Contacts"), "{html}");
     let status = |who: &'static str| {
@@ -574,18 +569,18 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
         (418, 502, "Google Contacts refused"),
     ] {
         g.mode.lock().unwrap().fails = Some(fails);
-        let e = g.act("a1", "get", json!({"id": "c1"})).await.unwrap_err();
+        let e = g.act(A1, "get", json!({"id": "c1"})).await.unwrap_err();
         assert_eq!(e.status, status, "{fails}");
         assert!(e.message.contains(words), "{fails}: {}", e.message);
         assert!(!e.message.contains("oops"));
     }
     g.mode.lock().unwrap().fails = None;
-    let e = g.act("a1", "get", json!({"id": "c404"})).await.unwrap_err();
+    let e = g.act(A1, "get", json!({"id": "c404"})).await.unwrap_err();
     assert_eq!(e.status, 404);
     assert!(!e.message.contains("IGNORE"));
     // A profile is no contact, whatever its id looks like.
     g.mode.lock().unwrap().profile = true;
-    let e = g.act("a1", "get", json!({"id": "c1"})).await.unwrap_err();
+    let e = g.act(A1, "get", json!({"id": "c1"})).await.unwrap_err();
     assert_eq!(e.status, 404);
 }
 
@@ -791,14 +786,14 @@ async fn a_remove_names_the_contact_and_asks_every_time() {
     assert!(deletes[0].query.is_empty() && deletes[0].body.is_empty());
     // The agent's same call again is told what came of it, once; after
     // that the same remove is a new ask: asked every time.
-    let o = g.act("a1", "remove", json!({"id": "c1"})).await.unwrap();
+    let o = g.act(A1, "remove", json!({"id": "c1"})).await.unwrap();
     assert_eq!(o, json!({"removed": "c1"}));
     g.asked("remove", json!({"id": "c1"})).await;
     let r = g.answer(Answer::No).await;
     assert!(!matches!(r, Ok(Answered::Ran("done"))), "{r:?}");
     assert_eq!(g.sent("DELETE").len(), 1);
     // A contact that isn't there: not found, on the yes.
-    let o = g.act("a1", "remove", json!({"id": "c404"})).await.unwrap();
+    let o = g.act(A1, "remove", json!({"id": "c404"})).await.unwrap();
     assert_eq!(o["asked"], true);
     assert_eq!(ran(g.answer(Answer::Yes).await), "refused");
     assert!(g.said().await.contains("not found"));
@@ -812,7 +807,7 @@ async fn a_remove_names_the_contact_and_asks_every_time() {
     assert!(matches!(e.status, 403 | 404), "{}", e.status);
     // Ben's agent, with ana connected, removes nothing of hers.
     let before = g.server.seen().len();
-    let r = g.act("b1", "remove", json!({"id": "c1"})).await;
+    let r = g.act(B1, "remove", json!({"id": "c1"})).await;
     assert_eq!(g.server.seen().len(), before, "{r:?}");
 }
 

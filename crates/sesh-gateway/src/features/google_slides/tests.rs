@@ -10,6 +10,7 @@ use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
 use crate::core::testing::fakes::{Asked, FakeService};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -284,7 +285,7 @@ impl Gp {
 
     /// Asks as ana's agent and draws the ask's card.
     async fn asked(&self, action: &str, args: Value) -> String {
-        let r = self.act("a1", action, args).await.unwrap();
+        let r = self.act(A1, action, args).await.unwrap();
         assert_eq!(r["asked"], true, "{r}");
         let d = self
             .w
@@ -293,7 +294,7 @@ impl Gp {
             .await;
         let card = self
             .w
-            .delivered("ana", "a1", d.last().unwrap())
+            .delivered("ana", A1, d.last().unwrap())
             .await
             .unwrap();
         self.w.draw(&card).await.unwrap()
@@ -392,7 +393,7 @@ fn the_declaration_is_what_it_should_be() {
 async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields() {
     // FR-004, FR-007, FR-008; contracts/google-slides-tools.md
     let g = served().await;
-    let deck = g.act("a1", "get", json!({"id": DECK})).await.unwrap();
+    let deck = g.act(A1, "get", json!({"id": DECK})).await.unwrap();
     assert_eq!(
         g.sent("read_presentation"),
         json!({"presentationId": DECK, "fields": [
@@ -411,7 +412,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     );
 
     let page = g
-        .act("a1", "read", json!({"id": DECK, "slide": "p2"}))
+        .act(A1, "read", json!({"id": DECK, "slide": "p2"}))
         .await
         .unwrap();
     assert_eq!(
@@ -439,7 +440,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     );
     // Notes never written to are a box all the same.
     let page = g
-        .act("a1", "read", json!({"id": DECK, "slide": "p4"}))
+        .act(A1, "read", json!({"id": DECK, "slide": "p4"}))
         .await
         .unwrap();
     assert_eq!(page["boxes"], json!([]));
@@ -561,7 +562,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
             json!({"id": DECK, "slide": "p3", "objectId": "p1"}),
         ),
     ] {
-        let e = g.act("a1", action, args.clone()).await.unwrap_err();
+        let e = g.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert!(g.all().is_empty());
@@ -577,7 +578,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     // FR-002, FR-009: ben has no grant, and ana's is never his.
     let g = served().await;
-    let r = g.act("b1", "get", json!({"id": DECK})).await.unwrap();
+    let r = g.act(B1, "get", json!({"id": DECK})).await.unwrap();
     assert_eq!(r["connected"], false);
     assert!(g.all().is_empty());
     let d =
@@ -586,12 +587,12 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
             .await;
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].kind, DeliveryKind::Connect);
-    let card = g.w.delivered("ben", "b1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ben", B1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Connect Google Slides"), "{html}");
     // A change of ben's is not asked about either: he connects first.
     let r = g
-        .act("b1", "remove_slide", json!({"id": DECK, "slide": "p3"}))
+        .act(B1, "remove_slide", json!({"id": DECK, "slide": "p3"}))
         .await;
     assert!(g.all().is_empty(), "{r:?}");
     // The operator's status: each person's own.
@@ -618,7 +619,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     assert_eq!(status("ana").await["missing"], json!(["read_slide_page"]));
     g.mode.lock().unwrap().lacks = None;
     // Ana's agent reads with ana's grant.
-    g.act("a1", "get", json!({"id": DECK})).await.unwrap();
+    g.act(A1, "get", json!({"id": DECK})).await.unwrap();
     assert_eq!(g.server.last().bearer.as_deref(), Some("at-slides"));
 }
 
@@ -626,7 +627,7 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
 async fn the_servers_failing_is_said_in_fixed_words() {
     let g = served().await;
     g.mode.lock().unwrap().fails = Some(500);
-    let e = g.act("a1", "get", json!({"id": DECK})).await.unwrap_err();
+    let e = g.act(A1, "get", json!({"id": DECK})).await.unwrap_err();
     assert_eq!(e.status, 502);
     assert!(!e.message.contains("oops"));
     *g.mode.lock().unwrap() = Mode {
@@ -634,7 +635,7 @@ async fn the_servers_failing_is_said_in_fixed_words() {
         ..Mode::default()
     };
     let e = g
-        .act("a1", "read", json!({"id": DECK, "slide": "p2"}))
+        .act(A1, "read", json!({"id": DECK, "slide": "p2"}))
         .await
         .unwrap_err();
     assert!(e.message.contains("administrator"), "{}", e.message);
@@ -852,7 +853,7 @@ async fn googles_own_confirmation_is_the_persons_after_seshs_ask() {
             .unwrap();
     assert_eq!(o.result["asked"], true);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let ask = g.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let ask = g.w.delivered("ana", A1, &d[0]).await.unwrap();
     let Pressed::Opened(card) = g.w.press(&ask, "yes", json!({})).await.unwrap() else {
         panic!("Google's confirmation in the ask's place")
     };

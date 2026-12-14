@@ -6,6 +6,7 @@ use super::*;
 use crate::core::cx::{Outcome, Owner};
 use crate::core::declare::{Action, Does, Print, Surfaces, ToolIn};
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::A2;
 use crate::core::testing::world::{START, World, world, world_serving};
 use serde_json::json;
 
@@ -254,7 +255,7 @@ async fn a_search_of_every_kind_reads_only_the_features_the_agent_is_granted() {
     let w = world(REG, |_| {}).await;
     note(&w, "ana", "ferry", FERRY).await;
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.id == "a2") {
+        for x in a.agents.iter_mut().filter(|x| x.id == A2) {
             x.features = vec!["lib".into()];
         }
     });

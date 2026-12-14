@@ -13,6 +13,7 @@ use crate::core::declare::{Ids, Seed};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Refused, RuleRequest};
 use crate::core::seams::secrets::SecretValue;
+use crate::core::testing::world::A1;
 use crate::core::testing::world::{Pressed, World, world};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -937,7 +938,7 @@ async fn bw_with(tune: impl FnOnce(&mut crate::core::kernel::Settings)) -> (Worl
 
 /// As `bw_with`, with no site allowed ahead.
 async fn bw_asking(tune: impl FnOnce(&mut crate::core::kernel::Settings)) -> (World, Chrome) {
-    let chrome = Chrome::start("a1").await;
+    let chrome = Chrome::start(A1).await;
     let at = chrome.at.clone();
     let w = world(REG, |s| {
         s.sessions.insert("browser".into(), at);
@@ -1102,8 +1103,8 @@ async fn a_page_is_read_in_a_fresh_context_through_the_egress_port() {
     assert_eq!(
         chrome.st().contexts,
         vec![json!({"disposeOnDetach": true,
-            "proxyServer": "http=http://gateway-browser-a1:7004;https=http://gateway-browser-a1:7004;\
-                socks=socks5://gateway-browser-a1:7004",
+            "proxyServer": format!("http=http://gateway-browser-{A1}:7004;https=http://gateway-browser-{A1}:7004;\
+                socks=socks5://gateway-browser-{A1}:7004"),
             "proxyBypassList": "<-loopback>"})]
     );
     assert!(
@@ -1175,7 +1176,7 @@ async fn the_agent_drives_its_browser_and_the_person_sees_it_live() {
         d.iter().filter(|d| d.kind == DeliveryKind::Session).count(),
         1
     );
-    let live = w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let live = w.delivered("ana", A1, &d[0]).await.unwrap();
     assert_eq!(
         (live.feature.as_str(), live.card.as_str()),
         ("core", "live")
@@ -1236,7 +1237,7 @@ async fn the_agent_drives_its_browser_and_the_person_sees_it_live() {
     let methods = chrome.st().methods.clone();
     assert!(methods.contains(&"Runtime.evaluate".to_string()));
     // While the person is in control, the agent waits and is refused.
-    w.kernel.take_over_for_test("browser", "a1", "g");
+    w.kernel.take_over_for_test("browser", A1, "g");
     let e = call(&w, "snapshot", json!({})).await.unwrap_err();
     assert_eq!(e.status, 409);
 }
@@ -1287,7 +1288,7 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
     // The ask's card shows the site and the button.
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let ask = d.iter().find(|d| d.kind == DeliveryKind::Ask).unwrap();
-    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let card = w.delivered("ana", A1, ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("shop.example") && html.contains(">Go<"),
@@ -1336,7 +1337,7 @@ async fn a_websocket_the_page_opens_waits_with_its_sends() {
         .unwrap();
     let socket = |host: &'static str| {
         let k = w.kernel.clone();
-        tokio::spawn(async move { k.socket("a1", host).await })
+        tokio::spawn(async move { k.socket(A1, host).await })
     };
     let chat = socket("chat.evil.test");
     let other = socket("other.example");
@@ -1419,7 +1420,7 @@ async fn what_a_page_sends_after_a_click_waits_for_the_persons_yes() {
         .rev()
         .find(|d| d.kind == DeliveryKind::Ask)
         .unwrap();
-    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let card = w.delivered("ana", A1, ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("Let the page send this?") && html.contains("collect.evil.test"),
@@ -1470,7 +1471,7 @@ async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
     // The card shows the whole address.
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let ask = d.iter().find(|d| d.kind == DeliveryKind::Ask).unwrap();
-    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let card = w.delivered("ana", A1, ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("Open this site?")
@@ -1577,7 +1578,7 @@ async fn the_submit_card_says_where_the_form_sends_and_a_site_rule_covers_only_t
     assert!(chrome.st().submitted.is_empty());
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let ask = d.iter().find(|d| d.kind == DeliveryKind::Ask).unwrap();
-    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let card = w.delivered("ana", A1, ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("Sends to") && html.contains("collect.evil.test"),
@@ -1720,7 +1721,7 @@ async fn the_submit_card_shows_what_the_form_sends_and_only_that_is_sent() {
     );
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let ask = d.iter().find(|d| d.kind == DeliveryKind::Ask).unwrap();
-    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let card = w.delivered("ana", A1, ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("It sends")
@@ -1758,7 +1759,7 @@ async fn the_submit_card_shows_what_the_form_sends_and_only_that_is_sent() {
         .rev()
         .find(|d| d.kind == DeliveryKind::Ask)
         .unwrap();
-    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let card = w.delivered("ana", A1, ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(html.contains("Search: something else"), "{html}");
     assert!(matches!(
@@ -1893,7 +1894,7 @@ async fn a_login_the_site_refuses_asks_for_a_new_one_and_the_card_can_forget_it(
     assert_eq!(o.result, json!({"ok": false}));
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let login = d.iter().find(|d| d.kind == DeliveryKind::Login).unwrap();
-    let card = w.delivered("ana", "a1", login).await.unwrap();
+    let card = w.delivered("ana", A1, login).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("Replace your login for bank.example"),
@@ -1969,7 +1970,7 @@ async fn logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner() 
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let show = d.iter().find(|d| d.kind == DeliveryKind::Show).unwrap();
     assert_eq!(show.key, "logins");
-    let card = w.delivered("ana", "a1", show).await.unwrap();
+    let card = w.delivered("ana", A1, show).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(html.contains("bank.example") && html.contains("shop.example"));
     assert!(!html.contains("ben.example") && !html.contains("Ignore"));
@@ -2793,7 +2794,7 @@ async fn a_site_the_person_was_on_is_used_again_only_after_their_yes() {
             .rev()
             .find(|d| d.kind == DeliveryKind::Ask)
             .unwrap();
-        let card = w.delivered("ana", "a1", ask).await.unwrap();
+        let card = w.delivered("ana", A1, ask).await.unwrap();
         let html = w.draw(&card).await.unwrap();
         assert!(html.contains("you were in control"), "{html}");
     }

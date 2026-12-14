@@ -8,6 +8,7 @@ use crate::core::cx::RunId;
 use crate::core::declare::Does;
 use crate::core::testing::ROLE;
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::A1;
 use crate::core::testing::world::{START, World, world};
 use axum::http::header;
 use serde_json::json;
@@ -489,7 +490,7 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
         "Send this item?",
         "Approval<span class=by><bdi dir=auto>Robin</bdi> asks</span>",
         // Its id, with every argument, under "Exactly what will be done".
-        "<dt>Agent</dt><dd><bdi dir=auto>a1</bdi></dd>",
+        "<dt>Agent</dt><dd><bdi dir=auto>00000000-0000-4000-8000-0000000000a1</bdi></dd>",
         "data-act=yes",
         ">Send</button>",
         ">Don&#39;t send</button>",
@@ -616,7 +617,7 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
         .unwrap()
         .unwrap();
     let rule =
-        w.db.admin_rows("SELECT scope::text, agent, expires_at FROM standing_rules")
+        w.db.admin_rows("SELECT scope::text, agent::text, expires_at FROM standing_rules")
             .await;
     assert_eq!(rule.len(), 1);
     assert_eq!(
@@ -663,7 +664,7 @@ async fn a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere() {
         o.told
     );
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let link = w
         .kernel
         .card_address(&ana(), Some(&a1), &d[0])
@@ -776,7 +777,7 @@ async fn declining_a_login_card_is_audited_first_and_stores_nothing() {
         .await
         .unwrap();
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let link = w
         .kernel
         .card_address(&ana(), Some(&a1), &d[0])

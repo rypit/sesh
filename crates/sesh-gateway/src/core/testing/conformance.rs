@@ -39,7 +39,7 @@
 //! test feature, on `REGISTRY`, and on a feature built to fail.
 
 use super::ROLE;
-use super::world::{World, world};
+use super::world::{A1, World, world};
 use crate::core::cards::model::{Style, hostile_texts, render};
 use crate::core::cards::{CORE, Texts};
 use crate::core::credentials::{store_key, valid_name};
@@ -1013,7 +1013,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             if matches!(d.kind, DeliveryKind::Show | DeliveryKind::Note)
                 && d.feature == f.id
                 && w.kernel
-                    .card_address(&Owner("ana".into()), Some(&AgentId("a1".into())), &d)
+                    .card_address(&Owner("ana".into()), Some(&AgentId(A1.into())), &d)
                     .await
                     .is_none()
             {
@@ -1262,7 +1262,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
     use crate::core::hooks::{TURN_MAX, TURN_TOTAL};
     let mut problems = vec![];
     let ana = Owner("ana".into());
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let Ok(started) = w.kernel.start_chat(&a1, Some("chat-hooks")).await else {
         return vec!["hooks: no chat's run could be started".into()];
     };
