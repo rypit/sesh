@@ -24,6 +24,9 @@ services:
       LITELLM_TELEMETRY: "False"
       STORE_MODEL_IN_DB: "False"
       DISABLE_ADMIN_UI: "True"
+      # It fetches no image a message names by URL (specs/073 US4); an
+      # image comes inline, as a data: URL.
+      MAX_IMAGE_URL_DOWNLOAD_SIZE_MB: "0"
     volumes:
       - ${SESH_EVAL_DIR:?}/litellm.yaml:/app/config.yaml:ro
     ports:

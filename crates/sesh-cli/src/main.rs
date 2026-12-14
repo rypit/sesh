@@ -28,6 +28,7 @@ mod secrets;
 mod setup;
 mod up;
 mod user;
+mod ways_out;
 mod webui;
 
 use anyhow::Result;
@@ -182,6 +183,10 @@ enum Command {
         /// Restore over existing data, backing it up first.
         #[arg(long)]
         replace: bool,
+        /// The file holding the archive's passphrase (default
+        /// ~/.config/sesh/backup-passphrase).
+        #[arg(long)]
+        passphrase_file: Option<PathBuf>,
     },
     /// Check that the stack is healthy and safe.
     Doctor {
@@ -348,6 +353,34 @@ enum AgentCommand {
     List,
 }
 
+/// The variables that name another image than sesh's own (specs/073
+/// US3): a test stack's (stub mode's) alone.
+const IMAGE_OVERRIDES: [&str; 4] = [
+    "SESH_GATEWAY_IMAGE",
+    "SESH_EXECUTOR_IMAGE",
+    runtime::IMAGE_VAR,
+    "SESH_BROWSER_IMAGE",
+];
+
+/// The image overrides set in the operator's shell (read by `get`):
+/// passed to a test stack, refused for a household's, which runs the
+/// images sesh names.
+fn image_overrides(
+    stub: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, String)>> {
+    let set: Vec<(String, String)> = IMAGE_OVERRIDES
+        .iter()
+        .filter_map(|k| get(k).map(|v| (k.to_string(), v)))
+        .collect();
+    if !stub && let Some((k, _)) = set.first() {
+        anyhow::bail!(
+            "{k} is set in this shell, but only a test stack (stub mode) runs another image than sesh names; run `unset {k}` and try again"
+        );
+    }
+    Ok(set)
+}
+
 fn compose_for(dir: &Path) -> Result<DockerCompose> {
     let config = config::Config::load(dir)?;
     let files = up::write_compose_files(dir, &config)?;
@@ -371,10 +404,10 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
             webui::content_security_policy(&config.gateway.approvals_base_url),
         ),
     ];
+    // Compose gets nothing else of the shell (specs/073 US3): these by
+    // name, each a port on loopback or the stub's own.
     for var in [
         "SESH_GATEWAY_PORT",
-        "SESH_GATEWAY_IMAGE",
-        "SESH_EXECUTOR_IMAGE",
         "STUB_SCRIPT",
         "STUB_TOOLS",
         "STUB_TESTCRED_SHA256",
@@ -386,17 +419,29 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
             vars.push((var.to_string(), value));
         }
     }
+    vars.extend(image_overrides(init::is_stub(&config), |k| {
+        std::env::var(k).ok()
+    })?);
     if let Some(name) = &config.inference.api_key_env
         && let Ok(value) = std::env::var(name)
     {
         vars.push(("SESH_INFERENCE_API_KEY".to_string(), value));
     }
-    Ok(DockerCompose {
+    let mut compose = DockerCompose {
         project: "sesh".into(),
         files,
         env_file: dir.join(secrets::FILE_NAME),
         vars,
-    })
+    };
+    // The gateway image by its id, resolved once (specs/073 US6): the
+    // image whose schema `sesh up` runs is the one that then serves, even
+    // if its tag moves meanwhile.
+    let gateway = compose.gateway_image();
+    if let Some(id) = compose.image_id(&gateway) {
+        compose.vars.retain(|(k, _)| k != "SESH_GATEWAY_IMAGE");
+        compose.vars.push(("SESH_GATEWAY_IMAGE".to_string(), id));
+    }
+    Ok(compose)
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
@@ -716,9 +761,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("{line}");
             }
         }
-        Command::Restore { archive, replace } => {
+        Command::Restore {
+            archive,
+            replace,
+            passphrase_file,
+        } => {
             // Everything is checked before anything changes (FR-004).
-            let checked = backup::check(&dir, &archive)?;
+            let checked = backup::check(&dir, &archive, passphrase_file.as_deref())?;
             let probe = DockerCompose {
                 project: "sesh".into(),
                 files: vec![],
@@ -742,8 +791,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             let _lock = secrets::RotationLock::take(&dir)?;
             backup::restore_files(&dir, &checked)?;
-            backup::restore_data(&dir, &compose_for(&dir)?, &checked)?;
-            for line in backup::restored(&archive, &checked) {
+            let mut compose = compose_for(&dir)?;
+            // The archive holds no store key (specs/073 US2). On a machine
+            // without its own, Compose still reads the whole file to start
+            // Postgres alone: a stand-in for this one call, never written,
+            // and the secret store isn't started.
+            if secrets::Secrets::load(&dir)?
+                .get(backup::STORE_KEY)
+                .is_none()
+            {
+                compose
+                    .vars
+                    .push((backup::STORE_KEY.into(), "none-until-restored".into()));
+            }
+            backup::restore_data(&dir, &compose, &checked)?;
+            for line in backup::restored(&dir, &archive, &checked) {
                 println!("{line}");
             }
         }
@@ -893,5 +955,21 @@ mod tests {
         assert_eq!(words, ["notes", "add", "ana", "--text", "x y", "--pinned"]);
         let c = Cli::try_parse_from(["sesh", "doctor", "--json"]).unwrap();
         assert!(matches!(c.command, Command::Doctor { json: true }));
+    }
+
+    #[test]
+    fn only_a_test_stack_runs_another_image() {
+        // specs/073 US3 (F22).
+        let shell = |k: &str| (k == "SESH_BROWSER_IMAGE").then(|| "evil:latest".to_string());
+        let e = image_overrides(false, shell).unwrap_err().to_string();
+        assert!(
+            e.contains("SESH_BROWSER_IMAGE") && e.contains("unset"),
+            "{e}"
+        );
+        assert_eq!(
+            image_overrides(true, shell).unwrap(),
+            [("SESH_BROWSER_IMAGE".to_string(), "evil:latest".to_string())]
+        );
+        assert!(image_overrides(false, |_| None).unwrap().is_empty());
     }
 }

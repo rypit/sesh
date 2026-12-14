@@ -62,7 +62,7 @@ WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
-    npm ci --no-audit --no-fund
+    npm ci --no-audit --no-fund --ignore-scripts
 COPY executor/src ./src
 RUN npm run build \
  && cp "$(node -p 'require.resolve("@cloudflare/workerd-linux-" + (process.arch === "x64" ? "64" : "arm64") + "/bin/workerd")')" /workerd
@@ -74,7 +74,7 @@ WORKDIR /src
 COPY runtime/package.json runtime/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
-    npm ci --no-audit --no-fund
+    npm ci --no-audit --no-fund --ignore-scripts
 COPY runtime/build.mjs runtime/guard.mjs ./
 COPY runtime/src ./src
 COPY runtime/test ./test

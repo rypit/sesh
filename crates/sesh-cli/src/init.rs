@@ -267,7 +267,8 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
         report.push(format!("wrote {}", path.display()));
     }
 
-    let rendered = render::litellm_config(&config);
+    // The inference server through the router's forwarder (specs/073).
+    let rendered = render::litellm_config(&crate::ways_out::routed(&config)?);
     let path = dir.join(render::FILE_NAME);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(rendered.as_str()) {
         std::fs::write(&path, rendered)?;

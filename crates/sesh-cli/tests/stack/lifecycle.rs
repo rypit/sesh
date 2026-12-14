@@ -440,7 +440,7 @@ fn backup_and_restore(
     printed.push(out.clone());
     let rel = out
         .split_whitespace()
-        .find(|w| w.starts_with("backups/sesh-") && w.ends_with(".tar.gz"))
+        .find(|w| w.starts_with("backups/sesh-") && w.ends_with(".tar.gz.age"))
         .unwrap_or_else(|| panic!("no archive named: {out}"))
         .to_string();
     let archive = s.dir.join(&rel);
@@ -451,6 +451,20 @@ fn backup_and_restore(
         assert_eq!(mode & 0o777, 0o600, "L-SEC-037: the archive's mode");
     }
     assert!(!out.contains(password), "L-SEC-037");
+    // specs/073 US2: encrypted, and without the secret store's key, which
+    // the operator keeps themselves.
+    assert!(
+        std::fs::read(&archive)
+            .unwrap()
+            .starts_with(b"age-encryption.org/v1\n"),
+        "the archive is encrypted"
+    );
+    let store_key = std::fs::read_to_string(s.dir.join("secrets.env"))
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("INFISICAL_ENCRYPTION_KEY="))
+        .expect("the store key")
+        .to_string();
     let goals_before = s.sesh_ok(&["goal", "list", "sam"]);
     let schedules_before = s.sesh_ok(&["schedule", "list", "sam"]);
     let runs_before = s.sql("SELECT count(*) FROM run_entries");
@@ -459,7 +473,8 @@ fn backup_and_restore(
         "L-OPS-021",
         "a clean machine: the stack, its volumes and its data folder gone",
     );
-    let kept = std::env::temp_dir().join(format!("sesh-lifecycle-{}.tar.gz", std::process::id()));
+    let kept =
+        std::env::temp_dir().join(format!("sesh-lifecycle-{}.tar.gz.age", std::process::id()));
     std::fs::copy(&archive, &kept).unwrap();
     // With the on-demand services' profile, so a stopped one goes too.
     s.compose_ok(&[
@@ -491,7 +506,7 @@ fn backup_and_restore(
     let mid = bytes.len() / 2;
     bytes[mid] ^= 0xff;
     let damaged = std::env::temp_dir().join(format!(
-        "sesh-lifecycle-damaged-{}.tar.gz",
+        "sesh-lifecycle-damaged-{}.tar.gz.age",
         std::process::id()
     ));
     std::fs::write(&damaged, &bytes).unwrap();
@@ -514,6 +529,16 @@ fn backup_and_restore(
     let out = s.sesh_ok(&["restore", kept.to_str().unwrap()]);
     printed.push(out.clone());
     assert!(out.contains("run `sesh up`"), "{out}");
+    // A clean machine has no store key: the operator adds their own copy.
+    assert!(out.contains("holds no INFISICAL_ENCRYPTION_KEY"), "{out}");
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(s.dir.join("secrets.env"))
+            .unwrap();
+        writeln!(f, "{store_key}").unwrap();
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

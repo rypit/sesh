@@ -116,6 +116,53 @@ pub trait Compose {
     /// What an image prints when run with `args`, with no network (the
     /// gateway image's `--version`, specs/017).
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String>;
+    /// The gateway image this command runs and asks: its id, resolved
+    /// once per command (specs/073 US6), so the schema it runs as the
+    /// database owner is the image's that then serves.
+    fn gateway_image(&self) -> String {
+        crate::gateway_image::DEFAULT.to_string()
+    }
+    /// Each service's image as the Compose files name it, by service
+    /// (the doctor's `images`, specs/073 US3).
+    fn configured_images(&self) -> Result<Vec<(String, String)>>;
+    /// When an image was built (Docker's `Created`, RFC 3339), or `None`
+    /// when Docker has no such image (the doctor's `image-age`).
+    fn image_created(&self, image: &str) -> Result<Option<String>>;
+}
+
+/// What `docker` and `docker compose` get of the operator's environment
+/// (specs/073 US3): where the programs are, the home their settings are
+/// in, and Docker's own client settings. Nothing else of the shell
+/// reaches Compose's interpolation: the stack's values are the ones sesh
+/// passes, by name.
+pub const HOST_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_CERT_PATH",
+    "DOCKER_TLS_VERIFY",
+    // An `ssh://` DOCKER_HOST signs in with the operator's agent.
+    "SSH_AUTH_SOCK",
+];
+
+/// `docker`, with a cleared environment but [`HOST_ENV`], read by `get`.
+fn docker_with(get: impl Fn(&str) -> Option<String>) -> Command {
+    let mut c = Command::new("docker");
+    c.env_clear();
+    for k in HOST_ENV {
+        if let Some(v) = get(k) {
+            c.env(k, v);
+        }
+    }
+    c
+}
+
+/// `docker`, with the operator's environment cleared but [`HOST_ENV`].
+fn docker() -> Command {
+    docker_with(|k| std::env::var(k).ok())
 }
 
 /// How long an image's one-shot answer (`--version`, `schema`,
@@ -133,7 +180,10 @@ pub struct DockerCompose {
 
 impl DockerCompose {
     fn command(&self) -> Command {
-        let mut c = Command::new("docker");
+        self.command_with(docker())
+    }
+
+    fn command_with(&self, mut c: Command) -> Command {
         c.arg("compose").arg("-p").arg(&self.project);
         c.arg("--env-file").arg(&self.env_file);
         for f in &self.files {
@@ -146,7 +196,7 @@ impl DockerCompose {
     }
 
     fn docker(&self, args: &[&str]) -> Result<std::process::Output> {
-        Command::new("docker")
+        docker()
             .args(args)
             .output()
             .context("can't run `docker`; is Docker installed and running?")
@@ -176,6 +226,16 @@ impl DockerCompose {
         Ok(())
     }
 
+    /// An image's id (`sha256:…`), or `None` when Docker has no such
+    /// image or doesn't answer.
+    pub fn image_id(&self, image: &str) -> Option<String> {
+        let out = self
+            .docker(&["image", "inspect", "--format", "{{.Id}}", image])
+            .ok()?;
+        let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && id.starts_with("sha256:")).then_some(id)
+    }
+
     fn run(&self, args: &[&str]) -> Result<String> {
         let out = self
             .command()
@@ -196,6 +256,25 @@ impl DockerCompose {
 }
 
 impl Compose for DockerCompose {
+    fn gateway_image(&self) -> String {
+        self.vars
+            .iter()
+            .find(|(k, _)| k == "SESH_GATEWAY_IMAGE")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| crate::gateway_image::DEFAULT.to_string())
+    }
+
+    fn configured_images(&self) -> Result<Vec<(String, String)>> {
+        let out = self.run(&["config", "--format", "json"])?;
+        Ok(parse_configured_images(&out))
+    }
+
+    fn image_created(&self, image: &str) -> Result<Option<String>> {
+        let out = self.docker(&["image", "inspect", "--format", "{{.Created}}", image])?;
+        let created = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((out.status.success() && !created.is_empty()).then_some(created))
+    }
+
     fn exec_to_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()> {
         let mut c = self.command();
         c.args(["exec", "-T", service]).args(args);
@@ -246,7 +325,7 @@ impl Compose for DockerCompose {
 
     fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {
         let mount = format!("{}_{volume}:/v:ro", self.project);
-        let mut c = Command::new("docker");
+        let mut c = docker();
         c.args([
             "run",
             "--rm",
@@ -268,7 +347,7 @@ impl Compose for DockerCompose {
     }
 
     fn engine(&self) -> Engine {
-        match Command::new("docker")
+        match docker()
             .args(["version", "--format", "{{.Server.Version}}"])
             .output()
         {
@@ -288,7 +367,7 @@ impl Compose for DockerCompose {
         );
         let mut a = vec!["run", "--rm", "--name", &name, "--network", "none", image];
         a.extend_from_slice(args);
-        let mut child = Command::new("docker")
+        let mut child = docker()
             .args(&a)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -333,7 +412,7 @@ impl Compose for DockerCompose {
             bail!("can't create volume {volume}");
         }
         let mount = format!("{name}:/v");
-        let mut c = Command::new("docker");
+        let mut c = docker();
         c.args([
             "run",
             "--rm",
@@ -592,9 +671,84 @@ fn service_state(v: &Value) -> ServiceState {
     }
 }
 
+/// Each service's image from `docker compose config --format json`.
+fn parse_configured_images(json: &str) -> Vec<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let mut out: Vec<(String, String)> = v["services"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, s)| Some((k.clone(), s["image"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compose_gets_only_dockers_settings_and_what_sesh_passes() {
+        // specs/073 US3 (F22): a variable in the operator's shell, such as
+        // a test switch, an image or a secret's name, never reaches the
+        // stack; the stack's values are those sesh passes by name.
+        let shell = |k: &str| match k {
+            "PATH" => Some("/usr/bin".to_string()),
+            "HOME" => Some("/home/op".to_string()),
+            "DOCKER_HOST" => Some("unix:///run/docker.sock".to_string()),
+            "SESH_GATEWAY_TEST_FEATURES" | "SESH_BROWSER_IMAGE" | "LITELLM_MASTER_KEY" => {
+                Some("planted".to_string())
+            }
+            _ => None,
+        };
+        let dc = DockerCompose {
+            project: "sesh".into(),
+            files: vec![],
+            env_file: "/d/secrets.env".into(),
+            vars: vec![("SESH_DATA_DIR".into(), "/d".into())],
+        };
+        let c = dc.command_with(docker_with(shell));
+        let mut envs: Vec<(String, String)> = c
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        envs.sort();
+        assert_eq!(
+            envs,
+            [
+                ("DOCKER_HOST", "unix:///run/docker.sock"),
+                ("HOME", "/home/op"),
+                ("PATH", "/usr/bin"),
+                ("SESH_DATA_DIR", "/d"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+        );
+        // And the rest of the shell is cleared, not inherited.
+        assert!(format!("{c:?}").contains("env -i"), "{c:?}");
+    }
+
+    #[test]
+    fn configured_images_are_read_by_service() {
+        let json = r#"{"name": "sesh", "services": {"litellm": {"image": "ghcr.io/berriai/litellm:1@sha256:00"}, "gateway": {"image": "sha256:ab"}, "built": {"build": "."}}}"#;
+        assert_eq!(
+            parse_configured_images(json),
+            [
+                ("gateway", "sha256:ab"),
+                ("litellm", "ghcr.io/berriai/litellm:1@sha256:00")
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+        );
+        assert!(parse_configured_images("not json").is_empty());
+    }
 
     #[test]
     fn an_old_docker_is_told_what_to_update() {

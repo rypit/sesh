@@ -5,8 +5,12 @@
 #   SESH_DATA_DIR, SESH_WEBUI_PORT, SESH_ROUTER_PORT, SESH_INFERENCE_API_KEY,
 #   SESH_WEBUI_CSP (Open WebUI's content-security policy, specs/018)
 # Each container receives only the variables listed for it.
-# Every published port is on loopback. Open WebUI and Infisical have no
-# way out (specs/054, ADR 0052): a forwarder holds each one's port.
+# Every published port is on loopback. Only the gateway has a way out of
+# its own: a forwarder holds each other service's port (specs/054, ADR
+# 0052), and a service that fetches from the internet does so only
+# through its own proxy, which opens only what it needs (specs/073, ADR
+# 0071). A household's router reaches its inference server only through
+# `router-out`, which `sesh up` adds in `compose/ways-out.yaml`.
 # Executors (one per agent) come from the generated overlay `compose/generated.yaml`.
 # Images are pinned by tag and multi-arch index digest; upgrade deliberately.
 
@@ -56,6 +60,25 @@ x-forwarder: &forwarder
   pids_limit: 64
   healthcheck:
     test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+    start_interval: 1s
+  restart: unless-stopped
+
+# A proxy (specs/073, ADR 0071): the gateway's binary, the one way out of
+# one service that fetches from the internet, opening only what its
+# command names (`public`: public addresses on ports 80 and 443).
+x-proxy: &proxy
+  image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 64m
+  pids_limit: 128
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3128'"]
     interval: 5s
     timeout: 5s
     retries: 20
@@ -141,16 +164,16 @@ services:
       STORE_MODEL_IN_DB: "False"
       # No admin web page on the router's port (specs/063).
       DISABLE_ADMIN_UI: "True"
+      # It fetches no image a message names by URL (specs/073 US4); an
+      # image comes inline, as a data: URL.
+      MAX_IMAGE_URL_DOWNLOAD_SIZE_MB: "0"
     volumes:
       - ${SESH_DATA_DIR:?}/litellm.yaml:/app/config.yaml:ro
-    ports:
-      - "127.0.0.1:${SESH_ROUTER_PORT:-4000}:4000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     # Its database; `models` for Open WebUI; `gateway-model` for the
-    # gateway's model channel (specs/026); its edge for its port and the
-    # inference server (specs/008).
-    networks: [litellm-db, models, gateway-model, litellm-edge]
+    # gateway's model channel (specs/026); `router-front` for its port.
+    # No way out (specs/073): a household's inference server is reached
+    # through `router-out` (compose/ways-out.yaml).
+    networks: [litellm-db, models, gateway-model, router-front]
     read_only: true
     tmpfs: [/tmp, /root/.cache]
     cap_drop: [ALL]
@@ -167,7 +190,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # Started with it, so `compose up litellm` brings its port.
+      router-port:
+        condition: service_started
     restart: unless-stopped
+
+  # The router's port on the host's loopback (specs/073, ADR 0071).
+  router-port:
+    <<: *forwarder
+    command: ["forward", "8080", "litellm:4000"]
+    ports:
+      - "127.0.0.1:${SESH_ROUTER_PORT:-4000}:8080"
+    networks: [router-front, router-edge]
 
   open-webui:
     image: ghcr.io/open-webui/open-webui:v0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10
@@ -413,14 +447,17 @@ services:
   ntfy:
     image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
     command: ["serve", "--config", "/etc/ntfy/server.yml"]
+    # Its upstream push relay, if any, only through `ntfy-out`, which
+    # opens that one host (specs/073).
+    environment:
+      HTTPS_PROXY: http://ntfy-out:3128
+      HTTP_PROXY: http://ntfy-out:3128
     volumes:
       - ${SESH_DATA_DIR:?}/compose/ntfy-server.yml:/etc/ntfy/server.yml:ro
       - ntfy-data:/var/lib/ntfy
-    ports:
-      - "127.0.0.1:${SESH_NTFY_PORT:-8090}:80"
-    # The gateway publishes on `notify`; its edge carries its port (and
-    # any upstream push relay) (specs/008).
-    networks: [notify, ntfy-edge]
+    # The gateway publishes on `notify`; `ntfy-front` for its port, held
+    # by `ntfy-port`; `ntfy-proxy` to its proxy (specs/073).
+    networks: [notify, ntfy-front, ntfy-proxy]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -434,7 +471,29 @@ services:
       retries: 20
       start_period: 60s
       start_interval: 1s
+    depends_on:
+      # Started with it, so `compose up ntfy` brings its port and its
+      # way out.
+      ntfy-port:
+        condition: service_started
+      ntfy-out:
+        condition: service_started
     restart: unless-stopped
+
+  # ntfy's port on the host's loopback (specs/073, ADR 0071).
+  ntfy-port:
+    <<: *forwarder
+    command: ["forward", "8080", "ntfy:80"]
+    ports:
+      - "127.0.0.1:${SESH_NTFY_PORT:-8090}:8080"
+    networks: [ntfy-front, ntfy-edge]
+
+  # ntfy's way out: its upstream push relay only, or nothing. `sesh up`
+  # sets the command from sesh.toml (compose/ways-out.yaml).
+  ntfy-out:
+    <<: *proxy
+    command: ["proxy", "3128", "none"]
+    networks: [ntfy-proxy, ntfy-egress]
 
   # Documents (specs/005, ADR 0008). Reachable only from the gateway (the
   # `docs` network is internal); it reaches Postgres on `paperless-db` and
@@ -487,8 +546,9 @@ services:
     restart: unless-stopped
 
   # Feeds (specs/006, ADR 0009). Reachable only from the gateway (the
-  # `feeds` network is internal); `feeds-egress` lets it reach publishers,
-  # and the internal `feeds-db` reaches Postgres. Never on `default`.
+  # `feeds` network is internal); it reaches publishers only through
+  # `feeds-out` (specs/073), and the internal `feeds-db` reaches Postgres.
+  # Never on `default`.
   miniflux:
     image: miniflux/miniflux:2.3.6@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf
     environment:
@@ -501,7 +561,11 @@ services:
       LISTEN_ADDR: 0.0.0.0:8080
       POLLING_FREQUENCY: "60"
       METRICS_COLLECTOR: "0"
-    networks: [feeds, feeds-egress, feeds-db]
+      # Every fetch through its proxy, which opens public addresses only,
+      # each checked as it connects, redirects included (specs/073).
+      HTTP_PROXY: http://feeds-out:3128
+      HTTPS_PROXY: http://feeds-out:3128
+    networks: [feeds, feeds-proxy, feeds-db]
     mem_limit: 256m
     pids_limit: 256
     read_only: true
@@ -509,7 +573,9 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      # On loopback, which Go never sends through HTTP_PROXY ("auto" asks
+      # 0.0.0.0, which it would, and the proxy refuses).
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "http://127.0.0.1:8080/healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -518,10 +584,19 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      feeds-out:
+        condition: service_started
     restart: unless-stopped
 
+  # Miniflux's way out: public addresses on ports 80 and 443 only.
+  feeds-out:
+    <<: *proxy
+    command: ["proxy", "3128", "public"]
+    networks: [feeds-proxy, feeds-egress]
+
   # Web search. Reachable only from the gateway (the `search` network is
-  # internal); its own `searxng-egress` network lets it reach search engines.
+  # internal); it reaches search engines only through `searxng-out`
+  # (settings.yml's `outgoing.proxies`, specs/073).
   searxng:
     image: searxng/searxng:2026.12.6-760026281@sha256:834fdc3d76da13e1a8e37a76209d327051d0a222ceed5a96d5e55de25fd173fa
     environment:
@@ -530,7 +605,7 @@ services:
       GRANIAN_HOST: 0.0.0.0
     volumes:
       - ${SESH_DATA_DIR:?}/compose/searxng-settings.yml:/etc/searxng/settings.yml:ro
-    networks: [search, searxng-egress]
+    networks: [search, searxng-proxy]
     # As its own user: the image runs as root by default.
     user: "977:977"
     read_only: true
@@ -546,7 +621,16 @@ services:
       retries: 30
       start_period: 60s
       start_interval: 1s
+    depends_on:
+      searxng-out:
+        condition: service_started
     restart: unless-stopped
+
+  # SearXNG's way out: public addresses on ports 80 and 443 only.
+  searxng-out:
+    <<: *proxy
+    command: ["proxy", "3128", "public"]
+    networks: [searxng-proxy, searxng-egress]
 
 volumes:
   postgres-data:
@@ -597,29 +681,47 @@ networks:
   infisical-front:
     internal: true
     driver_opts: *isolated
+  router-front:
+    internal: true
+    driver_opts: *isolated
+  ntfy-front:
+    internal: true
+    driver_opts: *isolated
   # Open WebUI to the gateway's chat listener, which forwards to the agent
   # runtimes and adds the live browser window (specs/010, ADR 0014).
   chat:
     internal: true
     driver_opts: *isolated
   # One member each: its published loopback port and its outbound access.
-  # Open WebUI's and Infisical's are their forwarders' (specs/054).
+  # All but the gateway's are forwarders' (specs/054, specs/073).
   webui-edge: {}
-  litellm-edge: {}
+  router-edge: {}
   gateway-edge: {}
   infisical-edge: {}
   ntfy-edge: {}
+  # A service and its proxy; the proxy's way out, its only member
+  # (specs/073, ADR 0071).
+  ntfy-proxy:
+    internal: true
+    driver_opts: *isolated
+  ntfy-egress: {}
+  searxng-proxy:
+    internal: true
+    driver_opts: *isolated
+  searxng-egress: {}
+  feeds-proxy:
+    internal: true
+    driver_opts: *isolated
+  feeds-egress: {}
   search:
     internal: true
     driver_opts: *isolated
   docs:
     internal: true
     driver_opts: *isolated
-  searxng-egress: {}
   feeds:
     internal: true
     driver_opts: *isolated
-  feeds-egress: {}
   feeds-db:
     internal: true
     driver_opts: *isolated

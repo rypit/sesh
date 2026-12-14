@@ -4,6 +4,7 @@
 - **Date**: 2026-12-13
 - **Feature**: specs/065-operator-env
 - **Supersedes / Amends**: none
+- **Amended by**: ADR 0071 (Compose gets only the variables sesh names; image overrides are a test stack's only)
 
 ## Context
 

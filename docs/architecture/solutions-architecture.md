@@ -160,7 +160,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Google Sheets | Resources | A person's own spreadsheets: a range read exactly, and cells written, rows added, a range emptied, a tab or rows and columns added, each on their yes | Google's hosted Sheets MCP server and Google's OAuth endpoints (ADR 0047) | Outside the home; reached by the `google_sheets` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | The person's own grant, scope `spreadsheets` only; a spreadsheet is found and created through Drive, not here; cells are outside text; no action takes a batch-update request |
 | Google Slides | Resources | A person's own presentations: the slides listed, one slide's text boxes and notes read, and a slide added, a box's text replaced, a text replaced everywhere, a slide moved or removed, each on their yes | Google's hosted Slides MCP server and Google's OAuth endpoints (ADR 0047) | Outside the home; reached by the `google_slides` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | The person's own grant, scope `presentations` only; a presentation is found and created through Drive, not here; slide text is outside text; every request of a batch update is built by the feature, none taken from an agent; no thumbnail |
 | Google Contacts | Resources | A person's own contacts: found and read, and added, changed or removed on their yes | Google's People REST API and Google's OAuth endpoints (ADR 0046) | Outside the home; reached by the `google_contacts` feature (`client.rs`) through the core's `cx.rest`, and the core's one OAuth seam | A grant of its own per person (`contacts` alone: never "Other contacts", never a directory); the one REST API of Google's the gateway calls, until Google's server for contacts can write; nothing is stored or indexed; a change carries the mark of a read made in the same call, so it overwrites nothing it didn't read; no group, photo or merge |
-| Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
+| Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); publishers only through its proxy (ADR 0071) and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat (an address bar, the pointer, the keyboard; a pointer drawn over the picture) | Chromium (Debian), headed on a virtual display of its own (Xvfb) and undisguised, driven by the gateway over CDP (ADR 0013, ADR 0050) | Hardened container per agent, one network to the gateway; the display listens on no network | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
 | Gateway database | Resources | The core's tables and each feature's (memories, schedules, goals, files, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24) |
@@ -396,7 +396,9 @@ and the audit log.
   Before a feed is added, the gateway resolves its host and refuses it
   unless every address is public (the browser proxy's rule), so the
   home network is refused even if Miniflux's own block were off
-  (ADR 0026).
+  (ADR 0026). Every fetch Miniflux makes afterwards, redirects
+  included, goes through its proxy, which checks the address it
+  connects to by the same rule (ADR 0071).
 - Every outside reply a feature reads is size-limited (2 MiB by
   default; 16 MiB for Paperless, the upload limit for
   a file), through one module, `limits.rs`. A reply over its limit is
@@ -406,8 +408,8 @@ and the audit log.
   attempts the injected call, even if the gateway refuses it. The eval
   project runs its own browser, hardened like the household's, which
   reaches only the fake sites through the eval gateway's egress proxy.
-- The stub stack's testing relaxations (private fetches for Miniflux and
-  the browser, logins over plain http, the test features) are listed in
+- The stub stack's testing relaxations (private fetches for Miniflux's
+  proxy and the browser, logins over plain http, the test features) are listed in
   one table and applied in one overlay and one function;
   `SESH_STUB_STRICT=1` runs the stub stack without them, and
   `strict_stack` checks each protection holds.
@@ -473,12 +475,20 @@ and the audit log.
   (ADR 0011; see Network layout).
 - Published ports are on loopback only. People reach Open WebUI and ntfy
   over Tailscale only.
-- Agents reach only the gateway. LiteLLM reaches the inference server;
-  the gateway, SearXNG and Miniflux reach the internet for their named
-  resources, each from its own edge or egress network.
-- Open WebUI and Infisical keep outbound access through their edge
-  networks, which they need for their published ports; Compose can't
-  filter egress, so host firewall rules are a recorded follow-up.
+- Agents reach only the gateway. Only the gateway has a way out of its
+  own. Open WebUI, Infisical, LiteLLM, ntfy, SearXNG and Miniflux are on
+  internal networks only: a forwarder holds each published port
+  (ADR 0052, ADR 0071), and each way out is one small process that
+  opens only what its service needs (ADR 0071):
+  - LiteLLM reaches the household's inference server through
+    `router-out`, which forwards to that one address (plain http; the
+    router's config names `router-out` in its place);
+  - ntfy reaches its iOS upstream (ntfy.sh by default) through
+    `ntfy-out`, which opens that one host, or nothing when none is set;
+  - SearXNG and Miniflux reach the internet through `searxng-out` and
+    `feeds-out`, which open public addresses on ports 80 and 443 only,
+    each checked as it connects, so the home network, the host and the
+    tailnet are refused.
 - `sesh doctor` (`network-layout`) fails when a container is on a
   network outside its row, when the old shared network exists, or when
   the database login rules don't match the networks' ranges.
@@ -726,17 +736,25 @@ granted scripts, its code executor).
   recover roughly 5GB.
 - The macOS GPU wired limit defaults to about 75% of RAM. Raise
   `iogpu.wired_limit_mb` only if a larger model needs it.
-- **Backups** (ADR 0024):
-  - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz`
+- **Backups** (ADR 0024, ADR 0071):
+  - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz.age`
     (operator-only, mode 0600): a dump of each service's database, the
     volumes that hold data (Paperless documents, Open WebUI uploads,
     agent runtimes' data, browser profiles; each volume's writer is
     paused while it's copied), `sesh.toml`, the secrets and their
     record, the gateway's files, and a manifest with each entry's
-    checksum. It holds every secret, so keep it as safe as the server.
-    It prints no secret value.
-  - `sesh restore <archive>` checks every checksum and both versions
-    before changing anything, then puts back the files and volumes,
+    checksum. It is encrypted (age, a passphrase with scrypt) with the
+    passphrase in `~/.config/sesh/backup-passphrase`, outside the data
+    folder, which the first backup makes and the operator keeps a copy
+    of. It holds every secret but the secret store's key
+    (`INFISICAL_ENCRYPTION_KEY`), which the operator keeps themselves.
+    It prints no secret value. The data folder itself is not encrypted:
+    a machine backup of it, Time Machine's included, copies every
+    secret in the clear, so it is left out of one or that backup is
+    encrypted; `sesh backup` says so.
+  - `sesh restore <archive>` (`--passphrase-file` for another
+    passphrase) opens it and checks every checksum and both versions
+    before changing anything, keeps this machine's secret store key, then puts back the files and volumes,
     restores each database as the superuser into an empty one, and
     hands its objects to the service's role. It refuses a machine that
     already holds sesh data unless given `--replace`, which backs that
@@ -790,10 +808,15 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 | --- | --- | --- | --- |
 | Database | yes | Postgres and one storing service | `litellm-db`, `openwebui-db`, `gateway-db`, `infisical-db`, `paperless-db`, `feeds-db` |
 | Pair | yes | the two ends of one link | `models` (Open WebUI, LiteLLM), `secrets` (gateway, Infisical), `notify` (gateway, ntfy) |
-| Edge | no | one service only, for its published port and outbound access | `webui-edge`, `litellm-edge`, `gateway-edge`, `infisical-edge`, `ntfy-edge` |
+| Edge | no | one service only, for its published port and outbound access | `webui-edge`, `router-edge`, `gateway-edge`, `infisical-edge`, `ntfy-edge`, and each proxy's egress network: `ntfy-egress`, `searxng-egress`, `feeds-egress`, `router-egress` |
 
-- The resource networks (`search`, `docs`, `feeds`), the egress
-  networks (`searxng-egress`, `feeds-egress`), each Redis's own network
+- Every edge network but the gateway's belongs to a forwarder or a
+  proxy, joined to its one service by an internal network of the two
+  (`webui-front`, `infisical-front`, `router-front`, `ntfy-front`;
+  `ntfy-proxy`, `searxng-proxy`, `feeds-proxy`, `router-out`) (ADR 0052,
+  ADR 0071). `router-out` and its networks exist only in a household
+  stack, from `compose/ways-out.yaml`.
+- The resource networks (`search`, `docs`, `feeds`), each Redis's own network
   and each executor's `exec-<agent>` network are as before (an
   executor and its network exist only for an agent granted scripts,
   ADR 0044).
