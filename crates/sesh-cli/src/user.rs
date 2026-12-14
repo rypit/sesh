@@ -135,11 +135,11 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
         .agents
         .into_iter()
         .filter(|a| a.owner == name)
-        .map(|a| a.name)
+        .map(|a| crate::agent::reference(&a))
         .collect();
     if !owned.is_empty() {
         bail!(
-            "{name} still owns {}; remove them first with `sesh agent remove <name>`",
+            "{name} still owns {}; remove them first with `sesh agent remove <owner>/<name>`",
             owned.join(", ")
         );
     }
@@ -398,11 +398,11 @@ mod tests {
         assert!(
             crate::agent::add(&d, "a1", &["web".into()], "ana", None)
                 .unwrap()
-                .contains("for ana")
+                .contains("added agent ana/a1, id ")
         );
         let e = remove(&d, "ana").unwrap_err().to_string();
-        assert!(e.contains("still owns a1"), "FR-009: {e}");
-        crate::agent::remove(&d, "a1").unwrap();
+        assert!(e.contains("still owns ana/a1"), "FR-009: {e}");
+        crate::agent::remove(&d, "ana/a1").unwrap();
         remove(&d, "ana").unwrap();
     }
 

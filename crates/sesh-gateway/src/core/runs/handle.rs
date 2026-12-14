@@ -179,7 +179,7 @@ impl Cx<'_> {
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
                 &[
                     &self.owner.as_str(),
-                    &t.agent.0,
+                    &t.agent,
                     &f.id,
                     &chat,
                     &t.words.text(),

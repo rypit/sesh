@@ -38,6 +38,10 @@ tar = { version = "0.4", default-features = false }
 flate2 = "1.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "signal", "io-util"] }
 tokio-postgres = "0.7"
+# ADR 0073: an agent column is a Postgres uuid, written by sesh's own
+# ToSql; that trait writes into bytes' buffer. Already in the tree
+# through tokio-postgres.
+bytes = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 base64 = "0.23"
@@ -66,6 +70,9 @@ sha1 = "0.11"
 tokio-tungstenite = "0.30"
 tungstenite = "0.30"
 url = "2"
+# The public-suffix list, built into the binary: a standing rule never
+# widens to a whole public suffix (threat model F21, ADR 0068).
+psl = "2"
 # specs/073: `sesh backup` encrypts its archive with a passphrase (scrypt
 # and ChaCha20-Poly1305, the age format), and restore checks it.
 age = { version = "0.13", default-features = false }

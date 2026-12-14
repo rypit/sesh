@@ -130,15 +130,18 @@ The same by hand, for a script (stub mode shown):
 ```bash
 sesh init --stub
 sesh user add me
-sesh agent add test --features web,weather --owner me
+sesh agent add --features web,weather --owner me
 sesh up
 sesh doctor
 sesh eval      # can the model behind agent-main use sesh's resources?
 ```
 
-Each agent is shown as `sesh` to its owner and knows its name, whose it
-is and what day it is. `sesh agent set test --display-name max` gives
-one a name of its own; an agent's id never changes.
+Each agent is called `sesh` unless its owner's agent is given a name of
+its own, and knows its name, whose it is and what day it is. Its id is a
+UUID `sesh agent add` makes, which never changes; the operator names it
+as `<owner>/<name>` (`sesh agent set me/sesh --name max`) or by the
+start of its id. A name is any text on one line, and two people's
+agents can share one; one person's can't.
 
 Open WebUI is then on http://127.0.0.1:3000 (admin password in
 `~/.local/share/sesh/secrets.env`). The admin account runs the chat and
@@ -185,6 +188,15 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   the same host as `approvals_base_url`. If you open Open WebUI at
   another address, list it in `sesh.toml`, or the cards stay empty:
   `[gateway]` `webui_origins = ["https://chat.example.net"]`.
+- **Search engines:** web searches go to DuckDuckGo, Brave and
+  Wikipedia, through the install's own SearXNG. Each engine sees every
+  query, so pick them in `sesh.toml`, for example
+  `[searxng]` `engines = ["duckduckgo", "wikipedia"]`. Names are the Name
+  column of [SearXNG's engine list](https://docs.searxng.org/user/configured_engines.html);
+  every one this install's SearXNG knows is in
+  [deploy/searxng/engines.txt](deploy/searxng/engines.txt), and `sesh up`
+  refuses any other. An engine SearXNG ships off is turned on when you
+  name it.
 - **Your router's public address:** agents' browsers can't reach the
   home network, but a router may answer on its public (WAN) address
   too. List that address in `sesh.toml` and the gateway refuses it as
@@ -198,7 +210,7 @@ and an agent gets only the features it was granted; what each one can
 do is under [Features](#features).
 
 ```bash
-sesh agent add max --features web,google_calendar,google_mail --owner me --runtime agents-sdk
+sesh agent add --name max --features web,google_calendar,google_mail --owner me --runtime agents-sdk
 sesh up
 sesh card google_calendar connect me   # prints a link to your connect page
 ```

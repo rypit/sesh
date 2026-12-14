@@ -24,8 +24,10 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{Client, NoTls, Transaction};
 
+use super::cx::AgentId;
 pub use tokio_postgres::Row;
 pub use tokio_postgres::types::ToSql;
+use tokio_postgres::types::{FromSql, IsNull, Type};
 
 /// The parameters of a statement.
 pub type Params<'p> = [&'p (dyn ToSql + Sync)];
@@ -482,6 +484,101 @@ pub fn col<'r, T: tokio_postgres::types::FromSql<'r>>(
 }
 
 // ---------------------------------------------------------------------------
+// Agent ids
+
+/// An agent's id, bound to an agent column: every agent column is a
+/// Postgres `uuid` (ADR 0073 d6). Binding an id that is not a UUID, as
+/// `sesh agent add` writes one, fails before the query runs, so an agent
+/// column holds nothing else.
+#[derive(Clone, Copy, Debug)]
+pub struct AgentRef<'a>(pub &'a str);
+
+/// The agent column `name` of `row`, as the agents file writes the id:
+/// lowercase, with hyphens.
+pub fn agent_col(row: &Row, name: &str) -> Result<String, Error> {
+    col::<AgentId>(row, name).map(|a| a.0)
+}
+
+/// As [`agent_col`], for a column that may be NULL (an action no agent
+/// took).
+pub fn agent_col_opt(row: &Row, name: &str) -> Result<Option<String>, Error> {
+    col::<Option<AgentId>>(row, name).map(|a| a.map(|a| a.0))
+}
+
+fn uuid_bytes(id: &str) -> Option<[u8; 16]> {
+    if !sesh_core::valid_agent_id(id) {
+        return None;
+    }
+    let hex: Vec<u8> = id.bytes().filter(|&c| c != b'-').collect();
+    let mut out = [0u8; 16];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        out[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn uuid_text(b: &[u8]) -> Option<String> {
+    let b: &[u8; 16] = b.try_into().ok()?;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    ))
+}
+
+fn uuid_to_sql(
+    id: &str,
+    out: &mut bytes::BytesMut,
+) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+    let b = uuid_bytes(id).ok_or("an agent id is a UUID")?;
+    out.extend_from_slice(&b);
+    Ok(IsNull::No)
+}
+
+impl ToSql for AgentRef<'_> {
+    fn to_sql(
+        &self,
+        _: &Type,
+        out: &mut bytes::BytesMut,
+    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        uuid_to_sql(self.0, out)
+    }
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::UUID
+    }
+    tokio_postgres::types::to_sql_checked!();
+}
+
+impl ToSql for AgentId {
+    fn to_sql(
+        &self,
+        _: &Type,
+        out: &mut bytes::BytesMut,
+    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        uuid_to_sql(&self.0, out)
+    }
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::UUID
+    }
+    tokio_postgres::types::to_sql_checked!();
+}
+
+impl<'a> FromSql<'a> for AgentId {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        uuid_text(raw)
+            .map(AgentId)
+            .ok_or_else(|| "a uuid is 16 bytes".into())
+    }
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::UUID
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The policy
 
 /// The policy's condition. `NULLIF` matters: once a session has set
@@ -808,5 +905,83 @@ mod tests {
         let mut again = vec![backend(&mut c).await, backend(&mut d).await];
         again.sort();
         assert_eq!(first, again, "the same two connections are reused");
+    }
+
+    #[tokio::test]
+    async fn an_agent_id_is_a_uuid_both_ways_and_nothing_else_binds() {
+        // ADR 0073 d6: an agent column is a Postgres uuid, bound from and
+        // read back as the agents file's lowercase, hyphenated id.
+        let pool = testing::database(
+            "CREATE TABLE seen (owner text NOT NULL, agent uuid NOT NULL);",
+            &["seen"],
+        )
+        .await;
+        let id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        let mut c = pool.conn().await.unwrap();
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let rows = tx.rows();
+        rows.execute(
+            "INSERT INTO seen (owner, agent) VALUES ($1, $2)",
+            &[&"ana", &AgentRef(id)],
+        )
+        .await
+        .unwrap();
+        let got = rows
+            .query_one(
+                "SELECT agent FROM seen WHERE agent = $1",
+                &[&AgentId(id.into())],
+            )
+            .await
+            .unwrap();
+        assert_eq!(agent_col(&got, "agent").unwrap(), id);
+        for bad in [
+            "a1",
+            "",
+            "sesh",
+            "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+            "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d",
+            "{0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d}",
+            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d ",
+        ] {
+            assert!(
+                rows.execute(
+                    "INSERT INTO seen (owner, agent) VALUES ($1, $2)",
+                    &[&"ana", &AgentRef(bad)],
+                )
+                .await
+                .is_err(),
+                "{bad:?} bound"
+            );
+        }
+        assert_eq!(uuid_text(&[0; 15]), None);
+    }
+
+    #[tokio::test]
+    async fn every_agent_column_of_the_core_and_the_features_is_a_uuid() {
+        // ADR 0073 d6: a column named agent holds an agent's id and nothing
+        // else, so Postgres refuses anything that isn't a UUID.
+        let mut schemas = vec![&crate::core::tables::SCHEMA];
+        schemas.extend(crate::features::REGISTRY.iter().map(|f| &f.schema));
+        let db = testing::with_schemas(&schemas).await;
+        let cols = db
+            .admin_rows(
+                "SELECT table_name::text, data_type::text FROM information_schema.columns \
+                 WHERE table_schema = 'public' AND column_name = 'agent' ORDER BY 1",
+            )
+            .await;
+        let tables: Vec<String> = cols.iter().map(|r| r.get(0)).collect();
+        for t in [
+            "audit",
+            "asks",
+            "runs",
+            "goals",
+            "schedules",
+            "browser_downloads",
+        ] {
+            assert!(tables.iter().any(|x| x == t), "{t} in {tables:?}");
+        }
+        for r in &cols {
+            assert_eq!(r.get::<_, String>(1), "uuid", "{}", r.get::<_, String>(0));
+        }
     }
 }

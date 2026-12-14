@@ -66,9 +66,9 @@ mod tests;
 pub struct Settings {
     /// How long an ask waits for the person.
     pub ask_ttl_secs: i64,
-    /// Asks one agent may have pending at once.
+    /// Asks one person may have pending at once, across their agents.
     pub pending_max: i64,
-    /// Asks one agent may make in an hour.
+    /// Asks one person may be sent in an hour, across their agents.
     pub per_hour: i64,
     /// How long a call that asked holds for the answer before it returns.
     pub hold: Duration,
@@ -192,31 +192,10 @@ impl Clock {
     }
 }
 
-/// An ask's secret. It goes to the approval channel and nowhere else; its
-/// debug form shows nothing of it.
-#[derive(Clone)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-/// A secret a test makes.
-#[cfg(test)]
-pub(crate) fn tests_secret(s: &str) -> Secret {
-    Secret(s.to_string())
-}
-
-impl std::fmt::Debug for Secret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Secret(…)")
-    }
-}
-
 /// What the approval channel is told of a new ask: who asks whom for
-/// which action, and the secret that answers it. No argument.
+/// which action, and the stored chat its card is in, if any. No argument
+/// and nothing that answers it: only the person, signed in to their chat,
+/// answers an ask (threat model F6).
 #[derive(Debug)]
 pub struct AskNote {
     pub id: String,
@@ -224,7 +203,7 @@ pub struct AskNote {
     pub agent: AgentId,
     pub feature: &'static str,
     pub action: &'static str,
-    pub secret: Secret,
+    pub chat: Option<String>,
 }
 
 /// The approval channel could not take an ask.
@@ -232,7 +211,7 @@ pub struct AskNote {
 pub struct ChannelDown;
 
 /// Where a new ask goes to reach its owner (a card and a notification, in
-/// a later phase). The only holder of an ask's secret.
+/// a later phase).
 pub trait AskChannel: Send + Sync {
     fn ask<'a>(&'a self, note: &'a AskNote) -> BoxFuture<'a, Result<(), ChannelDown>>;
 }
@@ -380,6 +359,10 @@ pub struct Kernel {
     pub(in crate::core) seams: Seams,
     /// People's grants: access tokens and consents under way, in memory.
     pub(in crate::core) grants: super::grants::Grants,
+    /// Answers pressed on ask cards, waiting for the chat (`core/answers.rs`).
+    pub(in crate::core) answers: super::answers::Offered,
+    /// Keys each ask's status page address (`core/agents/status.rs`).
+    pub(in crate::core) status_key: super::agents::status::StatusKey,
 }
 
 /// What the kernel keeps of an agent's call for the run's record.
@@ -546,6 +529,8 @@ impl Kernel {
             contacts: Default::default(),
             seams: Seams::default(),
             grants: Default::default(),
+            answers: Default::default(),
+            status_key: Default::default(),
         }
     }
 
@@ -565,7 +550,7 @@ impl Kernel {
     pub fn agent(&self, token: &str, run: RunId) -> Result<Authorised, Refused> {
         match self.directory.agent_by_token(token) {
             Some(a) => Ok(Authorised(Actor::Agent {
-                agent: AgentId(a.name),
+                agent: AgentId(a.id),
                 run,
             })),
             None => Err(refused(401, "unknown agent token")),
@@ -582,7 +567,7 @@ impl Kernel {
             .is_some_and(|t| !t.is_empty() && asks::ct_eq(t, token));
         if !ok {
             if let Some(a) = self.directory.agent_by_token(token) {
-                let mut e = Entry::new(Who::Agent(a.name), Logged::Refused);
+                let mut e = Entry::new(Who::Agent(a.id), Logged::Refused);
                 e.reason = Some("an agent's token used as the operator's".into());
                 return Err(match self.audit.write(&e).await {
                     Ok(()) => refused(403, "an agent's token is not the operator's"),
@@ -1052,7 +1037,7 @@ impl Kernel {
             Decision::Allow(_) | Decision::Ask => {}
         }
         let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
-        let (pending, hour) = asks::counts(&tx.rows(), &agent.0, now)
+        let (pending, hour) = asks::counts(&tx.rows(), &owner.0, now)
             .await
             .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
@@ -1063,7 +1048,6 @@ impl Kernel {
 
         // A new ask: audited before anyone is asked.
         let id = asks::new_id();
-        let secret = asks::new_secret();
         entry.call = Some(id.clone());
         let mut asked = entry.clone();
         asked.outcome = Logged::Asked;
@@ -1083,7 +1067,6 @@ impl Kernel {
             feature: f.id.into(),
             action: a.id.into(),
             identity,
-            secret_sha256: asks::sha256_hex(&secret),
             created_at: now,
             expires_at: now + self.settings.ask_ttl_secs,
             state: "pending".into(),
@@ -1127,7 +1110,7 @@ impl Kernel {
             agent: agent.clone(),
             feature: f.id,
             action: a.id,
-            secret: Secret(secret),
+            chat: rec.as_ref().and_then(|r| r.run.chat.clone()),
         };
         if self.channel.ask(&note).await.is_err() {
             let at = self.now();
@@ -1641,17 +1624,15 @@ impl Kernel {
 
     // -- The person's answer ----------------------------------------------------
 
-    /// The person answers ask `id` with its `secret`. The answer is theirs
-    /// (an `Actor::Person` of the ask's owner) and audited as theirs; a
-    /// yes runs the stored call at once, as the agent that asked.
-    pub async fn answer(
-        &self,
-        id: &str,
-        secret: &str,
-        answer: Answer,
-    ) -> Result<Answered, Refused> {
-        self.answer_with(id, Proof::Secret(secret), answer, &Value::Null)
-            .await
+    /// The person answers ask `id`, signed in to their chat as `by`: the
+    /// relay read `by` from Open WebUI's signed header and the account
+    /// linked to it (threat model F6). Nothing else answers an ask: an
+    /// ask has no secret, and a card's link decides nothing. The answer is
+    /// the person's (an `Actor::Person` of the ask's owner, who must be
+    /// `by`) and audited as theirs; a yes runs the stored call at once, as
+    /// the agent that asked.
+    pub async fn answer(&self, id: &str, by: &Owner, answer: Answer) -> Result<Answered, Refused> {
+        self.answer_with(id, by, answer, &Value::Null).await
     }
 
     /// As [`Kernel::answer`], with what the person chose on the ask's
@@ -1661,30 +1642,30 @@ impl Kernel {
     pub(in crate::core) async fn answer_choosing(
         &self,
         id: &str,
-        proof: Proof<'_>,
+        by: &Owner,
         answer: Answer,
         sent: &Value,
     ) -> Result<Answered, Refused> {
-        self.answer_with(id, proof, answer, sent).await
+        self.answer_with(id, by, answer, sent).await
     }
 
     async fn answer_with(
         &self,
         id: &str,
-        proof: Proof<'_>,
+        by: &Owner,
         answer: Answer,
         sent: &Value,
     ) -> Result<Answered, Refused> {
         let mut entry = Entry::new(Who::Person, Logged::Refused);
         entry.call = Some(id.to_string()).filter(|i| i.len() <= 64);
-        let r = self.answer_path(id, proof, answer, sent, &mut entry).await;
+        let r = self.answer_path(id, by, answer, sent, &mut entry).await;
         self.finish(r, entry).await
     }
 
     async fn answer_path(
         &self,
         id: &str,
-        proof: Proof<'_>,
+        by: &Owner,
         answer: Answer,
         sent: &Value,
         entry: &mut Entry,
@@ -1707,12 +1688,8 @@ impl Kernel {
         entry.run = Some(ask.run);
         entry.feature = Some(ask.feature.clone());
         entry.action = Some(ask.action.clone());
-        let proved = match proof {
-            Proof::Secret(secret) => asks::ct_eq(&asks::sha256_hex(secret), &ask.secret_sha256),
-            Proof::Card(owner) => owner.as_str() == ask.owner,
-        };
-        if !proved {
-            return Err(stop(403, "forbidden", "wrong ask secret"));
+        if by.as_str() != ask.owner {
+            return Err(stop(403, "forbidden", "not the ask's owner"));
         }
         let owner = Owner(ask.owner.clone());
         let now = self.now();
@@ -2336,13 +2313,6 @@ impl Kernel {
     }
 }
 
-/// What proves the person may answer an ask: its secret (the
-/// notification's link), or a card's grant bound to the ask's owner.
-pub(in crate::core) enum Proof<'p> {
-    Secret(&'p str),
-    Card(&'p Owner),
-}
-
 /// A held call answers for an entry made elsewhere (the ask's own).
 fn mark_written(rec: &mut Option<Rec>) {
     if let Some(r) = rec.as_mut() {
@@ -2365,7 +2335,7 @@ pub(crate) const CHECKED: &str = "refused before anyone was asked: ";
 /// have it.
 /// The owner the install's own work runs as: no person's (the model
 /// channel's self-checks say the same).
-pub(in crate::core) const INSTALL: &str = "sesh";
+pub(in crate::core) const INSTALL: &str = sesh_core::INSTALL_OWNER;
 
 fn failure(why: Refusal) -> Failure {
     match why {

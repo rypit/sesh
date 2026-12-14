@@ -12,8 +12,8 @@
 
 use super::*;
 
-const SAM: &str = "sam-agent";
-const BEN: &str = "ben-agent";
+const SAM: &AgentName = &AgentName("sam-agent");
+const BEN: &AgentName = &AgentName("ben-agent");
 const ENV: [(&str, &str); 1] = [("STUB_SCRIPT", "agent")];
 /// The fake bank's own password.
 const PASSWORD: &str = "hunter2-x";
@@ -122,14 +122,16 @@ pub(crate) fn lifecycle_stack() {
         );
         assert!(
             first.contains(&format!(
-                "{BEN}: nobody can chat with it until ben is linked"
+                "ben/{}: nobody can chat with it until ben is linked",
+                BEN.0
             )),
             "L-OPS-038: the unlinked owner: {first}"
         );
     }
     assert!(
         first.contains(&format!(
-            "agent {SAM} is up (agents-sdk, tools: the gateway's only)"
+            "agent sam/{} is up (agents-sdk, tools: the gateway's only)",
+            SAM.0
         )),
         "L-OPS-038: {first}"
     );

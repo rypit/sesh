@@ -195,7 +195,7 @@ and the audit log.
   (`<feature>_<action>`), each one call the kernel runs. A default
   install runs no model-written code and has no executor.
 - Only an agent the operator grants scripts (`sesh agent add
-  --scripts`, `sesh agent set <id> --scripts on|off`) is also offered
+  --scripts`, `sesh agent set <owner>/<name> --scripts on|off`) is also offered
   `execute`: a script that calls the same tools as
   `feature.action(input)`, to use several in one turn.
 - Model-written code runs in an isolated executor with no environment,
@@ -240,8 +240,15 @@ and the audit log.
   feed), and hidden characters made visible. A hidden character, or an
   argument the summary has no place for, opens that view and says so
   above the buttons (ADR 0038). The ntfy notification is
-  content-free: it names the agent and the method, with a one-time link
-  to the page to approve or deny (ADR 0007, ADR 0016, ADR 0018).
+  content-free: it names the agent and the method, and opens the chat
+  the ask is in; it carries no secret and can't decide (ADR 0068).
+- **Only the signed-in chat decides (ADR 0068):** a press on an ask's
+  card decides nothing. It gives the person the core's words for their
+  answer with a one-use code, which Open WebUI asks them to confirm and
+  sends in their chat; the answer counts only when the relay receives it
+  under Open WebUI's signed user header for the ask's owner. The agent
+  never sees it. Always allow is offered only there, and a rule lapses
+  after 90 days unless the operator sets another time.
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
@@ -254,8 +261,9 @@ and the audit log.
   that asked.
 - **MCP elicitation, as a courtesy:** while a reply waits, a client that
   declared URL-mode elicitation is sent the request's status page
-  (`/status/<id>` on the approvals listener): the call, the agent and
-  the state, with no secret and no way to decide. Its answer is ignored,
+  (`/status/<id>/<token>` on the approvals listener, the token keyed by
+  the gateway, ADR 0068): the action, the agent and the state, with no
+  person's name and no way to decide. Its answer is ignored,
   and form mode is never sent: the client is the untrusted runtime.
 - Every action notifies only the agent's owner, on their own topic;
   there is no shared topic (ADR 0022).
@@ -267,9 +275,15 @@ and the audit log.
     refuses it, a matching allow runs it (audited with the rule and its
     version), anything else asks; when rules can't be read, it asks;
   - rules are made only by the person, with Always allow or Always deny
-    on their approval page or card (the narrowest scope first, widening
-    only declared fields), or by the operator with `sesh rules`; no
-    agent reaches them, and uploads never take one.
+    on their approval card, sent from their chat (the narrowest scope
+    first, widening only declared fields, and a site never to a whole
+    public suffix by the public-suffix list), or by the operator with
+    `sesh rules`; every rule lapses, after 90 days unless set otherwise;
+    no agent reaches them, and uploads never take one;
+  - a person is asked at most `approvals_pending_max` times at once and
+    `approvals_per_hour` times an hour, whichever of their agents asks;
+    in quiet hours only the first ask rings, and the rest wait for the
+    summary after them.
 - **The approval card:** a request asked during a chat reply is added to
   that reply as a card, bound to the owner's Open WebUI account and the
   request. It decides through the same code as the page, so the first
@@ -508,18 +522,22 @@ Household: no shared agent, account, memory, document, feed or topic.
 **Rules**
 
 - An agent never uses another user's accounts, memory or documents.
-- **Identity** (ADR 0031): an agent has an id (what its name was: token
-  identity, model id, service names, audit rows, secret names) and a
-  display name, `sesh` unless the operator sets one. The display name is
-  only shown: to the model, in the chat app, on a new main chat, on the
-  memory note and beside the id on a person's approval request. The
+- **Identity** (ADR 0031, ADR 0073): an agent has an id, a UUID `sesh
+  agent add` makes and nothing changes (token identity, model id,
+  service, network and secret names, audit rows, runs), and a name, any
+  text on one line, `sesh` unless the operator gives another. A name
+  repeats across owners but not within one owner's agents; the operator
+  names an agent as `<owner>/<name>` or by the start of its id. The name
+  is only shown: to the model, in the chat app, on a new main chat, on
+  the memory note, on a person's approval request and their phone's
+  notification. The
   gateway writes an identity block for every turn (`sesh_core::identity`):
-  the display name, the owner, the time, the kind of turn, the agent's
+  the name, the owner, the time, the kind of turn, the agent's
   features, how approvals work, and that what it reads is data. It is
   composed only from the agents file, the users file and the clock, and
   the relay sends it first in every request to a runtime (a chat, a
   scheduled run, a long task's piece). It enforces nothing. `sesh agent
-  set` gives an agent a display name and a persona; `sesh user set` says
+  set` renames an agent and gives it a persona; `sesh user set` says
   where a person lives, their reply language, units and date order.
 - **Chat:** each user is linked to their Open WebUI account by email
   (`sesh user link`); `sesh up` resolves the account id into

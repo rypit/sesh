@@ -9,12 +9,14 @@
 //!   action's transaction: an intent outlives an action rolled back.
 //! - A row holds a summary of the arguments ([`summarize`]), never their
 //!   content: a string is its length unless its field is on [`VERBATIM`],
-//!   a URL is its host, a place's coordinates are hidden. A new field is
-//!   private until someone adds it to the list.
+//!   a URL is its host, a place's coordinates are hidden, and a name
+//!   (a contact's, a file's, a list's) is a short hash of it, enough to
+//!   tell two rows of the same name apart and no more (threat model
+//!   F32). A new field is private until someone adds it to the list.
 //! - The gateway's role may insert rows and run `audit_prune` (rows older
 //!   than at least 30 days); it can't read, change or delete one.
 
-use super::data::{Error, Pool};
+use super::data::{AgentRef, Error, Pool};
 use serde_json::{Map, Value, json};
 
 /// What a row says happened. Their words are a kept interface: the
@@ -152,7 +154,7 @@ impl Audit {
                     INSERT,
                     &[
                         &e.who.kind(),
-                        &e.agent,
+                        &e.agent.as_deref().map(AgentRef),
                         &e.owner,
                         &e.run,
                         &e.feature,
@@ -217,7 +219,11 @@ pub const MAX_REASON: usize = 120;
 /// person's content: kept as they are (cut to 40 characters). Every other
 /// string is kept as its length, so a new field is private until it is
 /// added here. No declaration can add to it.
-pub const VERBATIM: &[&str] = &["id", "ref", "kind", "site", "name", "since", "start", "end"];
+pub const VERBATIM: &[&str] = &["id", "ref", "kind", "site", "since", "start", "end"];
+
+/// Fields whose strings may name a person or a thing of theirs: kept as
+/// `#` and the first 12 hexadecimal characters of their SHA-256.
+const HASHED: &[&str] = &["name"];
 
 /// Number fields that locate a person or a place.
 const HIDDEN_NUMBERS: &[&str] = &["latitude", "longitude"];
@@ -239,6 +245,10 @@ fn summary(field: &str, v: &Value, depth: usize) -> Value {
     }
     match v {
         Value::String(s) if field == "url" => json!(host(s)),
+        Value::String(s) if HASHED.contains(&field) => {
+            let h = super::asks::sha256_hex(s);
+            json!(format!("#{}", &h[..12]))
+        }
         Value::String(s) if VERBATIM.contains(&field) => {
             let cut: String = s.chars().take(MAX_STRING).collect();
             if cut.len() < s.len() {
@@ -332,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn ids_choices_sites_and_numbers_stay() {
+    fn ids_choices_sites_and_numbers_stay_and_a_name_is_hashed() {
         let s = summarize(&json!({
             "id": "m-ana-1", "ref": "r-123", "kind": "button", "site": "bank.example",
             "name": "ferry", "since": "2026-11-01", "limit": 5, "flag": true,
@@ -341,8 +351,15 @@ mod tests {
         assert_eq!(s["ref"], "r-123");
         assert_eq!(s["kind"], "button");
         assert_eq!(s["site"], "bank.example");
-        assert_eq!(s["name"], "ferry");
         assert_eq!(s["since"], "2026-11-01");
+        // A name is a short hash: the same name, the same hash.
+        let n = s["name"].as_str().unwrap();
+        assert!(
+            n.starts_with('#') && n.len() == 13 && !n.contains("ferry"),
+            "{n}"
+        );
+        assert_eq!(summarize(&json!({"name": "ferry"}))["name"], n);
+        assert_ne!(summarize(&json!({"name": "ferries"}))["name"], n);
         assert_eq!(
             (s["limit"].as_u64(), s["flag"].as_bool()),
             (Some(5), Some(true))

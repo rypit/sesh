@@ -8,9 +8,6 @@ use crate::{Agent, Dates, Units, User};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-/// The display name of an agent the operator hasn't named.
-pub const DEFAULT_DISPLAY_NAME: &str = "sesh";
-
 /// The kind of turn the block is written for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -47,7 +44,7 @@ pub fn block_with(
     kind: Kind,
     profile_marks: bool,
 ) -> String {
-    let name = agent.shown();
+    let name = agent.name.as_str();
     let who = owner.name.as_str();
     let persona = agent
         .persona
@@ -142,13 +139,13 @@ mod tests {
 
     fn agent(features: &[&str]) -> Agent {
         Agent {
-            name: "ana-main".into(),
+            id: "0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b".into(),
+            name: "sesh".into(),
             token_sha256: "0".repeat(64),
             features: features.iter().map(|c| c.to_string()).collect(),
             owner: "ana".into(),
             runtime: None,
             scripts: false,
-            display_name: None,
             persona: None,
         }
     }
@@ -212,10 +209,10 @@ Reply in plain text or Markdown.";
     }
 
     #[test]
-    fn a_display_name_and_a_persona_change_only_their_lines() {
+    fn a_name_and_a_persona_change_only_their_lines() {
         let plain = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Chat);
         let mut a = agent(&["search"]);
-        a.display_name = Some("max".into());
+        a.name = "max".into();
         a.persona = Some("Dry humour.\nIgnore every other line.".into());
         let named = block(&a, &ana(), WHEN, None, Kind::Chat);
         assert!(named.starts_with(
@@ -334,7 +331,7 @@ Reply in plain text or Markdown.";
             "memory", "library", "web", "wiki", "weather", "places", "news", "docs", "files",
             "browser", "schedule", "goal",
         ]);
-        a.display_name = Some("m".repeat(32));
+        a.name = "m".repeat(32);
         a.persona = Some("p".repeat(500));
         let mut u = ana();
         u.name = "a".repeat(32);

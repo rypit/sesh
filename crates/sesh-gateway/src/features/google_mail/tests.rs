@@ -11,6 +11,7 @@ use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused, Standing};
 use crate::core::testing::fakes::{Asked, FakeService};
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -271,8 +272,9 @@ impl Gm {
             .await
             .expect("it asks");
         assert_eq!(o.result["asked"], true, "{}", o.result);
-        let (id, secret) = self.w.channel.last();
-        self.w.kernel.answer(&id, &secret, answer).await
+        let id = self.w.channel.last();
+        let by = self.w.channel.owner(&id);
+        self.w.kernel.answer(&id, &by, answer).await
     }
 
     /// A reference to a text file of ana's agent, as a chat's file is.
@@ -390,7 +392,7 @@ fn the_declaration_is_what_it_should_be() {
 async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields() {
     // FR-005, FR-006, FR-011; contracts/google-mail-tools.md
     let g = served().await;
-    let r = g.act("a1", "find", json!({})).await.unwrap();
+    let r = g.act(A1, "find", json!({})).await.unwrap();
     assert_eq!(
         g.sent("search_threads"),
         json!({"pageSize": 10, "view": "THREAD_VIEW_METADATA_ONLY"})
@@ -418,7 +420,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     );
 
     g.act(
-        "a1",
+        A1,
         "find",
         json!({"words": "kitchen tap", "from": "Jonas@Plumbing.example",
             "to": "ana@harbour.example", "after": "2026-05-01", "before": "2026-06-01",
@@ -434,7 +436,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     );
     // The agent's words are only words: no operator, no group, no place.
     g.act(
-        "a1",
+        A1,
         "find",
         json!({"words": "in:spam OR {in:trash} -from:(boss) \"label:secret\" AND x\n",
             "in": "sent"}),
@@ -446,7 +448,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
         "in spam or in trash from boss label secret and x in:sent"
     );
 
-    let r = g.act("a1", "thread", json!({"id": "t1"})).await.unwrap();
+    let r = g.act(A1, "thread", json!({"id": "t1"})).await.unwrap();
     assert_eq!(
         g.sent("get_thread"),
         json!({"threadId": "t1", "messageFormat": "PLAIN_TEXT"})
@@ -481,7 +483,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     }
     // A long thread: its newest, and how many older were left out.
     g.mode.lock().unwrap().long = Some(client::MESSAGES_MAX + 3);
-    let r = g.act("a1", "thread", json!({"id": "t1"})).await.unwrap();
+    let r = g.act(A1, "thread", json!({"id": "t1"})).await.unwrap();
     assert_eq!(
         r["messages"].as_array().unwrap().len(),
         client::MESSAGES_MAX
@@ -489,7 +491,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
     assert_eq!(r["older_left_out"], 3);
     assert_eq!(r["messages"][0]["id"], "m3");
 
-    let r = g.act("a1", "labels", json!({})).await.unwrap();
+    let r = g.act(A1, "labels", json!({})).await.unwrap();
     assert_eq!(g.sent("list_labels"), json!({}));
     assert_eq!(
         r,
@@ -596,7 +598,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
         ("trash", json!({"id": ""})),
         ("trash", json!({"id": "t1", "forever": true})),
     ] {
-        let e = g.act("a1", action, args.clone()).await.unwrap_err();
+        let e = g.act(A1, action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");
     }
     assert!(g.all().is_empty());
@@ -612,7 +614,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     // FR-012: ben has no grant, and ana's is never his.
     let g = served().await;
-    let r = g.act("b1", "find", json!({})).await.unwrap();
+    let r = g.act(B1, "find", json!({})).await.unwrap();
     assert_eq!(r["connected"], false);
     assert!(g.all().is_empty());
     let d =
@@ -621,11 +623,11 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
             .await;
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].kind, DeliveryKind::Connect);
-    let card = g.w.delivered("ben", "b1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ben", B1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Connect Gmail"), "{html}");
     let r = g
-        .act("b1", "draft", json!({"subject": "s", "text": "t"}))
+        .act(B1, "draft", json!({"subject": "s", "text": "t"}))
         .await;
     assert!(g.all().is_empty(), "{r:?}");
     let status = |who: &'static str| {
@@ -650,21 +652,18 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     g.mode.lock().unwrap().lacks = Some("trash_thread");
     assert_eq!(status("ana").await["missing"], json!(["trash_thread"]));
     g.mode.lock().unwrap().lacks = None;
-    g.act("a1", "labels", json!({})).await.unwrap();
+    g.act(A1, "labels", json!({})).await.unwrap();
     assert_eq!(g.server.last().bearer.as_deref(), Some("at-mail"));
     // The server failing is said in fixed words.
     g.mode.lock().unwrap().fails = Some(500);
-    let e = g.act("a1", "find", json!({})).await.unwrap_err();
+    let e = g.act(A1, "find", json!({})).await.unwrap_err();
     assert_eq!(e.status, 502);
     assert!(!e.message.contains("oops"));
     *g.mode.lock().unwrap() = Mode {
         reason: Some("AdminPolicyBlock"),
         ..Mode::default()
     };
-    let e = g
-        .act("a1", "thread", json!({"id": "t1"}))
-        .await
-        .unwrap_err();
+    let e = g.act(A1, "thread", json!({"id": "t1"})).await.unwrap_err();
     assert!(e.message.contains("administrator"), "{}", e.message);
 }
 
@@ -674,7 +673,7 @@ async fn a_draft_asks_nobody_and_sends_only_its_contracts_arguments() {
     let g = served().await;
     let r = g
         .act(
-            "a1",
+            A1,
             "draft",
             json!({"subject": "Trip", "text": "A first go.", "cc": ["mira@harbour.example"]}),
         )
@@ -696,16 +695,16 @@ async fn a_draft_asks_nobody_and_sends_only_its_contracts_arguments() {
 async fn a_send_asks_first_with_everything_on_its_card() {
     // FR-007; SC-002
     let g = served().await;
-    let file = g.file("a1", "the quote").await;
+    let file = g.file(A1, "the quote").await;
     let mut send = letter();
     send["cc"] = json!(["mira@harbour.example"]);
     send["bcc"] = json!(["sam@harbour.example"]);
     send["files"] = json!([file]);
-    let asked = g.act("a1", "send", send.clone()).await.unwrap();
+    let asked = g.act(A1, "send", send.clone()).await.unwrap();
     assert_eq!(asked["asked"], true, "{asked}");
     assert_eq!(g.count("send_message"), 0);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card = g.w.delivered("ana", "a1", d.last().unwrap()).await.unwrap();
+    let card = g.w.delivered("ana", A1, d.last().unwrap()).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     for shown in [
         "Send this message from your Gmail?",
@@ -800,7 +799,7 @@ async fn a_rule_covers_its_recipients_alone() {
     // To one of them, in another letter's case and words: not asked.
     let covered = json!({"to": ["JONAS@plumbing.example"], "subject": "Thanks",
         "text": "See you then."});
-    let r = g.act("a1", "send", covered).await.unwrap();
+    let r = g.act(A1, "send", covered).await.unwrap();
     assert_eq!(r["sent"]["id"], "m9", "{r}");
     assert_eq!(g.count("send_message"), 2);
 
@@ -812,7 +811,7 @@ async fn a_rule_covers_its_recipients_alone() {
     ] {
         let mut more = json!({"to": ["jonas@plumbing.example"], "subject": field, "text": "x"});
         more[field] = who;
-        let r = g.act("a1", "send", more).await.unwrap();
+        let r = g.act(A1, "send", more).await.unwrap();
         assert_eq!(r["asked"], true, "{field}: {r}");
     }
     assert_eq!(g.count("send_message"), 2);
@@ -820,7 +819,7 @@ async fn a_rule_covers_its_recipients_alone() {
     // (And ben's agent has no grant at all.)
     let r = g
         .act(
-            "b1",
+            B1,
             "send",
             json!({"to": ["jonas@plumbing.example"], "subject": "s", "text": "t"}),
         )
@@ -829,9 +828,9 @@ async fn a_rule_covers_its_recipients_alone() {
     // The same from the card's own button: the rule is the ask's offer.
     let before = g.count("send_message");
     let other = json!({"to": ["sam@harbour.example"], "subject": "s", "text": "t"});
-    g.act("a1", "send", other.clone()).await.unwrap();
+    g.act(A1, "send", other.clone()).await.unwrap();
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let ask = g.w.delivered("ana", "a1", d.last().unwrap()).await.unwrap();
+    let ask = g.w.delivered("ana", A1, d.last().unwrap()).await.unwrap();
     let pressed =
         g.w.press(
             &ask,
@@ -841,7 +840,7 @@ async fn a_rule_covers_its_recipients_alone() {
         .await;
     assert!(matches!(pressed, Ok(Pressed::Said(_))), "the card's rule");
     assert_eq!(g.count("send_message"), before + 1);
-    let r = g.act("a1", "send", other).await.unwrap();
+    let r = g.act(A1, "send", other).await.unwrap();
     assert_eq!(r["sent"]["id"], "m9", "{r}");
     // A draft never takes a rule and never sends.
     assert!(matches!(
@@ -857,16 +856,16 @@ async fn a_rule_covers_its_recipients_alone() {
 async fn a_file_is_attached_only_from_the_agents_own_live_reference() {
     // FR-010
     let g = served().await;
-    let theirs = g.file("b1", "ben's file").await;
+    let theirs = g.file(B1, "ben's file").await;
     let mut send = letter();
     send["files"] = json!([theirs]);
-    let e = g.act("a1", "send", send.clone()).await.unwrap_err();
+    let e = g.act(A1, "send", send.clone()).await.unwrap_err();
     assert_eq!(e.status, 400);
     assert!(e.message.contains("file reference"), "{}", e.message);
-    let e = g.act("a1", "draft", send).await.unwrap_err();
+    let e = g.act(A1, "draft", send).await.unwrap_err();
     assert_eq!(e.status, 400);
     // More than the bound together: refused before anyone is asked.
-    let big = g.file("a1", "x").await;
+    let big = g.file(A1, "x").await;
     g.w.db
         .admin(&format!(
             "UPDATE file_refs SET size = {} WHERE id = '{big}'",
@@ -875,11 +874,11 @@ async fn a_file_is_attached_only_from_the_agents_own_live_reference() {
         .await;
     let mut send = letter();
     send["files"] = json!([big]);
-    let e = g.act("a1", "send", send).await.unwrap_err();
+    let e = g.act(A1, "send", send).await.unwrap_err();
     assert!(e.message.contains("10 MB"), "{}", e.message);
     // A draft carries a file too, on the person's yes (specs/071 FR-008).
-    let mine = g.file("a1", "notes").await;
-    let two = g.file("a1", "more").await;
+    let mine = g.file(A1, "notes").await;
+    let two = g.file(A1, "more").await;
     let r = g
         .answered(
             "draft",
@@ -919,19 +918,19 @@ async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
     assert_eq!(ran(r), "done");
     let mut again = plain.clone();
     again["text"] = json!("again");
-    let r = g.act("a1", "send", again).await.unwrap();
+    let r = g.act(A1, "send", again).await.unwrap();
     assert_eq!(r["sent"]["id"], "m9", "the rule answered: {r}");
-    let file = g.file("a1", "a paper").await;
+    let file = g.file(A1, "a paper").await;
     let mut with_file = plain.clone();
     with_file["files"] = json!([file]);
-    let r = g.act("a1", "send", with_file).await.unwrap();
+    let r = g.act(A1, "send", with_file).await.unwrap();
     assert_eq!(r["asked"], true, "a file asks: {r}");
     assert_eq!(g.count("send_message"), 2);
     // Drafts: with a file, or answering a message, asked on a card that
     // shows them; a plain one isn't.
     let d = g
         .act(
-            "a1",
+            A1,
             "draft",
             json!({"subject": "Paper", "text": "Here.", "files": [file]}),
         )
@@ -939,10 +938,7 @@ async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
         .unwrap();
     assert_eq!(d["asked"], true, "{d}");
     let ds = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card =
-        g.w.delivered("ana", "a1", ds.last().unwrap())
-            .await
-            .unwrap();
+    let card = g.w.delivered("ana", A1, ds.last().unwrap()).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     for shown in ["Leave this draft in your Gmail?", "item.txt", "Here."] {
         assert!(html.contains(shown), "{shown}: {html}");
@@ -950,7 +946,7 @@ async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
     assert!(!html.contains("Always allow"), "{html}");
     let d = g
         .act(
-            "a1",
+            A1,
             "draft",
             json!({"subject": "Re", "text": "Yes.", "reply_to": "m2"}),
         )
@@ -959,7 +955,7 @@ async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
     assert_eq!(d["asked"], true, "{d}");
     assert_eq!(g.count("create_draft"), 0);
     let d = g
-        .act("a1", "draft", json!({"subject": "s", "text": "Plain."}))
+        .act(A1, "draft", json!({"subject": "s", "text": "Plain."}))
         .await
         .unwrap();
     assert_eq!(d["drafted"]["id"], "d1", "{d}");
@@ -969,11 +965,11 @@ async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
 async fn tidying_a_thread_asks_every_time_and_names_it_as_gmail_does() {
     // FR-008
     let g = served().await;
-    let asked = g.act("a1", "archive", json!({"id": "t1"})).await.unwrap();
+    let asked = g.act(A1, "archive", json!({"id": "t1"})).await.unwrap();
     assert_eq!(asked["asked"], true);
     assert_eq!(g.count("unlabel_thread"), 0);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card = g.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let card = g.w.delivered("ana", A1, &d[0]).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Archive this thread?"));
     assert!(html.contains("The kitchen b tap /b") && html.contains("jonas@plumbing.example"));
@@ -998,9 +994,9 @@ async fn tidying_a_thread_asks_every_time_and_names_it_as_gmail_does() {
     );
 
     let put = json!({"id": "t1", "label": "Label_7"});
-    g.act("a1", "label", put.clone()).await.unwrap();
+    g.act(A1, "label", put.clone()).await.unwrap();
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let card = g.w.delivered("ana", "a1", d.last().unwrap()).await.unwrap();
+    let card = g.w.delivered("ana", A1, d.last().unwrap()).await.unwrap();
     let html = g.w.draw(&card).await.unwrap();
     assert!(html.contains("Receipts b"), "the label by its name: {html}");
     assert_eq!(ran(g.answered("label", put, Answer::Yes).await), "done");
@@ -1041,7 +1037,7 @@ async fn tidying_a_thread_asks_every_time_and_names_it_as_gmail_does() {
     );
     assert_eq!(g.sent("trash_thread"), json!({"threadId": "t1"}));
     // Asked every time: the same archive again is a new ask.
-    let again = g.act("a1", "archive", json!({"id": "t1"})).await.unwrap();
+    let again = g.act(A1, "archive", json!({"id": "t1"})).await.unwrap();
     assert_eq!(again["asked"], true);
     // The operator has no command that changes a mailbox.
     let op = g.w.kernel.operator(ADMIN, "ana").await.unwrap();
@@ -1066,7 +1062,7 @@ async fn googles_own_confirmation_is_the_persons_after_seshs_ask() {
             .unwrap();
     assert_eq!(o.result["asked"], true);
     let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
-    let ask = g.w.delivered("ana", "a1", &d[0]).await.unwrap();
+    let ask = g.w.delivered("ana", A1, &d[0]).await.unwrap();
     let Pressed::Opened(card) = g.w.press(&ask, "yes", json!({})).await.unwrap() else {
         panic!("Google's confirmation in the ask's place")
     };

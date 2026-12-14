@@ -1,0 +1,365 @@
+# Every engine the pinned SearXNG image ships, by the name sesh.toml's
+# [searxng] engines takes, and how SearXNG ships it: on, disabled (off
+# until enabled) or inactive (left out, often for a missing API key or
+# a CAPTCHA). sesh turns on exactly the engines it is given.
+# Written by scripts/searxng-engines.sh from:
+# image: searxng/searxng:2026.12.6-760026281@sha256:834fdc3d76da13e1a8e37a76209d327051d0a222ceed5a96d5e55de25fd173fa
+360search	disabled
+360search videos	disabled
+500px	on
+9gag	disabled
+abcnyheter	disabled
+acfun	disabled
+astrophysics data system	inactive
+alpine linux packages	disabled
+annas archive	disabled
+ansa	disabled
+apk mirror	disabled
+apple app store	disabled
+ahmia	on
+anaconda	disabled
+arch linux wiki	on
+nixos wiki	disabled
+artic	disabled
+artstation	disabled
+arxiv	on
+authentic	inactive
+avalw	inactive
+ayo	inactive
+azure	inactive
+bandcamp	on
+baidu	disabled
+baidu images	disabled
+baidu kaifa	disabled
+wikipedia	on
+bilibili	disabled
+bing	disabled
+bing images	on
+bing news	on
+bing videos	on
+bitchute	disabled
+bitbucket	disabled
+boardreader	disabled
+bpb	disabled
+btdigg	disabled
+openverse	disabled
+media.ccc.de	disabled
+cachy os packages	disabled
+chefkoch	on
+chinaso news	inactive
+cl0q	inactive
+cloudflareai	inactive
+core.ac.uk	inactive
+crossref	disabled
+crowdview	disabled
+yep	disabled
+currency	on
+deezer	disabled
+destatis	disabled
+deviantart	inactive
+devicons	disabled
+ddg definitions	disabled
+docker hub	on
+encyclosearch	disabled
+europepmc	on
+erowid	disabled
+elasticsearch	inactive
+wikidata	on
+dogpile	inactive
+dogpile images	inactive
+dogpile videos	inactive
+dogpile news	inactive
+duckduckgo	on
+duckduckgo web	disabled
+duckduckgo images	on
+duckduckgo videos	on
+duckduckgo news	on
+duckduckgo weather	disabled
+apple maps	disabled
+emojipedia	disabled
+tineye	disabled
+etymonline	on
+ebay	inactive
+ecosystems	inactive
+1x	on
+fastbot	disabled
+fdroid	disabled
+findborg	inactive
+findborg images	inactive
+findborg videos	inactive
+findborg news	inactive
+findfiles	disabled
+findfiles images	disabled
+findfiles videos	disabled
+findfiles music	disabled
+findthatmeme	disabled
+fireball	disabled
+fireball news	disabled
+fireball videos	disabled
+flaticon	disabled
+flickr	disabled
+flickr_api	inactive
+free software directory	disabled
+freesound	inactive
+frinkiac	disabled
+fynd	disabled
+fyyd	disabled
+gabanza	disabled
+geizhals	disabled
+genius	on
+gentoo	on
+giphy	disabled
+gitlab	disabled
+github	on
+github code	inactive
+codeberg	disabled
+gitea.com	disabled
+gmx	disabled
+goodreads	disabled
+google	disabled
+google images	disabled
+google news	on
+google videos	on
+google cse	on
+google cse images	on
+google scholar	on
+google play apps	disabled
+google play movies	disabled
+grokipedia	inactive
+material icons	disabled
+habrahabr	disabled
+hackernews	disabled
+hex	disabled
+crates.io	disabled
+hoogle	on
+iconify	disabled
+iseek	inactive
+il post	disabled
+huggingface	disabled
+huggingface datasets	disabled
+huggingface spaces	disabled
+imdb	disabled
+imgur	disabled
+ina	disabled
+ipernity	disabled
+iqiyi	disabled
+jina	inactive
+kavunka demo	inactive
+keenable	inactive
+kozmonavt	inactive
+jisho	disabled
+kickass	on
+kukei	inactive
+lemmy communities	on
+lemmy users	on
+lemmy posts	on
+lemmy comments	on
+library genesis	disabled
+z-library	inactive
+libretranslate	inactive
+littlelayer	inactive
+lingva	on
+lobste.rs	disabled
+lucide	disabled
+luxxle	inactive
+luxxle images	inactive
+luxxle videos	inactive
+luxxle news	inactive
+magnific	disabled
+marginalia	inactive
+mastodon users	on
+mastodon hashtags	on
+mdn	on
+metacpan	disabled
+microsoft learn	disabled
+mixcloud	on
+mozhi	disabled
+mwmbl	disabled
+neocities	inactive
+niconico	disabled
+npm	disabled
+nuget	disabled
+nyaa	disabled
+mankier	on
+odysee	disabled
+ollama	disabled
+openairedatasets	on
+openairepublications	on
+openalex	disabled
+openclipart	inactive
+openlibrary	disabled
+openmeteo	disabled
+openstreetmap	on
+openrepos	disabled
+packagist	disabled
+pdbe	on
+pexels	on
+photon	on
+picjumbo	on
+pinterest	on
+piped	inactive
+piped.music	inactive
+piratebay	on
+pixabay images	disabled
+pixabay videos	disabled
+pixiv	inactive
+podchaser	disabled
+pub.dev	disabled
+public domain image archive	disabled
+pubmed	on
+purili	inactive
+purili images	inactive
+purili news	inactive
+pypi	on
+quark	disabled
+quark images	disabled
+qwant	disabled
+qwant news	disabled
+qwant images	disabled
+qwant videos	disabled
+radio browser	on
+rawweb	inactive
+readerfunded	inactive
+reuters	on
+rottentomatoes	disabled
+searchmysite	disabled
+searchrockit	inactive
+searchrockit images	inactive
+searchrockit news	inactive
+selfhst icons	disabled
+sepiasearch	on
+shopify stock	on
+sogou	disabled
+sogou images	disabled
+sogou videos	disabled
+sogou wechat	disabled
+soundcloud	on
+stackoverflow	on
+stocksnap	on
+askubuntu	on
+superuser	on
+discuss.python	disabled
+caddy.community	disabled
+pi-hole.community	disabled
+privacywall	disabled
+privacywall images	disabled
+privacywall videos	disabled
+seekninja	inactive
+semantic scholar	on
+springer nature	inactive
+startpage	inactive
+startpage news	inactive
+startpage images	inactive
+steam	disabled
+tokyotoshokan	disabled
+solidtorrents	on
+tagesschau	disabled
+tiger	inactive
+tiger news	inactive
+tmdb	disabled
+tonline	inactive
+tonline images	inactive
+tonline videos	inactive
+tonline news	inactive
+torch	on
+Torznab EZTV	inactive
+tusksearch	disabled
+tusksearch images	disabled
+tusksearch videos	disabled
+tusksearch news	disabled
+unsplash	on
+unobtanium	inactive
+yandex	disabled
+yandex images	disabled
+yandex api	inactive
+yandex music	disabled
+yahoo	disabled
+yahoo news	inactive
+youtube	on
+youtube_api	inactive
+dailymotion	on
+vimeo	on
+wiby	disabled
+wikibooks	disabled
+wikinews	on
+wikiquote	disabled
+wikisource	disabled
+wikispecies	disabled
+wiktionary	on
+wikiversity	disabled
+wikivoyage	disabled
+wikicommons.images	on
+wikicommons.videos	on
+wikicommons.audio	on
+wikicommons.files	on
+wolframalpha	disabled
+wolframalpha_api	inactive
+dictzone	on
+mymemory translated	on
+1337x	disabled
+duden	disabled
+seznam	disabled
+deepl	inactive
+mojeek	inactive
+mojeek images	inactive
+mojeek news	inactive
+moviepilot	disabled
+national vulnerability database	disabled
+naver	disabled
+naver images	disabled
+naver news	disabled
+naver videos	disabled
+neosearch	inactive
+rubygems	disabled
+peertube	disabled
+mediathekviewweb	disabled
+yacy	disabled
+yacy images	disabled
+rumble	disabled
+reloado	disabled
+repology	inactive
+resulthunter	disabled
+resulthunter images	disabled
+searchch	disabled
+searchzee	inactive
+searchzee news	inactive
+startpagina	inactive
+startpagina images	inactive
+startpagina videos	inactive
+startpagina news	inactive
+swisscows	inactive
+swisscows images	inactive
+swisscows videos	inactive
+swisscows news	inactive
+wordnik	on
+woxikon.de synonyme	disabled
+tootfinder	on
+uxwing	disabled
+voidlinux	disabled
+vuhuv	disabled
+vuhuv images	disabled
+vuhuv videos	disabled
+wallhaven	inactive
+wikimini	disabled
+wttr.in	on
+xonaly	inactive
+xprivo	inactive
+xprivo news	inactive
+xprivo videos	inactive
+zapmeta	disabled
+braveapi	inactive
+brave	disabled
+brave.images	on
+brave.videos	on
+brave.news	on
+exaapi	inactive
+lib.rs	disabled
+sourcehut	disabled
+bt4g	on
+pkg.go.dev	disabled
+senscritique	disabled
+minecraft wiki	disabled
+sina	inactive
+metacrawler	inactive
+zoo search	inactive
+s1search	inactive

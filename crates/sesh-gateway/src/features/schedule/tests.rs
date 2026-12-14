@@ -12,6 +12,7 @@ use crate::core::effects::{Delivery, DeliveryKind, Notification};
 use crate::core::kernel::{RuleRequest, Settings};
 use crate::core::runs::scheduler::{Reply, RuntimeFailed, Scheduler};
 use crate::core::testing::fakes::{FakeChats, FakeRuntime};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{Pressed, START, World, world};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -33,11 +34,7 @@ impl crate::core::declare::Seed for ScheduleSeed {
         Box::pin(async move {
             let id = sesh_core::util::random_hex(16).unwrap();
             let t = super::trigger::Trigger::Every { minutes: 60 };
-            let agent = if cx.owner.as_str() == "ana" {
-                "a1"
-            } else {
-                "b1"
-            };
+            let agent = if cx.owner.as_str() == "ana" { A1 } else { B1 };
             super::store::insert(
                 &cx.rows,
                 &super::store::New {
@@ -159,7 +156,9 @@ fn calls(
     let k = w.kernel.clone();
     move |req| {
         Box::pin(async move {
-            let who = k.agent(&format!("tok-{agent}"), req.run).unwrap();
+            let who = k
+                .agent(&crate::core::testing::world::token(agent), req.run)
+                .unwrap();
             for (action, args) in calls {
                 let _ = k.act(&who, "schedule", action, args).await;
             }
@@ -184,7 +183,7 @@ fn ferry() -> Value {
 
 /// The ask card for ask `id`, put up for a1.
 async fn ask_card(w: &World, id: &str) -> crate::core::testing::world::TestCard {
-    w.card("ana", "core", "ask", Some(id), Some("a1")).await
+    w.card("ana", "core", "ask", Some(id), Some(A1)).await
 }
 
 // -- The declaration ------------------------------------------------------------
@@ -328,9 +327,11 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
     assert!(matches!(said, Ok(Pressed::Said(m)) if m == "Approved, and done."));
     let row = &w
         .db
-        .admin_rows("SELECT agent, chat, state, next_run_at, request, rings FROM schedules")
+        .admin_rows(
+            "SELECT agent::text AS agent, chat, state, next_run_at, request, rings FROM schedules",
+        )
         .await[0];
-    assert_eq!(row.get::<_, String>("agent"), "a1");
+    assert_eq!(row.get::<_, String>("agent"), A1);
     assert_eq!(row.get::<_, Option<String>>("chat"), None);
     assert!(
         !row.get::<_, bool>("rings"),
@@ -404,7 +405,7 @@ async fn a_bad_proposal_is_refused_before_anyone_is_asked() {
     let one = schedule(
         &w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -413,7 +414,7 @@ async fn a_bad_proposal_is_refused_before_anyone_is_asked() {
     schedule(
         &w,
         "ben",
-        "b1",
+        B1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -463,7 +464,7 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 30 * 86_400,
@@ -472,7 +473,7 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
     // Not before its time.
     assert_eq!(s.sched.tick().await.started, 0);
     w.clock.set(START + 60);
-    s.rt.reply("a1", "The first sailing is at 06:10.");
+    s.rt.reply(A1, "The first sailing is at 06:10.");
     assert_eq!(s.sched.tick().await.started, 1);
     let seen = s.rt.seen();
     assert_eq!(seen[0].words.text(), RUN_WORDS.text());
@@ -498,8 +499,8 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
     // Nothing worth telling: nothing is posted, and nobody notified.
     w.clock.set(START + 3660);
     s.rt.then(
-        "a1",
-        calls(w, "a1", vec![("nothing", json!({}))], "nothing new"),
+        A1,
+        calls(w, A1, vec![("nothing", json!({}))], "nothing new"),
     );
     let before = w.channel.sent().len();
     assert_eq!(s.sched.tick().await.started, 1);
@@ -533,7 +534,7 @@ async fn a_watched_page_runs_only_when_its_text_changes() {
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"watch": url, "every_minutes": 60}),
         START + 60,
         START + 30 * 86_400,
@@ -553,12 +554,12 @@ async fn a_watched_page_runs_only_when_its_text_changes() {
     // A changed one runs once; its run fails, so the old digest stays.
     watch::tests::set(url, Ok("Status: Delivered"));
     w.clock.set(hour(2));
-    s.rt.then("a1", fails());
+    s.rt.then(A1, fails());
     assert_eq!(s.sched.tick().await.started, 1);
     assert_eq!(col(w, &id, "page_digest").await.unwrap(), first);
     // So the change is found again, and this time kept.
     w.clock.set(hour(3));
-    s.rt.reply("a1", "It was delivered.");
+    s.rt.reply(A1, "It was delivered.");
     assert_eq!(s.sched.tick().await.started, 1);
     assert_eq!(
         col(w, &id, "page_digest").await.unwrap(),
@@ -600,7 +601,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 30 * 86_400,
@@ -608,7 +609,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     .await;
     for n in 0..2 {
         w.clock.set(START + 60 + n * 3600);
-        s.rt.then("a1", fails());
+        s.rt.then(A1, fails());
         assert_eq!(s.sched.tick().await.started, 1);
     }
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("paused"));
@@ -639,7 +640,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     // Its agent loses the feature: the run is never started, and the
     // schedule pauses saying why (L-RUN-043).
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == "a1") {
+        for x in a.agents.iter_mut().filter(|x| x.id == A1) {
             x.features.clear();
         }
     });
@@ -662,7 +663,7 @@ async fn a_time_missed_while_the_agent_was_busy_is_skipped_and_counted() {
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 30 * 86_400,
@@ -671,7 +672,7 @@ async fn a_time_missed_while_the_agent_was_busy_is_skipped_and_counted() {
     // a1 is in a chat: the run waits.
     let chat = w
         .kernel
-        .start_chat(&crate::core::cx::AgentId("a1".into()), Some("c1"))
+        .start_chat(&crate::core::cx::AgentId(A1.into()), Some("c1"))
         .await
         .unwrap();
     w.clock.set(START + 60);
@@ -700,7 +701,7 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 1440}),
         START + 30 * 86_400,
         START + 30 * 86_400,
@@ -718,9 +719,7 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
     assert_eq!(notes(w), 1);
     // The person extends it on the card: the same period again, never
     // past the limit from now; nothing else changes.
-    let card = w
-        .card("ana", "schedule", "list", Some(&id), Some("a1"))
-        .await;
+    let card = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
     w.press(&card, "extend", json!({"id": id})).await.unwrap();
     let ends: i64 = col(w, &id, "ends_at").await.unwrap().parse().unwrap();
     assert_eq!(ends, START + 60 * 86_400);
@@ -760,7 +759,7 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
     let short = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 1440}),
         capped + 86_400,
         capped + 5 * 86_400,
@@ -787,13 +786,13 @@ async fn the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_noth
     let id = schedule(
         &w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
     )
     .await;
-    let card = w.card("ana", "schedule", "list", None, Some("a1")).await;
+    let card = w.card("ana", "schedule", "list", None, Some(A1)).await;
     let html = w.draw(&card).await.unwrap();
     assert!(html.contains("Ferry") && html.contains("Pause"), "{html}");
     assert!(html.contains("Notifications"));
@@ -827,9 +826,7 @@ async fn the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_noth
     );
     w.press(&card, "resume", json!({"id": id})).await.unwrap();
     // Ben's card with ana's id: nothing of hers.
-    let bens = w
-        .card("ben", "schedule", "list", Some(&id), Some("b1"))
-        .await;
+    let bens = w.card("ben", "schedule", "list", Some(&id), Some(B1)).await;
     assert!(!w.draw(&bens).await.unwrap().contains("Ferry"));
     assert_eq!(
         w.press(&bens, "cancel", json!({"id": id}))
@@ -863,7 +860,7 @@ async fn show_returns_the_cards_summary_and_the_card() {
     schedule(
         &w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -872,7 +869,7 @@ async fn show_returns_the_cards_summary_and_the_card() {
     schedule(
         &w,
         "ben",
-        "b1",
+        B1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -901,7 +898,7 @@ async fn show_returns_the_cards_summary_and_the_card() {
 async fn the_person_sets_their_notifications_on_the_card_and_no_agent_can() {
     // L-ISO-074 (the schedule's card), L-RUN-008, L-OTH-028
     let w = world(REG, |_| {}).await;
-    let card = w.card("ana", "schedule", "list", None, Some("a1")).await;
+    let card = w.card("ana", "schedule", "list", None, Some(A1)).await;
     w.press(
         &card,
         "save",
@@ -960,7 +957,7 @@ async fn the_operators_commands_list_pause_and_run_and_the_person_is_told() {
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 3600,
         START + 30 * 86_400,
@@ -990,7 +987,7 @@ async fn the_operators_commands_list_pause_and_run_and_the_person_is_told() {
         .act(&op, "schedule", "run", json!({"id": id}))
         .await
         .unwrap();
-    s.rt.reply("a1", "Now.");
+    s.rt.reply(A1, "Now.");
     assert_eq!(s.sched.tick().await.started, 1);
     assert_eq!(
         col(w, &id, "next_run_at").await,
@@ -1022,7 +1019,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
     let id = schedule(
         w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 30 * 86_400,
@@ -1031,10 +1028,10 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
     // The run asks (a proposal of another schedule) and ends waiting.
     w.clock.set(START + 60);
     s.rt.then(
-        "a1",
+        A1,
         calls(
             w,
-            "a1",
+            A1,
             vec![(
                 "propose",
                 json!({"title": "Bins", "request": "Bins.", "every_minutes": 1440}),
@@ -1043,12 +1040,12 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
         ),
     );
     s.sched.tick().await;
-    let ask = w.channel.last().0;
+    let ask = w.channel.last();
     // The person says yes: one follow-up, which resumes the schedule's
     // request and posts.
     let card = ask_card(w, &ask).await;
     w.press(&card, "yes", json!({})).await.unwrap();
-    s.rt.reply("a1", "Set up.");
+    s.rt.reply(A1, "Set up.");
     s.sched.tick().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 2);
@@ -1067,10 +1064,10 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
     // follow-up starts.
     w.clock.set(START + 3660);
     s.rt.then(
-        "a1",
+        A1,
         calls(
             w,
-            "a1",
+            A1,
             vec![(
                 "propose",
                 json!({"title": "Post", "request": "Post.", "every_minutes": 1440}),
@@ -1079,9 +1076,9 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
         ),
     );
     s.sched.tick().await;
-    let ask = w.channel.last().0;
+    let ask = w.channel.last();
     w.clock.set(START + 7260);
-    s.rt.reply("a1", "later run");
+    s.rt.reply(A1, "later run");
     assert_eq!(s.sched.tick().await.started, 1);
     let card = ask_card(w, &ask).await;
     w.press(&card, "yes", json!({})).await.unwrap();
@@ -1134,7 +1131,7 @@ async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_the
     let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
     // Its result's notification rings through quiet hours.
     w.clock.set(START + 3600);
-    rt.reply("a1", "06:10.");
+    rt.reply(A1, "06:10.");
     assert_eq!(sched.tick().await.started, 1);
     let rang = |w: &World| {
         w.channel
@@ -1148,15 +1145,13 @@ async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_the
     };
     assert_eq!(rang(w), [true]);
     // The person hushes it on the card; the next result waits.
-    let list = w
-        .card("ana", "schedule", "list", Some(&id), Some("a1"))
-        .await;
+    let list = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
     let html = w.draw(&list).await.unwrap();
     assert!(html.contains("Keep it quiet in quiet hours"), "{html}");
     w.press(&list, "hush", json!({"id": id})).await.unwrap();
     assert_eq!(col(w, &id, "rings").await.as_deref(), Some("false"));
     w.clock.set(START + 7200);
-    rt.reply("a1", "06:10 again.");
+    rt.reply(A1, "06:10 again.");
     assert_eq!(sched.tick().await.started, 1);
     assert_eq!(rang(w), [true, false]);
     // And lets it ring again; the operator may too, and the person is told.
@@ -1198,7 +1193,7 @@ async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_ye
     let id = schedule(
         &w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -1207,7 +1202,7 @@ async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_ye
     let bens = schedule(
         &w,
         "ben",
-        "b1",
+        B1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -1270,7 +1265,7 @@ async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_ye
     let other = schedule(
         &w,
         "ana",
-        "a1",
+        A1,
         json!({"every_minutes": 60}),
         START + 60,
         START + 86_400,
@@ -1325,7 +1320,7 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
     let (name, request) = (sample.about[0].value, sample.about[1].value);
     w.db.admin(&format!(
         "INSERT INTO schedules (id, owner, agent, name, request, trigger, state, next_run_at, \
-         ends_at, period_secs, created_at) VALUES ('{id}', 'ana', 'a1', '{}', '{}', \
+         ends_at, period_secs, created_at) VALUES ('{id}', 'ana', '{A1}', '{}', '{}', \
          '{{\"at\": \"07:30\", \"days\": [\"fri\"]}}'::jsonb, 'active', {}, {}, 86400, {START})",
         name.replace('\'', "''"),
         request.replace('\'', "''"),

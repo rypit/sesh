@@ -3,7 +3,8 @@
 //! Postgres, under the owner policy.
 //!
 //! An ask stores the exact call (the agent, its run, the action and the
-//! arguments) and only the hash of its secret. It moves only from
+//! arguments). It has no secret: only the person, in their signed-in chat,
+//! answers it (threat model F6; `Kernel::answer`). It moves only from
 //! `pending` to `running` (the one yes that wins a compare-and-set),
 //! `denied` or `expired`, and from `running` to `done`. A denied or
 //! expired ask keeps nothing of its call; a done one keeps its outcome
@@ -14,7 +15,7 @@
 //! follows it: denied or expired here, and the stored call's outcome when
 //! it ran.
 
-use super::data::{self, Error, FromRow, Row, Rows};
+use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
 /// One ask, as stored.
@@ -27,7 +28,6 @@ pub struct Ask {
     pub feature: String,
     pub action: String,
     pub identity: String,
-    pub secret_sha256: String,
     pub created_at: i64,
     pub expires_at: i64,
     /// pending, running, done, denied or expired.
@@ -45,7 +45,7 @@ pub struct Ask {
     pub chosen: Option<Value>,
 }
 
-const COLS: &str = "id, owner, agent, run, feature, action, identity, secret_sha256, created_at, \
+const COLS: &str = "id, owner, agent, run, feature, action, identity, created_at, \
      expires_at, state, reason, decided_at, args::text AS args, outcome, result::text AS result, \
      hold_until, delivered_at, chosen::text AS chosen";
 
@@ -62,12 +62,11 @@ impl FromRow for Ask {
         Ok(Ask {
             id: data::col(r, "id")?,
             owner: data::col(r, "owner")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col(r, "agent")?,
             run: data::col(r, "run")?,
             feature: data::col(r, "feature")?,
             action: data::col(r, "action")?,
             identity: data::col(r, "identity")?,
-            secret_sha256: data::col(r, "secret_sha256")?,
             created_at: data::col(r, "created_at")?,
             expires_at: data::col(r, "expires_at")?,
             state: data::col(r, "state")?,
@@ -117,7 +116,7 @@ pub fn sha256_hex(s: &str) -> String {
     sesh_core::util::sha256_hex(s.as_bytes())
 }
 
-/// 32 random bytes, URL-safe base64: an ask's secret.
+/// 32 random bytes, URL-safe base64: a card grant's secret.
 pub fn new_secret() -> String {
     use base64::Engine;
     let b = sesh_core::util::random_bytes(32).expect("OS random source");
@@ -140,18 +139,17 @@ pub fn ct_eq(a: &str, b: &str) -> bool {
 pub(in crate::core) async fn insert(rows: &Rows<'_>, a: &Ask) -> Result<(), Error> {
     let args = a.args.as_ref().map(Value::to_string);
     rows.execute(
-        "INSERT INTO asks (id, owner, agent, run, feature, action, identity, secret_sha256, \
+        "INSERT INTO asks (id, owner, agent, run, feature, action, identity, \
          created_at, expires_at, state, args) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11::text::jsonb)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10::text::jsonb)",
         &[
             &a.id,
             &a.owner,
-            &a.agent,
+            &AgentRef(&a.agent),
             &a.run,
             &a.feature,
             &a.action,
             &a.identity,
-            &a.secret_sha256,
             &a.created_at,
             &a.expires_at,
             &args,
@@ -176,23 +174,25 @@ pub(in crate::core) async fn latest(
         &format!(
             "SELECT {COLS} FROM asks WHERE agent = $1 AND identity = $2 ORDER BY seq DESC LIMIT 1"
         ),
-        &[&agent, &identity],
+        &[&AgentRef(agent), &identity],
     )
     .await
 }
 
-/// The agent's asks pending and unexpired, and those made in the last hour.
+/// The owner's asks pending and unexpired, and those made in the last
+/// hour, whichever of their agents made them: a person is asked only so
+/// often (threat model F29).
 pub(in crate::core) async fn counts(
     rows: &Rows<'_>,
-    agent: &str,
+    owner: &str,
     now: i64,
 ) -> Result<(i64, i64), Error> {
     let r = rows
         .query_one(
             "SELECT count(*) FILTER (WHERE state = 'pending' AND expires_at > $2) AS pending, \
                     count(*) FILTER (WHERE created_at > $3) AS hour \
-             FROM asks WHERE agent = $1",
-            &[&agent, &now, &(now - 3600)],
+             FROM asks WHERE owner = $1",
+            &[&owner, &now, &(now - 3600)],
         )
         .await?;
     Ok((data::col(&r, "pending")?, data::col(&r, "hour")?))
@@ -355,7 +355,7 @@ pub(in crate::core) async fn take_settled(
                  AND state IN ('done', 'denied', 'expired') \
                  RETURNING seq, feature, action, state, outcome"
             ),
-            &[&agent, &now],
+            &[&AgentRef(agent), &now],
         )
         .await?;
     let mut out: Vec<(i64, Settled)> = found

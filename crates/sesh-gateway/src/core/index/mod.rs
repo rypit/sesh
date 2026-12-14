@@ -235,6 +235,9 @@ pub struct Index<'a> {
     rows: Rows<'a>,
     now: i64,
     added: Arc<AtomicBool>,
+    /// For an agent's call, the features it may use: a search of every
+    /// kind reads only theirs (threat model F28). `None` for anyone else.
+    granted: Option<Vec<String>>,
 }
 
 const COLUMNS: &str =
@@ -271,6 +274,7 @@ impl<'a> Index<'a> {
         rows: Rows<'a>,
         now: i64,
         added: Arc<AtomicBool>,
+        granted: Option<Vec<String>>,
     ) -> Self {
         Index {
             k,
@@ -278,6 +282,7 @@ impl<'a> Index<'a> {
             rows,
             now,
             added,
+            granted,
         }
     }
 
@@ -289,7 +294,8 @@ impl<'a> Index<'a> {
             .ok_or(Refusal::Invalid(UNDECLARED))
     }
 
-    /// The kinds this feature's search reads.
+    /// The kinds this feature's search reads: its own, or every
+    /// registered feature's, of those the calling agent may use.
     fn readable(&self) -> Vec<&'static Kind> {
         match self.f.searches {
             Searches::Own => self.f.searchable.iter().collect(),
@@ -297,6 +303,13 @@ impl<'a> Index<'a> {
                 .k
                 .registry
                 .iter()
+                .filter(|f| {
+                    f.id == self.f.id
+                        || self
+                            .granted
+                            .as_ref()
+                            .is_none_or(|g| g.iter().any(|x| x == f.id))
+                })
                 .flat_map(|f| f.searchable.iter())
                 .collect(),
         }

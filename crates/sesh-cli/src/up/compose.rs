@@ -95,6 +95,36 @@ pub fn relax(g: &mut GatewaySettings) {
 }
 
 pub const SEARXNG_SETTINGS: &str = include_str!("../../../../deploy/searxng/settings.yml");
+
+/// SearXNG's settings for `engines`: the shipped file with the lines
+/// between its `# engines:` markers written from them, keeping only those
+/// engines and turning each on, even one SearXNG ships disabled or
+/// inactive (threat model F32). The names are checked against the pinned
+/// image's list (`Config::validate`); each is written as a JSON string,
+/// which YAML reads as the same string.
+pub fn searxng_settings(engines: &[String]) -> String {
+    let quoted: Vec<String> = engines
+        .iter()
+        .map(|e| serde_json::Value::String(e.clone()).to_string())
+        .collect();
+    let mut block = String::from("use_default_settings:\n  engines:\n    keep_only:\n");
+    for q in &quoted {
+        block.push_str(&format!("      - {q}\n"));
+    }
+    block.push_str("engines:\n");
+    for q in &quoted {
+        block.push_str(&format!(
+            "  - name: {q}\n    disabled: false\n    inactive: false\n"
+        ));
+    }
+    let (head, rest) = SEARXNG_SETTINGS
+        .split_once("# engines: begin\n")
+        .expect("the settings' begin marker");
+    let (_, tail) = rest
+        .split_once("# engines: end\n")
+        .expect("the settings' end marker");
+    format!("{head}# engines: begin\n{block}# engines: end\n{tail}")
+}
 /// The browser's seccomp profile (specs/010 research.md R3): Docker's
 /// default (moby v28.3.3) plus one rule letting Chromium build its own
 /// sandbox (user namespaces and chroot) without any capability.
@@ -166,7 +196,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     // Agent runtimes (specs/009 research.md R4-R6), reached by Open WebUI
     // through the gateway's chat listener (specs/010 R2).
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        let n = &a.name;
+        let n = &a.id;
         services.push_str(&crate::runtime::compose_service(n));
         let [own, model] = crate::runtime::networks(n);
         for net in [&own, &model] {
@@ -206,7 +236,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         .iter()
         .filter(|a| a.features.iter().any(|c| c == "browser"))
     {
-        let n = &a.name;
+        let n = &a.id;
         services.push_str(&browser_compose_service(n));
         networks.push_str(&internal_network(&format!("browser-{n}")));
         gateway_nets.push(format!(
@@ -216,7 +246,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     }
     // An executor only for an agent granted scripts (ADR 0044 d4).
     for a in agents.agents.iter().filter(|a| a.scripts) {
-        let n = &a.name;
+        let n = &a.id;
         services.push_str(&format!(
             "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
         ));
@@ -243,8 +273,8 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         gateway_env.push_str(&format!(
             "      {}: ${{{}:-}}\n",
-            sesh_core::util::runtime_key_env(&a.name),
-            secrets::agent_key(&a.name, secrets::API_KEY)
+            sesh_core::util::runtime_key_env(&a.id),
+            secrets::agent_key(&a.id, secrets::API_KEY)
         ));
         owners.insert(a.owner.as_str());
     }
@@ -298,7 +328,7 @@ pub fn executor_listen(agents: &AgentsFile) -> Vec<String> {
         .agents
         .iter()
         .filter(|a| a.scripts)
-        .map(|a| format!("gateway-exec-{}", a.name))
+        .map(|a| format!("gateway-exec-{}", a.id))
         .collect()
 }
 
@@ -308,7 +338,7 @@ pub fn agent_listen(agents: &AgentsFile) -> Vec<String> {
         .agents
         .iter()
         .filter(|a| a.runtime.is_some())
-        .map(|a| crate::runtime::gateway_alias(&a.name))
+        .map(|a| crate::runtime::gateway_alias(&a.id))
         .collect()
 }
 
@@ -403,7 +433,10 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     let cdir = dir.join("compose");
     std::fs::create_dir_all(&cdir)?;
     std::fs::write(cdir.join("compose.yaml"), COMPOSE_YAML)?;
-    std::fs::write(cdir.join("searxng-settings.yml"), SEARXNG_SETTINGS)?;
+    std::fs::write(
+        cdir.join("searxng-settings.yml"),
+        searxng_settings(&config.searxng.engines),
+    )?;
     std::fs::write(cdir.join("browser-seccomp.json"), BROWSER_SECCOMP)?;
     // Postgres's login rules (specs/008 R10): local administration only,
     // until `sesh up` has read the networks' ranges.
@@ -430,7 +463,7 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
         .agents
         .iter()
         .filter(|a| a.features.iter().any(|c| c == "browser"))
-        .map(|a| a.name.clone())
+        .map(|a| a.id.clone())
         .collect();
     if agents.agents.iter().any(|a| a.runtime.is_some()) {
         gw.browser.chat_alias = crate::runtime::CHAT_ALIAS.into();
@@ -485,7 +518,7 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
         .copied();
     let mut changed = vec![];
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        let n = &a.name;
+        let n = &a.id;
         let token = std::fs::read_to_string(agent::token_path(dir, n))
             .with_context(|| format!("agent {n} has no token; remove and add it again"))?;
         let get = |what: &str| {
@@ -530,5 +563,53 @@ mod tests {
         assert!(
             !include_str!("../../../../deploy/browser/start.sh").contains("SESH_BROWSER_FLAGS")
         );
+    }
+
+    /// Threat model F32: SearXNG keeps only the configured engines and
+    /// turns each on; the shipped file is what the default writes.
+    #[test]
+    fn searxng_asks_only_the_configured_engines_each_turned_on() {
+        let default = crate::config::Searxng::default().engines;
+        assert_eq!(searxng_settings(&default), SEARXNG_SETTINGS);
+        let some = vec!["mojeek".to_string(), "Torznab EZTV".to_string()];
+        let s = searxng_settings(&some);
+        assert!(
+            s.contains("    keep_only:\n      - \"mojeek\"\n      - \"Torznab EZTV\"\nengines:\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("  - name: \"mojeek\"\n    disabled: false\n    inactive: false\n"),
+            "{s}"
+        );
+        assert!(!s.contains("duckduckgo") && !s.contains("wikipedia"), "{s}");
+        assert!(
+            s.contains("    - json\n")
+                && s.contains("  limiter: false\n")
+                && s.ends_with("      - http://searxng-out:3128\n"),
+            "{s}"
+        );
+    }
+
+    /// The engine list is the pinned image's: written from the image
+    /// compose.yaml runs (`scripts/searxng-engines.sh`).
+    #[test]
+    fn the_engine_list_is_the_pinned_images() {
+        let image = COMPOSE_YAML
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("image: searxng/searxng:"))
+            .expect("compose.yaml's searxng image");
+        let list = include_str!("../../../../deploy/searxng/engines.txt");
+        assert!(
+            list.contains(&format!("\n# image: searxng/searxng:{image}\n")),
+            "deploy/searxng/engines.txt is from another image: run scripts/searxng-engines.sh"
+        );
+        let known: Vec<_> = crate::config::known_engines().collect();
+        assert!(known.len() > 100, "{}", known.len());
+        for (name, state) in &known {
+            assert!(["on", "disabled", "inactive"].contains(state), "{name}");
+        }
+        for name in crate::config::DEFAULT_ENGINES {
+            assert!(known.iter().any(|(n, _)| *n == name), "{name}");
+        }
     }
 }

@@ -76,7 +76,7 @@ pub fn query(dir: &Path, f: &Filter) -> Result<String> {
     let mut wh: Vec<String> = vec![];
     if let Some(owner) = &f.owner {
         let users = crate::user::load(dir)?;
-        if users.get(owner).is_none() || !sesh_core::valid_agent_name(owner) {
+        if users.get(owner).is_none() || !sesh_core::valid_user_name(owner) {
             return Err(refuse(format!(
                 "no user named {owner}; see `sesh user list`"
             )));
@@ -87,16 +87,15 @@ pub fn query(dir: &Path, f: &Filter) -> Result<String> {
         if NOT_AGENTS.contains(&agent.as_str()) {
             wh.push(format!("actor = '{agent}'"));
         } else {
-            let known = crate::agent::load(dir)?
-                .agents
-                .iter()
-                .any(|a| &a.name == agent);
-            if !known || !sesh_core::valid_agent_name(agent) {
-                return Err(refuse(format!(
-                    "no agent named {agent}; see `sesh agent list` (or person, operator, core)"
-                )));
-            }
-            wh.push(format!("agent = '{agent}'"));
+            // <owner>/<name>, an id or its start (ADR 0073 d4); only an
+            // id (a UUID) reaches the query.
+            let file = crate::agent::load(dir)?;
+            let id = match file.find(agent) {
+                Ok(a) if sesh_core::valid_agent_id(&a.id) => a.id.clone(),
+                Ok(_) => return Err(refuse(format!("no agent {agent}"))),
+                Err(e) => return Err(refuse(format!("{e} (or person, operator, core)"))),
+            };
+            wh.push(format!("agent = '{id}'"));
         }
     }
     // Any plain name: a feature's, or the core's own (`rules`, `run`). The
@@ -150,12 +149,24 @@ pub fn rows(dir: &Path, compose: &dyn Compose, f: &Filter) -> Result<Vec<Value>>
     let Value::Array(rows) = v else {
         anyhow::bail!("the audit log's answer wasn't understood");
     };
-    // The id orders the rows; it isn't shown.
+    // The id orders the rows; it isn't shown. An agent is named as the
+    // operator names it, beside its id (ADR 0073 d4).
+    let agents = crate::agent::load(dir)?;
     Ok(rows
         .into_iter()
         .map(|mut r| {
             if let Some(o) = r.as_object_mut() {
                 o.remove("id");
+                let known = o
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .and_then(|id| agents.get(id));
+                if let Some(a) = known {
+                    o.insert(
+                        "agent_name".into(),
+                        Value::String(crate::agent::reference(a)),
+                    );
+                }
             }
             r
         })
@@ -176,9 +187,10 @@ pub fn lines(rows: &[Value]) -> Vec<String> {
                 (c, m) if m.is_empty() => c,
                 (c, m) => format!("{c}.{m}"),
             };
-            let who = match s("agent") {
-                a if a.is_empty() => s("actor"),
-                a => a,
+            let who = match (s("agent_name"), s("agent")) {
+                (n, _) if !n.is_empty() => n,
+                (_, a) if a.is_empty() => s("actor"),
+                (_, a) => a,
             };
             let line = format!("{}  {who}  {call}  {}", s("at"), s("outcome"));
             match s("reason") {
@@ -276,14 +288,14 @@ mod tests {
                     agent: Some("nobody".into()),
                     ..filter()
                 },
-                "no agent named nobody",
+                "names no agent",
             ),
             (
                 Filter {
                     agent: Some("x'; DROP TABLE audit; --".into()),
                     ..filter()
                 },
-                "no agent named",
+                "names no agent",
             ),
             (
                 Filter {
@@ -367,6 +379,24 @@ mod tests {
         )
         .unwrap();
         assert!(q.contains("actor = 'operator'"), "the operator's: {q}");
+        // An agent by owner and name, or its id's start: its id is asked.
+        let id = crate::agent::load(&d)
+            .unwrap()
+            .find("ana/anabot")
+            .unwrap()
+            .id
+            .clone();
+        for r in ["ana/anabot", "ana/AnaBot", &id[..8]] {
+            let q = query(
+                &d,
+                &Filter {
+                    agent: Some(r.into()),
+                    ..filter()
+                },
+            )
+            .unwrap();
+            assert!(q.contains(&format!("agent = '{id}'")), "{r}: {q}");
+        }
         assert!(q.contains("'2026-11-30'::timestamptz"));
         let q = query(&d, &filter()).unwrap();
         assert!(!q.contains("WHERE"));

@@ -10,6 +10,7 @@ use crate::core::declare::{Does, Feature, Searches};
 use crate::core::kernel::{Authorised, Refused, Settings};
 use crate::core::testing::fakes::HASHED;
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{World, world, world_serving};
 use crate::features::memory::MEMORY;
 use serde_json::{Value, json};
@@ -335,9 +336,9 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
     )
     .await;
     for (who, fact) in [
-        ("a1", "The boat is in the harbour"),
-        ("a1", "The engine needs oil"),
-        ("b1", "Ben's ferry leaves at noon"),
+        (A1, "The boat is in the harbour"),
+        (A1, "The engine needs oil"),
+        (B1, "Ben's ferry leaves at noon"),
     ] {
         w.kernel
             .act(
@@ -375,7 +376,7 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
     assert_eq!(ben["counts"][0]["waiting"], 0);
     let chat = w
         .kernel
-        .start_chat(&crate::core::cx::AgentId("a1".into()), Some("c"))
+        .start_chat(&crate::core::cx::AgentId(A1.into()), Some("c"))
         .await
         .unwrap();
     let found = search(&w, &w.agent_in("a1", chat.run), json!({"query": "boat"})).await;

@@ -465,9 +465,10 @@ async fn an_agents_add_asks_and_adds_to_the_owners_own_account_on_the_yes() {
     assert_eq!((owner.as_str(), *feature, *action), ("ana", "news", "add"));
     let shown = format!("{sent:?}");
     assert!(!shown.contains("ferry") && !shown.contains("93.184"));
-    let (id, secret) = w.channel.last();
+    let id = w.channel.last();
+    let by = w.channel.owner(&id);
     assert_eq!(
-        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        w.kernel.answer(&id, &by, Answer::Yes).await.unwrap(),
         Answered::Ran("done")
     );
     let f = s.feed("ferry").expect("added");
@@ -569,9 +570,10 @@ async fn a_bad_request_is_refused_before_anyone_is_asked_or_miniflux_is_changed(
         )
         .await
         .unwrap();
-    let (id, secret) = w.channel.last();
+    let id = w.channel.last();
+    let by = w.channel.owner(&id);
     assert_eq!(o.result["ask"], id.as_str());
-    w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap();
+    w.kernel.answer(&id, &by, Answer::Yes).await.unwrap();
     let e = refused("https://93.184.216.34/b.xml", "two").await;
     assert_eq!(
         (e.status, e.message.as_str()),

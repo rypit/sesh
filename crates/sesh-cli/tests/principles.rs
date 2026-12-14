@@ -464,9 +464,9 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
     "Instant",
 ];
 
-/// Where `identity::block` may be called (the relay and the eval), and
-/// where an agent's display name may be read (specs/024 contracts,
-/// "Where the display name is shown").
+/// Where `identity::block` may be called (the relay and the eval). An
+/// agent's name is free text that repeats across owners (ADR 0073), so
+/// nothing could key by it; only its id, a UUID, keys.
 const BLOCK_CALLERS: &[(&str, &[&str])] = &[
     (
         "sesh-gateway",
@@ -474,20 +474,6 @@ const BLOCK_CALLERS: &[(&str, &[&str])] = &[
     ),
     ("sesh-cli", &["eval/"]),
 ];
-const SHOWN_READERS: &[(&str, &[&str])] = &[
-    ("sesh-core", &["lib.rs", "identity.rs"]),
-    (
-        "sesh-gateway",
-        &[
-            "core/runs/post.rs",
-            "core/notify.rs",
-            "core/agents/status.rs",
-            "core/cx.rs",
-        ],
-    ),
-    ("sesh-cli", &["webui.rs", "agent.rs"]),
-];
-
 /// Uses of `what` outside the files `map` allows, per crate.
 fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) -> Vec<String> {
     let mut out = vec![];
@@ -529,8 +515,6 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
     let no_core: Vec<(&str, Sources)> = all[1..].to_vec();
     let found = stray_uses(&calls, BLOCK_CALLERS, &no_core);
     assert!(found.is_empty(), "the block's callers: {found:#?}");
-    let found = stray_uses(&[".shown()"], SHOWN_READERS, &all);
-    assert!(found.is_empty(), "the display name's readers: {found:#?}");
 
     // Each check fails on a planted violation.
     let planted = [(
@@ -541,10 +525,6 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
                 "let b = sesh_core::identity::block(&a, &u, now, None, Kind::Chat);".to_string(),
             ),
             (
-                "core/agents/auth.rs".to_string(),
-                "agents.iter().find(|a| a.shown() == name)".to_string(),
-            ),
-            (
                 "core/relay/mod.rs".to_string(),
                 "identity::block(a, u, t, z, k)".to_string(),
             ),
@@ -553,10 +533,6 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
     assert_eq!(
         stray_uses(&calls, BLOCK_CALLERS, &planted),
         vec!["identity::block( in sesh-gateway/src/features/memory/actions.rs"]
-    );
-    assert_eq!(
-        stray_uses(&[".shown()"], SHOWN_READERS, &planted),
-        vec![".shown() in sesh-gateway/src/core/agents/auth.rs"]
     );
 }
 
@@ -889,5 +865,164 @@ fn every_action_is_pinned_by_its_commit() {
     assert_eq!(
         unpinned_actions("x.yml", planted),
         vec!["x.yml uses actions/checkout@v6"]
+    );
+}
+
+/// Where `ci`'s gate breaks its rules (ADR 0076): `ci-ok` is the one check
+/// main's branch rule requires, so it waits on every other job of the
+/// run, runs whatever they did (a skipped or cancelled gate would pass a
+/// required check), is named `ci-ok` only on a pull request's run (the
+/// push run's twin can't stand in for it), and on a pull request from
+/// this repository also reads the push run, where `check` and
+/// `card-screenshots` ran.
+fn ci_gate_breaks(ci: &str) -> Vec<String> {
+    let mut jobs = vec![];
+    let mut in_jobs = false;
+    for l in ci.lines() {
+        if l == "jobs:" {
+            in_jobs = true;
+            continue;
+        }
+        if in_jobs
+            && let Some(name) = l.strip_prefix("  ").and_then(|r| r.strip_suffix(':'))
+            && !name.starts_with(' ')
+            && !name.starts_with('#')
+        {
+            jobs.push(name.to_string());
+        }
+    }
+    let Some(gate) = ci.split("\n  ci-ok:\n").nth(1) else {
+        return vec!["has no ci-ok job".into()];
+    };
+    // The gate's own lines, up to the next job.
+    let gate: String = gate
+        .lines()
+        .take_while(|l| l.is_empty() || l.starts_with("    ") || l.starts_with("  #"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let line = |key: &str| {
+        gate.lines()
+            .find_map(|l| {
+                l.strip_prefix(&format!("    {key}:"))
+                    .map(|r| r.trim().to_string())
+            })
+            .unwrap_or_default()
+    };
+    let mut found = vec![];
+    let needs = line("needs");
+    let needs: Vec<&str> = needs
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .map(str::trim)
+        .collect();
+    for j in jobs.iter().filter(|j| *j != "ci-ok") {
+        if !needs.contains(&j.as_str()) {
+            found.push(format!("ci-ok doesn't wait on {j}"));
+        }
+    }
+    if line("if") != "always()" {
+        found.push("ci-ok can be skipped".into());
+    }
+    if !line("name").contains("github.event_name == 'pull_request' && 'ci-ok'") {
+        found.push("ci-ok has the same name on every run".into());
+    }
+    if !gate.contains("event=push") {
+        found.push("ci-ok doesn't read the push run".into());
+    }
+    found
+}
+
+#[test]
+fn ci_ok_passes_only_when_every_job_did() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+    let ci = std::fs::read_to_string(&file).expect("the ci workflow");
+    assert!(ci_gate_breaks(&ci).is_empty(), "{:#?}", ci_gate_breaks(&ci));
+    // It fails on each planted.
+    let planted = ci.replace("needs: [changes, ", "needs: [");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok doesn't wait on changes"]
+    );
+    let planted = ci.replace("    if: always()\n", "    if: ${{ !cancelled() }}\n");
+    assert_eq!(ci_gate_breaks(&planted), vec!["ci-ok can be skipped"]);
+    let planted = format!("{ci}\n  late:\n    runs-on: ubuntu-latest\n");
+    assert_eq!(ci_gate_breaks(&planted), vec!["ci-ok doesn't wait on late"]);
+}
+
+/// Where the Dependabot merge workflow breaks its rules (ADR 0074): it
+/// runs no code from a pull request, so it checks nothing out and is
+/// never started by one; it merges only the commit CI tested, only a
+/// Dependabot branch's, and asks main's CI to run after it merges, since
+/// a merge by the workflow's own token starts no run of its own. It
+/// labels what it merges `security-autofix` first (ADR 0076).
+fn merge_workflow_breaks(workflow: &str) -> Vec<&'static str> {
+    let has = |s: &str| workflow.contains(s);
+    let mut found = vec![];
+    if has("actions/checkout") || has("git clone") || has("git fetch") {
+        found.push("checks code out");
+    }
+    let started_by_a_pull_request = workflow.lines().any(|l| {
+        let l = l.trim();
+        l.starts_with("pull_request:")
+            || l.starts_with("pull_request_target")
+            || l.starts_with("on: pull_request")
+    });
+    if started_by_a_pull_request {
+        found.push("is started by a pull request");
+    }
+    if !has("workflow_run:") || !has("workflows: [ci]") {
+        found.push("doesn't wait for ci");
+    }
+    if !has(r#"-f sha="$sha""#) {
+        found.push("merges without naming the tested commit");
+    }
+    if !has(r#""dependabot[bot]""#)
+        || !has("startsWith(github.event.workflow_run.head_branch, 'dependabot/')")
+    {
+        found.push("doesn't keep to Dependabot's branches");
+    }
+    if !has("actions/workflows/ci.yml/dispatches") {
+        found.push("leaves main's ci unrun");
+    }
+    if !has("labels[]=security-autofix") {
+        found.push("merges without the security-autofix label");
+    }
+    found
+}
+
+#[test]
+fn dependabot_merges_only_what_ci_tested_and_runs_none_of_its_code() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/dependabot-merge.yml");
+    let workflow = std::fs::read_to_string(&file).expect("the Dependabot merge workflow");
+    assert!(
+        merge_workflow_breaks(&workflow).is_empty(),
+        "{:#?}",
+        merge_workflow_breaks(&workflow)
+    );
+    // It fails on one planted.
+    let planted = workflow.replace(
+        "    steps:\n",
+        "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+    );
+    assert_eq!(merge_workflow_breaks(&planted), vec!["checks code out"]);
+    let planted = workflow.replace(
+        "  workflow_run:\n",
+        "  pull_request_target:\n  workflow_run:\n",
+    );
+    assert_eq!(
+        merge_workflow_breaks(&planted),
+        vec!["is started by a pull request"]
+    );
+    let planted = workflow.replace(r#"-f sha="$sha""#, "");
+    assert_eq!(
+        merge_workflow_breaks(&planted),
+        vec!["merges without naming the tested commit"]
+    );
+    let planted = workflow.replace("labels[]=security-autofix", "labels[]=dependencies");
+    assert_eq!(
+        merge_workflow_breaks(&planted),
+        vec!["merges without the security-autofix label"]
     );
 }

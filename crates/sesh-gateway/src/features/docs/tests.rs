@@ -9,7 +9,7 @@ use super::client::{TaskState, task_state};
 use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::kernel::{Authorised, Refused, Settings};
 use crate::core::testing::fakes::{Asked, FakeService};
-use crate::core::testing::world::{World, world};
+use crate::core::testing::world::{A1, World, world};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -72,7 +72,8 @@ fn seeded() -> Paperless {
             (2, "sesh-ana".into(), json!(null)),
             (5, "sesh-ana2".into(), json!(null)),
         ],
-        tags: vec![(1, "Tax".into(), json!(2))],
+        // Ben's "Pay" shares a name with what ana files under (F28).
+        tags: vec![(1, "Tax".into(), json!(2)), (2, "Pay".into(), json!(3))],
         docs: vec![
             doc(11, 2, "ana payslip", "payslip.pdf", "application/pdf", 6),
             doc(12, 3, "ben medical", "medical.pdf", "application/pdf", 6),
@@ -142,10 +143,17 @@ impl Paperless {
                     .push((id, body["username"].as_str().unwrap().into(), body.clone()));
                 (201, json!({"id": id}))
             }
-            ("GET", ["api", "tags"]) => (
-                200,
-                json!({"results": self.tags.iter().map(|(id, n, _)| json!({"id": id, "name": n})).collect::<Vec<_>>()}),
-            ),
+            // As the admin: every tag, whoever's, unless an owner is named.
+            ("GET", ["api", "tags"]) => {
+                let owner = a.param("owner__id").map(|o| json!(o.parse::<u64>().ok()));
+                (
+                    200,
+                    json!({"results": self.tags.iter()
+                        .filter(|(_, _, o)| owner.as_ref().is_none_or(|w| w == o))
+                        .map(|(id, n, o)| json!({"id": id, "name": n, "owner": o}))
+                        .collect::<Vec<_>>()}),
+                )
+            }
             ("POST", ["api", "tags"]) => {
                 let id = 10 + self.tags.len() as u64;
                 self.tags.push((
@@ -495,9 +503,9 @@ async fn a_file_reference_is_filed_under_its_owner_with_its_title_and_tags() {
         let body = &p.uploads[0];
         assert!(body.contains("filename=\"payslip.pdf\"") && body.contains("file 11"));
         assert_eq!(field(body, "title"), ["Payslip copy"]);
-        // "tax" matched the existing tag, whatever its case; "pay" was
-        // made, as ana's.
-        assert_eq!(field(body, "tags"), ["1", "11"]);
+        // "tax" matched her existing tag, whatever its case; "pay" was
+        // made, as ana's: ben's tag of that name is not hers (F28).
+        assert_eq!(field(body, "tags"), ["1", "12"]);
         assert_eq!(p.tags.last().unwrap().2, json!(2));
     }
     let rows = w.db.audit_rows().await;
@@ -575,7 +583,7 @@ async fn a_documents_bytes_go_only_to_an_owner_who_may_read_it() {
         let id = format!("{n:032}");
         w.db.admin(&format!(
             "INSERT INTO file_refs (id, owner, agent, feature, key, name, mime, size, created_at, \
-             expires_at) VALUES ('{id}', 'ana', 'a1', 'docs', '{key}', 'x.pdf', 'application/pdf', \
+             expires_at) VALUES ('{id}', 'ana', '{A1}', 'docs', '{key}', 'x.pdf', 'application/pdf', \
              6, 0, 9999999999)"
         ))
         .await;

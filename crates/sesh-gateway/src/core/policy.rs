@@ -18,7 +18,7 @@
 //!   (never an agent's call); they are never changed but to be revoked
 //!   or to note when one last matched, which the table's grants enforce.
 
-use super::data::{self, Error, FromRow, Row, Rows};
+use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -107,7 +107,7 @@ pub fn rule_value(kind: Kind, v: &str) -> Option<String> {
     match kind {
         Kind::Host => match v.strip_prefix("*.") {
             Some(h) => normalize(Kind::Host, h)
-                .filter(|h| h.contains('.'))
+                .filter(|h| widenable(h))
                 .map(|h| format!("*.{h}")),
             None => normalize(Kind::Host, v),
         },
@@ -201,13 +201,24 @@ fn breadth(rule: &Scope) -> usize {
         .count()
 }
 
+/// Whether a rule may cover `host` and every name under it: only a name
+/// below a public suffix, by the public-suffix list built into the
+/// gateway, and never an address. `*.github.io` or `*.co.uk` would cover
+/// every stranger's site there (threat model F21); a name the list
+/// doesn't know ends in its last label, as browsers take it.
+fn widenable(host: &str) -> bool {
+    host.contains('.')
+        && host.parse::<std::net::Ipv4Addr>().is_err()
+        && psl::suffix_str(host).is_some_and(|s| s.len() < host.len())
+}
+
 /// The widenings offered for a call value: for a host, its own `*.`
-/// (without `www.`), never a bare top-level wildcard.
+/// (without `www.`), never a public suffix's or an address's.
 pub fn widenings(kind: Kind, value: &str) -> Vec<String> {
     match kind {
         Kind::Host => {
             let base = value.strip_prefix("www.").unwrap_or(value);
-            if base.contains('.') {
+            if widenable(base) {
                 vec![format!("*.{base}")]
             } else {
                 vec![]
@@ -419,7 +430,7 @@ impl FromRow for Rule {
         Ok(Rule {
             id: data::col(r, "id")?,
             owner: data::col(r, "owner")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col_opt(r, "agent")?,
             action: data::col(r, "action")?,
             // An unreadable scope names nothing, so it covers nothing.
             scope: serde_json::from_str(&scope).unwrap_or_default(),
@@ -449,6 +460,10 @@ pub(in crate::core) struct NewRule<'a> {
     pub made_by: MadeBy,
 }
 
+/// How long a rule lasts when none is chosen: 90 days (threat model
+/// F21). A rule is never kept for good.
+pub const DEFAULT_RULE_SECS: i64 = 90 * 86_400;
+
 pub(in crate::core) fn new_rule_id() -> String {
     format!(
         "r{}",
@@ -456,8 +471,8 @@ pub(in crate::core) fn new_rule_id() -> String {
     )
 }
 
-/// Stores a rule for the transaction's owner; it comes back with its
-/// version.
+/// Stores a rule for the transaction's owner, to lapse when chosen or
+/// after [`DEFAULT_RULE_SECS`]; it comes back with its version.
 pub(in crate::core) async fn insert(
     rows: &Rows<'_>,
     owner: &str,
@@ -466,6 +481,7 @@ pub(in crate::core) async fn insert(
 ) -> Result<Rule, Error> {
     let id = new_rule_id();
     let scope = serde_json::to_string(r.scope).unwrap_or_default();
+    let expires_at = Some(r.expires_at.unwrap_or(now + DEFAULT_RULE_SECS));
     let row = rows
         .query_one(
             &format!(
@@ -475,11 +491,11 @@ pub(in crate::core) async fn insert(
         &[
             &id,
             &owner,
-            &r.agent,
+            &r.agent.map(AgentRef),
             &r.action,
             &scope,
             &r.effect.as_str(),
-            &r.expires_at,
+            &expires_at,
             &now,
             &r.made_by.as_str(),
         ],
@@ -614,6 +630,27 @@ mod tests {
         assert!(widenings(k, "localhost").is_empty());
         assert_eq!(rule_value(k, "*.org"), None);
         assert_eq!(rule_value(k, "*"), None);
+        // Never a public suffix's subdomains, nor an address's
+        // (threat model F21).
+        for (call, offered) in [
+            ("github.io", None),
+            ("www.github.io", None),
+            ("ana.github.io", Some("*.ana.github.io")),
+            ("co.uk", None),
+            ("shop.co.uk", Some("*.shop.co.uk")),
+            ("blogspot.com", None),
+            ("10.0.0.1", None),
+        ] {
+            assert_eq!(
+                widenings(k, call),
+                offered.map(String::from).into_iter().collect::<Vec<_>>(),
+                "{call}"
+            );
+        }
+        for wide in ["*.github.io", "*.co.uk", "*.blogspot.com", "*.10.0.0.1"] {
+            assert_eq!(rule_value(k, wide), None, "{wide}");
+        }
+        assert_eq!(rule_value(k, "github.io"), Some("github.io".into()));
         assert_eq!(
             rule_value(k, "*.shop.example"),
             Some("*.shop.example".into())

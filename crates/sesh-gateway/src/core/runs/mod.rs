@@ -22,7 +22,7 @@ pub mod status;
 mod tests;
 
 use super::cx::{AgentId, Owner, RunId};
-use super::data::{self, Error, FromRow, Row, Rows};
+use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
 pub use handle::{Tell, Waits};
@@ -169,7 +169,7 @@ impl FromRow for Run {
         Ok(Run {
             id: RunId(data::col(r, "id")?),
             owner: Owner(data::col(r, "owner")?),
-            agent: AgentId(data::col(r, "agent")?),
+            agent: data::col(r, "agent")?,
             started_by: match started_by.as_str() {
                 "schedule" => StartedBy::Schedule { id: source.clone() },
                 "goal" => StartedBy::Goal { id: source.clone() },
@@ -229,7 +229,7 @@ pub(in crate::core) async fn insert(rows: &Rows<'_>, n: &NewRun<'_>) -> Result<R
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
             &[
                 &n.owner,
-                &n.agent,
+                &AgentRef(n.agent),
                 &n.started_by,
                 &n.source_kind.as_str(),
                 &n.source,
@@ -259,7 +259,7 @@ pub(in crate::core) async fn busy(rows: &Rows<'_>, agent: &str) -> Result<bool, 
     Ok(rows
         .query_opt(
             "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' LIMIT 1",
-            &[&agent],
+            &[&AgentRef(agent)],
         )
         .await?
         .is_some())
@@ -281,7 +281,7 @@ pub(in crate::core) async fn busy_background(rows: &Rows<'_>, agent: &str) -> Re
     Ok(rows
         .query_opt(
             "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' AND started_by <> 'chat' LIMIT 1",
-            &[&agent],
+            &[&AgentRef(agent)],
         )
         .await?
         .is_some())
@@ -640,7 +640,7 @@ impl Kernel {
                         "SELECT {RUN_COLS} FROM runs WHERE agent = $1 AND state = 'running' \
                          ORDER BY id DESC LIMIT 1"
                     ),
-                    &[&id],
+                    &[&AgentRef(&id)],
                 )
                 .await
             })
@@ -699,7 +699,7 @@ impl Kernel {
                         rows.execute(
                             "UPDATE runs SET waiting_on = $3 WHERE agent = $1 \
                              AND end_state = 'waiting' AND waiting_on = $2",
-                            &[&a, &key, &handle::DECLINED],
+                            &[&AgentRef(&a), &key, &handle::DECLINED],
                         )
                         .await?;
                         return Ok(vec![]);
@@ -708,7 +708,7 @@ impl Kernel {
                         .query(
                             "SELECT id FROM runs WHERE agent = $1 AND end_state = 'waiting' \
                              AND waiting_on = $2 ORDER BY id",
-                            &[&a, &key],
+                            &[&AgentRef(&a), &key],
                         )
                         .await?;
                     Ok(found.iter().map(|r| RunId(r.get("id"))).collect())

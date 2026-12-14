@@ -5,9 +5,9 @@
 //! (`cx.session().opened()`). What a page says is outside content: it
 //! reaches the agent as data, never as the gateway's words.
 
-use super::cdp::{HUB, Page, read_fresh};
+use super::cdp::{HUB, Page, Read, read_fresh};
 use super::downloads::{self, Captured};
-use super::sites::{HOME_NETWORK, OTHER_PORT, check_url, on_site};
+use super::sites::{HOME_NETWORK, OTHER_PORT, check_url, covered, on_site, related};
 use super::{LOGIN, LOGINS, settings, store, totp};
 use crate::core::cards::model::words::Host;
 use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
@@ -69,6 +69,10 @@ const PERSON_SITE: Words = Words::new(
     "Your owner was in control on this site and may be signed in there. Open it again with browser.open, which asks them first; nothing was done.",
 );
 const UNREADABLE_LOGIN: Words = Words::new("The stored login couldn't be read.");
+const STOPPED: &str = "The page tried to go on to a site not opened in this chat (a redirect, a refresh, a script or a new window) and was stopped before it loaded there. To go there, open its address with browser.open, which asks your owner first.";
+
+/// The longest address `browser.open` takes (specs/072 FR-002).
+const ADDRESS_MAX: usize = 1024;
 
 /// A page script's error, in the feature's words.
 fn script(e: String) -> Refusal {
@@ -214,21 +218,55 @@ async fn page_keeping(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
         .page(&at)
         .await
         .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
+    // The agent's call goes on only when the person isn't in control:
+    // what their input let the page send has ended (specs/074 FR-006).
+    p.close_person_sends();
     keep_persons(cx, &p).await?;
+    guard(cx, &p).await?;
     Ok(p)
+}
+
+/// The sites the page may go on to without asking, as this call's chat
+/// has them: those it opened, not those the person was on (specs/074
+/// FR-001).
+async fn guard(cx: &Cx<'_>, p: &Page) -> Result<(), Refusal> {
+    let opened = match chat_key(cx) {
+        Some(chat) => store::opened_in(&cx.rows, &chat).await?,
+        None => vec![],
+    };
+    let persons = match agent_of(cx) {
+        Some(agent) => store::person_sites(&cx.rows, &agent).await?,
+        None => vec![],
+    };
+    p.guard(opened, persons);
+    Ok(())
+}
+
+/// The addresses the page was stopped at, as a reply names them: each
+/// by its site, and by its whole address when `browser.open` takes it.
+fn stopped_json(stopped: &[String]) -> Value {
+    let mut pages: Vec<Value> = vec![];
+    for u in stopped {
+        let site = url::Url::parse(u)
+            .ok()
+            .as_ref()
+            .and_then(host_of)
+            .unwrap_or_default();
+        let one = if u.chars().count() <= ADDRESS_MAX {
+            json!({"site": site, "url": u})
+        } else {
+            json!({"site": site})
+        };
+        if !pages.contains(&one) {
+            pages.push(one);
+        }
+    }
+    json!({"note": STOPPED, "pages": pages})
 }
 
 /// The calling agent's id.
 fn agent_of(cx: &Cx<'_>) -> Option<String> {
     cx.agent.as_ref().map(|a| a.id.0.clone())
-}
-
-/// Whether `host` and `site` are one site, or one is the other's
-/// subdomain: a sign-in on `accounts.example` may hold for `example`.
-fn related(host: &str, site: &str) -> bool {
-    let (h, s) = (host.to_ascii_lowercase(), site.to_ascii_lowercase());
-    let (h, s) = (h.trim_end_matches('.'), s.trim_end_matches('.'));
-    h == s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
 }
 
 /// The person's sites the page holds are kept in the agent's rows too,
@@ -277,6 +315,11 @@ fn timeout(cx: &Cx<'_>) -> Duration {
 /// A snapshot, with the downloads the page handed over since the last
 /// call kept as file references, and the live view on the run.
 async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, Refusal> {
+    // Where the page tried to go and was stopped (specs/074 FR-002).
+    let stopped = p.take_stopped();
+    if !stopped.is_empty() {
+        snap["stopped"] = stopped_json(&stopped);
+    }
     // What the page tried to send with no yes behind it (F1).
     let held = p.held_sends();
     if !held.is_empty() {
@@ -306,11 +349,10 @@ async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, R
 /// One download, kept for the calling agent as a file reference.
 async fn keep(cx: &mut Cx<'_>, d: Captured) -> Result<Value, Refusal> {
     let key = sesh_core::util::random_hex(16).map_err(|_| Refusal::Invalid(UNREADABLE))?;
-    let agent = cx
-        .agent
-        .as_ref()
-        .map(|a| a.id.0.clone())
-        .unwrap_or_default();
+    // A download is kept only for an agent: its rows say whose.
+    let Some(agent) = agent_of(cx) else {
+        return Err(Refusal::Invalid(UNREADABLE));
+    };
     let r = cx
         .files
         .issue(NewFile {
@@ -347,14 +389,6 @@ fn chat_key(cx: &Cx<'_>) -> Option<String> {
         (crate::core::runs::SourceKind::Chat, Some(chat)) => format!("{agent}:chat:{chat}"),
         _ => format!("{agent}:run:{}", run.id.0),
     })
-}
-
-/// `host` is one opened, or a subdomain of one.
-fn covered(host: &str, opened: &[String]) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    opened
-        .iter()
-        .any(|o| host == *o || host.ends_with(&format!(".{o}")))
 }
 
 /// An address's host, as the sites opened keep it.
@@ -434,13 +468,25 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
             .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
         let _ = s.refused();
         let max = cx.settings.get("read_max_bytes") as usize;
-        let r = read_fresh(&p.cdp, &proxy, url.as_str(), max, timeout(cx)).await;
+        // The read's page goes on only to the sites this chat opened, and
+        // the one it was asked to read (specs/074 FR-005).
+        let mut sites = match chat_key(cx) {
+            Some(chat) => store::opened_in(&cx.rows, &chat).await?,
+            None => vec![],
+        };
+        sites.extend(host_of(&url));
+        let r = read_fresh(&p.cdp, &proxy, url.as_str(), &sites, max, timeout(cx)).await;
         let refused = s.refused();
         match r {
+            Ok(Read::Stopped(at)) => {
+                check_url(&at).map_err(Refusal::Invalid)?;
+                note_opened(cx, &url).await?;
+                Ok(Outcome::result(json!({"stopped": stopped_json(&[at])})))
+            }
             Ok(_) if own_host_refused(&url, &refused).is_some() => {
                 Err(Refusal::Invalid(refused_as(&url, &refused)))
             }
-            Ok(v) => {
+            Ok(Read::Page(v)) => {
                 note_opened(cx, &url).await?;
                 Ok(Outcome::result(v))
             }
@@ -490,11 +536,9 @@ pub fn snapshot<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 /// `browser.downloads`: the downloads the agent still holds.
 pub fn downloads<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let agent = cx
-            .agent
-            .as_ref()
-            .map(|a| a.id.0.clone())
-            .unwrap_or_default();
+        let Some(agent) = agent_of(cx) else {
+            return Ok(Outcome::result(json!([])));
+        };
         let mut out = vec![];
         for h in store::held(&cx.rows, &agent).await? {
             // Only a reference the agent can still use.
@@ -534,10 +578,26 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
     Box::pin(async move {
         let url = check_url(&a.url).map_err(Refusal::Invalid)?;
         let p = page_opening(cx).await?;
+        // The person said yes, or a rule or this chat did: the site is
+        // opened, and theirs no longer, before the page goes, so the page
+        // goes there and only there (specs/074 FR-003).
+        note_opened(cx, &url).await?;
+        persons_cleared(cx, &url).await?;
+        guard(cx, &p).await?;
+        // What an earlier page was stopped at is moot once the agent
+        // moves on.
+        p.take_stopped();
         let s = cx.session();
         let _ = s.refused();
         let r = p.navigate(url.as_str(), timeout(cx)).await;
         let refused = s.refused();
+        // Stopped on its way to the home network, or to no web address:
+        // refused in that address's words, as the port would (FR-002).
+        if let Some(why) = p.stopped().iter().find_map(|u| check_url(u).err()) {
+            p.take_stopped();
+            return Err(Refusal::Invalid(why));
+        }
+        let stopped = !p.stopped().is_empty();
         let snap = snapshot_of(&p).await;
         let main_refused = own_host_refused(&url, &refused).is_some()
             || snap
@@ -547,9 +607,9 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         if !refused.is_empty() && (r.is_err() || main_refused) {
             return Err(Refusal::Invalid(refused_as(&url, &refused)));
         }
-        r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
-        note_opened(cx, &url).await?;
-        persons_cleared(cx, &url).await?;
+        if !stopped {
+            r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
+        }
         let mut snap = snap?;
         if !refused.is_empty() {
             snap["blocked"] = json!(format!(

@@ -24,7 +24,7 @@ CREATE TABLE memory_changes (
     kind   text NOT NULL
            CHECK (kind IN ('added', 'updated', 'edited', 'profile_on', 'profile_off')),
     -- The agent that made it; none for the person or the operator.
-    agent  text,
+    agent  uuid,
     place  text NOT NULL CHECK (place IN ('chat', 'schedule', 'goal', 'card', 'operator')),
     -- The run an agent made it in.
     run    bigint,

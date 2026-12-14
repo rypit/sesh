@@ -91,7 +91,7 @@ pub(in crate::core) async fn store(
             .query_one(
                 "SELECT count(*) AS n FROM confirmations WHERE agent = $1 AND status = 'pending' \
                  AND expires_at > $2",
-                &[&agent.0, &now],
+                &[agent, &now],
             )
             .await?,
         "n",
@@ -107,7 +107,7 @@ pub(in crate::core) async fn store(
         &[
             &id,
             &owner.0,
-            &agent.0,
+            agent,
             &run.0,
             &f.id,
             &a.id,
@@ -145,7 +145,7 @@ pub(in crate::core) async fn take(
                ORDER BY answered_at DESC LIMIT 1 FOR UPDATE) \
              UPDATE confirmations c SET state = NULL, outcome = 'done' FROM picked \
              WHERE c.id = picked.id RETURNING c.tool, c.always, picked.state",
-            &[&agent.0, &f.id, &a.id, &args.to_string(), &now],
+            &[agent, &f.id, &a.id, &args.to_string(), &now],
         )
         .await?
     else {
@@ -182,7 +182,7 @@ pub(in crate::core) async fn get(
     Ok(Some(Confirmation {
         id: col(&r, "id")?,
         owner: col(&r, "owner")?,
-        agent: col(&r, "agent")?,
+        agent: data::agent_col(&r, "agent")?,
         run: col(&r, "run")?,
         feature: col(&r, "feature")?,
         action: col(&r, "action")?,

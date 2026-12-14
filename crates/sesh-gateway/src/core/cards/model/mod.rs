@@ -763,6 +763,9 @@ mod tests {
             "data-leave",
             "u.host !== location.host || !u.pathname.startsWith(prefix)",
             "window.open(u.pathname, \"_blank\", \"noopener\")",
+            // An ask's answer goes to the chat, which sends it signed in
+            // (threat model F6).
+            "parent.postMessage({type: \"input:prompt:submit\", text: t.chat}, \"*\")",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }
@@ -784,7 +787,8 @@ mod tests {
             assert!(!CARD_JS.contains(no), "{no}");
         }
         assert_eq!(CARD_JS.matches("outerHTML").count(), 1);
-        assert_eq!(CARD_JS.matches("postMessage").count(), 1);
+        // Its height, and an answer's words for the chat: nothing else.
+        assert_eq!(CARD_JS.matches("postMessage").count(), 2);
     }
 
     #[test]

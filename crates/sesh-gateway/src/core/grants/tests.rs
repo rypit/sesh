@@ -9,6 +9,7 @@ use crate::core::kernel::Refused;
 use crate::core::testing::linked::{
     APART, APART_AUTHORITY, AUTHORITY, LINKED, Linked, OTHER, linked, linked_many,
 };
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, TestCard};
 use serde_json::json;
 
@@ -51,16 +52,18 @@ async fn card(l: &Linked, owner: &str, agent: &str, run: i64) -> TestCard {
     l.w.delivered(owner, agent, &d).await.expect("its address")
 }
 
-/// Presses Connect and follows the window to the authority: the state.
-async fn begin(l: &Linked, c: &TestCard) -> String {
+/// Presses Connect and follows the window to the authority: the state,
+/// and the cookie the window was given.
+async fn begin(l: &Linked, c: &TestCard) -> (String, String) {
     let Pressed::Left(path) = l.w.press(c, "connect", json!({})).await.unwrap() else {
         panic!("a window")
     };
     let nonce = path
         .strip_prefix("/grant/go/")
         .expect("the gateway's own address");
-    let to = l.w.kernel.grant_go(nonce).await.expect("good once");
+    let went = l.w.kernel.grant_go(nonce).await.expect("good once");
     assert!(l.w.kernel.grant_go(nonce).await.is_none(), "only once");
+    let to = went.to;
     let u = url::Url::parse(&to).unwrap();
     assert!(to.starts_with(&format!("{}/authorize?", l.authority.url)));
     let q = |k: &str| {
@@ -72,10 +75,11 @@ async fn begin(l: &Linked, c: &TestCard) -> String {
     assert_eq!(q("client_id"), "cid-1");
     assert_eq!(q("redirect_uri"), "https://sesh.example/grant/back");
     assert_eq!(q("scope"), "s.read s.write");
+    assert!(!to.contains("login_hint"));
     assert_eq!(q("code_challenge_method"), "S256");
     assert_eq!(q("access_type"), "offline");
-    assert!(!to.contains("cs-secret-1"));
-    q("state")
+    assert!(!to.contains("cs-secret-1") && !to.contains(&went.binder));
+    (q("state"), went.binder)
 }
 
 #[tokio::test]
@@ -83,10 +87,10 @@ async fn with_no_grant_an_agent_is_answered_and_the_person_asked_to_connect() {
     // FR-001, FR-002: no grant gives the connect card and a note; nothing
     // is sent anywhere; anyone but an agent is refused.
     let l = linked().await;
-    let r = peek(&l, "a1", 1).await;
+    let r = peek(&l, A1, 1).await;
     assert_eq!(r["connected"], false);
     assert!(r["note"].as_str().unwrap().contains("connect"));
-    card(&l, "ana", "a1", 1).await;
+    card(&l, "ana", A1, 1).await;
     assert!(l.service.seen().is_empty() && l.authority.seen().is_empty());
     let row = l.w.db.audit_rows().await.pop().unwrap();
     assert_eq!(row["outcome"], "asked");
@@ -96,7 +100,7 @@ async fn with_no_grant_an_agent_is_answered_and_the_person_asked_to_connect() {
             .await;
     assert_eq!(entries[0].get::<_, String>("outcome"), "asked");
     // A second call in the run adds no second card.
-    peek(&l, "a1", 1).await;
+    peek(&l, A1, 1).await;
     let n =
         l.w.kernel
             .deliveries(&Owner("ana".into()), crate::core::cx::RunId(1))
@@ -149,8 +153,8 @@ async fn with_no_grant_an_agent_is_answered_and_the_person_asked_to_connect() {
 async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     // FR-003 to FR-006, SC-003
     let l = linked().await;
-    peek(&l, "a1", 1).await;
-    let c = card(&l, "ana", "a1", 1).await;
+    peek(&l, A1, 1).await;
+    let c = card(&l, "ana", A1, 1).await;
     let html = l.w.draw(&c).await.unwrap();
     assert!(html.contains("Connect Linked Thing") && html.contains("Client secret"));
     assert!(html.contains("type=password"));
@@ -188,8 +192,12 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     assert!(html.contains("data-leave=/grant/go/") && !html.contains("cs-secret-1"));
     assert!(!html.contains("cid-1"), "nothing typed is echoed");
 
-    let state = begin(&l, &c).await;
-    let Back::Connected(service) = l.w.kernel.grant_back(&state, Some("good-code")).await else {
+    let (state, binder) = begin(&l, &c).await;
+    let Back::Connected(service) =
+        l.w.kernel
+            .grant_back(&state, Some("good-code"), Some(&binder))
+            .await
+    else {
         panic!("connected")
     };
     assert_eq!(service.text(), "Linked Thing");
@@ -265,8 +273,8 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
 async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
     // FR-004, FR-005
     let l = linked().await;
-    peek(&l, "a1", 1).await;
-    let c = card(&l, "ana", "a1", 1).await;
+    peek(&l, A1, 1).await;
+    let c = card(&l, "ana", A1, 1).await;
     l.w.press(
         &c,
         "save",
@@ -283,18 +291,32 @@ async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
     not(l
         .w
         .kernel
-        .grant_back("no-such-state", Some("good-code"))
+        .grant_back("no-such-state", Some("good-code"), None)
         .await);
     // No code: the person said no.
-    let state = begin(&l, &c).await;
-    assert!(not(l.w.kernel.grant_back(&state, None).await).contains("not finished"));
+    let (state, binder) = begin(&l, &c).await;
+    assert!(not(l.w.kernel.grant_back(&state, None, Some(&binder)).await).contains("not finished"));
     // Used: that state is gone whatever came of it.
-    assert!(not(l.w.kernel.grant_back(&state, Some("good-code")).await).contains("lapsed"));
+    assert!(
+        not(l
+            .w
+            .kernel
+            .grant_back(&state, Some("good-code"), Some(&binder))
+            .await)
+        .contains("lapsed")
+    );
     // Lapsed.
-    let state = begin(&l, &c).await;
+    let (state, binder) = begin(&l, &c).await;
     l.w.clock
         .set(l.w.clock.now() + crate::core::grants::CONSENT_SECS + 1);
-    assert!(not(l.w.kernel.grant_back(&state, Some("good-code")).await).contains("lapsed"));
+    assert!(
+        not(l
+            .w
+            .kernel
+            .grant_back(&state, Some("good-code"), Some(&binder))
+            .await)
+        .contains("lapsed")
+    );
     // Fewer scopes than declared; no refresh token; a code the authority
     // refuses.
     for (code, says) in [
@@ -302,19 +324,38 @@ async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
         ("norefresh-code", "no lasting grant"),
         ("bad-code", "refused"),
     ] {
-        let state = begin(&l, &c).await;
-        let why = not(l.w.kernel.grant_back(&state, Some(code)).await);
+        let (state, binder) = begin(&l, &c).await;
+        let why = not(l
+            .w
+            .kernel
+            .grant_back(&state, Some(code), Some(&binder))
+            .await);
         assert!(why.contains(says), "{code}: {why}");
     }
+    // Threat model F31: the code came back in another browser (no
+    // cookie, or another's).
+    for cookie in [None, Some("0".repeat(48))] {
+        let (state, _) = begin(&l, &c).await;
+        let why = not(l
+            .w
+            .kernel
+            .grant_back(&state, Some("good-code"), cookie.as_deref())
+            .await);
+        assert!(why.contains("another browser"), "{why}");
+    }
     assert!(l.stored(&token_at).is_none());
-    assert_eq!(peek(&l, "a1", 2).await["connected"], false);
+    assert_eq!(peek(&l, A1, 2).await["connected"], false);
     // A person removed meanwhile: nothing.
-    let state = begin(&l, &c).await;
+    let (state, binder) = begin(&l, &c).await;
     l.w.dir.change(|a, u| {
         a.agents.retain(|x| x.owner != "ana");
         u.users.retain(|x| x.name != "ana");
     });
-    not(l.w.kernel.grant_back(&state, Some("good-code")).await);
+    not(l
+        .w
+        .kernel
+        .grant_back(&state, Some("good-code"), Some(&binder))
+        .await);
     assert!(l.stored(&token_at).is_none());
     let audit = json!(l.w.db.audit_rows().await).to_string();
     assert!(audit.contains("grant: not connected: fewer scopes were granted than declared"));
@@ -326,17 +367,17 @@ async fn one_refresh_serves_calls_at_once_and_a_rotated_token_replaces_the_old()
     let l = linked().await;
     l.connect("ana", "rt-rotating");
     let (_, token_at) = Linked::keys("ana");
-    let (a, b) = tokio::join!(peek(&l, "a1", 1), peek(&l, "a1", 2));
+    let (a, b) = tokio::join!(peek(&l, A1, 1), peek(&l, A1, 2));
     assert_eq!(a["tool"], "peek_tool");
     assert_eq!(b["tool"], "peek_tool");
     assert_eq!(l.authority.seen().len(), 1, "one refresh for both");
     assert_eq!(l.stored(&token_at).as_deref(), Some("rt-2"));
     // Until it is about to lapse, the token in memory serves.
     l.w.clock.set(l.w.clock.now() + 3000);
-    peek(&l, "a1", 3).await;
+    peek(&l, A1, 3).await;
     assert_eq!(l.authority.seen().len(), 1);
     l.w.clock.set(l.w.clock.now() + 600);
-    peek(&l, "a1", 3).await;
+    peek(&l, A1, 3).await;
     assert_eq!(l.authority.seen().len(), 2);
     assert_eq!(
         l.authority.last().field("refresh_token").as_deref(),
@@ -346,7 +387,7 @@ async fn one_refresh_serves_calls_at_once_and_a_rotated_token_replaces_the_old()
     // The authority says the grant is gone: forgotten, and asked again.
     l.w.store.set(&token_at, "rt-dead");
     l.w.clock.set(l.w.clock.now() + 4000);
-    assert_eq!(peek(&l, "a1", 4).await["connected"], false);
+    assert_eq!(peek(&l, A1, 4).await["connected"], false);
     assert!(l.stored(&token_at).is_none());
     // A client the authority refuses, and an authority that is down.
     let (client_at, _) = Linked::keys("ana");
@@ -378,12 +419,12 @@ async fn a_grant_is_one_persons_and_disconnecting_revokes_and_forgets_it() {
     // FR-008, SC-002
     let l = linked().await;
     l.connect("ana", "rt-1");
-    assert_eq!(peek(&l, "a1", 1).await["tool"], "peek_tool");
+    assert_eq!(peek(&l, A1, 1).await["tool"], "peek_tool");
     let sent = l.service.seen().len();
     // Ben's agent has no grant: ana's is never used for him.
-    assert_eq!(peek(&l, "b1", 1).await["connected"], false);
+    assert_eq!(peek(&l, B1, 1).await["connected"], false);
     assert_eq!(l.service.seen().len(), sent);
-    let bens = card(&l, "ben", "b1", 201).await;
+    let bens = card(&l, "ben", B1, 201).await;
     assert!(l.w.draw(&bens).await.unwrap().contains("Client id"));
     assert_eq!(
         l.w.press(&bens, "disconnect", json!({}))
@@ -412,7 +453,7 @@ async fn a_grant_is_one_persons_and_disconnecting_revokes_and_forgets_it() {
     );
     assert!(l.stored(&token_at).is_none() && l.stored(&client_at).is_some());
     // The access token in memory went with it.
-    assert_eq!(peek(&l, "a1", 2).await["connected"], false);
+    assert_eq!(peek(&l, A1, 2).await["connected"], false);
     l.w.press(&c, "forget", json!({})).await.unwrap();
     assert!(l.stored(&client_at).is_none());
     let audit = json!(l.w.db.audit_rows().await).to_string();
@@ -471,12 +512,12 @@ async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
     let Pressed::Left(path) = l.w.press(&other, "connect", json!({})).await.unwrap() else {
         panic!("a window")
     };
-    let to =
+    let went =
         l.w.kernel
             .grant_go(path.strip_prefix("/grant/go/").unwrap())
             .await
             .unwrap();
-    let u = url::Url::parse(&to).unwrap();
+    let u = url::Url::parse(&went.to).unwrap();
     let q = |k: &str| {
         u.query_pairs()
             .find(|(n, _)| n == k)
@@ -487,7 +528,10 @@ async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
         (q("client_id").as_str(), q("scope").as_str()),
         ("cid-1", "s.read")
     );
-    let Back::Connected(service) = l.w.kernel.grant_back(&q("state"), Some("good-code")).await
+    let Back::Connected(service) =
+        l.w.kernel
+            .grant_back(&q("state"), Some("good-code"), Some(&went.binder))
+            .await
     else {
         panic!("connected")
     };
@@ -495,7 +539,7 @@ async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
     assert!(l.stored(&Linked::token_of(&OTHER, "ana")).is_some());
     assert!(l.stored(&Linked::token_of(&LINKED, "ana")).is_none());
     assert!(l.stored(&Linked::token_of(&APART, "ana")).is_none());
-    assert_eq!(peek(&l, "a1", 1).await["connected"], false);
+    assert_eq!(peek(&l, A1, 1).await["connected"], false);
     assert!(
         l.service.seen().is_empty(),
         "connecting one connects no other"
@@ -528,7 +572,7 @@ async fn forgetting_the_client_disconnects_everything_connected_with_it() {
     l.w.press(&other, "disconnect", json!({})).await.unwrap();
     assert!(l.stored(&other_at).is_none());
     assert!(l.stored(&thing_at).is_some() && l.stored(&client_at).is_some());
-    assert_eq!(peek(&l, "a1", 1).await["tool"], "peek_tool");
+    assert_eq!(peek(&l, A1, 1).await["tool"], "peek_tool");
 
     // The card that now offers Forget says what it does.
     let html = l.w.draw(&other).await.unwrap();
@@ -553,7 +597,7 @@ async fn forgetting_the_client_disconnects_everything_connected_with_it() {
     assert!(l.stored(&thing_at).is_none() && l.stored(&client_at).is_none());
     // The access token in memory went too: nothing runs until she
     // connects again.
-    assert_eq!(peek(&l, "a1", 2).await["connected"], false);
+    assert_eq!(peek(&l, A1, 2).await["connected"], false);
     // Another authority's grant and another person's are untouched.
     assert_eq!(l.stored(&apart_at).as_deref(), Some("rt-apart"));
     let (bens_client, bens_token) = Linked::keys("ben");
@@ -592,10 +636,10 @@ async fn a_plain_request_carries_the_grant_and_its_refusals_are_fixed_words() {
     // specs/043 FR-001: `cx.rest`.
     let l = linked().await;
     // No grant: the connect card, and nothing sent.
-    assert_eq!(fetch(&l, "a1", "x").await.unwrap()["connected"], false);
+    assert_eq!(fetch(&l, A1, "x").await.unwrap()["connected"], false);
     assert!(l.service.seen().is_empty());
     l.connect("ana", "rt-1");
-    let r = fetch(&l, "a1", "a b&c=d").await.unwrap();
+    let r = fetch(&l, A1, "a b&c=d").await.unwrap();
     assert_eq!(r["status"], 200);
     assert_eq!(
         r["said"],
@@ -607,7 +651,7 @@ async fn a_plain_request_carries_the_grant_and_its_refusals_are_fixed_words() {
     assert_eq!(sent.query.len(), 2, "a value is never another parameter");
     // What the feature reads itself.
     for status in ["400", "404", "409"] {
-        let r = fetch(&l, "a1", status).await.unwrap();
+        let r = fetch(&l, A1, status).await.unwrap();
         assert_eq!(r["status"].to_string(), status);
     }
     // What the core says, in its own words.
@@ -616,20 +660,20 @@ async fn a_plain_request_carries_the_grant_and_its_refusals_are_fixed_words() {
         ("429", "too much was asked"),
         ("503", "could not do that"),
     ] {
-        let e = fetch(&l, "a1", status).await.unwrap_err();
+        let e = fetch(&l, A1, status).await.unwrap_err();
         assert_eq!(e.status, 502);
         assert!(e.message.contains(words), "{}", e.message);
         assert!(!e.message.contains("IGNORE"));
     }
     // A refused token is dropped: the next call gets another.
     assert_eq!(l.authority.seen().len(), 1);
-    let e = fetch(&l, "a1", "401").await.unwrap_err();
+    let e = fetch(&l, A1, "401").await.unwrap_err();
     assert!(e.message.contains("did not accept"), "{}", e.message);
-    fetch(&l, "a1", "x").await.unwrap();
+    fetch(&l, A1, "x").await.unwrap();
     assert_eq!(l.authority.seen().len(), 2);
     assert_eq!(l.service.last().bearer.as_deref(), Some("at-2"));
     // Another person's agent has no grant to send.
-    assert_eq!(fetch(&l, "b1", "x").await.unwrap()["connected"], false);
+    assert_eq!(fetch(&l, B1, "x").await.unwrap()["connected"], false);
     let all = l.everything().await;
     for secret in SECRETS {
         assert!(!all.contains(secret), "{secret}");

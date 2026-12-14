@@ -9,7 +9,7 @@
 //! nothing.
 
 use crate::core::cx::Refusal;
-use crate::core::data::{self, FromRow, Row, Rows};
+use crate::core::data::{self, AgentRef, FromRow, Row, Rows};
 
 /// One goal.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,7 +44,7 @@ impl FromRow for Goal {
     fn from_row(r: &Row) -> Result<Self, data::Error> {
         Ok(Goal {
             id: data::col(r, "id")?,
-            agent: data::col(r, "agent")?,
+            agent: data::agent_col(r, "agent")?,
             title: data::col(r, "title")?,
             request: data::col(r, "request")?,
             chat: data::col(r, "chat")?,
@@ -78,7 +78,7 @@ pub async fn insert(rows: &Rows<'_>, g: &New<'_>) -> Result<(), Refusal> {
          VALUES ($1, $2, $3, $4, $5, 'due', $6, $7)",
         &[
             &g.id,
-            &g.agent,
+            &AgentRef(g.agent),
             &g.title,
             &g.request,
             &g.chat,

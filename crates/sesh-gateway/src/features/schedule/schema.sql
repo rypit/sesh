@@ -8,7 +8,7 @@
 CREATE TABLE schedules (
     id             text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
     owner          text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
-    agent          text NOT NULL,
+    agent          uuid NOT NULL,
     name           text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
     request        text NOT NULL CHECK (char_length(request) BETWEEN 1 AND 2000),
     trigger        jsonb NOT NULL,

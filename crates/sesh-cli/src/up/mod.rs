@@ -547,7 +547,7 @@ impl<'a> Up<'a> {
             .agents
             .iter()
             .filter(|a| a.scripts)
-            .map(|a| format!("executor-{}", a.name))
+            .map(|a| format!("executor-{}", a.id))
             .collect();
         let mut base: Vec<&str> = vec![
             "redis-openwebui",
@@ -592,7 +592,7 @@ impl<'a> Up<'a> {
             .agents
             .iter()
             .filter(|a| a.features.iter().any(|c| c == "browser"))
-            .map(|a| format!("browser-{}", a.name))
+            .map(|a| format!("browser-{}", a.id))
             .collect();
         with_gateway.extend(browsers.iter().map(String::as_str));
         if !hold_gateway {
@@ -822,14 +822,14 @@ impl<'a> Up<'a> {
             .cloned()
             .collect();
         for a in &runtimes {
-            let name = secrets::agent_key(&a.name, secrets::ROUTER_KEY);
+            let name = secrets::agent_key(&a.id, secrets::ROUTER_KEY);
             match self.secrets.get(&name) {
                 None => {
                     let key = create_client_key(
                         http,
                         &url,
                         &master,
-                        &format!("agent-{}", a.name),
+                        &format!("agent-{}", a.id),
                         &aliases,
                         CHAT_ROUTES,
                     )?;
@@ -837,7 +837,7 @@ impl<'a> Up<'a> {
                     self.secrets.save(dir)?;
                     self.report.push(format!(
                         "created {}'s router key (limited to the aliases)",
-                        a.name
+                        crate::agent::reference(a)
                     ));
                 }
                 Some(key) => update_client_key(http, &url, &master, key, &aliases, CHAT_ROUTES)?,
@@ -846,7 +846,7 @@ impl<'a> Up<'a> {
         // A removed agent's router key (its API key went with `sesh agent remove`).
         let keep: Vec<String> = runtimes
             .iter()
-            .map(|a| secrets::agent_key(&a.name, secrets::ROUTER_KEY))
+            .map(|a| secrets::agent_key(&a.id, secrets::ROUTER_KEY))
             .collect();
         for (k, v) in self.secrets.agent_router_keys() {
             if !keep.contains(&k) {
@@ -866,7 +866,7 @@ impl<'a> Up<'a> {
         if !runtimes.is_empty() {
             let svcs: Vec<String> = runtimes
                 .iter()
-                .map(|a| crate::runtime::service(&a.name))
+                .map(|a| crate::runtime::service(&a.id))
                 .collect();
             compose.up(&svcs.iter().map(String::as_str).collect::<Vec<_>>())?;
             // A runtime's MCP connection to the gateway doesn't outlive
@@ -879,7 +879,7 @@ impl<'a> Up<'a> {
             for a in &runtimes {
                 self.report.push(format!(
                     "agent {} is up ({}, tools: the gateway's only)",
-                    a.name,
+                    crate::agent::reference(a),
                     a.runtime.as_deref().unwrap_or_default()
                 ));
             }
@@ -1004,7 +1004,7 @@ impl<'a> Up<'a> {
         if self.chat_keys(&users, &admin)? {
             compose.up(&["gateway"])?;
             for a in self.agents.agents.iter().filter(|a| a.runtime.is_some()) {
-                compose.restart(&crate::runtime::service(&a.name))?;
+                compose.restart(&crate::runtime::service(&a.id))?;
             }
         }
         // A removed agent's networks: Compose doesn't remove a network it no
@@ -1014,7 +1014,7 @@ impl<'a> Up<'a> {
             .agents
             .iter()
             .filter(|a| a.runtime.is_some())
-            .flat_map(|a| crate::runtime::networks(&a.name))
+            .flat_map(|a| crate::runtime::networks(&a.id))
             .collect();
         for n in compose.project_networks()? {
             if n.starts_with("agent-") && !wanted.contains(&n) {
@@ -2634,17 +2634,34 @@ mod tests {
         assert!(hint.contains("NTFY_OPERATOR_PASSWORD") && !hint.contains(pw));
     }
 
+    /// The id of the agent `reference` names.
+    fn id_of(dir: &Path, reference: &str) -> String {
+        crate::agent::load(dir)
+            .unwrap()
+            .find(reference)
+            .unwrap()
+            .id
+            .clone()
+    }
+
     #[test]
     fn first_up_makes_the_databases_then_starts_services_and_webui_last() {
         let dir = ready("first");
         crate::agent::add(&dir, "alice", &["web".into()], "ana", None).unwrap();
         // Granted scripts, so it has an executor (specs/038).
         let scripts = crate::agent::Identity::default().with_scripts(Some(true));
-        crate::agent::set(&dir, "alice", &scripts).unwrap();
+        crate::agent::set(&dir, "ana/alice", &scripts).unwrap();
+        let executor = format!("executor-{}", id_of(&dir, "ana/alice"));
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
+        let calls: Vec<String> = compose
+            .calls
+            .borrow()
+            .iter()
+            .map(|c| c.replace(&executor, "executor-alice"))
+            .collect();
         assert_eq!(
-            *compose.calls.borrow(),
+            calls,
             vec![
                 "up postgres",
                 // ADR 0043 d25: the image's schema, the stored one (none
@@ -2708,7 +2725,7 @@ mod tests {
         f.save(&crate::agent::gateway_dir(&dir)).unwrap();
         let compose = fake();
         let e = run(&dir, &compose, &router()).unwrap_err().to_string();
-        assert!(e.contains("agent house has runtime \"older\""), "{e}");
+        assert!(e.contains("agent ana/house has runtime \"older\""), "{e}");
         assert!(
             compose.calls.borrow().iter().all(|c| !c.starts_with("up ")),
             "{:?}",
@@ -2720,6 +2737,9 @@ mod tests {
     fn a_runtime_agent_is_started_after_its_keys_and_removed_cleanly() {
         let dir = ready("runtime");
         crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
+        let house = id_of(&dir, "ana/house");
+        let router_key = crate::secrets::agent_key(&house, crate::secrets::ROUTER_KEY);
+        let api_key = crate::secrets::agent_key(&house, crate::secrets::API_KEY);
         let compose = fake();
         let http = router();
         let report = run(&dir, &compose, &http).unwrap();
@@ -2730,53 +2750,49 @@ mod tests {
                 .position(|x| x == c)
                 .unwrap_or_else(|| panic!("{c}: {calls:?}"))
         };
-        assert!(at("up runtime-house") < at("up open-webui"), "{calls:?}");
+        assert!(
+            at(&format!("up runtime-{house}")) < at("up open-webui"),
+            "{calls:?}"
+        );
         assert!(
             report
                 .iter()
-                .any(|l| l == "created house's router key (limited to the aliases)"),
+                .any(|l| l == "created ana/house's router key (limited to the aliases)"),
             "{report:?}"
         );
         assert!(
             report
                 .iter()
-                .any(|l| l == "agent house is up (agents-sdk, tools: the gateway's only)")
+                .any(|l| l == "agent ana/house is up (agents-sdk, tools: the gateway's only)")
         );
         let s = Secrets::load(&dir).unwrap();
-        assert_eq!(s.get("AGENT_HOUSE_ROUTER_KEY"), Some("sk-client"));
-        let env = std::fs::read_to_string(crate::runtime::env_path(&dir, "house")).unwrap();
+        assert_eq!(s.get(&router_key), Some("sk-client"));
+        let env = std::fs::read_to_string(crate::runtime::env_path(&dir, &house)).unwrap();
         assert!(
             env.contains("SESH_ROUTER_KEY=sk-client\n"),
             "the env file has the new key"
         );
         // specs/030: and its chat model's context limit (the stub's here).
         assert!(env.contains("SESH_CONTEXT_LIMIT=32768\n"), "{env}");
-        let token = std::fs::read_to_string(crate::agent::token_path(&dir, "house")).unwrap();
+        let token = std::fs::read_to_string(crate::agent::token_path(&dir, &house)).unwrap();
         assert!(env.contains(&format!("SESH_GATEWAY_TOKEN={}\n", token.trim())));
-        assert!(env.contains(&format!(
-            "SESH_API_KEY={}\n",
-            s.get("AGENT_HOUSE_API_KEY").unwrap()
-        )));
-        assert!(env.contains("SESH_AGENT=house\n"));
+        assert!(env.contains(&format!("SESH_API_KEY={}\n", s.get(&api_key).unwrap())));
+        assert!(env.contains(&format!("SESH_AGENT={house}\n")));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let m = std::fs::metadata(crate::runtime::env_path(&dir, "house"))
+            let m = std::fs::metadata(crate::runtime::env_path(&dir, &house))
                 .unwrap()
                 .permissions()
                 .mode();
             assert_eq!(m & 0o777, 0o600);
         }
-        for v in [
-            token.trim(),
-            "sk-client",
-            s.get("AGENT_HOUSE_API_KEY").unwrap(),
-        ] {
+        for v in [token.trim(), "sk-client", s.get(&api_key).unwrap()] {
             assert!(!report.iter().any(|l| l.contains(v)), "never printed");
         }
         let g = std::fs::read_to_string(dir.join("gateway/gateway.toml")).unwrap();
         assert!(
-            g.contains("agent_listen = [\"gateway-agent-house\"]"),
+            g.contains(&format!("agent_listen = [\"gateway-agent-{house}\"]")),
             "{g}"
         );
         assert!(
@@ -2787,15 +2803,17 @@ mod tests {
         assert!(!overlay.contains(token.trim()) && !overlay.contains("sk-client"));
 
         // Remove: the key is deleted in the router, the networks go.
-        crate::agent::remove(&dir, "house").unwrap();
+        crate::agent::remove(&dir, "ana/house").unwrap();
         let compose = fake();
-        for n in crate::runtime::networks("house") {
+        for n in crate::runtime::networks(&house) {
             compose.networks.borrow_mut().insert(n, vec![]);
         }
         let http = router();
         let report = run(&dir, &compose, &http).unwrap();
         assert!(
-            report.iter().any(|l| l == "removed house's router key"),
+            report
+                .iter()
+                .any(|l| *l == format!("removed {house}'s router key")),
             "{report:?}"
         );
         assert!(
@@ -2806,13 +2824,8 @@ mod tests {
             "{:?}",
             http.calls.borrow()
         );
-        assert!(
-            Secrets::load(&dir)
-                .unwrap()
-                .get("AGENT_HOUSE_ROUTER_KEY")
-                .is_none()
-        );
-        for n in crate::runtime::networks("house") {
+        assert!(Secrets::load(&dir).unwrap().get(&router_key).is_none());
+        for n in crate::runtime::networks(&house) {
             assert!(
                 compose.calls.borrow().contains(&format!("rm network {n}")),
                 "{n}"
@@ -2823,9 +2836,9 @@ mod tests {
                 .calls
                 .borrow()
                 .iter()
-                .any(|c| c.contains("runtime-house"))
+                .any(|c| c.contains(&format!("runtime-{house}")))
         );
-        assert!(!crate::runtime::env_path(&dir, "house").exists());
+        assert!(!crate::runtime::env_path(&dir, &house).exists());
     }
 
     #[test]
@@ -2876,19 +2889,20 @@ mod tests {
     fn up_starts_each_agents_browser_with_the_gateway() {
         let dir = ready("browser-up");
         crate::agent::add(&dir, "bob", &["browser".into()], "ana", None).unwrap();
+        let bob = id_of(&dir, "ana/bob");
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         let calls = compose.calls.borrow().clone();
         // The browser waits for the gateway, its only peer, so on a first
         // start it is held back with it.
         assert!(
-            calls.contains(&"up gateway browser-bob".to_string()),
+            calls.contains(&format!("up gateway browser-{bob}")),
             "{calls:?}"
         );
         let base = calls.iter().find(|c| c.contains(" litellm ")).unwrap();
         // bob isn't granted scripts: no executor is started (specs/038).
         assert!(
-            !base.contains("executor-") && !base.contains("browser-bob"),
+            !base.contains("executor-") && !base.contains(&format!("browser-{bob}")),
             "{base}"
         );
         // Afterwards they start with everything else.
@@ -2900,12 +2914,12 @@ mod tests {
             .find(|c| c.contains(" gateway "))
             .unwrap_or_else(|| panic!("{calls:?}"));
         assert!(
-            !up.contains("executor-") && up.contains(" browser-bob"),
+            !up.contains("executor-") && up.contains(&format!(" browser-{bob}")),
             "{up}"
         );
         let g = std::fs::read_to_string(dir.join("gateway/gateway.toml")).unwrap();
         assert!(
-            g.contains("agents = [\"bob\"]"),
+            g.contains(&format!("agents = [\"{bob}\"]")),
             "the gateway's egress proxy for bob: {g}"
         );
     }
@@ -3052,24 +3066,58 @@ mod tests {
     }
 
     #[test]
+    fn every_name_made_from_an_agents_id_fits_a_dns_label() {
+        // specs/075 FR-007: a UUID is 36 characters; each service,
+        // network, alias and volume named from it, with Compose's project
+        // prefix and its container suffix, stays within 63.
+        let id = sesh_core::new_agent_id().unwrap();
+        let f = AgentsFile {
+            agents: vec![sesh_core::Agent {
+                id: id.clone(),
+                name: "sesh".into(),
+                owner: "ana".into(),
+                token_sha256: "0".repeat(64),
+                features: vec!["browser".into()],
+                runtime: Some(crate::runtime::NAME.into()),
+                scripts: true,
+                persona: None,
+            }],
+        };
+        let mut y = generated_overlay(&f, false);
+        y.push_str(&crate::runtime::compose_service(&id));
+        let names: std::collections::BTreeSet<&str> = y
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .filter(|w| w.contains(&id))
+            .collect();
+        assert!(names.len() >= 6, "{names:?}");
+        for n in names {
+            assert!(
+                n.len() + "sesh_".len() + "-1".len() <= 63,
+                "{n} is {} characters",
+                n.len()
+            );
+        }
+    }
+
+    #[test]
     fn overlay_isolates_each_executor() {
         let mut f = AgentsFile::default();
         for n in ["alice", "bob"] {
             f.agents.push(sesh_core::Agent {
                 owner: "ana".into(),
-                name: n.into(),
+                id: n.into(),
+                name: "sesh".into(),
                 token_sha256: "0".repeat(64),
                 features: vec!["search".into()],
                 runtime: None,
                 scripts: true,
-                display_name: None,
                 persona: None,
             });
         }
         // carol isn't granted scripts: nothing of an executor is hers
         // (specs/038 FR-009).
         let mut carol = f.agents[0].clone();
-        carol.name = "carol".into();
+        carol.id = "carol".into();
         carol.scripts = false;
         f.agents.push(carol);
         let y = generated_overlay(&f, false);
@@ -3208,12 +3256,12 @@ mod tests {
         for (n, rt) in [("house", Some("agents-sdk")), ("bob", None)] {
             f.agents.push(sesh_core::Agent {
                 owner: "ana".into(),
-                name: n.into(),
+                id: n.into(),
+                name: "sesh".into(),
                 token_sha256: "0".repeat(64),
                 features: vec!["search".into()],
                 runtime: rt.map(String::from),
                 scripts: false,
-                display_name: None,
                 persona: None,
             });
         }
@@ -3287,6 +3335,7 @@ mod tests {
         let dir = ready("chat-keys");
         crate::user::link(&dir, "ana", "ana@example.org").unwrap();
         crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
+        let restart = format!("restart runtime-{}", id_of(&dir, "ana/house"));
         let (check, issued) = (Rc::new(Cell::new(200)), Rc::new(Cell::new(0)));
         let http = chat_key_webui(check.clone(), issued.clone());
 
@@ -3312,7 +3361,7 @@ mod tests {
             .find(|i| calls[*i] == "up gateway")
             .expect("the gateway is recreated with the key");
         assert!(
-            (again..calls.len()).any(|i| calls[i] == "restart runtime-house"),
+            (again..calls.len()).any(|i| calls[i] == restart),
             "{calls:?}"
         );
 

@@ -120,7 +120,7 @@ CREATE TABLE audit (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at           timestamptz NOT NULL DEFAULT now(),
   actor        text NOT NULL CHECK (actor IN ('agent', 'person', 'operator', 'core')),
-  agent        text,
+  agent        uuid,
   owner        text,
   run          bigint,
   feature      text,
@@ -157,12 +157,11 @@ CREATE TABLE asks (
   id            text PRIMARY KEY,
   seq           bigint GENERATED ALWAYS AS IDENTITY,
   owner         text NOT NULL,
-  agent         text NOT NULL,
+  agent         uuid NOT NULL,
   run           bigint NOT NULL,
   feature       text NOT NULL,
   action        text NOT NULL,
   identity      text NOT NULL,
-  secret_sha256 text NOT NULL,
   created_at    bigint NOT NULL,
   expires_at    bigint NOT NULL,
   state         text NOT NULL CHECK (state IN ('pending', 'running', 'done', 'denied', 'expired')),
@@ -186,7 +185,7 @@ CREATE TABLE standing_rules (
   id              text PRIMARY KEY,
   version         bigint GENERATED ALWAYS AS IDENTITY,
   owner           text NOT NULL,
-  agent           text,
+  agent           uuid,
   action          text NOT NULL,
   scope           jsonb NOT NULL,
   effect          text NOT NULL CHECK (effect IN ('allow', 'deny')),
@@ -201,7 +200,7 @@ REVOKE ALL ON standing_rules FROM PUBLIC;
 CREATE TABLE runs (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner       text NOT NULL,
-  agent       text NOT NULL,
+  agent       uuid NOT NULL,
   started_by  text NOT NULL CHECK (started_by IN ('chat', 'schedule', 'goal', 'answer')),
   source_kind text NOT NULL CHECK (source_kind IN ('chat', 'schedule', 'goal')),
   source      text NOT NULL,
@@ -274,7 +273,7 @@ CREATE TABLE card_grants (
   feature       text NOT NULL,
   card          text NOT NULL,
   about         text CHECK (about IS NULL OR about ~ '^[A-Za-z0-9_.:/-]{1,255}$'),
-  agent         text,
+  agent         uuid,
   secret_sha256 text NOT NULL,
   created_at    bigint NOT NULL,
   expires_at    bigint NOT NULL,
@@ -302,7 +301,7 @@ REVOKE ALL ON FUNCTION card_grants_prune() FROM PUBLIC;
 CREATE TABLE file_refs (
   id         text PRIMARY KEY,
   owner      text NOT NULL,
-  agent      text NOT NULL,
+  agent      uuid NOT NULL,
   feature    text NOT NULL,
   key        text NOT NULL,
   name       text NOT NULL,
@@ -352,7 +351,7 @@ REVOKE ALL ON index_items, index_passages FROM PUBLIC;
 
 CREATE TABLE main_chats (
   owner text NOT NULL,
-  agent text NOT NULL,
+  agent uuid NOT NULL,
   chat  text NOT NULL CHECK (char_length(chat) BETWEEN 1 AND 64),
   PRIMARY KEY (owner, agent)
 );
@@ -361,7 +360,7 @@ REVOKE ALL ON main_chats FROM PUBLIC;
 CREATE TABLE notes (
   id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner     text NOT NULL,
-  agent     text NOT NULL,
+  agent     uuid NOT NULL,
   feature   text NOT NULL,
   chat      text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
   text      text CHECK (text IS NULL OR char_length(text) <= 2000),
@@ -400,7 +399,7 @@ REVOKE ALL ON site_logins FROM PUBLIC;
 CREATE TABLE confirmations (
   id          text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
   owner       text NOT NULL,
-  agent       text NOT NULL,
+  agent       uuid NOT NULL,
   run         bigint NOT NULL,
   feature     text NOT NULL,
   action      text NOT NULL,

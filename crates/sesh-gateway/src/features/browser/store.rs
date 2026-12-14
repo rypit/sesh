@@ -3,7 +3,7 @@
 //! names one.
 
 use super::downloads::PER_AGENT;
-use crate::core::data::{self, FromRow, Row, Rows};
+use crate::core::data::{self, AgentRef, FromRow, Row, Rows};
 
 /// Whether the person approved a first login to `host`.
 pub async fn approved(rows: &Rows<'_>, host: &str) -> Result<bool, data::Error> {
@@ -70,13 +70,22 @@ pub async fn keep(
     rows.execute(
         "INSERT INTO browser_downloads (key, agent, ref, name, mime, size, bytes, at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-        &[&key, &agent, &r#ref, &name, &mime, &size, &bytes, &at],
+        &[
+            &key,
+            &AgentRef(agent),
+            &r#ref,
+            &name,
+            &mime,
+            &size,
+            &bytes,
+            &at,
+        ],
     )
     .await?;
     rows.execute(
         "DELETE FROM browser_downloads WHERE agent = $1 AND key NOT IN \
          (SELECT key FROM browser_downloads WHERE agent = $1 ORDER BY at DESC, key LIMIT $2)",
-        &[&agent, &PER_AGENT],
+        &[&AgentRef(agent), &PER_AGENT],
     )
     .await
     .map(|_| ())
@@ -87,7 +96,7 @@ pub async fn held(rows: &Rows<'_>, agent: &str) -> Result<Vec<Held>, data::Error
     rows.all(
         "SELECT ref, name, mime, size FROM browser_downloads WHERE agent = $1 \
          ORDER BY at DESC, key",
-        &[&agent],
+        &[&AgentRef(agent)],
     )
     .await
 }
@@ -146,7 +155,7 @@ pub async fn prune_opened(rows: &Rows<'_>, before: i64) -> Result<u64, data::Err
 pub async fn person_sites(rows: &Rows<'_>, agent: &str) -> Result<Vec<String>, data::Error> {
     rows.query(
         "SELECT host FROM browser_person_sites WHERE agent = $1",
-        &[&agent],
+        &[&AgentRef(agent)],
     )
     .await?
     .iter()
@@ -164,7 +173,7 @@ pub async fn person_site(
     rows.execute(
         "INSERT INTO browser_person_sites (agent, host, at) VALUES ($1, $2, $3) \
          ON CONFLICT (owner, agent, host) DO NOTHING",
-        &[&agent, &host, &at],
+        &[&AgentRef(agent), &host, &at],
     )
     .await
     .map(|_| ())
@@ -178,7 +187,7 @@ pub async fn person_sites_cleared(
 ) -> Result<(), data::Error> {
     rows.execute(
         "DELETE FROM browser_person_sites WHERE agent = $1 AND host = ANY($2)",
-        &[&agent, &hosts],
+        &[&AgentRef(agent), &hosts],
     )
     .await
     .map(|_| ())

@@ -9,6 +9,7 @@ use crate::core::declare::{
     Action, Does, Feature, Hooks, Schema, Searches, Surfaces, ToolIn, Words as W,
 };
 use crate::core::input::NoArgs;
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{START, World, world};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,6 +23,8 @@ struct FakeScreen {
     marks: broadcast::Sender<Mark>,
     inputs: Mutex<Vec<(String, Input)>>,
     watchers: AtomicUsize,
+    /// The sessions handed back, by address, as the screen was told.
+    back: Mutex<Vec<String>>,
 }
 
 static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| FakeScreen {
@@ -29,6 +32,7 @@ static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| Fak
     marks: broadcast::channel(8).0,
     inputs: Mutex::new(vec![]),
     watchers: AtomicUsize::new(0),
+    back: Mutex::new(vec![]),
 });
 
 /// Where the faked session says it is: outside text, hostile and long.
@@ -64,6 +68,12 @@ impl Screen for FakeScreen {
             if refused { Err(NOT_THERE) } else { Ok(()) }
         })
     }
+
+    fn handed_back<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.back.lock().unwrap().push(at.to_string());
+        })
+    }
 }
 
 static SESSION: Session = Session {
@@ -86,6 +96,9 @@ impl Screen for ScreenRef {
     }
     fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), W>> {
         SCREEN.input(at, input)
+    }
+    fn handed_back<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        SCREEN.handed_back(at)
     }
 }
 
@@ -144,6 +157,18 @@ async fn bench() -> World {
     .await
 }
 
+/// How many times the screen was told the session at `at` was handed
+/// back.
+fn handed_back(at: &str) -> usize {
+    SCREEN
+        .back
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| *a == at)
+        .count()
+}
+
 async fn drive_as(w: &World, agent: &str) -> Result<Outcome, Refused> {
     w.kernel
         .act(&w.agent(agent, 1), "bench", "drive", json!({}))
@@ -159,30 +184,27 @@ async fn a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_
     // L-CRD-046, L-RUN-056 (the agent's calls wait, then fail, while the
     // person is in control), L-CNT-032 (told that they did, never what)
     let w = bench().await;
-    let o = drive_as(&w, "a1").await.unwrap();
-    assert_eq!(o.result["at"], "box-a1:9000");
-    assert_eq!(o.result["egress"], "http://gw-box-a1:7004");
+    let o = drive_as(&w, A1).await.unwrap();
+    assert_eq!(o.result["at"], format!("box-{A1}:9000"));
+    assert_eq!(o.result["egress"], format!("http://gw-box-{A1}:7004"));
     assert!(
         o.told
             .iter()
             .any(|t| t.text() == effects::words::SESSION.text())
     );
     // Once a run: a second call says nothing more of it.
-    let again = drive_as(&w, "a1").await.unwrap();
+    let again = drive_as(&w, A1).await.unwrap();
     assert!(again.told.is_empty(), "{:?}", again.told);
     // The egress port's refusals are the agent's own, handed out once.
-    w.kernel.egress.note("a1", "10.0.0.1");
-    w.kernel.egress.note("b1", "192.168.1.1");
-    let o = drive_as(&w, "a1").await.unwrap();
+    w.kernel.egress.note(A1, "10.0.0.1");
+    w.kernel.egress.note(B1, "192.168.1.1");
+    let o = drive_as(&w, A1).await.unwrap();
     assert_eq!(o.result["refused"], json!(["10.0.0.1"]));
-    assert_eq!(
-        drive_as(&w, "a1").await.unwrap().result["refused"],
-        json!([])
-    );
+    assert_eq!(drive_as(&w, A1).await.unwrap().result["refused"], json!([]));
 
-    w.kernel.take_over_for_test("bench", "a1", "g1");
+    w.kernel.take_over_for_test("bench", A1, "g1");
     let start = std::time::Instant::now();
-    let e = drive_as(&w, "a1").await.unwrap_err();
+    let e = drive_as(&w, A1).await.unwrap_err();
     assert!(
         start.elapsed() >= Duration::from_millis(250),
         "it waited first"
@@ -190,11 +212,11 @@ async fn a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_
     assert_eq!(e.status, 409);
     assert!(e.message.contains("in control"), "{}", e.message);
     // Another agent's session is its own.
-    drive_as(&w, "b1").await.unwrap();
+    drive_as(&w, B1).await.unwrap();
     // Given back: the next call goes through, and says so once.
-    assert!(w.kernel.live.give("bench", "a1", Some("g1")));
-    w.kernel.session_given_back(&AgentId("a1".into()), "bench");
-    let o = drive_as(&w, "a1").await.unwrap();
+    assert!(w.kernel.live.give("bench", A1, Some("g1")));
+    w.kernel.session_given_back(&AgentId(A1.into()), "bench");
+    let o = drive_as(&w, A1).await.unwrap();
     let said: Vec<String> = o.notices.iter().map(|n| n.text()).collect();
     assert_eq!(
         said,
@@ -203,16 +225,20 @@ async fn a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_
                 .to_string()
         ]
     );
-    assert!(drive_as(&w, "a1").await.unwrap().notices.is_empty());
+    assert!(drive_as(&w, A1).await.unwrap().notices.is_empty());
     // A takeover past its time is handed back by the next call.
     let w = world(REG, |s| {
         s.takeover_max = Duration::ZERO;
     })
     .await;
-    w.kernel.take_over_for_test("bench", "a1", "g2");
-    let o = drive_as(&w, "a1").await.unwrap();
+    // The screen is told first, so what the person's input allowed ends
+    // before the agent's call goes on (specs/074 FR-006).
+    w.kernel.take_over_for_test("bench", B1, "g2");
+    let before = handed_back(&format!("box-{B1}:9000"));
+    let o = drive_as(&w, B1).await.unwrap();
     assert_eq!(o.notices.len(), 1, "{:?}", o.notices);
-    assert!(drive_as(&w, "a1").await.unwrap().notices.is_empty());
+    assert_eq!(handed_back(&format!("box-{B1}:9000")), before + 1);
+    assert!(drive_as(&w, B1).await.unwrap().notices.is_empty());
 }
 
 #[tokio::test]
@@ -240,15 +266,15 @@ async fn serve(w: &World) -> String {
 }
 
 async fn live_link(w: &World) -> CardLink {
-    drive_as(w, "a1").await.unwrap();
+    drive_as(w, A1).await.unwrap();
     let d = w.kernel.deliveries(&ana(), RunId(1)).await;
     let d = d
         .iter()
         .find(|d| d.kind == effects::DeliveryKind::Session)
         .expect("the session was delivered");
-    assert_eq!((d.feature.as_str(), d.key.as_str()), ("bench", "a1"));
+    assert_eq!((d.feature.as_str(), d.key.as_str()), ("bench", A1));
     w.kernel
-        .card_address(&ana(), Some(&AgentId("a1".into())), d)
+        .card_address(&ana(), Some(&AgentId(A1.into())), d)
         .await
         .expect("the live view")
 }
@@ -341,12 +367,13 @@ async fn the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant() {
         .unwrap();
     assert_eq!(r.status(), 404);
     // Bound and sliding: each use moves it on; unused, it ends.
-    let rows = w
-        .db
-        .admin_rows("SELECT owner, agent, about, expires_at FROM card_grants WHERE card = 'live'")
+    let rows =
+        w.db.admin_rows(
+            "SELECT owner, agent::text, about, expires_at FROM card_grants WHERE card = 'live'",
+        )
         .await;
     assert_eq!(rows[0].get::<_, String>(0), "ana");
-    assert_eq!(rows[0].get::<_, String>(1), "a1");
+    assert_eq!(rows[0].get::<_, String>(1), A1);
     assert_eq!(rows[0].get::<_, String>(2), "bench");
     assert_eq!(rows[0].get::<_, i64>(3), START + 1800);
     w.clock.set(START + 1700);
@@ -462,7 +489,7 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
             .lock()
             .unwrap()
             .iter()
-            .filter(|(at, _)| at == "box-a1:9000")
+            .filter(|(at, _)| *at == format!("box-{A1}:9000"))
             .count()
     };
     assert_eq!(mine(&w), 0);
@@ -529,7 +556,7 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
             .lock()
             .unwrap()
             .iter()
-            .filter(|(at, _)| at == "box-a1:9000")
+            .filter(|(at, _)| *at == format!("box-{A1}:9000"))
             .map(|(_, i)| i.clone())
             .collect()
     };
@@ -590,12 +617,15 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     );
     assert_eq!(next_mark(&mut view).await, pointer);
     // While the person is in control the agent waits, then is refused.
-    assert_eq!(drive_as(&w, "a1").await.unwrap_err().status, 409);
-    // The window closes: control returns, and the agent is told so.
+    assert_eq!(drive_as(&w, A1).await.unwrap_err().status, 409);
+    // The window closes: control returns, the screen is told (specs/074
+    // FR-006), and the agent is told so.
+    let before = handed_back(&format!("box-{A1}:9000"));
     win.close(None).await.unwrap();
     drop(win);
     state_is(&mut view, "agent").await;
-    let o = drive_as(&w, "a1").await.unwrap();
+    assert_eq!(handed_back(&format!("box-{A1}:9000")), before + 1);
+    let o = drive_as(&w, A1).await.unwrap();
     assert_eq!(o.notices.len(), 1, "{:?}", o.notices);
     let said = o.notices[0].text();
     assert!(said.contains("took over") && !said.contains(typed));

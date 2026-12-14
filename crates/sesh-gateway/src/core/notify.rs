@@ -7,14 +7,20 @@
 //!   id), which action, that a result was posted; a feature's `Notify` is
 //!   its fixed `Words`. No argument, request, result, title or site can be
 //!   in one: a [`Notification`] holds none.
-//! - An ask's link is its card's address, the ask's own id with its secret
-//!   in the fragment; a posted result's is the chat's address.
+//! - An ask's link is its chat's address (or the chats' when it has no
+//!   stored chat), never its card's, and carries no secret: an ask is
+//!   answered only in the person's signed-in chat (threat model F6). A
+//!   posted result's is the chat's address.
 //! - Quiet hours (local time, maybe past midnight) hold everything but an
 //!   ask and a result the person let ring: when they end, one
 //!   notification says how many updates waited, and nothing of what they
-//!   are ([`Limited::release`]). An ask rings through them: held, it would
-//!   expire unanswered. A result rings through them only when the person
-//!   chose so for what it is about (`Notification::Posted::rings`).
+//!   are ([`Limited::release`]). The first ask in quiet hours rings
+//!   through them: held, it would expire unanswered. Every later ask in
+//!   the same quiet hours is held with the rest, so no agent can ring a
+//!   person over and over at night (threat model F29); the one that rang
+//!   brings them to their chat, where every card waits. A result rings
+//!   through them only when the person chose so for what it is about
+//!   (`Notification::Posted::rings`).
 //! - The results switch and the daily limit silence a posted result's
 //!   notification only.
 
@@ -31,8 +37,6 @@ use std::sync::Arc;
 /// Where a notification's link points.
 #[derive(Clone, Debug, Default)]
 pub struct Links {
-    /// The people's listener, as the phone reaches it.
-    pub cards_base: String,
     /// Open WebUI, as the phone reaches it.
     pub chats_base: String,
 }
@@ -157,11 +161,11 @@ impl Limited {
         }
     }
 
-    /// The agent as a notification names it: its display name with its
-    /// id, or "Agent <id>" for one no longer in the agents file.
+    /// The agent as a notification names it: its name (one of a
+    /// person's agents has it, ADR 0073 d3), or "Agent <id>" for one no
+    /// longer in the agents file.
     fn asker(&self, agent: &AgentId) -> String {
         match self.directory.agent(&agent.0) {
-            Some(a) if a.shown() != a.name => format!("{} ({})", a.shown(), a.name),
             Some(a) => a.name,
             None => format!("Agent {}", agent.0),
         }
@@ -175,8 +179,7 @@ impl Limited {
                 agent,
                 feature,
                 action,
-                ask,
-                secret,
+                chat,
                 ..
             } => (
                 "ask",
@@ -184,17 +187,15 @@ impl Limited {
                     topic: String::new(),
                     title: "Your agent asks for your approval".into(),
                     message: format!(
-                        "{} asks to use {feature}.{action}. Tap to decide.",
+                        "{} asks to use {feature}.{action}. Open your chat to decide.",
                         self.asker(agent)
                     ),
-                    link: if self.links.cards_base.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            "{}/c/core/ask/{ask}#{}",
-                            base(&self.links.cards_base),
-                            secret.expose()
-                        )
+                    // The chat, never the card: an ask is answered only
+                    // there, signed in (threat model F6).
+                    link: match (self.links.chats_base.is_empty(), chat) {
+                        (true, _) => String::new(),
+                        (false, Some(c)) => format!("{}/c/{c}", base(&self.links.chats_base)),
+                        (false, None) => base(&self.links.chats_base),
                     },
                 },
             ),
@@ -309,12 +310,19 @@ impl Limited {
         if result && !p.set.results_on {
             return Ok(());
         }
-        // An ask rings through quiet hours: held, it would expire. So does
-        // a result of what the person let ring then (a schedule's choice).
+        // The first ask in quiet hours rings through them: held, it would
+        // expire. So does a result of what the person let ring then (a
+        // schedule's choice).
         let rings = matches!(n, Notification::Posted { rings: true, .. });
-        if kind != "ask" && !rings && quiet_until(&p.set, now, &tz).is_some() {
+        let first_ask = kind == "ask" && !p.held.iter().any(|k| k == RANG);
+        if quiet_until(&p.set, now, &tz).is_some() && !rings {
             let mut held = p.held.clone();
-            held.push(kind.to_string());
+            if first_ask {
+                self.publish.publish(&m).await?;
+                held.push(RANG.to_string());
+            } else {
+                held.push(kind.to_string());
+            }
             return self
                 .keep(owner, &p.day, p.sent_today, &held)
                 .await
@@ -360,11 +368,17 @@ impl Limited {
             if quiet_until(&p.set, now, &tz).is_some() || p.held.is_empty() {
                 continue;
             }
+            let waited = p.held.iter().filter(|k| *k != RANG).count();
+            if waited == 0 {
+                // Only the mark of an ask that rang: nothing to tell.
+                let _ = self.keep(&owner, &p.day, p.sent_today, &[]).await;
+                continue;
+            }
             let Some(user) = self.directory.user(owner.as_str()) else {
                 let _ = self.keep(&owner, &p.day, p.sent_today, &[]).await;
                 continue;
             };
-            let message = match p.held.len() {
+            let message = match waited {
                 1 => "One update from your agents is waiting in your chats.".to_string(),
                 n => format!("{n} updates from your agents are waiting in your chats."),
             };
@@ -383,6 +397,10 @@ impl Limited {
         told
     }
 }
+
+/// The mark, among what quiet hours held, that an ask already rang
+/// through them: it is no update, and isn't counted.
+const RANG: &str = "ask-rang";
 
 impl Notifier for Limited {
     fn send<'a>(&'a self, n: &'a Notification) -> BoxFuture<'a, Result<(), NotifyDown>> {
@@ -557,6 +575,7 @@ const BAD_SETTINGS: crate::core::declare::Words = crate::core::declare::Words::n
 mod tests {
     use super::*;
     use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::{A1, A2};
     use crate::core::testing::world::{START, World, world};
     use std::sync::Mutex;
 
@@ -581,7 +600,6 @@ mod tests {
             w.clock.clone(),
             Some("Europe/Oslo".into()),
             Links {
-                cards_base: "http://people.test".into(),
                 chats_base: "http://chat.test".into(),
             },
         );
@@ -591,18 +609,18 @@ mod tests {
     fn ask(owner: &str) -> Notification {
         Notification::Ask {
             owner: Owner(owner.into()),
-            agent: AgentId("a1".into()),
+            agent: AgentId(A1.into()),
             feature: "probe",
             action: "remove",
             ask: "ask1".into(),
-            secret: crate::core::kernel::tests_secret("s3cret"),
+            chat: Some("chat-1".into()),
         }
     }
 
     fn posted(owner: &str) -> Notification {
         Notification::Posted {
             owner: Owner(owner.into()),
-            agent: AgentId("a1".into()),
+            agent: AgentId(A1.into()),
             chat: "chat-1".into(),
             rings: false,
         }
@@ -628,7 +646,7 @@ mod tests {
         w.clock.set(START + 14 * 3600);
         let rings = Notification::Posted {
             owner: Owner("ana".into()),
-            agent: AgentId("a1".into()),
+            agent: AgentId(A1.into()),
             chat: "chat-1".into(),
             rings: true,
         };
@@ -639,34 +657,50 @@ mod tests {
         assert_eq!(m.len(), 1, "the held one waits, and the limit holds");
         assert_eq!(
             m[0].message,
-            "Robin (a1) posted a result in your chat. Tap to read."
+            "Robin posted a result in your chat. Tap to read."
         );
     }
 
     #[tokio::test]
-    async fn every_word_is_the_cores_and_the_link_is_the_ask_cards_with_its_secret_in_the_fragment()
-    {
-        // L-CNT-007, L-CNT-017, L-APR-020, L-ISO-025, L-APR-034 (the link)
+    async fn every_word_is_the_cores_and_an_asks_link_opens_its_chat_with_no_secret() {
+        // L-CNT-007, L-CNT-017, L-APR-020, L-ISO-025, L-APR-034 (the
+        // link); threat model F6: the alert opens the chat, never the card
         let w = world(REG, |_| {}).await;
         let (l, sent) = limited(&w);
         l.send(&ask("ana")).await.unwrap();
         l.send(&posted("ana")).await.unwrap();
-        w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+        w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
         l.send(&posted("ben")).await.unwrap();
         let m = sent.0.lock().unwrap().clone();
         assert_eq!(m[0].topic, "topic-ana");
         assert_eq!(
             m[0].message,
-            "Robin (a1) asks to use probe.remove. Tap to decide."
+            "Robin asks to use probe.remove. Open your chat to decide."
         );
-        assert_eq!(m[0].link, "http://people.test/c/core/ask/ask1#s3cret");
+        assert_eq!(m[0].link, "http://chat.test/c/chat-1");
         assert_eq!(
             m[1].message,
-            "Robin (a1) posted a result in your chat. Tap to read."
+            "Robin posted a result in your chat. Tap to read."
         );
         assert_eq!(m[1].link, "http://chat.test/c/chat-1");
         assert_eq!(m[2].topic, "topic-ben", "to its owner's topic only");
-        assert!(m[2].message.starts_with("Agent a1 "));
+        assert!(m[2].message.starts_with(&format!("Agent {A1} ")));
+        // An ask with no stored chat opens the chats.
+        let temporary = Notification::Ask {
+            owner: Owner("ana".into()),
+            agent: AgentId(A2.into()),
+            feature: "probe",
+            action: "remove",
+            ask: "ask2".into(),
+            chat: None,
+        };
+        l.send(&temporary).await.unwrap();
+        let m = sent.0.lock().unwrap().clone();
+        assert_eq!(m[3].link, "http://chat.test");
+        assert!(
+            m.iter()
+                .all(|x| !x.link.contains('#') && !x.link.contains("/c/core/"))
+        );
     }
 
     #[tokio::test]
@@ -695,6 +729,9 @@ mod tests {
         .await
         .unwrap();
         l.send(&ask("ana")).await.unwrap();
+        // A later ask in the same quiet hours waits with the rest
+        // (threat model F29).
+        l.send(&ask("ana")).await.unwrap();
         l.send(&posted("ben")).await.unwrap();
         let topics: Vec<String> = sent
             .0
@@ -706,10 +743,11 @@ mod tests {
         assert_eq!(
             topics,
             vec!["topic-ana", "topic-ben"],
-            "only the ask, and ben's"
+            "only the first ask, and ben's"
         );
         assert_eq!(l.release().await, 0, "still quiet");
-        // 08:00 the next day: one notification for both, saying how many.
+        // 08:00 the next day: one notification for all three, saying how
+        // many.
         w.clock.set(START + 23 * 3600);
         assert_eq!(l.release().await, 1);
         assert_eq!(l.release().await, 0, "once");
@@ -717,8 +755,13 @@ mod tests {
         assert_eq!(last.topic, "topic-ana");
         assert_eq!(
             last.message,
-            "2 updates from your agents are waiting in your chats."
+            "3 updates from your agents are waiting in your chats."
         );
+        // The next quiet hours, an ask rings through them again.
+        w.clock.set(START + 38 * 3600);
+        let before = sent.0.lock().unwrap().len();
+        l.send(&ask("ana")).await.unwrap();
+        assert_eq!(sent.0.lock().unwrap().len(), before + 1);
     }
 
     #[tokio::test]

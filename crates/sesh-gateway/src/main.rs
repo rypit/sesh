@@ -276,7 +276,6 @@ async fn main() -> anyhow::Result<()> {
         clock.clone(),
         s.time_zone.clone(),
         Links {
-            cards_base: s.approvals_base_url.clone(),
             chats_base: s.schedules.chat_url.clone(),
         },
     ));

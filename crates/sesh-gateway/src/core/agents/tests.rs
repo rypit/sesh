@@ -8,6 +8,7 @@ use super::*;
 use crate::core::cx::{AgentId, Owner, RunId};
 use crate::core::seams::executor::{Ran, Script};
 use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{A1, A2};
 use crate::core::testing::world::{World, world};
 use futures_util::future::BoxFuture;
 use std::net::IpAddr;
@@ -76,7 +77,7 @@ fn surface(w: &World, delay: Duration) -> Arc<Surface> {
 fn grant(w: &World, agent: &str) {
     let agent = agent.to_string();
     w.dir.change(move |a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == agent) {
+        for x in a.agents.iter_mut().filter(|x| x.id == agent) {
             x.scripts = true;
         }
     });
@@ -150,7 +151,7 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
     // L-ISO-013, L-AUD-009 (each refusal audited), L-SEC-006 (no
     // capability in the audit log)
     let w = world(REG, |_| {}).await;
-    grant(&w, "a1");
+    grant(&w, A1);
     let s = Arc::new(Surface::new(
         w.kernel.clone(),
         Arc::new(Loopback {
@@ -162,7 +163,7 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
             ..Settings::default()
         },
     ));
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let cap = s
         .caps
         .issue(&a1, "exec_t", RunId(1), Duration::from_secs(30));
@@ -255,9 +256,9 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     // L-UNT-021, L-UNT-045, L-SEC-043, L-APR-033 (an ask is no error),
     // L-APR-035 (pointed at the status page while it waits)
     let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
-    grant(&w, "a1");
+    grant(&w, A1);
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     let script = json!([
         call("probe", "show", json!({"card": "items"})),
@@ -282,8 +283,8 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
             .iter()
             .any(|t| t.as_str().unwrap().contains("Shown to the person"))
     );
-    let (ask, secret) = w.channel.last();
-    assert!(!out.contains(&secret) && !out.contains("/c/"), "{out}");
+    let ask = w.channel.last();
+    assert!(!out.contains("/c/"), "{out}");
     assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
     // The calls were the run's in progress: its record and deliveries.
     let record = w.kernel.record(&Owner("ana".into()), run.id).await.unwrap();
@@ -300,7 +301,11 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     assert!(kinds.contains(&crate::core::effects::DeliveryKind::Ask));
     // Its notice comes in the next reply, once, and the ask settled.
     w.kernel
-        .answer(&ask, &secret, crate::core::kernel::Answer::No)
+        .answer(
+            &ask,
+            &w.channel.owner(&ask),
+            crate::core::kernel::Answer::No,
+        )
         .await
         .unwrap();
     let pointed = Pointed::default();
@@ -322,20 +327,15 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
 async fn without_a_run_in_progress_nothing_runs() {
     // L-RUN-025 (an agent acts only in a run of its own in progress)
     let w = world(REG, |_| {}).await;
-    grant(&w, "a2");
+    grant(&w, A2);
     let s = surface(&w, Duration::ZERO);
     w.db.admin(
-        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = 'a2'",
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = '00000000-0000-4000-8000-0000000000a2'",
     )
     .await;
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
-        .execute(
-            &AgentId("a2".into()),
-            &script,
-            std::future::pending(),
-            &Plain,
-        )
+        .execute(&AgentId(A2.into()), &script, std::future::pending(), &Plain)
         .await;
     assert!(err);
     assert!(out.contains("no run in progress"));
@@ -345,12 +345,12 @@ async fn without_a_run_in_progress_nothing_runs() {
 async fn a_cancelled_request_stops_waiting_at_once() {
     // L-APR-032 (cancelling the wait)
     let w = world(REG, |_| {}).await;
-    grant(&w, "a1");
+    grant(&w, A1);
     let s = surface(&w, Duration::from_secs(30));
     let started = std::time::Instant::now();
     let (err, out) = s
         .execute(
-            &AgentId("a1".into()),
+            &AgentId(A1.into()),
             "[]",
             tokio::time::sleep(Duration::from_millis(50)),
             &Plain,
@@ -366,7 +366,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     // holds and is pointed at, notices, the refusals and their audit.
     let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     let never = std::future::pending::<()>;
     let (err, out) = s
@@ -406,11 +406,11 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .await;
     assert!(!err, "{out}");
     assert_eq!(body(&out)["result"]["asked"], true);
-    let (ask, secret) = w.channel.last();
-    assert!(!out.contains(&secret), "{out}");
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
     assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
     w.kernel
-        .answer(&ask, &secret, crate::core::kernel::Answer::No)
+        .answer(&ask, &by, crate::core::kernel::Answer::No)
         .await
         .unwrap();
     let pointed = Pointed::default();
@@ -443,13 +443,13 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         w.db.audit_rows()
             .await
             .iter()
-            .filter(|r| r["outcome"] == "refused" && r["agent"] == "a1")
+            .filter(|r| r["outcome"] == "refused" && r["agent"] == A1)
             .count();
     assert!(refused >= 4, "each refusal audited: {refused}");
     // Another agent's features are not this one's.
     let (err, _) = s
         .direct(
-            &AgentId("a2".into()),
+            &AgentId(A2.into()),
             "probe_list",
             json!({}),
             never(),
@@ -478,10 +478,10 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
     w.db.admin(
-        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = 'a1'",
+        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = '00000000-0000-4000-8000-0000000000a1'",
     )
     .await;
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     assert!(!run.is_chat());
     let record = w.dir_agent("a1");
@@ -516,7 +516,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let started = std::time::Instant::now();
     let (err, out) = s
         .direct(
-            &AgentId("a1".into()),
+            &AgentId(A1.into()),
             "probe_remove",
             json!({"text": "milk"}),
             tokio::time::sleep(Duration::from_millis(100)),
@@ -526,12 +526,12 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     assert!(err && out.contains("cancelled"), "{out}");
     assert!(started.elapsed() < Duration::from_secs(5));
     w.db.admin(
-        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = 'a2'",
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = '00000000-0000-4000-8000-0000000000a2'",
     )
     .await;
     let (err, out) = s
         .direct(
-            &AgentId("a2".into()),
+            &AgentId(A2.into()),
             "probe_list",
             json!({}),
             std::future::pending(),
@@ -548,7 +548,7 @@ async fn scripts_are_a_grant() {
     // tools.
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
         .execute(&a1, &script, std::future::pending(), &Plain)
@@ -574,7 +574,7 @@ async fn scripts_are_a_grant() {
             "{reason}: {rows:#?}"
         );
     }
-    grant(&w, "a1");
+    grant(&w, A1);
     let two = json!([
         call("probe", "add", json!({"text": "tea"})),
         call("probe", "list", json!({})),
@@ -590,7 +590,8 @@ async fn scripts_are_a_grant() {
 /// An agent granted every registered feature.
 fn granted_everything() -> sesh_core::Agent {
     sesh_core::Agent {
-        name: "all".into(),
+        id: "all".into(),
+        name: "sesh".into(),
         token_sha256: String::new(),
         features: crate::features::REGISTRY
             .iter()
@@ -599,7 +600,6 @@ fn granted_everything() -> sesh_core::Agent {
         owner: "ana".into(),
         runtime: None,
         scripts: false,
-        display_name: None,
         persona: None,
     }
 }
@@ -703,13 +703,13 @@ fn the_whole_tool_list_fits_a_turn() {
     // specs/038 FR-007: every registered feature, in a chat's run.
     let registry = crate::features::REGISTRY;
     let agent = sesh_core::Agent {
-        name: "all".into(),
+        id: "all".into(),
+        name: "sesh".into(),
         token_sha256: String::new(),
         features: registry.iter().map(|f| f.id.to_string()).collect(),
         owner: "ana".into(),
         runtime: None,
         scripts: false,
-        display_name: None,
         persona: None,
     };
     let listed = tools(&offered(registry, &agent, true));
@@ -741,7 +741,9 @@ fn the_whole_tool_list_fits_a_turn() {
 
 #[tokio::test]
 async fn the_status_page_says_who_waits_and_cannot_decide() {
-    // L-APR-035 (the page an elicitation points at), L-APR-036
+    // L-APR-035 (the page an elicitation points at), L-APR-036; threat
+    // model F32: it opens only with the token its elicitation carried,
+    // and names no person.
     let w = world(REG, |_| {}).await;
     w.kernel
         .act(
@@ -752,19 +754,17 @@ async fn the_status_page_says_who_waits_and_cannot_decide() {
         )
         .await
         .unwrap();
-    let (ask, secret) = w.channel.last();
+    let ask = w.channel.last();
+    let path = w.kernel.status_path(&ask);
+    assert!(path.starts_with(&format!("/status/{ask}/")), "{path}");
     let app = axum::Router::new()
-        .route("/status/{id}", axum::routing::get(status::status))
+        .route("/status/{id}/{token}", axum::routing::get(status::status))
         .with_state(w.kernel.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await });
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let r = http
-        .get(format!("{base}/status/{ask}"))
-        .send()
-        .await
-        .unwrap();
+    let r = http.get(format!("{base}{path}")).send().await.unwrap();
     assert_eq!(r.status(), 200);
     assert!(
         r.headers()["content-security-policy"]
@@ -774,36 +774,30 @@ async fn the_status_page_says_who_waits_and_cannot_decide() {
     );
     let page = r.text().await.unwrap();
     assert!(
-        page.contains("Robin (a1) is waiting for ana&#39;s answer to probe.remove: still waiting"),
+        page.contains("Robin is waiting for its owner&#39;s answer to probe.remove: still waiting"),
         "{page}"
     );
     for never in [
-        "<script",
-        "<form",
-        "<button",
-        "<input",
-        "<a ",
-        "milk",
-        secret.as_str(),
+        "<script", "<form", "<button", "<input", "<a ", "milk", "ana",
     ] {
         assert!(!page.contains(never), "{never} in {page}");
     }
-    let r = http
-        .post(format!("{base}/status/{ask}"))
-        .send()
-        .await
-        .unwrap();
+    let r = http.post(format!("{base}{path}")).send().await.unwrap();
     assert_eq!(r.status(), 405);
     let rows =
         w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{ask}'"))
             .await;
     assert_eq!(rows[0].get::<_, String>("state"), "pending");
-    let r = http
-        .get(format!("{base}/status/nope"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 404);
+    // Without its token, with another's, or for no such ask: one answer.
+    let other = "0".repeat(64);
+    for wrong in [
+        format!("/status/{ask}/{other}"),
+        format!("/status/{ask}/x"),
+        format!("/status/nope/{other}"),
+    ] {
+        let r = http.get(format!("{base}{wrong}")).send().await.unwrap();
+        assert_eq!(r.status(), 404, "{wrong}");
+    }
 }
 
 #[tokio::test]
@@ -857,7 +851,7 @@ async fn the_agent_port_takes_a_known_token_and_limits_a_flood_of_bad_ones() {
         "no token in the audit log"
     );
     // A removed agent's token is refused at its next request.
-    w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+    w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
     assert_ne!(get("tok-a1").await, 200);
 }
 
@@ -933,7 +927,7 @@ fn a_tools_name_is_looked_up_never_split() {
 async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
     let w = world(TWO, |s| s.hold = Duration::ZERO).await;
     let s = surface(&w, Duration::ZERO);
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let listed = tools(&offered(TWO, &w.dir_agent("a1"), true));
     assert!(listed.iter().any(|t| t.name == "two_words_read_it"));
     let (err, out) = s

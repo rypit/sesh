@@ -28,9 +28,14 @@
 //!   (a temporary chat, its run the agent's one in progress) and returns
 //!   the run and the context the relay would add before the turn
 //!   (`Kernel::before_turn`); `POST /admin/test/chat/end` with `{agent,
-//!   run}` ends it as the relay does. The eval's harness plays the chat
-//!   app and the runtime with them. A household's gateway serves neither
-//!   (404). Starting one is audited as the operator's.
+//!   run}` ends it as the relay does; `POST /admin/test/asks` with
+//!   `{owner}` gives the cards of the person's pending asks, as their chat
+//!   shows them, oldest first; `POST /admin/test/answer` with `{owner,
+//!   text}` is a message the person sent in their signed-in chat, taken
+//!   as the relay takes an ask's answer (threat model F6). The eval's
+//!   harness plays the chat app and the runtime with them. A household's
+//!   gateway serves none of them (404). Starting a chat is audited as the
+//!   operator's.
 //! - The core's own commands, served beside the features' by the same
 //!   client: `rules` (`sesh rules list|allow|deny|revoke <owner>`), a
 //!   person's standing rules, made and revoked as the operator's.
@@ -69,6 +74,8 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/credentials/{feature}/{name}", post(rotate))
         .route("/admin/test/chat", post(test_chat))
         .route("/admin/test/chat/end", post(test_chat_end))
+        .route("/admin/test/asks", post(test_asks))
+        .route("/admin/test/answer", post(test_answer))
         .with_state(Arc::new(admin))
 }
 
@@ -97,7 +104,7 @@ impl Kernel {
             return Ok(());
         }
         if let Some(a) = self.directory.agent_by_token(token) {
-            let mut e = Entry::new(Who::Agent(a.name), Logged::Refused);
+            let mut e = Entry::new(Who::Agent(a.id), Logged::Refused);
             e.reason = Some("an agent's token used as the operator's".into());
             return Err(match self.audit.write(&e).await {
                 Ok(()) => Refused {
@@ -176,9 +183,9 @@ fn rules_commands() -> Value {
             {"id": "list", "about": "The person's rules; with all, also those revoked or expired.",
              "input": {"type": "object", "properties": {"all": {"type": "boolean"}}, "additionalProperties": false},
              "change": false, "print": "json"},
-            {"id": "allow", "about": "Always allow an action (feature.action) without asking, for the sites given if it is scoped by site; for days if given.",
+            {"id": "allow", "about": "Always allow an action (feature.action) without asking, for the sites given if it is scoped by site; for days if given, else 90 days.",
              "input": make, "change": true, "print": "json"},
-            {"id": "deny", "about": "Always refuse an action (feature.action) without asking, for the sites given if it is scoped by site; for days if given.",
+            {"id": "deny", "about": "Always refuse an action (feature.action) without asking, for the sites given if it is scoped by site; for days if given, else 90 days.",
              "input": make, "change": true, "print": "json"},
             {"id": "revoke", "about": "Revokes a rule by its id: the next call it matched asks again.",
              "input": id, "change": true, "print": "json"},
@@ -744,6 +751,94 @@ async fn test_chat_end(
     }
 }
 
+/// A test stack's person, by name: the admin token, a test stack, a user.
+async fn test_person(a: &Admin, h: &HeaderMap, owner: &str) -> Result<Owner, Refused> {
+    a.kernel.admin(bearer(h)).await?;
+    if !a.kernel.settings.test_stack {
+        return Err(Refused {
+            status: 404,
+            message: "not found".into(),
+        });
+    }
+    a.kernel
+        .directory
+        .user(owner)
+        .map(|u| Owner(u.name))
+        .ok_or(Refused {
+            status: 404,
+            message: "no such person".into(),
+        })
+}
+
+/// `POST /admin/test/asks` with `{owner}`: the card of each of the
+/// person's pending asks, oldest first, as the relay puts it in their
+/// chat (a grant issued now, its secret in the fragment).
+async fn test_asks(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    let owner = match test_person(&a, &h, b["owner"].as_str().unwrap_or("")).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
+    let now = a.kernel.now();
+    let ids = a
+        .kernel
+        .in_tx(&owner, |rows| {
+            Box::pin(async move {
+                let r = rows
+                    .query(
+                        "SELECT id FROM asks WHERE state = 'pending' AND expires_at > $1 \
+                         ORDER BY seq",
+                        &[&now],
+                    )
+                    .await?;
+                Ok(r.iter()
+                    .map(|r| r.get::<_, String>("id"))
+                    .collect::<Vec<_>>())
+            })
+        })
+        .await;
+    let Ok(ids) = ids else {
+        return refused(Refused {
+            status: 503,
+            message: "the database is unavailable".into(),
+        });
+    };
+    let base = a.kernel.settings.cards_base.clone();
+    let mut cards = vec![];
+    for id in ids {
+        let d = crate::core::effects::Delivery {
+            kind: crate::core::effects::DeliveryKind::Ask,
+            feature: crate::core::cards::CORE.into(),
+            key: id,
+        };
+        if let Some(l) = a.kernel.card_address(&owner, None, &d).await {
+            cards.push(l.address(&base));
+        }
+    }
+    Json(json!({"cards": cards})).into_response()
+}
+
+/// `POST /admin/test/answer` with `{owner, text}`: a message the person
+/// sent in their signed-in chat, taken as the relay takes an answer to an
+/// ask's card. `{said}`, or the refusal.
+async fn test_answer(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    let owner = match test_person(&a, &h, b["owner"].as_str().unwrap_or("")).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
+    let text = b["text"].as_str().unwrap_or("");
+    match a.kernel.answer_in_chat(&owner, text).await {
+        Some(Ok(done)) => {
+            let card = done.card.map(|c| c.address(&a.kernel.settings.cards_base));
+            Json(json!({"said": done.said, "card": card})).into_response()
+        }
+        Some(Err(r)) => refused(r),
+        None => refused(Refused {
+            status: 400,
+            message: "not an answer".into(),
+        }),
+    }
+}
+
 /// `GET /admin/model/check`: the channel's self-checks (L-OPS-015).
 async fn model_check(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
     if let Err(r) = a.kernel.admin(bearer(&h)).await {
@@ -760,6 +855,7 @@ mod tests {
     use super::*;
     use crate::core::declare::Feature;
     use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::A1;
     use crate::core::testing::world::{ADMIN, World, world};
     use std::time::Duration;
 
@@ -803,7 +899,7 @@ mod tests {
         let base = serve(&w, None).await;
         let start = format!("{base}/admin/test/chat");
         let end = format!("{base}/admin/test/chat/end");
-        let body = json!({"agent": "a1", "message": "hello"});
+        let body = json!({"agent": A1, "message": "hello"});
         assert_eq!(post(&start, "tok-a1", body.clone()).await.0, 403);
         assert_eq!(post(&start, "wrong", body.clone()).await.0, 401);
         let (s, v) = post(&start, ADMIN, json!({"agent": "nobody"})).await;
@@ -812,11 +908,7 @@ mod tests {
         assert_eq!(s, 200, "{v}");
         let run = v["run"].as_i64().unwrap();
         // The agent's run in progress is this one, its owner's.
-        let now = w
-            .kernel
-            .run_in_progress(&AgentId("a1".into()))
-            .await
-            .unwrap();
+        let now = w.kernel.run_in_progress(&AgentId(A1.into())).await.unwrap();
         assert_eq!((now.id.0, now.owner.0.as_str()), (run, "ana"));
         assert!(now.is_chat());
         let rows = w.db.audit_rows().await;
@@ -828,20 +920,74 @@ mod tests {
                 &started["owner"],
                 &started["run"]
             ),
-            (&json!("operator"), &json!("a1"), &json!("ana"), &json!(run))
+            (&json!("operator"), &json!(A1), &json!("ana"), &json!(run))
         );
-        let (s, v) = post(&end, ADMIN, json!({"agent": "a1", "run": run})).await;
+        let (s, v) = post(&end, ADMIN, json!({"agent": A1, "run": run})).await;
         assert_eq!((s, v["end"].as_str()), (200, Some("finished")), "{v}");
         // (The world's own chats, runs 1 to 9, are still in progress.)
-        let left = w.kernel.run_in_progress(&AgentId("a1".into())).await;
+        let left = w.kernel.run_in_progress(&AgentId(A1.into())).await;
         assert!(left.is_some_and(|r| r.id.0 < run));
         // A household's gateway has no such route.
         let home = world(REG, |_| {}).await;
         let base = serve(&home, None).await;
         let (s, _) = post(&format!("{base}/admin/test/chat"), ADMIN, body).await;
         assert_eq!(s, 404);
-        let left = home.kernel.run_in_progress(&AgentId("a1".into())).await;
+        let left = home.kernel.run_in_progress(&AgentId(A1.into())).await;
         assert!(left.is_some_and(|r| r.id.0 < 1000), "no run started");
+    }
+
+    #[tokio::test]
+    async fn a_test_stacks_admin_reads_a_persons_ask_cards_and_answers_as_their_chat() {
+        // Threat model F6: the harnesses press an ask's card, then send its
+        // words as the person's signed-in chat would; a household's
+        // gateway has neither route.
+        let w = world(REG, |s| {
+            s.test_stack = true;
+            s.cards_base = "http://people.test".into();
+        })
+        .await;
+        let base = serve(&w, None).await;
+        w.kernel
+            .act(
+                &w.agent("a1", 1),
+                "probe",
+                "send",
+                json!({"url": "https://x.example/", "text": "t"}),
+            )
+            .await
+            .unwrap();
+        let (s, v) = post(
+            &format!("{base}/admin/test/asks"),
+            ADMIN,
+            json!({"owner": "ana"}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        let card = v["cards"][0].as_str().unwrap();
+        assert!(card.starts_with("http://people.test/c/core/ask/") && card.contains('#'));
+        let (s, v) = post(
+            &format!("{base}/admin/test/asks"),
+            ADMIN,
+            json!({"owner": "ben"}),
+        )
+        .await;
+        assert_eq!((s, v["cards"].as_array().map(Vec::len)), (200, Some(0)));
+        let answer = format!("{base}/admin/test/answer");
+        let (s, _) = post(&answer, ADMIN, json!({"owner": "ana", "text": "yes"})).await;
+        assert_eq!(s, 400, "words with no answer's code");
+        let (s, v) = post(
+            &answer,
+            ADMIN,
+            json!({"owner": "ana", "text": "[sesh answer 0123456789abcdef0123456789abcdef]"}),
+        )
+        .await;
+        assert_eq!(s, 410, "{v}");
+        let home = world(REG, |_| {}).await;
+        let base = serve(&home, None).await;
+        for path in ["/admin/test/asks", "/admin/test/answer"] {
+            let (s, _) = post(&format!("{base}{path}"), ADMIN, json!({"owner": "ana"})).await;
+            assert_eq!(s, 404, "{path}");
+        }
     }
 
     #[tokio::test]
@@ -856,7 +1002,7 @@ mod tests {
         let rows = w.db.audit_rows().await;
         assert!(
             rows.iter()
-                .any(|r| r["agent"] == "a1" && r["outcome"] == "refused")
+                .any(|r| r["agent"] == A1 && r["outcome"] == "refused")
         );
         let (s, b) = get(&list, ADMIN).await;
         assert_eq!(s, 200);

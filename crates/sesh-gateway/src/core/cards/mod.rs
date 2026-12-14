@@ -31,7 +31,7 @@ pub mod routes;
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::{Actor, AgentId, Cx, Grant, Owner, Refusal};
-use super::data::{self, Scope};
+use super::data::{self, AgentRef, Scope};
 use super::declare::{Feature, Words};
 use super::effects::{Delivery, DeliveryKind};
 use super::kernel::{Kernel, Refused};
@@ -114,6 +114,11 @@ pub enum Acted {
     /// A window of the gateway's own to open, by its path
     /// (`Target::Leave`); the card stays.
     Leave(String),
+    /// Words the person sends in their chat to make what they pressed
+    /// count: the card hands them to the chat app, which asks the person
+    /// to confirm and sends them signed in as that person (an ask's
+    /// answer, threat model F6). The card stays.
+    Chat(String),
 }
 
 /// One state of a card, for its screenshot.
@@ -176,16 +181,14 @@ pub const USED: &str = "This card was already answered.";
 /// A grant the core checked: whose, which card, about what.
 #[derive(Clone, Debug)]
 pub(in crate::core) struct Opened {
-    /// The grant's id; none when an ask's own secret opened its card.
-    pub grant: Option<String>,
+    /// The grant's id: every card opens only through one.
+    pub grant: String,
     pub owner: Owner,
     pub feature: String,
     pub card: String,
     pub about: Option<String>,
     pub agent: Option<String>,
     pub used: bool,
-    /// The ask's own secret, when that is what opened its card.
-    pub ask_secret: Option<String>,
 }
 
 fn bad() -> Refused {
@@ -246,7 +249,7 @@ impl Kernel {
                 rows.execute(
                     "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
                      created_at, expires_at, one_use) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-                    &[&rid, &o, &f, &c, &about, &agent, &sha, &now, &(now + lifetime), &one_use],
+                    &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &one_use],
                 )
                 .await
             })
@@ -361,8 +364,7 @@ impl Kernel {
 
     /// Checks a grant for `/c/<feature>/<card>/<id>` with `secret`: the
     /// core's read across owners, then the hash compared in constant time.
-    /// An ask's card also opens with the ask's own secret (the link the
-    /// person was notified with).
+    /// Only a grant opens a card: an ask has no secret of its own.
     pub(in crate::core) async fn open_card(
         &self,
         feature: &str,
@@ -377,20 +379,13 @@ impl Kernel {
         let found = async {
             let mut conn = self.pool.conn().await?;
             let tx = conn.begin(Scope::all_owners()).await?;
-            let g = tx
-                .rows()
+            tx.rows()
                 .query_opt(
                     "SELECT owner, feature, card, about, agent, secret_sha256, expires_at, \
                      used_at FROM card_grants WHERE id = $1",
                     &[&read_id],
                 )
-                .await?;
-            let a = if g.is_none() && feature == CORE && card == ASK {
-                super::asks::get(&tx.rows(), &read_id).await?
-            } else {
-                None
-            };
-            Ok::<_, data::Error>((g, a))
+                .await
         }
         .await
         .map_err(|_| Refused {
@@ -399,42 +394,24 @@ impl Kernel {
         })?;
         let now = self.now();
         let sha = super::asks::sha256_hex(secret);
-        let opened = match found {
-            (Some(g), _) => {
-                let ok = super::asks::ct_eq(&sha, &g.get::<_, String>("secret_sha256"))
-                    && g.get::<_, String>("feature") == feature
-                    && g.get::<_, String>("card") == card
-                    && g.get::<_, i64>("expires_at") > now;
-                if !ok {
-                    return Err(bad());
-                }
-                Opened {
-                    grant: Some(id.to_string()),
-                    owner: Owner(g.get("owner")),
-                    feature: feature.into(),
-                    card: card.into(),
-                    about: g.get("about"),
-                    agent: g.get("agent"),
-                    used: g.get::<_, Option<i64>>("used_at").is_some(),
-                    ask_secret: None,
-                }
-            }
-            (None, Some(ask)) => {
-                if !super::asks::ct_eq(&sha, &ask.secret_sha256) {
-                    return Err(bad());
-                }
-                Opened {
-                    grant: None,
-                    owner: Owner(ask.owner.clone()),
-                    feature: CORE.into(),
-                    card: ASK.into(),
-                    about: Some(ask.id.clone()),
-                    agent: Some(ask.agent.clone()),
-                    used: false,
-                    ask_secret: Some(secret.to_string()),
-                }
-            }
-            _ => return Err(bad()),
+        let Some(g) = found else {
+            return Err(bad());
+        };
+        let ok = super::asks::ct_eq(&sha, &g.get::<_, String>("secret_sha256"))
+            && g.get::<_, String>("feature") == feature
+            && g.get::<_, String>("card") == card
+            && g.get::<_, i64>("expires_at") > now;
+        if !ok {
+            return Err(bad());
+        }
+        let opened = Opened {
+            grant: id.to_string(),
+            owner: Owner(g.get("owner")),
+            feature: feature.into(),
+            card: card.into(),
+            about: g.get("about"),
+            agent: data::agent_col_opt(&g, "agent").map_err(|_| bad())?,
+            used: g.get::<_, Option<i64>>("used_at").is_some(),
         };
         // The person must still be one.
         if self.directory.user(opened.owner.as_str()).is_none() {
@@ -447,7 +424,7 @@ impl Kernel {
     fn person_of(o: &Opened) -> Actor {
         Actor::Person {
             owner: o.owner.clone(),
-            via: Grant(o.grant.clone().unwrap_or_default()),
+            via: Grant(o.grant.clone()),
         }
     }
 
@@ -618,7 +595,7 @@ impl Kernel {
         {
             args.insert("about".into(), json!(about));
         }
-        let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone().unwrap_or_default()));
+        let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone()));
         let done = self.act(&who, f.id, a.id, Value::Object(args)).await?;
         // An action that asks the person for a login (replacing one) puts
         // the credential card in this one's place.
@@ -645,9 +622,7 @@ impl Kernel {
 
     /// Marks a one-time card answered: only one answer wins.
     pub(in crate::core) async fn use_grant(&self, o: &Opened) -> Result<bool, data::Error> {
-        let Some(id) = o.grant.clone() else {
-            return Ok(true);
-        };
+        let id = o.grant.clone();
         let now = self.now();
         self.in_tx(&o.owner, |rows| {
             Box::pin(async move {

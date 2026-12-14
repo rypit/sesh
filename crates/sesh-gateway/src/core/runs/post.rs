@@ -11,7 +11,7 @@
 
 use super::scheduler::Scheduler;
 use crate::core::cx::{AgentId, Owner, RunId};
-use crate::core::data::{self, Scope};
+use crate::core::data::{self, AgentRef, Scope};
 use crate::core::effects::{Delivery, Notification};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -112,7 +112,7 @@ impl Scheduler {
             let title = k
                 .directory
                 .agent(&w.agent.0)
-                .map(|a| a.shown().to_string())
+                .map(|a| a.name.clone())
                 .unwrap_or_else(|| "sesh".into());
             let files = k.attachments(&w.owner, w.run).await;
             let main = self.main_chat(&w.owner, &w.agent).await;
@@ -210,7 +210,7 @@ impl Scheduler {
             let title = k
                 .directory
                 .agent(&n.agent.0)
-                .map(|a| a.shown().to_string())
+                .map(|a| a.name.clone())
                 .unwrap_or_else(|| "sesh".into());
             let main = self.main_chat(&n.owner, &n.agent).await;
             let mut post = Post {
@@ -288,7 +288,7 @@ impl Scheduler {
                 Ok(Note {
                     id: data::col(r, "id")?,
                     owner: Owner(data::col(r, "owner")?),
-                    agent: AgentId(data::col(r, "agent")?),
+                    agent: data::col(r, "agent")?,
                     feature: data::col(r, "feature")?,
                     chat: data::col(r, "chat")?,
                     text: data::col::<Option<String>>(r, "text")?.unwrap_or_default(),
@@ -305,8 +305,11 @@ impl Scheduler {
         self.kernel
             .in_tx(owner, |rows| {
                 Box::pin(async move {
-                    rows.query_opt("SELECT chat FROM main_chats WHERE agent = $1", &[&a])
-                        .await
+                    rows.query_opt(
+                        "SELECT chat FROM main_chats WHERE agent = $1",
+                        &[&AgentRef(&a)],
+                    )
+                    .await
                 })
             })
             .await
@@ -325,7 +328,7 @@ impl Scheduler {
                     rows.execute(
                         "INSERT INTO main_chats (owner, agent, chat) VALUES ($1, $2, $3) \
                          ON CONFLICT (owner, agent) DO UPDATE SET chat = EXCLUDED.chat",
-                        &[&o, &a, &c],
+                        &[&o, &AgentRef(&a), &c],
                     )
                     .await
                 })
@@ -352,7 +355,7 @@ impl Scheduler {
                 Ok(Waiting {
                     run: RunId(data::col(r, "id")?),
                     owner: Owner(data::col(r, "owner")?),
-                    agent: AgentId(data::col(r, "agent")?),
+                    agent: data::col(r, "agent")?,
                     chat: data::col(r, "chat")?,
                     text: data::col::<Option<String>>(r, "result")?.unwrap_or_default(),
                     effects: Delivery::list(&serde_json::from_str(&effects).unwrap_or(Value::Null)),

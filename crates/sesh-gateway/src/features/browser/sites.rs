@@ -78,6 +78,28 @@ pub fn typed(text: &str) -> Result<url::Url, Words> {
     }
 }
 
+/// A host as the sites opened keep it: lowercase, no final dot.
+pub fn norm(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// `host` is one of `opened`, or a subdomain of one: a site opened in a
+/// chat covers its subdomains (specs/055).
+pub fn covered(host: &str, opened: &[String]) -> bool {
+    let host = norm(host);
+    opened
+        .iter()
+        .any(|o| host == *o || host.ends_with(&format!(".{o}")))
+}
+
+/// Whether `host` and `site` are one site, or one is the other's
+/// subdomain: a sign-in on `accounts.example` may hold for `example`
+/// (specs/058).
+pub fn related(host: &str, site: &str) -> bool {
+    let (h, s) = (norm(host), norm(site));
+    h == s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
+}
+
 /// Whether a page at `url` belongs to `site`: an https (or, where a test
 /// stack allows it, http) address whose host is `site` itself. Not a
 /// subdomain: one may be anyone's (threat model F4).

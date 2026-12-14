@@ -5,6 +5,69 @@
 
 use super::*;
 
+/// An agent a stack test adds, by the name it gives it. `sesh agent add`
+/// makes its id, a UUID (ADR 0073), and [`Stack::agent`] records it; the
+/// agent is then passed, shown and compared as that id.
+pub(crate) struct AgentName(pub &'static str);
+
+static AGENT_IDS: std::sync::Mutex<std::collections::BTreeMap<&str, &'static str>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+impl AgentName {
+    /// Its id, once [`Stack::agent`] has added it.
+    pub(crate) fn id(&self) -> &'static str {
+        AGENT_IDS
+            .lock()
+            .unwrap()
+            .get(self.0)
+            .copied()
+            .unwrap_or_else(|| panic!("agent {} isn't added yet", self.0))
+    }
+}
+
+/// `name` with an `<agent name>` in it as the agent's own key name, as
+/// `secrets::agent_key` writes it from the agent's id.
+pub(crate) fn agent_key_name(name: &str) -> String {
+    match (name.find('<'), name.find('>')) {
+        (Some(a), Some(b)) if a < b => {
+            let label = &name[a + 1..b];
+            let id = AGENT_IDS
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| **k == label)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| panic!("agent {label} isn't added yet"));
+            format!(
+                "{}{}{}",
+                &name[..a],
+                id.to_ascii_uppercase().replace('-', "_"),
+                &name[b + 1..]
+            )
+        }
+        _ => name.to_string(),
+    }
+}
+
+impl std::ops::Deref for AgentName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.id()
+    }
+}
+
+impl std::fmt::Display for AgentName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
+impl serde::Serialize for AgentName {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
 pub(crate) const WEBUI: &str = "http://127.0.0.1:3000";
 pub(crate) const ROUTER: &str = "http://127.0.0.1:4000";
 pub(crate) const GATEWAY: &str = "http://127.0.0.1:7000/mcp";
@@ -126,40 +189,52 @@ impl Stack {
         }
     }
 
-    /// `sesh agent add <name> --owner <owner> --features …` (with a
-    /// runtime if `runtime`), once.
-    pub(crate) fn agent(&self, name: &str, owner: &str, features: &str, runtime: bool) {
-        self.agent_env(&[], name, owner, features, runtime);
+    /// `sesh agent add --name <name> --owner <owner> --features …` (with
+    /// a runtime if `runtime`), once; `a` is then its id.
+    pub(crate) fn agent(&self, a: &AgentName, owner: &str, features: &str, runtime: bool) {
+        self.agent_env(&[], a, owner, features, runtime);
     }
 
     pub(crate) fn agent_env(
         &self,
         env: &[(&str, &str)],
-        name: &str,
+        a: &AgentName,
         owner: &str,
         features: &str,
         runtime: bool,
     ) {
-        let listed = self.sesh_ok(&["agent", "list"]);
-        if listed
-            .lines()
-            .any(|l| l.split_whitespace().next() == Some(name))
-        {
-            return;
+        let reference = format!("{owner}/{}", a.0);
+        if self.listed_id(&reference).is_none() {
+            let mut args = vec![
+                "agent",
+                "add",
+                "--name",
+                a.0,
+                "--owner",
+                owner,
+                "--features",
+                features,
+            ];
+            if runtime {
+                args.extend(["--runtime", "agents-sdk"]);
+            }
+            self.sesh_env_ok(env, &args);
         }
-        let mut args = vec![
-            "agent",
-            "add",
-            name,
-            "--owner",
-            owner,
-            "--features",
-            features,
-        ];
-        if runtime {
-            args.extend(["--runtime", "agents-sdk"]);
-        }
-        self.sesh_env_ok(env, &args);
+        let id = self
+            .listed_id(&reference)
+            .unwrap_or_else(|| panic!("`sesh agent list` shows no {reference}"));
+        AGENT_IDS
+            .lock()
+            .unwrap()
+            .insert(a.0, Box::leak(id.into_boxed_str()));
+    }
+
+    /// The id `sesh agent list` shows for `<owner>/<name>`.
+    fn listed_id(&self, reference: &str) -> Option<String> {
+        self.sesh_ok(&["agent", "list"]).lines().find_map(|l| {
+            let mut w = l.split("  ");
+            (w.next() == Some(reference)).then(|| w.next().unwrap_or_default().to_string())
+        })
     }
 
     /// `docker compose` with the same project, env file and files `sesh` uses.
@@ -526,10 +601,10 @@ impl Stack {
         self.in_run(agent, |m| m.execute(code))
     }
 
-    /// `sesh agent set <name> --scripts on`, before the `sesh up` that
+    /// `sesh agent set <id> --scripts on`, before the `sesh up` that
     /// starts its executor (ADR 0044).
-    pub(crate) fn grant_scripts(&self, name: &str) {
-        self.sesh_ok(&["agent", "set", name, "--scripts", "on"]);
+    pub(crate) fn grant_scripts(&self, agent: &str) {
+        self.sesh_ok(&["agent", "set", agent, "--scripts", "on"]);
     }
 
     /// `agent` makes a one-page file, takes its reference and uploads it
@@ -959,20 +1034,74 @@ impl Stack {
             .to_string()
     }
 
-    /// The newest ask on `user`'s topic, waited for: its card's address
-    /// (`<approvals>/c/core/ask/<grant>`) and its secret.
-    pub(crate) fn newest_ask(&self, user: &str, before: usize) -> Card {
-        let mut link = None;
+    /// The newest ask, once its notification reached `user`'s topic: its
+    /// card as their chat shows it (`<approvals>/c/core/ask/<grant>` and
+    /// its secret), from the test stack's admin port. The notification
+    /// opens the chat and carries nothing that could answer the ask
+    /// (threat model F6).
+    pub(crate) fn newest_ask(&self, user: &str, before: usize) -> Ask {
+        let mut new = vec![];
         wait_until(30, "an ask reaches the person's topic", || {
-            let n = self.notifications(user);
-            link = n
-                .get(before..)
-                .and_then(|n| n.last())
-                .and_then(|m| m["actions"][0]["url"].as_str())
-                .map(str::to_string);
-            link.is_some()
+            let all = self.notifications(user);
+            new = all.get(before..).map(<[Value]>::to_vec).unwrap_or_default();
+            !new.is_empty()
         });
-        Card::from_link(&link.unwrap())
+        for m in &new {
+            let url = m["actions"][0]["url"].as_str().unwrap_or("");
+            assert!(
+                !url.contains('#') && !url.contains("/c/core/"),
+                "F6: an alert links the chat, never a card: {m}"
+            );
+        }
+        let (st, v) = self.admin_call("POST", "/admin/test/asks", Some(json!({"owner": user})));
+        assert_eq!(st, 200, "the person's pending asks: {v}");
+        let card = v["cards"]
+            .as_array()
+            .and_then(|c| c.last())
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("no pending ask: {v}"));
+        Ask {
+            card: Card::from_link(card),
+            owner: user.to_string(),
+            admin: self.secret("SESH_GATEWAY_ADMIN_TOKEN"),
+        }
+    }
+}
+
+/// An ask's card in a person's chat. A press on it decides nothing: it
+/// gives the words to send in the person's signed-in chat, which the
+/// test stack's admin port takes as Open WebUI's relay would (threat
+/// model F6).
+pub(crate) struct Ask {
+    pub(crate) card: Card,
+    owner: String,
+    admin: String,
+}
+
+impl Ask {
+    /// Presses `action` with `more` (the choices), then sends the words
+    /// the card gave in the owner's chat: what the person sees, as the
+    /// card's own answer did (`message`, and `replace.address` when the
+    /// call now waits on another card).
+    pub(crate) fn act(&self, action: &str, more: Value) -> (u16, Value) {
+        let (st, v) = self.card.act(action, more);
+        let Some(words) = v["chat"].as_str().filter(|_| st == 200) else {
+            return (st, v);
+        };
+        let (st, a) = call(
+            "POST",
+            &format!("{ADMIN}/admin/test/answer"),
+            Some(&self.admin),
+            Some(json!({"owner": self.owner, "text": words})),
+        );
+        if st != 200 {
+            return (st, a);
+        }
+        let mut out = json!({"message": a["said"]});
+        if let Some(c) = a["card"].as_str() {
+            out["replace"] = json!({"address": c});
+        }
+        (st, out)
     }
 }
 
@@ -1009,9 +1138,10 @@ impl Card {
 /// A person's consent on the connect page at `link` (specs/039): the
 /// `client` (its id and its secret) saved, Connect pressed, the window's
 /// first address followed to the authority's, and the gateway's own way
-/// back opened with the state and the fake authority's code. The
-/// authority's page itself is skipped: it is inside the stack's network,
-/// and all it does is send the browser back.
+/// back opened with the state, the fake authority's code and the
+/// window's cookie (threat model F31). The authority's
+/// page itself is skipped: it is inside the stack's network, and all it
+/// does is send the browser back.
 ///
 /// With no `client` the person typed theirs before, on another
 /// feature's card (specs/042): typing one now is refused, and Connect
@@ -1046,12 +1176,18 @@ pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
         .get("location")
         .and_then(|l| l.to_str().ok())
         .expect("the consent window goes to the authority");
+    let cookie = grant_cookie(r.headers().get("set-cookie").and_then(|c| c.to_str().ok()));
+    assert!(
+        cookie.starts_with("sesh_grant="),
+        "the window's cookie: {cookie}"
+    );
     let state = to
         .split(['?', '&'])
         .find_map(|p| p.strip_prefix("state="))
         .expect("the consent's address carries a state");
     let mut r = once
         .get(&format!("{origin}/grant/back?state={state}&code=stub-code"))
+        .header("cookie", &cookie)
         .call()
         .unwrap();
     let said = r.body_mut().read_to_string().unwrap_or_default();
@@ -1059,6 +1195,14 @@ pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
         said.contains("is connected"),
         "the consent's way back: {said}"
     );
+}
+
+/// The consent's cookie, as the window's first address set it: sent back
+/// with the authority's answer, as the browser would.
+fn grant_cookie(set: Option<&str>) -> String {
+    set.and_then(|c| c.split(';').next())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The model ids Open WebUI lists for `token`'s user, sorted.
@@ -1608,6 +1752,11 @@ impl Stack {
         // also apply any change the test made before, and L-OPS-022
         // counts only the secret's readers.
         self.up(env);
+        // An agent's keys are named by its id, made by `sesh agent add`:
+        // `AGENT_<sam-agent>_API_KEY` names the agent added as sam-agent.
+        let resolved: Vec<String> = names.iter().map(|n| agent_key_name(n)).collect();
+        let names: Vec<&str> = resolved.iter().map(String::as_str).collect();
+        let names = names.as_slice();
         let chosen = if all_rotations() {
             names.to_vec()
         } else {

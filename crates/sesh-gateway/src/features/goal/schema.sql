@@ -8,7 +8,7 @@
 CREATE TABLE goals (
     id          text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
     owner       text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
-    agent       text NOT NULL,
+    agent       uuid NOT NULL,
     title       text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 60),
     request     text NOT NULL CHECK (char_length(request) BETWEEN 1 AND 2000),
     -- The chat it was started in, if a stored one; else the main chat.

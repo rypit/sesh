@@ -1,9 +1,37 @@
 # SearXNG for sesh: JSON output for the gateway's web feature, no
 # rate limiter (only the gateway can reach it). The secret key comes from
 # SEARXNG_SECRET in the environment.
-use_default_settings: true
+#
+# Only the engines `[searxng] engines` in sesh.toml names see a person's
+# queries (threat model F32, ADR 0068), not the dozens SearXNG enables by
+# default: each one sees every query. A query never carries who asked.
+# `sesh up` writes the lines between the markers from that list, turning
+# on any engine SearXNG ships disabled or inactive; as shipped they show
+# the default, DuckDuckGo, Brave and Wikipedia.
+# engines: begin
+use_default_settings:
+  engines:
+    keep_only:
+      - "duckduckgo"
+      - "brave"
+      - "wikipedia"
+engines:
+  - name: "duckduckgo"
+    disabled: false
+    inactive: false
+  - name: "brave"
+    disabled: false
+    inactive: false
+  - name: "wikipedia"
+    disabled: false
+    inactive: false
+# engines: end
 general:
   instance_name: sesh-search
+  # Wikipedia and Wikidata won't load without a contact, which goes in
+  # the User-Agent their requests carry (Wikimedia's policy): sesh's own
+  # project page, nothing about whoever runs this install.
+  contact_url: "https://github.com/rypit/sesh"
 server:
   bind_address: "0.0.0.0"
   port: 8080

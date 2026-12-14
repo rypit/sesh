@@ -618,13 +618,13 @@ mod tests {
     fn the_evals_prompt_is_the_gateways_block_then_its_own_lines() {
         // specs/024 FR-015.
         let agent = sesh_core::Agent {
-            name: "eval".into(),
+            id: "eval".into(),
+            name: "sesh".into(),
             token_sha256: "0".repeat(64),
             features: vec!["memory".into(), "search".into()],
             owner: "sam".into(),
             runtime: None,
             scripts: false,
-            display_name: None,
             persona: None,
         };
         let sam = sesh_core::User {

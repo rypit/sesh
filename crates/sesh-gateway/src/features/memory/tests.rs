@@ -8,6 +8,7 @@ use crate::core::cx::{AgentId, Owner, RunId};
 use crate::core::declare::{Does, Feature, ToolIn};
 use crate::core::effects::{Delivery, DeliveryKind};
 use crate::core::kernel::{Answer, Answered, Authorised, Refused, Settings};
+use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{Pressed, World, world, world_serving};
 use serde_json::{Value, json};
 
@@ -69,8 +70,8 @@ async fn approved(w: &World, who: &Authorised, action: &str, args: Value) -> Val
         return r;
     }
     let id = r["ask"].as_str().unwrap().to_string();
-    let secret = w.channel.secret(&id);
-    let ran = w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap();
+    let by = w.channel.owner(&id);
+    let ran = w.kernel.answer(&id, &by, Answer::Yes).await.unwrap();
     assert_eq!(ran, Answered::Ran("done"), "{action}");
     let rows =
         w.db.admin_rows(&format!(
@@ -241,7 +242,7 @@ async fn a_restatement_must_be_close_in_meaning_and_share_most_words() {
         w.kernel.run_deferred().await.done >= 1,
         "the vector is made later"
     );
-    let (_, a1) = fresh(&w, "a1", "chat-2").await;
+    let (_, a1) = fresh(&w, A1, "chat-2").await;
     // Close in meaning and most words the same: the same fact.
     let boat = remember(&w, &a1, "The boat leaves at noon").await;
     assert_eq!(boat["status"], "updated");
@@ -412,7 +413,7 @@ async fn recall_runs_on_the_index_and_never_returns_a_forgotten_fact() {
     remember(&w, &a1, "The dipstick is in the shed").await;
     quiet(&w).await;
     w.kernel.run_deferred().await;
-    let (_, a1) = fresh(&w, "a1", "chat-2").await;
+    let (_, a1) = fresh(&w, A1, "chat-2").await;
     let recall = |q: &'static str| {
         let a1 = a1.clone();
         let w = &w;
@@ -512,7 +513,7 @@ async fn a_run_nobody_watches_leaves_the_profile_alone() {
         w.db.admin(&format!(
             "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
              started_at) OVERRIDING SYSTEM VALUE VALUES \
-             ({n}, 'ana', 'a1', '{kind}', '{kind}', 's1', 'running', 0, 0)"
+             ({n}, 'ana', '00000000-0000-4000-8000-0000000000a1', '{kind}', '{kind}', 's1', 'running', 0, 0)"
         ))
         .await;
         let alone = w.agent_in("a1", RunId(n));
@@ -575,7 +576,7 @@ async fn a_memorys_history_says_who_and_where_and_never_its_text() {
     w.db.admin(
         "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
          started_at) OVERRIDING SYSTEM VALUE VALUES \
-         (5000, 'ana', 'a1', 'schedule', 'schedule', 's1', 'running', 0, 0)",
+         (5000, 'ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 0, 0)",
     )
     .await;
     remember(
@@ -609,8 +610,8 @@ async fn a_memorys_history_says_who_and_where_and_never_its_text() {
     assert_eq!(
         seen,
         vec![
-            ("added", Some("a1"), "chat"),
-            ("updated", Some("a1"), "schedule"),
+            ("added", Some(A1), "chat"),
+            ("updated", Some(A1), "schedule"),
             ("profile_on", None, "card"),
             ("profile_off", None, "operator"),
         ]
@@ -675,7 +676,7 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
     .unwrap();
     quiet(&w).await;
     w.kernel.run_deferred().await;
-    let (run, _) = fresh(&w, "a1", "chat-2").await;
+    let (run, _) = fresh(&w, A1, "chat-2").await;
     let text = w
         .kernel
         .before_turn(&ana(), run, "When does the ferry go? Kari asked", false)
@@ -691,7 +692,7 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
         "a fact, under the header"
     );
     assert!(lines[2].starts_with("- The ferry leaves at noon"));
-    for word in ["Robin", "a1", "card", "edited", "chat"] {
+    for word in ["Robin", A1, "card", "edited", "chat"] {
         assert!(!block.contains(word), "no history: {word}");
     }
     // A trivial message recalls nothing beyond the profile.
@@ -702,7 +703,7 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
         .unwrap();
     assert_eq!(text.split_once("[memory]\n").unwrap().1.lines().count(), 2);
     // Recall and the profile carry the text alone.
-    let (_, a1) = fresh(&w, "a1", "chat-3").await;
+    let (_, a1) = fresh(&w, A1, "chat-3").await;
     for (action, args) in [
         ("recall", json!({"query": "ferry"})),
         ("profile", json!({})),
@@ -714,7 +715,7 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
         );
     }
     // Ben's turn has none of ana's.
-    let (bens, _) = fresh(&w, "b1", "chat-b").await;
+    let (bens, _) = fresh(&w, B1, "chat-b").await;
     assert!(
         w.kernel
             .before_turn(&Owner("ben".into()), bens, "ferry Kari", false)
@@ -754,7 +755,7 @@ async fn a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact() {
         .collect();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].key, "note/1.1.1", "added, updated, forgotten");
-    let note = w.delivered("ana", "a1", &notes[0]).await.unwrap();
+    let note = w.delivered("ana", A1, &notes[0]).await.unwrap();
     let html = w.draw(&note).await.unwrap();
     assert!(html.contains("Robin"), "the agent's display name");
     assert!(
@@ -851,7 +852,7 @@ async fn show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called(
     w.db.admin(
         "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
          started_at) OVERRIDING SYSTEM VALUE VALUES \
-         (5001, 'ana', 'a1', 'schedule', 'schedule', 's1', 'running', 0, 0)",
+         (5001, 'ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 0, 0)",
     )
     .await;
     let o = w
@@ -874,7 +875,7 @@ async fn the_list_card_edits_marks_and_forgets_as_the_person_audited_first() {
     let milk = remember(&w, &a1, "Buy oat milk").await;
     let eggs = remember(&w, &a1, "<b>Eggs</b> are in the fridge").await;
     remember(&w, &w.agent("b1", 1), "Ben's secret plan").await;
-    let card = w.card("ana", "memory", "list", None, Some("a1")).await;
+    let card = w.card("ana", "memory", "list", None, Some(A1)).await;
     let html = w.draw(&card).await.unwrap();
     assert!(html.contains("&lt;b&gt;Eggs"), "a fact is escaped text");
     assert!(!html.contains("Ben"), "only ana's");
@@ -1071,7 +1072,7 @@ async fn in_a_chat_the_profile_changes_only_on_the_persons_yes() {
     assert_eq!(r["asked"], true, "{r}");
     assert_eq!(facts(&w, "ana").await.len(), 1);
     let id = r["ask"].as_str().unwrap().to_string();
-    let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
+    let card = w.card("ana", "core", "ask", Some(&id), Some(A1)).await;
     let html = w.draw(&card).await.unwrap();
     for shown in ["Save this to your profile?", "Kari is Ana&#39;s daughter"] {
         assert!(html.contains(shown), "{shown}: {html}");
@@ -1079,7 +1080,7 @@ async fn in_a_chat_the_profile_changes_only_on_the_persons_yes() {
     assert!(!html.contains("Or decide for calls like it"), "no rule");
     let no = w
         .kernel
-        .answer(&id, &w.channel.secret(&id), Answer::No)
+        .answer(&id, &w.channel.owner(&id), Answer::No)
         .await
         .unwrap();
     assert_eq!(no, Answered::Denied);
@@ -1104,7 +1105,7 @@ async fn in_a_chat_the_profile_changes_only_on_the_persons_yes() {
     .unwrap();
     assert_eq!(r["asked"], true, "{r}");
     let id = r["ask"].as_str().unwrap().to_string();
-    let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
+    let card = w.card("ana", "core", "ask", Some(&id), Some(A1)).await;
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("Replaces this fact in your profile")
@@ -1118,7 +1119,7 @@ async fn in_a_chat_the_profile_changes_only_on_the_persons_yes() {
     let r = call(&w, &a1, "forget", json!({"id": kid})).await.unwrap();
     assert_eq!(r["asked"], true, "{r}");
     let id = r["ask"].as_str().unwrap().to_string();
-    let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
+    let card = w.card("ana", "core", "ask", Some(&id), Some(A1)).await;
     let html = w.draw(&card).await.unwrap();
     assert!(
         html.contains("Forget this fact from your profile?")

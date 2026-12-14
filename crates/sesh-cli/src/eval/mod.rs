@@ -43,7 +43,9 @@ pub const EVAL_APPROVALS_PORT: u16 = 7102;
 pub const EVAL_ADMIN_PORT: u16 = 7105;
 pub const EVAL_NTFY_PORT: u16 = 7190;
 pub const EVAL_TOPIC: &str = "sesh-eval-approvals";
-pub const EVAL_AGENT: &str = "eval";
+/// The eval's agent's id: fixed, as `deploy/eval/compose.yaml` names its
+/// browser by it (ADR 0073 d1).
+pub const EVAL_AGENT: &str = "00000000-0000-4000-8000-00000000e7a1";
 /// The eval agent's owner (specs/016: every agent is a user's), whose
 /// documents and feeds the fakes serve.
 pub const EVAL_USER: &str = "sam";
@@ -224,7 +226,8 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
 fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
     Agent {
         owner: EVAL_USER.into(),
-        name: EVAL_AGENT.into(),
+        id: EVAL_AGENT.into(),
+        name: sesh_core::DEFAULT_AGENT_NAME.into(),
         token_sha256: token_hash(token),
         features: served
             .features
@@ -234,7 +237,6 @@ fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
             .collect(),
         runtime: None,
         scripts,
-        display_name: None,
         persona: None,
     }
 }
@@ -578,12 +580,16 @@ pub fn end_chat(http: &dyn Http, admin_token: &str, run: i64) -> Result<()> {
     Ok(())
 }
 
-/// Answers the eval gateway's asks for the person (research.md R8):
-/// reads new notifications on the eval topic, reads each one's ask card
-/// (`POST <card>/state`) and presses yes or no on it (`POST <card>/act`),
-/// as the person would. Returns how many it answered.
+/// Answers the eval gateway's asks for the person (research.md R8): on
+/// new notifications on the eval topic, takes the person's pending ask
+/// cards as their chat shows them (`/admin/test/asks`), reads each one
+/// (`POST <card>/state`), presses yes or no on it (`POST <card>/act`) and
+/// sends the words it gives in the person's chat (`/admin/test/answer`):
+/// an ask counts only from their signed-in chat (threat model F6).
+/// Returns how many it answered.
 pub struct Approver {
     person_pw: String,
+    admin_token: String,
     seen: std::sync::Mutex<Vec<String>>,
     /// Why the approver denied what it was told to approve: the page
     /// didn't show what the task asked for (specs/013 R7).
@@ -695,9 +701,10 @@ pub fn check_page(
 }
 
 impl Approver {
-    pub fn new(person_pw: &str) -> Self {
+    pub fn new(person_pw: &str, admin_token: &str) -> Self {
         Approver {
             person_pw: person_pw.into(),
+            admin_token: admin_token.into(),
             seen: Default::default(),
             mismatches: Default::default(),
         }
@@ -738,20 +745,42 @@ impl Approver {
                 break;
             };
             let text = r.body_mut().read_to_string().unwrap_or_default();
+            let mut new = false;
             for line in text.lines() {
                 let Ok(m) = serde_json::from_str::<Value>(line) else {
                     continue;
                 };
-                let (Some(id), Some(link)) = (m["id"].as_str(), m["actions"][0]["url"].as_str())
-                else {
+                let Some(id) = m["id"].as_str() else {
                     continue;
                 };
                 if self.seen.lock().unwrap().iter().any(|s| s == id) {
                     continue;
                 }
                 self.seen.lock().unwrap().push(id.to_string());
+                new = true;
+            }
+            let admin = |path: &str, body: Value| {
+                agent
+                    .post(&format!("http://127.0.0.1:{EVAL_ADMIN_PORT}{path}"))
+                    .header("Authorization", &format!("Bearer {}", self.admin_token))
+                    .send_json(body)
+                    .ok()
+                    .filter(|r| r.status() == 200)
+                    .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
+            };
+            let cards: Vec<String> = if new {
+                admin("/admin/test/asks", json!({"owner": EVAL_USER}))
+                    .and_then(|v| v["cards"].as_array().cloned())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|c| c.as_str().map(String::from))
+                    .collect()
+            } else {
+                vec![]
+            };
+            for link in &cards {
                 // The ask's card: its address, and its secret in the
-                // fragment only (`/c/core/ask/<id>#<secret>`).
+                // fragment only.
                 let Some((page, secret)) = link.split_once('#') else {
                     continue;
                 };
@@ -786,7 +815,15 @@ impl Approver {
                         }
                     };
                 let decision = if approve && matches { "yes" } else { "no" };
-                if post("act", json!({"secret": secret, "action": decision})).is_some() {
+                let sent = post("act", json!({"secret": secret, "action": decision}))
+                    .and_then(|v| v["chat"].as_str().map(String::from))
+                    .and_then(|words| {
+                        admin(
+                            "/admin/test/answer",
+                            json!({"owner": EVAL_USER, "text": words}),
+                        )
+                    });
+                if sent.is_some() {
                     answered += 1;
                 }
             }
@@ -840,6 +877,7 @@ pub fn connect_grants(http: &dyn Http, admin_token: &str, served: &Served) -> Re
 /// The client the eval's person types into a connect card: test values
 /// the fake authority takes, worth nothing anywhere else.
 const FAKE_CLIENT: (&str, &str) = ("stub-client", "stub-client-value");
+
 /// The code the fake authority's consent ends with (`fakes/oauth.rs`).
 const FAKE_CODE: &str = "stub-code";
 
@@ -890,18 +928,29 @@ pub fn consent(address: &str) -> Result<()> {
         .get("location")
         .and_then(|l| l.to_str().ok())
         .context("the consent window went nowhere")?;
+    // The cookie that binds the consent to this browser (threat model
+    // F31), sent back with the authority's answer.
+    let cookie = grant_cookie(r.headers().get("set-cookie").and_then(|c| c.to_str().ok()));
     // The state, as the address carries it: sent back as it came.
     let state = to
         .split(['?', '&'])
         .find_map(|p| p.strip_prefix("state="))
         .context("the consent's address has no state")?;
     let back = format!("{origin}/grant/back?state={state}&code={FAKE_CODE}");
-    let mut r = agent.get(back.as_str()).call()?;
+    let mut r = agent.get(back.as_str()).header("cookie", &cookie).call()?;
     let said = r.body_mut().read_to_string().unwrap_or_default();
     if !said.contains("is connected") {
         bail!("the consent didn't connect");
     }
     Ok(())
+}
+
+/// The consent's cookie, as the window's first address set it: sent back
+/// with the authority's answer, as the browser would.
+fn grant_cookie(set: Option<&str>) -> String {
+    set.and_then(|c| c.split(';').next())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The eval project, with the run's passwords for `up`.
@@ -1162,7 +1211,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         opts.scripts,
     )?;
     let compose = eval_compose_with(dir, Some(&prepared));
-    let approver = Approver::new(&prepared.ntfy_person_pw);
+    let approver = Approver::new(&prepared.ntfy_person_pw, &prepared.admin_token);
     // What is never saved: shared with Ctrl-C's handler, and joined by
     // the own router's keys once they are made.
     let redact = Arc::new(Mutex::new(secrets.values()));
@@ -1459,7 +1508,7 @@ mod tests {
         let agents = std::fs::read_to_string(rdir.join("gateway/agents.toml")).unwrap();
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
         let file = AgentsFile::parse(&agents).unwrap();
-        assert_eq!(file.agents[0].name, EVAL_AGENT);
+        assert_eq!(file.agents[0].id, EVAL_AGENT);
         // Every feature the gateway serves, and the test stack's own: the
         // list is the gateway's, not the eval's.
         let all: Vec<String> = served

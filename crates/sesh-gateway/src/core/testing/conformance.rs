@@ -39,7 +39,7 @@
 //! test feature, on `REGISTRY`, and on a feature built to fail.
 
 use super::ROLE;
-use super::world::{World, world};
+use super::world::{A1, World, world};
 use crate::core::cards::model::{Style, hostile_texts, render};
 use crate::core::cards::{CORE, Texts};
 use crate::core::credentials::{store_key, valid_name};
@@ -274,9 +274,9 @@ async fn call(
                 .unwrap_or_else(|p| p.into_inner())
                 .push(format!("{}.{}: its ask's card: {p}", f.id, a.id));
         }
-        let secret = w.channel.secret(&id);
+        let by = w.channel.owner(&id);
         w.kernel
-            .answer(&id, &secret, Answer::Yes)
+            .answer(&id, &by, Answer::Yes)
             .await
             .map_err(|e| Refused {
                 status: e.status,
@@ -1013,7 +1013,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             if matches!(d.kind, DeliveryKind::Show | DeliveryKind::Note)
                 && d.feature == f.id
                 && w.kernel
-                    .card_address(&Owner("ana".into()), Some(&AgentId("a1".into())), &d)
+                    .card_address(&Owner("ana".into()), Some(&AgentId(A1.into())), &d)
                     .await
                     .is_none()
             {
@@ -1262,7 +1262,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
     use crate::core::hooks::{TURN_MAX, TURN_TOTAL};
     let mut problems = vec![];
     let ana = Owner("ana".into());
-    let a1 = AgentId("a1".into());
+    let a1 = AgentId(A1.into());
     let Ok(started) = w.kernel.start_chat(&a1, Some("chat-hooks")).await else {
         return vec!["hooks: no chat's run could be started".into()];
     };
@@ -1368,7 +1368,7 @@ mod tests {
     #[serde(deny_unknown_fields)]
     #[allow(dead_code)]
     struct Kept {
-        name: Option<String>,
+        kind: Option<String>,
         #[schemars(length(max = 100))]
         note: Option<String>,
         owner: Option<String>,
@@ -1858,7 +1858,7 @@ mod tests {
             "table loose_notes is not under the owner policy",
             "broken.keep: about is empty",
             "broken.keep: it declares an argument `owner`",
-            "broken.keep: `name` is kept in the audit log as it is, but may hold words",
+            "broken.keep: `kind` is kept in the audit log as it is, but may hold words",
             "broken.look on tool: ben's read shows ana's data",
             "broken.look: a read is offered in a chat's run only",
             "broken: card bad: button ghost names an action it doesn't declare",

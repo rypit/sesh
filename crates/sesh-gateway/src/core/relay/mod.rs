@@ -13,6 +13,10 @@
 //!   stops before). One chat of an agent at a time; a chat waits for the
 //!   agent's background run to end. So an agent's calls belong to its one
 //!   run in progress.
+//! - **An answer to an ask's card** (`core/answers.rs`, threat model F6):
+//!   a message carrying one is the person's, signed in, and is answered
+//!   by the gateway's own fixed words; it starts no run and never reaches
+//!   the runtime, nor does it in a later turn's history ([`strip_answers`]).
 //! - **What reaches the runtime**: the request without Open WebUI's tools
 //!   ([`TOOL_FIELDS`]), without any file or image part, without any
 //!   message's cards (their addresses carry secrets), with the identity
@@ -161,6 +165,7 @@ pub fn forwarded_body(body: &[u8], blocks: &[&str]) -> Option<Vec<u8>> {
         obj.remove(f);
     }
     strip_attachments(&mut v);
+    strip_answers(&mut v);
     let first: Vec<Value> = blocks
         .iter()
         .map(|b| json!({"role": "system", "content": b}))
@@ -174,15 +179,8 @@ pub fn forwarded_body(body: &[u8], blocks: &[&str]) -> Option<Vec<u8>> {
     serde_json::to_vec(&v).ok()
 }
 
-/// The text of the person's latest message.
-pub fn latest_message(body: &[u8]) -> String {
-    let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let Some(m) = v["messages"]
-        .as_array()
-        .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
-    else {
-        return String::new();
-    };
+/// A message's text: a string, or its text parts joined.
+fn text_of(m: &Value) -> String {
     match &m["content"] {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts
@@ -193,6 +191,86 @@ pub fn latest_message(body: &[u8]) -> String {
             .join("\n"),
         _ => String::new(),
     }
+}
+
+/// Removes every answer the person sent to an ask's card, and the
+/// gateway's reply to each, from a request's history: an agent never
+/// sees one (`core/answers.rs`). How many went.
+pub fn strip_answers(v: &mut Value) -> usize {
+    let Some(m) = v.get_mut("messages").and_then(Value::as_array_mut) else {
+        return 0;
+    };
+    let mut out = Vec::with_capacity(m.len());
+    let mut gone = 0;
+    let mut skip_reply = false;
+    for x in m.drain(..) {
+        if skip_reply && x["role"] == "assistant" {
+            skip_reply = false;
+            continue;
+        }
+        skip_reply = false;
+        if x["role"] == "user" && super::answers::is_answer(&text_of(&x)) {
+            gone += 1;
+            skip_reply = true;
+            continue;
+        }
+        out.push(x);
+    }
+    *m = out;
+    gone
+}
+
+/// The gateway's own reply to an answer sent in the chat, as the chat
+/// asked for it: a stream of one chunk (and the card it now waits on, if
+/// any), or one completion.
+fn answer_reply(stream: bool, model: &str, said: &str, card: Option<String>) -> Response {
+    if !stream {
+        let mut v = json!({
+            "id": "sesh-answer",
+            "object": "chat.completion",
+            "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": said},
+                "finish_reason": "stop"}],
+        });
+        if let Some(c) = card {
+            v["embeds"] = json!([c]);
+        }
+        return (StatusCode::OK, axum::Json(v)).into_response();
+    }
+    let mut out = String::new();
+    let chunk = |delta: Value, finish: Value| {
+        json!({"id": "sesh-answer", "object": "chat.completion.chunk", "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+    };
+    out.push_str(&format!(
+        "data: {}\n\n",
+        chunk(json!({"role": "assistant", "content": said}), Value::Null)
+    ));
+    if let Some(c) = card {
+        let mut f = Frames::default();
+        f.add(c);
+        if let Some(e) = f.event() {
+            out.push_str(&String::from_utf8_lossy(&e));
+        }
+    }
+    out.push_str(&format!("data: {}\n\n", chunk(json!({}), json!("stop"))));
+    out.push_str("data: [DONE]\n\n");
+    (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+        out,
+    )
+        .into_response()
+}
+
+/// The text of the person's latest message.
+pub fn latest_message(body: &[u8]) -> String {
+    let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    v["messages"]
+        .as_array()
+        .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
+        .map(text_of)
+        .unwrap_or_default()
 }
 
 /// Splits an SSE byte stream into whole events, so an added event never
@@ -437,6 +515,26 @@ async fn chat(
         )
         .await;
         return refused(StatusCode::BAD_REQUEST, "not a JSON chat request");
+    }
+    // An answer to an ask's card, sent signed in as the person: the
+    // gateway's own business, never the agent's (threat model F6).
+    let latest = latest_message(&body);
+    if super::answers::is_answer(&latest) {
+        let stream = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v["stream"].as_bool())
+            .unwrap_or(false);
+        let owner = Owner(user.name.clone());
+        let (said, card) = match k.answer_in_chat(&owner, &latest).await {
+            Some(Ok(a)) => (
+                a.said.to_string(),
+                a.card.map(|c| c.address(&k.settings.cards_base)),
+            ),
+            Some(Err(e)) => (e.message, None),
+            None => (super::answers::LAPSED.to_string(), None),
+        };
+        let card = card.filter(|_| !k.settings.cards_base.is_empty());
+        return answer_reply(stream, &agent, &said, card);
     }
     // One chat of this agent at a time, and none beside its background run.
     let lock = r.turn_lock(&agent).lock_owned().await;
