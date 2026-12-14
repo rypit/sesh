@@ -1,0 +1,12 @@
+# Tasks: VulnHunter scans sesh weekly, and its fixes merge on approval
+
+- [x] T001 Test first: the weekly workflow runs Claude only without a write token, git credential or shell, fetches VulnHunter at the pinned commit, checks each fix twice and starts its `ci`; the merge checks nothing out, isn't started by a pull request, merges the owner-approved commit `ci` tested and starts main's `ci`; the review signal holds nothing (`principles.rs`)
+- [x] T002 Test first: the script's self-tests: the pin, sanitising, validation, fingerprints, what is filed again, the fix limits
+- [x] T003 `.github/vulnhunter/` (pin, prompts) and `scripts/vulnhunter.py`; `make vulnhunter-check`
+- [x] T004 `vulnhunter.yml`, `security-fix-review.yml`, `security-fix-merge.yml`; actionlint
+- [x] T005 `.claude/skills/vulnhunter/`, the README's section and badge
+- [x] T006 ADR 0075 and its row; `quickstart.md` for the repository's setup
+- [x] T006a Test first: `SECURITY.md` exists and sends a report to private advisories, not to a public issue (`principles.rs`); write it, link it from the README
+- [x] T006b Test first: a job that writes doesn't run when `VULNHUNTER_PUBLISH` is `false`, nothing is uploaded in the clear, Claude's output and debug logging are kept out, the results are sealed (`principles.rs`); a dry run says only how many (`selftest`); then the workflow and the docs
+- [x] T006c Test first: `ci-ok` names a pull request's gate and the VulnHunter bot's own run's on a `vulnhunter/` branch, no other (`principles.rs`); then `ci.yml` and ADR 0075 d9
+- [ ] T007 After merge: the owner's setup (quickstart), then a run by hand

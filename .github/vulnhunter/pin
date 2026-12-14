@@ -1,0 +1,9 @@
+# The VulnHunter sesh runs (ADR 0075): Capital One's repository, by commit,
+# never by branch or tag, so the skills can't change under the weekly scan.
+# To move it, read what changed upstream, put the new commit here, and run
+# `python3 -I scripts/vulnhunter.py install` to try it locally.
+repository=capitalone/VulnHunter
+commit=4046e2cc9ef4e88e7d9213932c7fd53fc63781cd
+# The issue that holds sesh's threat model: a finding may name one of its
+# findings, but it never stands in for an issue of the finding's own.
+threat-model-issue=162

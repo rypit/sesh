@@ -1,0 +1,153 @@
+name: security-fix-merge
+
+# Merges a VulnHunter fix once the repository's owner has approved it and
+# CI has passed on the commit they approved (ADR 0075, specs/077). It is
+# the approve-to-merge rule for the pull requests the weekly `vulnhunter`
+# workflow opens: nothing merges without that approval.
+#
+# It runs when a review is submitted on such a pull request (through
+# security-fix-review, so that this file, not the pull request's, decides),
+# when a `ci` run ends on a `vulnhunter/` branch, once a day in case one was
+# missed, and by hand, with `dry_run` to only say what it would merge.
+#
+# Like the Dependabot merge (ADR 0074) it runs no code from a pull request:
+# it checks nothing out, is never started by one, and reads everything
+# through GitHub's API.
+#
+# A pull request is merged only when all of these hold:
+#   - it is from a `vulnhunter/` branch of this repository into main, isn't
+#     a draft, and is labelled `security-autofix`;
+#   - every commit on it is this workflow's bot's or the owner's;
+#   - the owner's latest review is an approval, given on its head commit
+#     (a push after the approval needs a new one);
+#   - GitHub says it merges without a conflict;
+#   - `ci` ran in full on that commit and passed: the run started by hand
+#     (the bot's own push starts none) or both the push's and the pull
+#     request's, every one that ran passed, and no check or status on the
+#     commit failed, was cancelled or is still running.
+# The merge names that commit, and then starts main's `ci`, since a merge
+# by the workflow's own token starts no run.
+on:
+  workflow_run:
+    workflows: [ci, security-fix-review]
+    types: [completed]
+  schedule:
+    - cron: "47 11 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only say what would be merged
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: security-fix-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      startsWith(github.event.workflow_run.head_branch, 'vulnhunter/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # merge
+      pull-requests: write # merge
+      actions: write # read ci's runs; start main's ci after a merge
+      checks: read
+      statuses: read
+    steps:
+      - name: Merge every approved VulnHunter fix that passed ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+          merged=0
+          note() { echo "$1"; echo "- $1" >> "$summary"; }
+
+          echo "### VulnHunter fixes" >> "$summary"
+          numbers=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -r --arg repo "$REPO" '
+            .[] | select(.head.repo.full_name == $repo
+              and (.head.ref | startswith("vulnhunter/"))
+              and (.draft | not)
+              and ([.labels[].name] | index("security-autofix"))) | .number')
+          [ -n "$numbers" ] || note "none open"
+
+          for n in $numbers; do
+            for _ in 1 2 3; do
+              pr=$(gh api "repos/$REPO/pulls/$n")
+              [ "$(jq -r .mergeable <<<"$pr")" = null ] || break
+              sleep 5
+            done
+            sha=$(jq -r .head.sha <<<"$pr")
+
+            # Only the bot's commits and the owner's.
+            others=$(gh api "repos/$REPO/pulls/$n/commits?per_page=100" | jq --arg owner "$OWNER" '
+              [.[] | select((.author.login // "") as $a
+                | $a != "github-actions[bot]" and $a != $owner)] | length')
+            if [ "$others" != 0 ]; then
+              note "#$n: left for a person: $others commit(s) by someone else"; continue
+            fi
+
+            # The owner's latest decision, and the commit it was given on.
+            approval=$(gh api "repos/$REPO/pulls/$n/reviews?per_page=100" | jq -r --arg owner "$OWNER" --arg sha "$sha" '
+              [.[] | select(.user.login == $owner
+                and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+              | last
+              | if . == null then "not reviewed"
+                elif .state == "APPROVED" and .commit_id == $sha then "approved"
+                elif .state == "APPROVED" then "approved an older commit"
+                else (.state | ascii_downcase) end')
+            if [ "$approval" != approved ]; then
+              note "#$n: waiting for the owner: $approval"; continue
+            fi
+
+            if [ "$(jq -r .mergeable <<<"$pr")" != true ]; then
+              note "#$n: waiting: GitHub doesn't say it merges cleanly"; continue
+            fi
+
+            # ci's latest run for each event on this commit.
+            runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" | jq -c '
+              [.workflow_runs[] | select(.path == ".github/workflows/ci.yml")]
+              | group_by(.event) | map(max_by(.created_at))
+              | map({key: .event, value: ((.status) + "/" + (.conclusion // ""))}) | from_entries')
+            if [ "$(jq -r '[.[] | select(. != "completed/success")] | length' <<<"$runs")" != 0 ] \
+              || ! jq -e '.workflow_dispatch or (.push and .pull_request)' <<<"$runs" >/dev/null; then
+              note "#$n: waiting: ci on it is $(jq -c . <<<"$runs")"; continue
+            fi
+
+            bad=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" | jq -r '
+              [.check_runs[] | select(.status != "completed"
+                or (.conclusion as $c | ["success", "skipped", "neutral"] | index($c) | not))
+              | "\(.name) (\(.conclusion // .status))"] | join(", ")')
+            if [ -n "$bad" ]; then
+              note "#$n: waiting: $bad"; continue
+            fi
+            status=$(gh api "repos/$REPO/commits/$sha/status" | jq -r '
+              if .total_count == 0 then "success" else .state end')
+            if [ "$status" != success ]; then
+              note "#$n: waiting: commit status is $status"; continue
+            fi
+
+            if [ "$DRY_RUN" = true ]; then
+              note "#$n: would merge $sha"; continue
+            fi
+            if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge -f sha="$sha" >/dev/null; then
+              note "#$n: merged $sha"; merged=$((merged + 1))
+            else
+              note "#$n: GitHub refused the merge; left for a person"
+              echo "::warning::VulnHunter fix #$n was approved and passed ci, but GitHub refused the merge"
+            fi
+          done
+
+          if [ "$merged" -gt 0 ]; then
+            gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f ref=main
+            note "asked for main's ci after $merged merge(s)"
+          fi

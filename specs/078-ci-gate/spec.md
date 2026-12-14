@@ -25,7 +25,9 @@ by design, so requiring them would also hold such a change forever.
    `card-screenshots` ran, and fails unless it passed.
 3. **No twin stands in.** Only a pull request's run names its gate
    `ci-ok`; a push or manual run's is `ci-ok (push)` or
-   `ci-ok (workflow_dispatch)`.
+   `ci-ok (workflow_dispatch)`. The one exception is the run the
+   VulnHunter workflow starts on its own `vulnhunter/` fix branch, which
+   gets no pull request run and runs every job (ADR 0075 d9).
 4. **What merges itself is labelled.** The Dependabot merge workflow
    labels each pull request `security-autofix`, the label VulnHunter's
    fixes carry, before merging it, and leaves it open if the label
