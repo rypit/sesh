@@ -348,9 +348,15 @@ fn the_declaration_is_what_it_should_be() {
         );
         assert!(change(id).check.is_some(), "{id}");
     }
-    assert!(matches!(change("draft").ask, Ask::Never) && !change("draft").standing);
+    // A draft with a file or in a thread asks; a send with a file asks
+    // whatever the rules say (specs/071 FR-007, FR-008).
+    let draft = change("draft");
+    assert!(matches!(draft.ask, Ask::PerCall(..)) && !draft.standing);
     let send = change("send");
-    assert!(matches!(send.ask, Ask::Always(_)) && send.standing && !send.repeat_safe);
+    assert!(matches!(send.ask, Ask::RuleIf(..)) && send.standing && !send.repeat_safe);
+    assert!(send.rule_may(&json!({"to": ["a@b.example"]})));
+    assert!(!send.rule_may(&json!({"to": ["a@b.example"], "files": ["r1"]})));
+    assert!(send.rule_may(&json!({"to": ["a@b.example"], "files": []})));
     assert_eq!(send.scope.len(), 1);
     assert_eq!(send.scope[0].kind, crate::core::policy::Kind::Address);
     assert_eq!(
@@ -714,10 +720,11 @@ async fn a_send_asks_first_with_everything_on_its_card() {
         "In answer to",
         "The kitchen b tap /b",
         "jonas@plumbing.example",
-        "Always allow",
     ] {
         assert!(html.contains(shown), "{shown}: {html}");
     }
+    // A file attached: no rule may send the next one (specs/071 FR-007).
+    assert!(!html.contains("Always allow"), "{html}");
     assert_eq!(
         g.sent("get_message"),
         json!({"messageId": "m2", "messageFormat": "METADATA_ONLY"})
@@ -871,16 +878,17 @@ async fn a_file_is_attached_only_from_the_agents_own_live_reference() {
     send["files"] = json!([big]);
     let e = g.act("a1", "send", send).await.unwrap_err();
     assert!(e.message.contains("10 MB"), "{}", e.message);
-    // A draft carries a file too, unasked: it stays in the account.
+    // A draft carries a file too, on the person's yes (specs/071 FR-008).
     let mine = g.file("a1", "notes").await;
     let two = g.file("a1", "more").await;
-    g.act(
-        "a1",
-        "draft",
-        json!({"subject": "s", "text": "t", "files": [mine, two]}),
-    )
-    .await
-    .unwrap();
+    let r = g
+        .answered(
+            "draft",
+            json!({"subject": "s", "text": "t", "files": [mine, two]}),
+            Answer::Yes,
+        )
+        .await;
+    assert_eq!(ran(r), "done");
     let sent = g.sent("create_draft");
     assert_eq!(sent["attachments"].as_array().unwrap().len(), 2);
     assert_eq!(sent["attachments"][0]["filename"], "item.txt");
@@ -889,7 +897,73 @@ async fn a_file_is_attached_only_from_the_agents_own_live_reference() {
             .iter()
             .all(|b| b["params"]["name"] != "send_message")
     );
-    assert!(g.w.db.admin_rows("SELECT 1 FROM asks").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
+    // specs/071 FR-007, FR-008: a send with a file asks though a rule
+    // covers its recipients; a draft with a file or in a thread asks, on
+    // the send's card; a plain draft asks nobody.
+    let g = served().await;
+    let plain = json!({"to": ["jonas@plumbing.example"], "subject": "s", "text": "t"});
+    let r = g
+        .answered(
+            "send",
+            plain.clone(),
+            Answer::AlwaysAllow(Standing {
+                scope: json!({"recipient": ["jonas@plumbing.example"]}),
+                this_agent_only: true,
+                expires_at: None,
+            }),
+        )
+        .await;
+    assert_eq!(ran(r), "done");
+    let mut again = plain.clone();
+    again["text"] = json!("again");
+    let r = g.act("a1", "send", again).await.unwrap();
+    assert_eq!(r["sent"]["id"], "m9", "the rule answered: {r}");
+    let file = g.file("a1", "a paper").await;
+    let mut with_file = plain.clone();
+    with_file["files"] = json!([file]);
+    let r = g.act("a1", "send", with_file).await.unwrap();
+    assert_eq!(r["asked"], true, "a file asks: {r}");
+    assert_eq!(g.count("send_message"), 2);
+    // Drafts: with a file, or answering a message, asked on a card that
+    // shows them; a plain one isn't.
+    let d = g
+        .act(
+            "a1",
+            "draft",
+            json!({"subject": "Paper", "text": "Here.", "files": [file]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(d["asked"], true, "{d}");
+    let ds = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
+    let card =
+        g.w.delivered("ana", "a1", ds.last().unwrap())
+            .await
+            .unwrap();
+    let html = g.w.draw(&card).await.unwrap();
+    for shown in ["Leave this draft in your Gmail?", "item.txt", "Here."] {
+        assert!(html.contains(shown), "{shown}: {html}");
+    }
+    assert!(!html.contains("Always allow"), "{html}");
+    let d = g
+        .act(
+            "a1",
+            "draft",
+            json!({"subject": "Re", "text": "Yes.", "reply_to": "m2"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(d["asked"], true, "{d}");
+    assert_eq!(g.count("create_draft"), 0);
+    let d = g
+        .act("a1", "draft", json!({"subject": "s", "text": "Plain."}))
+        .await
+        .unwrap();
+    assert_eq!(d["drafted"]["id"], "d1", "{d}");
 }
 
 #[tokio::test]

@@ -9,8 +9,8 @@ use super::actions::STARTED;
 use super::source::RUN_WORDS;
 use crate::core::cx::{AgentId, Cx, Owner, Refusal, RunId};
 use crate::core::declare::{Ask, Does, Feature, ToolIn};
-use crate::core::effects::{DeliveryKind, Notification, words};
-use crate::core::kernel::{Answer, Settings};
+use crate::core::effects::{DeliveryKind, Notification};
+use crate::core::kernel::{Answer, Answered, Settings};
 use crate::core::runs::scheduler::{Reply, RunRequest, RuntimeFailed, Scheduler};
 use crate::core::testing::fakes::{FakeChats, FakeRuntime};
 use crate::core::testing::probe::PROBE;
@@ -108,12 +108,13 @@ async fn start(s: &S, title: &str, request: &str) -> String {
     started(s, title, request).await.unwrap().0
 }
 
-/// As `start`, with the start's outcome and the chat's run.
+/// As `start`, with what the start returned and the chat's run. Starting
+/// asks ana, who says yes while the chat is in progress (specs/071).
 async fn started(
     s: &S,
     title: &str,
     request: &str,
-) -> Result<(String, crate::core::cx::Outcome, RunId), crate::core::kernel::Refused> {
+) -> Result<(String, Value, RunId), crate::core::kernel::Refused> {
     let w = &s.w;
     let chat_id = format!("chat-{}", title.to_lowercase().replace(' ', "-"));
     s.chats.own("ana", &chat_id);
@@ -131,12 +132,35 @@ async fn started(
             json!({"title": title, "request": request}),
         )
         .await;
+    let result = match &o {
+        Ok(o) => Some(yes(w, o).await),
+        Err(_) => None,
+    };
     w.kernel
         .end_chat(&chat.owner, chat.run, false)
         .await
         .unwrap();
-    let o = o?;
-    Ok((o.result["id"].as_str().unwrap().to_string(), o, chat.run))
+    o?;
+    let result = result.unwrap();
+    Ok((result["id"].as_str().unwrap().to_string(), result, chat.run))
+}
+
+/// The person's yes to the ask `o` made: what the stored call returned.
+async fn yes(w: &World, o: &crate::core::cx::Outcome) -> Value {
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    let id = o.result["ask"].as_str().unwrap().to_string();
+    let ran = w
+        .kernel
+        .answer(&id, &w.channel.secret(&id), Answer::Yes)
+        .await
+        .unwrap();
+    assert_eq!(ran, Answered::Ran("done"));
+    let rows =
+        w.db.admin_rows(&format!(
+            "SELECT result::text AS result FROM asks WHERE id = '{id}'"
+        ))
+        .await;
+    serde_json::from_str(rows[0].get::<_, &str>("result")).unwrap()
 }
 
 /// A chat of a1's in progress, for a call: its run.
@@ -209,12 +233,16 @@ async fn the_declaration_is_what_it_should_be() {
             ("status", ToolIn::AnyRun)
         ]
     );
-    for id in ["start", "checkpoint"] {
+    // Starting asks, every time, with no rule (specs/071 FR-005); a
+    // checkpoint is sesh's own record and asks nobody.
+    for (id, asks) in [("start", true), ("checkpoint", false)] {
         let a = GOAL.actions.iter().find(|a| a.id == id).unwrap();
         let Does::Change(c) = &a.does else {
             panic!("{id} is a change")
         };
-        assert!(matches!(c.ask, Ask::Never) && !c.standing, "{id}");
+        assert_eq!(matches!(c.ask, Ask::Always(_)), asks, "{id}");
+        assert!(asks || matches!(c.ask, Ask::Never), "{id}");
+        assert!(!c.standing, "{id}");
     }
     let status = GOAL.actions.iter().find(|a| a.id == "status").unwrap();
     assert!(matches!(status.does, Does::Read));
@@ -235,17 +263,14 @@ async fn a_goal_starts_only_in_its_owners_chat_and_its_card_says_so() {
     // (the cap, each owner alone)
     let s = s_with(with(json!({"max_per_owner": 1}))).await;
     let w = &s.w;
-    let (id, o, run) = started(&s, "Cabin", "Find a cabin.").await.unwrap();
-    assert_eq!(o.result["note"], json!(STARTED));
-    assert_eq!(
-        o.told.iter().map(|t| t.text()).collect::<Vec<_>>(),
-        [words::SHOWN.text()],
-        "the card on the reply says it started"
-    );
+    let (id, result, run) = started(&s, "Cabin", "Find a cabin.").await.unwrap();
+    assert_eq!(result["note"], json!(STARTED));
+    // The ask's card, then, on the yes, the goal's card on the reply.
     let d = w.kernel.deliveries(&Owner("ana".into()), run).await;
-    assert_eq!(
-        (d[0].kind, d[0].key.as_str()),
-        (DeliveryKind::Show, format!("list/{id}").as_str())
+    assert!(
+        d.iter()
+            .any(|d| d.kind == DeliveryKind::Show && d.key == format!("list/{id}")),
+        "{d:?}"
     );
     assert_eq!(col(w, &id, "chat").await.as_deref(), Some("chat-cabin"));
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("due"));
@@ -686,4 +711,82 @@ async fn the_operator_lists_without_titles_and_old_goals_are_pruned() {
     w.clock.set(START + 31 * 86_400);
     w.kernel.housekeep(&GOAL).await;
     assert_eq!(count(w, "SELECT count(*) FROM goals").await, 0);
+}
+
+#[tokio::test]
+async fn a_goal_starts_on_its_owners_yes_with_its_request_on_the_card() {
+    // specs/071 FR-005 (threat model F9): nothing is stored before the
+    // yes; the card shows the title and the whole request; a no starts
+    // nothing; a call that could never start is refused before anyone is
+    // asked.
+    let s = s_with(with(json!({"max_per_owner": 1}))).await;
+    let w = &s.w;
+    s.chats.own("ana", "chat-asked");
+    let chat = w
+        .kernel
+        .start_chat(&AgentId("a1".into()), Some("chat-asked"))
+        .await
+        .unwrap();
+    let who = w.agent_in("a1", chat.run);
+    let request = "Compare the three crossings and book none.\nSay which is cheapest.";
+    let o = w
+        .kernel
+        .act(
+            &who,
+            "goal",
+            "start",
+            json!({"title": "Crossings", "request": request}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    assert_eq!(count(w, "SELECT count(*) FROM goals").await, 0);
+    let id = o.result["ask"].as_str().unwrap().to_string();
+    let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
+    let html = w.draw(&card).await.unwrap();
+    for shown in [
+        "Start this goal?",
+        "Crossings",
+        "Compare the three crossings and book none.\nSay which is cheapest.",
+    ] {
+        assert!(html.contains(shown), "{shown}: {html}");
+    }
+    assert!(!html.contains("Or decide for calls like it"), "no rule");
+    let no = w
+        .kernel
+        .answer(&id, &w.channel.secret(&id), Answer::No)
+        .await
+        .unwrap();
+    assert_eq!(no, Answered::Denied);
+    assert_eq!(count(w, "SELECT count(*) FROM goals").await, 0);
+    // Another, on the yes.
+    let o = w
+        .kernel
+        .act(
+            &who,
+            "goal",
+            "start",
+            json!({"title": "Cabin", "request": "Find a cabin."}),
+        )
+        .await
+        .unwrap();
+    let r = yes(w, &o).await;
+    assert_eq!(
+        col(w, r["id"].as_str().unwrap(), "chat").await.as_deref(),
+        Some("chat-asked")
+    );
+    // At the cap, refused before anyone is asked.
+    let asks = w.channel.all().len();
+    let e = w
+        .kernel
+        .act(
+            &who,
+            "goal",
+            "start",
+            json!({"title": "Two", "request": "Again."}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 409);
+    assert_eq!(w.channel.all().len(), asks);
 }

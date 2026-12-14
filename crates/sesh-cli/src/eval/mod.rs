@@ -1345,10 +1345,12 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         after = read_audit(compose, after)?.1;
         // The task's chat, and what the relay would put before its turn
         // (the owner's profile, what is recalled for the message).
+        // As the runtime does (specs/071), the notes open the user's
+        // turn, as data: they never join the system text.
         let (run, context) = start_chat(&http, &prepared.admin_token, &task.prompt)?;
-        let system = match &context {
-            Some(c) => format!("{system}\n\n{c}"),
-            None => system.clone(),
+        let prompt = match &context {
+            Some(c) => format!("{c}\n\n{}", task.prompt),
+            None => task.prompt.clone(),
         };
         // The harness answers this task's approvals itself (research.md R8).
         let approver = &approver;
@@ -1379,7 +1381,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 alias: &alias,
                 tools: &tools,
                 system: &system,
-                prompt: &task.prompt,
+                prompt: &prompt,
             },
             &limits(&task.limits, opts),
             &hooks,

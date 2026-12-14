@@ -152,6 +152,18 @@ pub fn event(e: &Value, calendar: Option<&str>) -> Value {
     })
 }
 
+/// Who organizes event `e`, by address: Google's `organizer`, else the
+/// person on it marked as organizing.
+pub fn organizer(e: &Value) -> Option<String> {
+    line(&e["organizer"]["email"]).or_else(|| {
+        e["attendees"]
+            .as_array()?
+            .iter()
+            .find(|a| a["organizer"] == true)
+            .and_then(|a| line(&a["email"]))
+    })
+}
+
 /// A list of events and whether the server had more.
 pub fn events(r: &Value, calendar: Option<&str>, limit: usize) -> Value {
     let all: Vec<&Value> = r["events"].as_array().into_iter().flatten().collect();

@@ -1988,3 +1988,172 @@ async fn an_always_allow_that_loses_to_a_no_saves_no_rule() {
         );
     }
 }
+
+mod rule_if {
+    //! `Ask::RuleIf`: a change that asks every time, which a standing rule
+    //! answers only for the calls its gate passes (a message with no file
+    //! attached; specs/071 FR-006).
+    use super::*;
+    use crate::core::cx::{Cx, Outcome};
+    use crate::core::declare::{
+        Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Schema, Searches, Shows,
+        Surfaces, ToolIn, Words,
+    };
+    use crate::core::policy::{Kind, ScopeField, Source};
+    use futures_util::future::BoxFuture;
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Post {
+        #[schemars(length(max = 200))]
+        pub url: String,
+        /// Kept for the person: no rule answers it.
+        #[serde(default)]
+        pub kept: bool,
+    }
+
+    fn post<'a>(_: &'a mut Cx<'_>, a: Post) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async move { Ok(Outcome::result(json!({"posted": a.url, "kept": a.kept}))) })
+    }
+
+    /// A rule may answer a call that isn't kept.
+    fn rule_may(args: &Value) -> bool {
+        args["kept"] != true
+    }
+
+    static KEEP: Feature = Feature {
+        id: "keep",
+        about: Words::new("A change a rule answers only sometimes."),
+        actions: &[Action {
+            id: "post",
+            about: Words::new("Posts."),
+            does: Does::Change(Change {
+                scope: &[ScopeField {
+                    name: "site",
+                    kind: Kind::Host,
+                    source: Source::UrlHost("url"),
+                }],
+                ask: Ask::RuleIf(
+                    Prompt {
+                        question: Words::new("Post?"),
+                        note: None,
+                        yes: Words::new("Post"),
+                        no: Words::new("Don't"),
+                        fields: &[KeyField {
+                            arg: "url",
+                            label: Words::new("To"),
+                            kind: Shows::Site,
+                        }],
+                        choices: &[],
+                        about: None,
+                        samples: &[],
+                    },
+                    rule_may,
+                ),
+                standing: true,
+                repeat_safe: false,
+                confirms: false,
+                done: Words::new("posted"),
+                check: None,
+                counts: true,
+            }),
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: Some(crate::core::declare::Print::Json),
+            },
+            run: crate::typed!(post),
+        }],
+        cards: &[],
+        hooks: Hooks::NONE,
+        schema: Schema::NONE,
+        outside: &[],
+        credentials: &[],
+        purposes: &[],
+        searchable: &[],
+        searches: Searches::Own,
+        files: None,
+        shelf: false,
+        deferred: &[],
+        runs: None,
+        settings: &[],
+        session: None,
+        test_only: true,
+        seed: None,
+    };
+
+    static KEPT: &[&Feature] = &[&KEEP];
+
+    async fn post_as(w: &World, path: &str, kept: bool) -> Result<Outcome, Refused> {
+        w.kernel
+            .act(
+                &w.agent("a1", 1),
+                "keep",
+                "post",
+                json!({"url": format!("https://shop.example/{path}"), "kept": kept}),
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_rule_answers_only_the_calls_its_gate_passes() {
+        // specs/071 FR-006, FR-007
+        let w = world(KEPT, |_| {}).await;
+        let ana = w.operator("ana").await;
+        // Without a rule, both ask.
+        assert!(asked(&post_as(&w, "first", false).await));
+        // With one, the call it may answer runs; a kept one still asks.
+        w.kernel
+            .make_rule(
+                &ana,
+                rule("keep.post", json!({"site": ["shop.example"]}), "allow"),
+            )
+            .await
+            .unwrap();
+        let o = post_as(&w, "x", false).await.unwrap();
+        assert_eq!(
+            o.result["posted"], "https://shop.example/x",
+            "the rule answered"
+        );
+        let kept = post_as(&w, "x", true).await;
+        assert!(asked(&kept), "{kept:?}");
+        let id = ask_of(&kept.unwrap());
+        // Its card offers no rule, and an answer can't make one.
+        let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
+        let html = w.draw(&card).await.unwrap();
+        assert!(!html.contains("Or decide for calls like it"), "{html}");
+        let (_, secret) = w.channel.last();
+        let e = w
+            .kernel
+            .answer(
+                &id,
+                &secret,
+                Answer::AlwaysAllow(Standing {
+                    scope: json!({"site": ["shop.example"]}),
+                    this_agent_only: true,
+                    expires_at: None,
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, 400);
+        // A rule refusing such calls still refuses a kept one.
+        w.kernel
+            .make_rule(
+                &ana,
+                rule("keep.post", json!({"site": ["shop.example"]}), "deny"),
+            )
+            .await
+            .unwrap();
+        let e = w
+            .kernel
+            .act(
+                &w.agent("a1", 1),
+                "keep",
+                "post",
+                json!({"url": "https://shop.example/y", "kept": true}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, 403);
+    }
+}

@@ -1,8 +1,9 @@
 //! Goals' actions: one handler each, whichever surface reached it.
 //!
 //! - `start` is the agent's, in its owner's chat only (the kernel refuses
-//!   it in any other run), and asks nobody: a goal grants nothing, so
-//!   every change its runs make asks as it would in the chat.
+//!   it in any other run), and asks the person first, the request on the
+//!   card (specs/071); a goal grants nothing, so every change its runs
+//!   make asks as it would in the chat.
 //! - `checkpoint` is a goal's run's "not finished yet"; `status` reads.
 //! - `cancel` and `list` are the person's (on the card) and the
 //!   operator's: no tool.
@@ -116,6 +117,15 @@ async fn checked(cx: &Cx<'_>, l: &Limits, a: &Start) -> Result<(String, String),
         return Err(full(l.max_per_owner));
     }
     Ok((title.to_string(), request.to_string()))
+}
+
+/// `goal.start`'s check, before the person is asked: a title and a
+/// request, a linked owner, room under the cap.
+pub fn check_start<'a>(cx: &'a mut Cx<'_>, a: Start) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let l = limits(cx);
+        checked(cx, &l, &a).await.map(|_| ())
+    })
 }
 
 /// `goal.start`: in the owner's chat, a goal the core works in runs until

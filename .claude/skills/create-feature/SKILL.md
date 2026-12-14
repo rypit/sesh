@@ -70,7 +70,9 @@ One `Action` per read or change, whatever surface reaches it
   the person."
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
   repeat_safe, confirms, done, check, counts })`, nothing defaulted.
-  `ask` is `Ask::Never`, `Always(Prompt)`, `PerCall` or `Reading`. A
+  `ask` is `Ask::Never`, `Always(Prompt)`, `PerCall`, `RuleIf` (asks
+  always; a standing rule allows only the calls its gate passes) or
+  `Reading`. A
   `check: Some(checked!(f))` refuses a bad call before anyone is asked
   (`news::check_add`). `standing: true` offers Always allow / deny,
   matched on `scope`'s fields; never for a change that reads
