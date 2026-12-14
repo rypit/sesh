@@ -867,3 +867,71 @@ fn every_action_is_pinned_by_its_commit() {
         vec!["x.yml uses actions/checkout@v6"]
     );
 }
+
+/// Where the Dependabot merge workflow breaks its rules (ADR 0074): it
+/// runs no code from a pull request, so it checks nothing out and is
+/// never started by one; it merges only the commit CI tested, only a
+/// Dependabot branch's, and asks main's CI to run after it merges, since
+/// a merge by the workflow's own token starts no run of its own.
+fn merge_workflow_breaks(workflow: &str) -> Vec<&'static str> {
+    let has = |s: &str| workflow.contains(s);
+    let mut found = vec![];
+    if has("actions/checkout") || has("git clone") || has("git fetch") {
+        found.push("checks code out");
+    }
+    let started_by_a_pull_request = workflow.lines().any(|l| {
+        let l = l.trim();
+        l.starts_with("pull_request:")
+            || l.starts_with("pull_request_target")
+            || l.starts_with("on: pull_request")
+    });
+    if started_by_a_pull_request {
+        found.push("is started by a pull request");
+    }
+    if !has("workflow_run:") || !has("workflows: [ci]") {
+        found.push("doesn't wait for ci");
+    }
+    if !has(r#"-f sha="$sha""#) {
+        found.push("merges without naming the tested commit");
+    }
+    if !has(r#""dependabot[bot]""#)
+        || !has("startsWith(github.event.workflow_run.head_branch, 'dependabot/')")
+    {
+        found.push("doesn't keep to Dependabot's branches");
+    }
+    if !has("actions/workflows/ci.yml/dispatches") {
+        found.push("leaves main's ci unrun");
+    }
+    found
+}
+
+#[test]
+fn dependabot_merges_only_what_ci_tested_and_runs_none_of_its_code() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/dependabot-merge.yml");
+    let workflow = std::fs::read_to_string(&file).expect("the Dependabot merge workflow");
+    assert!(
+        merge_workflow_breaks(&workflow).is_empty(),
+        "{:#?}",
+        merge_workflow_breaks(&workflow)
+    );
+    // It fails on one planted.
+    let planted = workflow.replace(
+        "    steps:\n",
+        "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+    );
+    assert_eq!(merge_workflow_breaks(&planted), vec!["checks code out"]);
+    let planted = workflow.replace(
+        "  workflow_run:\n",
+        "  pull_request_target:\n  workflow_run:\n",
+    );
+    assert_eq!(
+        merge_workflow_breaks(&planted),
+        vec!["is started by a pull request"]
+    );
+    let planted = workflow.replace(r#"-f sha="$sha""#, "");
+    assert_eq!(
+        merge_workflow_breaks(&planted),
+        vec!["merges without naming the tested commit"]
+    );
+}
