@@ -24,8 +24,12 @@
 //!   the person says yes to `send`: a script button, an autosave, a beacon
 //!   (threat model F1, ADR 0053); an approved submit or login sends to its
 //!   own host only, and in a takeover the person's own input lets the page
-//!   send. A click is made only where nothing covers the element. Opening
-//!   or reading a site not yet opened in this chat asks (F2). A site the
+//!   send, until they hand it back. The same holds for what a frame or a
+//!   worker of the page sends (ADR 0072). A click is made only where
+//!   nothing covers the element. Opening or reading a site not yet opened
+//!   in this chat asks (F2), and a page goes on (by a redirect, a
+//!   refresh, a script or a new window) only to a site this chat opened:
+//!   elsewhere it is stopped, and the agent told where (ADR 0072). A site the
 //!   person was on while they drove stays signed in, but the agent acts
 //!   there again only once `browser.open` asked them (F10, ADR 0056). No
 //!   change of the browser's says its reply confirms it.
@@ -723,6 +727,16 @@ impl Screen for Live {
             match cdp::HUB.existing(at).await {
                 Some(p) => p.hold_socket(host).await,
                 None => false,
+            }
+        })
+    }
+
+    /// Handed back: what the person's input let the page send ends
+    /// before the agent's calls go on (specs/074 FR-006).
+    fn handed_back<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(p) = cdp::HUB.existing(at).await {
+                p.close_person_sends();
             }
         })
     }

@@ -12,15 +12,26 @@
 //! - The browser is headed (specs/049, ADR 0050), so the gateway keeps
 //!   it to its one page: the window is sized around a page of
 //!   [`WIDTH`] by [`HEIGHT`] and brought to the front; a window a page
-//!   opens is closed and its address opened in the one page, if
-//!   `sites::check_url` lets it; a page's own dialog, which no picture
-//!   shows, is dismissed at once.
+//!   opens is attached to before it loads, its first request failed, the
+//!   window closed and its address opened in the one page if the page
+//!   may go there; a page's own dialog, which no picture shows, is
+//!   dismissed at once.
+//! - The page's main frame goes only to a site the agent's chat opened
+//!   (specs/074, ADR 0072): any other document it starts for, by a
+//!   redirect, a refresh or a script, is failed at Fetch's pause and its
+//!   address kept for the agent's next reply, unless the page may send
+//!   there now (the person drives, or an approved submit or login sends
+//!   there).
+//! - Every target the page starts (a frame in its own process, a worker)
+//!   and every service or shared worker is attached to as it starts, and
+//!   its requests pass the held sends as the page's own do.
 //! - The live view's marks come from here: where the pointer goes (the
 //!   agent's clicks and the fields it types in, the person's pointer in
 //!   a takeover), as a fraction of the page, and the page's address.
 //!   Nothing is drawn in the page for them.
 //! - [`read_fresh`] reads a page in a fresh browser context, with none of
-//!   the agent's logins, through the egress port, and disposes of it.
+//!   the agent's logins, through the egress port, and disposes of it; its
+//!   page, too, goes only to the sites it is given.
 //! - Downloads never land in the container: a document response that is
 //!   a download is taken here (its body read in pieces, refused past the
 //!   limit) and the request failed, so the page never gets it.
@@ -30,7 +41,7 @@
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -270,6 +281,8 @@ struct Taken {
 #[derive(Clone)]
 pub struct Held {
     id: Value,
+    /// The session it was paused on: the page's, a frame's or a worker's.
+    session: String,
     pub method: String,
     /// The host it sends to.
     pub to: String,
@@ -315,6 +328,39 @@ fn fetches(method: &str) -> bool {
     )
 }
 
+/// How a target is attached to: as it starts, waiting until the gateway
+/// has paused its requests (specs/074 FR-004, FR-007).
+fn auto_attach() -> Value {
+    json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})
+}
+
+/// Fetch's pause for every request of a frame or a worker.
+fn every_request() -> Value {
+    json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
+}
+
+/// Fetch's pause for documents only: a window's first, a read's page's.
+fn documents() -> Value {
+    json!({"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}]})
+}
+
+/// Where the page's main frame may go without asking (specs/074): the
+/// sites opened in the agent's chat, not those the person was on (F10),
+/// as the agent's last call gave them; and the addresses stopped since a
+/// reply last named them.
+#[derive(Default)]
+struct Guard {
+    opened: Vec<String>,
+    persons: Vec<String>,
+    stopped: Vec<String>,
+}
+
+/// The most addresses kept stopped; past it, the oldest go.
+const STOPPED_KEPT: usize = 16;
+
+/// How long a window the page opened is waited on for its first request.
+const WINDOW_WAIT: Duration = Duration::from_secs(2);
+
 /// A request's host, as the held list keeps it.
 fn host_of(url: &str) -> String {
     url::Url::parse(url)
@@ -357,6 +403,13 @@ pub struct Page {
     /// shows it, by the form's token (threat model F7, specs/072 FR-004):
     /// the approved submit runs only while the form still sends that.
     forms: StdMutex<Vec<(String, Value)>>,
+    /// The page's browser context: a window opened in it is the page's.
+    context: String,
+    /// The sessions of the frames and workers attached to, whose requests
+    /// are paused as the page's are (specs/074 FR-007).
+    children: StdMutex<HashSet<String>>,
+    /// Where the main frame may go, and where it was stopped.
+    guard: StdMutex<Guard>,
 }
 
 /// The most forms kept frozen for a page; the oldest goes first.
@@ -419,15 +472,30 @@ impl Page {
             .into_iter()
             .flatten()
             .find(|t| t["type"] == "page" && t["browserContextId"].is_string())
-            .and_then(|t| t["targetId"].as_str().map(String::from));
-        let target = match found {
+            .and_then(|t| {
+                Some((
+                    t["targetId"].as_str()?.to_string(),
+                    t["browserContextId"].as_str()?.to_string(),
+                ))
+            });
+        let (target, context) = match found {
             Some(t) => t,
-            None => cdp
-                .call("Target.createTarget", json!({"url": "about:blank"}))
-                .await?["targetId"]
-                .as_str()
-                .ok_or("no page")?
-                .to_string(),
+            None => {
+                let target = cdp
+                    .call("Target.createTarget", json!({"url": "about:blank"}))
+                    .await?["targetId"]
+                    .as_str()
+                    .ok_or("no page")?
+                    .to_string();
+                let info = cdp
+                    .call("Target.getTargetInfo", json!({"targetId": target}))
+                    .await?;
+                let context = info["targetInfo"]["browserContextId"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                (target, context)
+            }
         };
         let page = cdp
             .call(
@@ -459,6 +527,9 @@ impl Page {
             sends: StdMutex::default(),
             person_sites: StdMutex::default(),
             forms: StdMutex::default(),
+            context,
+            children: StdMutex::default(),
+            guard: StdMutex::default(),
         });
         for m in ["Page.enable", "Runtime.enable"] {
             p.page_call(m, json!({})).await?;
@@ -467,11 +538,6 @@ impl Page {
             let frame = &tree["frameTree"]["frame"];
             p.moved(frame["id"].as_str(), frame["url"].as_str().unwrap_or(""));
         }
-        // A window a page opens is found, to be closed (`on_window`).
-        let _ = p
-            .cdp
-            .call("Target.setDiscoverTargets", json!({"discover": true}))
-            .await;
         p.fit().await;
         p.page_call(
             "Fetch.enable",
@@ -486,19 +552,117 @@ impl Page {
         let me = Arc::downgrade(&p);
         let mut events = p.cdp.subscribe();
         tokio::spawn(async move {
-            while let Ok(ev) = events.recv().await {
+            loop {
+                let ev = match events.recv().await {
+                    Ok(ev) => ev,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
                 let Some(p) = me.upgrade() else { break };
-                if ev.session.is_none() && ev.method == "Target.targetCreated" {
-                    p.on_window(&ev.params["targetInfo"]);
-                    continue;
+                match ev.session.as_deref() {
+                    // The browser's own: a target it starts (a window, a
+                    // service worker, a read's page).
+                    None => {
+                        p.on_target(&ev, false);
+                    }
+                    Some(s) if s == p.page => {
+                        if !p.on_target(&ev, true) {
+                            p.on_event(ev).await;
+                        }
+                    }
+                    Some(s) if p.is_child(s) => {
+                        if !p.on_target(&ev, true) && ev.method == "Fetch.requestPaused" {
+                            let (p, s) = (p.clone(), s.to_string());
+                            tokio::spawn(async move { p.on_request(&s, ev.params).await });
+                        }
+                    }
+                    Some(_) => {}
                 }
-                if ev.session.as_deref() != Some(p.page.as_str()) {
-                    continue;
-                }
-                p.on_event(ev).await;
             }
         });
+        // Every target is attached to as it starts, waiting until its
+        // requests are paused: the page's frames and workers, and the
+        // browser's windows and service workers (specs/074).
+        let _ = p.page_call("Target.setAutoAttach", auto_attach()).await;
+        let _ = p.cdp.call("Target.setAutoAttach", auto_attach()).await;
         Ok(p)
+    }
+
+    /// The session's call, with the usual time.
+    async fn call_on(&self, session: &str, method: &str, params: Value) -> Result<Value, String> {
+        self.cdp
+            .call_in(Some(session), method, params, Duration::from_secs(30))
+            .await
+    }
+
+    fn is_child(&self, session: &str) -> bool {
+        self.children
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(session)
+    }
+
+    /// A target attached to, or one gone; `under_page`: told on the
+    /// page's session or a child's, so the page's own. Whether `ev` was
+    /// one of these.
+    fn on_target(self: &Arc<Self>, ev: &Event, under_page: bool) -> bool {
+        match ev.method.as_str() {
+            "Target.attachedToTarget" => {}
+            "Target.detachedFromTarget" => {
+                if let Some(s) = ev.params["sessionId"].as_str() {
+                    self.children
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(s);
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        let info = &ev.params["targetInfo"];
+        let Some(session) = ev.params["sessionId"].as_str().map(String::from) else {
+            return true;
+        };
+        let kind = info["type"].as_str().unwrap_or("");
+        let id = info["targetId"].as_str().unwrap_or("").to_string();
+        let ours = info["browserContextId"].as_str() == Some(self.context.as_str());
+        let p = self.clone();
+        if under_page
+            || matches!(
+                kind,
+                "iframe" | "worker" | "service_worker" | "shared_worker"
+            )
+        {
+            // Its requests are paused as the page's are, then it runs.
+            self.children
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(session.clone());
+            tokio::spawn(async move {
+                let _ = p.call_on(&session, "Fetch.enable", every_request()).await;
+                let _ = p
+                    .call_on(&session, "Target.setAutoAttach", auto_attach())
+                    .await;
+                let _ = p
+                    .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+            });
+        } else if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
+            tokio::spawn(async move { p.on_window(session, id, ours).await });
+        } else {
+            // The page itself, a read's page, anything else: it runs, and
+            // is left to whoever drives it.
+            tokio::spawn(async move {
+                let _ = p
+                    .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+                let _ = p
+                    .cdp
+                    .call("Target.detachFromTarget", json!({"sessionId": session}))
+                    .await;
+            });
+        }
+        true
     }
 
     pub fn is_closed(&self) -> bool {
@@ -525,7 +689,8 @@ impl Page {
                 if response {
                     tokio::spawn(async move { p.on_response(ev.params).await });
                 } else {
-                    tokio::spawn(async move { p.on_request(ev.params).await });
+                    let s = p.page.clone();
+                    tokio::spawn(async move { p.on_request(&s, ev.params).await });
                 }
             }
             "Page.screencastFrame" => {
@@ -711,43 +876,118 @@ impl Page {
     }
 
     /// A window a page opened (a link's `target`, `window.open`, a click
-    /// with a modifier): closed, and its address opened in the one page
-    /// if it may be. Left open it would hide the page the agent drives
-    /// and the live view shows (ADR 0050 d3). A read's fresh page has no
-    /// opener and is not one.
-    fn on_window(self: &Arc<Self>, info: &Value) {
-        if info["type"] != "page" || info["openerId"].as_str() != Some(self.target.as_str()) {
-            return;
+    /// with a modifier), attached to before it loads (specs/074 FR-004):
+    /// its first document is failed, so nothing reaches its site, and the
+    /// window closed; left open it would hide the page the agent drives
+    /// and the live view shows (ADR 0050 d3). Its address is opened in
+    /// the one page if the page may go there, and is otherwise kept as
+    /// stopped. A window of a read's page (`ours` false) goes nowhere.
+    async fn on_window(self: Arc<Self>, session: String, id: String, ours: bool) {
+        let mut events = self.cdp.subscribe();
+        let _ = self.call_on(&session, "Fetch.enable", documents()).await;
+        let _ = self
+            .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+            .await;
+        let first = tokio::time::timeout(WINDOW_WAIT, async {
+            loop {
+                match events.recv().await {
+                    Ok(ev)
+                        if ev.session.as_deref() == Some(session.as_str())
+                            && ev.method == "Fetch.requestPaused" =>
+                    {
+                        let url = ev.params["request"]["url"].as_str().unwrap_or("");
+                        return Some((ev.params["requestId"].clone(), url.to_string()));
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some((rid, _)) = &first {
+            let _ = self
+                .call_on(
+                    &session,
+                    "Fetch.failRequest",
+                    json!({"requestId": rid, "errorReason": "BlockedByClient"}),
+                )
+                .await;
         }
-        let Some(id) = info["targetId"].as_str().map(String::from) else {
+        let _ = self
+            .cdp
+            .call("Target.closeTarget", json!({"targetId": id}))
+            .await;
+        let _ = self.page_call("Page.bringToFront", json!({})).await;
+        let Some((_, url)) = first.filter(|_| ours) else {
             return;
         };
-        let mut url = info["url"].as_str().unwrap_or("").to_string();
-        let p = self.clone();
-        tokio::spawn(async move {
-            // Its address is set a moment after it is made.
-            for _ in 0..10 {
-                if !url.is_empty() && url != "about:blank" {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                if let Ok(t) = p
-                    .cdp
-                    .call("Target.getTargetInfo", json!({"targetId": id}))
-                    .await
-                {
-                    url = t["targetInfo"]["url"].as_str().unwrap_or("").to_string();
-                }
-            }
-            let _ = p
-                .cdp
-                .call("Target.closeTarget", json!({"targetId": id}))
-                .await;
-            let _ = p.page_call("Page.bringToFront", json!({})).await;
-            if let Ok(u) = sites::check_url(&url) {
-                p.go(u.as_str());
-            }
-        });
+        if sites::check_url(&url).is_ok() && self.may_go(&url) {
+            self.go(&url);
+        } else {
+            self.stop(&url);
+        }
+    }
+
+    /// The sites the page's main frame may go to: those opened in the
+    /// agent's chat, and not those the person was on (`persons`, and the
+    /// page's own), as the agent's call gives them (specs/074 FR-001).
+    pub fn guard(&self, opened: Vec<String>, persons: Vec<String>) {
+        let mut g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
+        g.opened = opened;
+        g.persons = persons;
+    }
+
+    /// Whether the main frame may go to `url` now: the page may send
+    /// there (the person drives, or an approved submit or login sends
+    /// there), or it is a site opened in the chat the person wasn't on.
+    pub fn may_go(&self, url: &str) -> bool {
+        let host = host_of(url);
+        if host.is_empty() {
+            return false;
+        }
+        if self
+            .sends
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .open_to(&host)
+        {
+            return true;
+        }
+        let persons = self.person_sites();
+        let g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
+        !persons
+            .iter()
+            .chain(g.persons.iter())
+            .any(|s| sites::related(&host, s))
+            && sites::covered(&host, &g.opened)
+    }
+
+    /// The main frame was stopped on its way to `url`.
+    fn stop(&self, url: &str) {
+        let mut g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
+        if g.stopped.iter().any(|u| u == url) {
+            return;
+        }
+        if g.stopped.len() >= STOPPED_KEPT {
+            g.stopped.remove(0);
+        }
+        g.stopped.push(url.to_string());
+    }
+
+    /// The addresses stopped since they were last taken.
+    pub fn stopped(&self) -> Vec<String> {
+        self.guard
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .stopped
+            .clone()
+    }
+
+    /// The addresses stopped, taken: a reply names them once.
+    pub fn take_stopped(&self) -> Vec<String> {
+        std::mem::take(&mut self.guard.lock().unwrap_or_else(|p| p.into_inner()).stopped)
     }
 
     fn refuse(&self, why: String) {
@@ -761,16 +1001,38 @@ impl Page {
     /// A request at its start: one that only fetches goes on (the egress
     /// port still checks where); one that sends goes on only while the
     /// page may send there, and is otherwise held until the person says.
-    async fn on_request(&self, p: Value) {
+    /// The page's own document going to a site it may not is failed
+    /// there, and its address kept (specs/074 FR-001). `session` is the
+    /// one it was paused on: the page's, a frame's or a worker's.
+    async fn on_request(&self, session: &str, p: Value) {
         let id = p["requestId"].clone();
+        let url = p["request"]["url"].as_str().unwrap_or("");
+        let main = {
+            let m = self.main_frame.lock().unwrap_or_else(|p| p.into_inner());
+            p["frameId"]
+                .as_str()
+                .is_some_and(|f| f == m.as_str() || f == self.target)
+        };
+        if session == self.page && p["resourceType"] == "Document" && main && !self.may_go(url) {
+            self.stop(url);
+            let _ = self
+                .call_on(
+                    session,
+                    "Fetch.failRequest",
+                    json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                )
+                .await;
+            return;
+        }
         let method = p["request"]["method"].as_str().unwrap_or("GET").to_string();
-        let to = host_of(p["request"]["url"].as_str().unwrap_or(""));
+        let to = host_of(url);
         let go = fetches(&method) || {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
             let open = s.open_to(&to);
             if !open {
                 s.held.push(Held {
                     id: id.clone(),
+                    session: session.to_string(),
                     method: method.to_ascii_uppercase(),
                     to,
                     reported: false,
@@ -780,7 +1042,7 @@ impl Page {
         };
         if go {
             let _ = self
-                .page_call("Fetch.continueRequest", json!({"requestId": id}))
+                .call_on(session, "Fetch.continueRequest", json!({"requestId": id}))
                 .await;
         }
     }
@@ -813,6 +1075,7 @@ impl Page {
             s.sockets.insert(n, tx);
             s.held.push(Held {
                 id: json!({"socket": n}),
+                session: String::new(),
                 method: WEBSOCKET.into(),
                 to,
                 reported: false,
@@ -838,11 +1101,16 @@ impl Page {
                 }
             } else if go {
                 let _ = self
-                    .page_call("Fetch.continueRequest", json!({"requestId": h.id}))
+                    .call_on(
+                        &h.session,
+                        "Fetch.continueRequest",
+                        json!({"requestId": h.id}),
+                    )
                     .await;
             } else {
                 let _ = self
-                    .page_call(
+                    .call_on(
+                        &h.session,
                         "Fetch.failRequest",
                         json!({"requestId": h.id, "errorReason": "BlockedByClient"}),
                     )
@@ -860,6 +1128,16 @@ impl Page {
     /// The page may send nowhere without asking again.
     pub fn close_sends(&self) {
         self.sends.lock().unwrap_or_else(|p| p.into_inner()).open = None;
+    }
+
+    /// The person handed the browser back: what their input let the page
+    /// send ends now (specs/074 FR-006). An approved submit's or login's
+    /// window, to its one host, is the agent's and stays.
+    pub fn close_person_sends(&self) {
+        let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!(s.open, Some((_, None))) {
+            s.open = None;
+        }
     }
 
     /// The sends held now, each marked as told to the agent.
@@ -1372,16 +1650,30 @@ pub fn proxy_rules(proxy: &str) -> String {
     format!("http={proxy};https={proxy};socks=socks5://{at}")
 }
 
+/// What a read came back with.
+#[derive(Debug)]
+pub enum Read {
+    /// The page's main text as Markdown, and where it was.
+    Page(Value),
+    /// The page went on to a site it wasn't given, and was stopped at this
+    /// address before anything reached it (specs/074 FR-005).
+    Stopped(String),
+}
+
 /// Reads `url` in a fresh browser context that shares nothing with the
 /// agent's profile, through `proxy` (the egress port), and disposes of it:
-/// the page's main text as Markdown, at most `max_bytes` of it.
+/// the page's main text as Markdown, at most `max_bytes` of it. Its main
+/// frame goes only to `sites` (or their subdomains): a document for any
+/// other is failed at Fetch's pause, and the read is `Read::Stopped`; the
+/// address it ends at is checked as one the agent names.
 pub async fn read_fresh(
     cdp: &Cdp,
     proxy: &str,
     url: &str,
+    sites: &[String],
     max_bytes: usize,
     timeout: Duration,
-) -> Result<Value, String> {
+) -> Result<Read, String> {
     let ctx = cdp
         .call(
             "Target.createBrowserContext",
@@ -1424,10 +1716,54 @@ pub async fn read_fresh(
                     .await
             }
         };
-        let nav = call("Page.navigate", json!({"url": url})).await?;
-        if nav["errorText"].as_str().is_some_and(|e| !e.is_empty()) {
-            return Err("the page didn't load".to_string());
-        }
+        // Each document of the read's page waits at Fetch's pause: one in
+        // its main frame for a site it wasn't given is failed (specs/074).
+        let tree = call("Page.getFrameTree", json!({})).await?;
+        let main = tree["frameTree"]["frame"]["id"]
+            .as_str()
+            .unwrap_or(&target)
+            .to_string();
+        let stopped: Arc<StdMutex<Option<String>>> = Arc::default();
+        let mut events = cdp.subscribe();
+        let (c, on, given, kept) = (cdp.clone(), sess.clone(), sites.to_vec(), stopped.clone());
+        let pauses = tokio::spawn(async move {
+            loop {
+                let ev = match events.recv().await {
+                    Ok(ev) => ev,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                if ev.session.as_deref() != Some(on.as_str()) || ev.method != "Fetch.requestPaused"
+                {
+                    continue;
+                }
+                let to = ev.params["request"]["url"].as_str().unwrap_or("");
+                let in_main = ev.params["frameId"].as_str() == Some(main.as_str());
+                let id = ev.params["requestId"].clone();
+                let (m, p) = if in_main && !sites::covered(&host_of(to), &given) {
+                    kept.lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .get_or_insert_with(|| to.to_string());
+                    (
+                        "Fetch.failRequest",
+                        json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                    )
+                } else {
+                    ("Fetch.continueRequest", json!({"requestId": id}))
+                };
+                let _ = c.call_in(Some(&on), m, p, Duration::from_secs(30)).await;
+            }
+        });
+        let stop = || stopped.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let r = async {
+            call("Fetch.enable", documents()).await?;
+            let nav = call("Page.navigate", json!({"url": url})).await?;
+            if let Some(at) = stop() {
+                return Ok(Read::Stopped(at));
+            }
+            if nav["errorText"].as_str().is_some_and(|e| !e.is_empty()) {
+                return Err("the page didn't load".to_string());
+            }
         let start = Instant::now();
         loop {
             let r = call(
@@ -1456,13 +1792,29 @@ pub async fn read_fresh(
         )
         .await?;
         let page = v["result"]["value"].clone();
+        if let Some(at) = stop() {
+            return Ok(Read::Stopped(at));
+        }
         if page["url"]
             .as_str()
             .is_some_and(|u| u.starts_with("chrome-error:"))
         {
             return Err("the page didn't load".into());
         }
-        Ok(page)
+        // Where the read ended, as the browser process has it (F30), is
+        // checked as an address the agent names (specs/074 FR-005).
+        let info = cdp
+            .call("Target.getTargetInfo", json!({"targetId": target}))
+            .await?;
+        let at = info["targetInfo"]["url"].as_str().unwrap_or("");
+        match sites::check_url(at) {
+            Ok(u) if sites::covered(u.host_str().unwrap_or(""), sites) => Ok(Read::Page(page)),
+            _ => Ok(Read::Stopped(at.to_string())),
+        }
+        }
+        .await;
+        pauses.abort();
+        r
     };
     let r = out.await;
     let _ = cdp

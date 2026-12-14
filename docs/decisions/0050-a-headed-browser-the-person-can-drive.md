@@ -1,6 +1,6 @@
 # 0050. A headed browser, real controls for the person, and a pointer drawn by the live view
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0072
 - **Date**: 2026-12-12
 - **Feature**: specs/049-headed-browser-live-controls
 - **Supersedes / Amends**: ADR 0013 d1 (the container also runs a virtual display, and Chromium runs headed on it); ADR 0014 d4 (what input the larger window passes on, and what the gateway sends beside the pictures); ADR 0043 d12, d13 (the session model's inputs and marks; what the person's input is audited as)
