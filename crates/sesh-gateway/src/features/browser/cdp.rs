@@ -623,6 +623,12 @@ impl Page {
         let Some(session) = ev.params["sessionId"].as_str().map(String::from) else {
             return true;
         };
+        // A session someone asked for (the page's own, a read's), which
+        // the browser tells its own session of too, is theirs: only one
+        // the browser attached as the target started is the gateway's.
+        if !under_page && ev.params["waitingForDebugger"] != json!(true) {
+            return true;
+        }
         let kind = info["type"].as_str().unwrap_or("");
         let id = info["targetId"].as_str().unwrap_or("").to_string();
         let ours = info["browserContextId"].as_str() == Some(self.context.as_str());

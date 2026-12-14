@@ -89,6 +89,8 @@ pub(crate) mod fake {
         pub bounds: Vec<Value>,
         /// The targets closed, and the dialogs answered.
         pub closed: Vec<String>,
+        /// The sessions let go with `Target.detachFromTarget`.
+        pub detached: Vec<String>,
         pub dialogs: Vec<Value>,
         /// Paused requests let go or failed: the method and the id.
         pub fetch: Vec<(String, String)>,
@@ -411,7 +413,17 @@ pub(crate) mod fake {
                 json!({"targetInfos": [{"type": "page", "browserContextId": "c1", "targetId": "t1"}]})
             }
             "Target.attachToTarget" => {
-                json!({"sessionId": format!("s-{}", p["targetId"].as_str().unwrap_or(""))})
+                // As Chrome does, the session asked for is told to the
+                // browser's own session too: not waiting, since nothing
+                // auto-attached it.
+                let id = p["targetId"].as_str().unwrap_or("");
+                let ctx = if id == "t2" { "fresh" } else { "c1" };
+                events.push(
+                    json!({"method": "Target.attachedToTarget", "params": {"sessionId": format!("s-{id}"),
+                    "waitingForDebugger": false, "targetInfo":
+                    {"type": "page", "targetId": id, "browserContextId": ctx, "url": "about:blank"}}}),
+                );
+                json!({"sessionId": format!("s-{id}")})
             }
             "Target.createBrowserContext" => {
                 s.contexts.push(p.clone());
@@ -463,6 +475,11 @@ pub(crate) mod fake {
                     _ => s.urls.get(&format!("s-{id}")).cloned().unwrap_or_default(),
                 };
                 json!({"targetInfo": {"type": "page", "url": to}})
+            }
+            "Target.detachFromTarget" => {
+                s.detached
+                    .push(p["sessionId"].as_str().unwrap_or("").to_string());
+                json!({})
             }
             "Target.closeTarget" => {
                 s.closed
@@ -2625,6 +2642,14 @@ async fn the_headed_browser_is_kept_to_its_one_page() {
             .st()
             .calls
             .contains(&("s-auto-t2".into(), "Runtime.runIfWaitingForDebugger".into()))
+    );
+    // The read's own session, which it attached to itself, is kept: only
+    // a session the browser attached as the target started is let go.
+    let detached = chrome.st().detached.clone();
+    assert!(detached.contains(&"s-auto-t2".to_string()), "{detached:?}");
+    assert!(
+        !detached.iter().any(|s| s == "s-t2" || s == "s-t1"),
+        "{detached:?}"
     );
 }
 
