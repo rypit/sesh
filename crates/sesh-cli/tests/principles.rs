@@ -1117,15 +1117,15 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
     );
 }
 
-/// Where the VulnHunter workflow could make a finding public before it is
-/// fixed (ADR 0075): a job that can open an issue or a pull request, or
-/// push, runs only when the owner sets `VULNHUNTER_PUBLISH`; Claude's
-/// output stays out of the log and the step summary, and the scan won't
-/// run under debug logging, which would print it; what the scan found
-/// leaves the runner only sealed, since a public repository's artifacts
-/// are public too.
+/// Where the VulnHunter workflow could make a finding public while
+/// publishing is off (ADR 0075): it publishes by default, and when the
+/// owner sets `VULNHUNTER_PUBLISH` to `false` a job that can open an issue
+/// or a pull request, or push, doesn't run; Claude's output stays out of
+/// the log and the step summary, the scan won't run under debug logging,
+/// which would print it, and what the scan found leaves the runner only
+/// sealed, since a public repository's artifacts are public too.
 fn vulnhunter_secrecy_breaks(workflow: &str) -> Vec<String> {
-    let publish = "vars.VULNHUNTER_PUBLISH == 'true'";
+    let publish = "vars.VULNHUNTER_PUBLISH != 'false'";
     let mut found = vec![];
     for (name, body) in jobs(workflow) {
         let gated = body
@@ -1136,7 +1136,7 @@ fn vulnhunter_secrecy_breaks(workflow: &str) -> Vec<String> {
             .iter()
             .any(|w| body.contains(w));
         if writes && !gated {
-            found.push(format!("{name} can publish without the switch"));
+            found.push(format!("{name} publishes when publishing is off"));
         }
         let steps: Vec<&str> = body.split("\n      - ").skip(1).collect();
         for step in &steps {
@@ -1172,16 +1172,16 @@ fn vulnhunter_secrecy_breaks(workflow: &str) -> Vec<String> {
 }
 
 #[test]
-fn vulnhunter_keeps_its_findings_private_until_the_owner_publishes() {
+fn vulnhunter_keeps_its_findings_private_when_publishing_is_off() {
     let workflow = workflow("vulnhunter.yml");
     let breaks = vulnhunter_secrecy_breaks(&workflow);
     assert!(breaks.is_empty(), "{breaks:#?}");
     // It fails on each one planted.
-    let planted = workflow.replace("    if: vars.VULNHUNTER_PUBLISH == 'true'\n", "");
+    let planted = workflow.replace("    if: vars.VULNHUNTER_PUBLISH != 'false'\n", "");
     assert!(
         vulnhunter_secrecy_breaks(&planted)
             .iter()
-            .any(|b| b == "file can publish without the switch"),
+            .any(|b| b == "file publishes when publishing is off"),
         "{:#?}",
         vulnhunter_secrecy_breaks(&planted)
     );

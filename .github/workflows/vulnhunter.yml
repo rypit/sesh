@@ -3,19 +3,19 @@ name: vulnhunter
 # Runs Capital One's VulnHunter (`/vulnhunt`) over sesh once a week with
 # Claude. ADR 0075, specs/077.
 #
-# By default every run is a dry run: it opens no issue and no pull
-# request, and what it found leaves the runner only sealed, in the
-# artifact `vulnhunter-results`, encrypted with the repository secret
-# VULNHUNTER_RESULTS_KEY (no secret, no artifact). A public repository's
-# logs, step summaries and artifacts are public, so they say only how
-# many findings there were; Claude's output is kept out of them, and the
-# scan refuses to run under debug logging, which would print it.
+# Each run files each new finding as a public issue labelled `security`
+# and `vulnhunter` and tries the small fixes, each as a pull request
+# labelled `security-autofix` that merges only on the owner's approval
+# (security-fix-merge.yml).
 #
-# Only when the owner sets the repository variable VULNHUNTER_PUBLISH to
-# `true` does a run file each new finding as a public issue labelled
-# `security` and `vulnhunter` and try the small fixes, each as a pull
-# request labelled `security-autofix` that merges only on the owner's
-# approval (security-fix-merge.yml).
+# When the owner sets the repository variable VULNHUNTER_PUBLISH to
+# `false` (while a private report is open, say), every run is a dry run:
+# it opens no issue and no pull request, and what it found leaves the
+# runner only sealed, in the artifact `vulnhunter-results`, encrypted with
+# the repository secret VULNHUNTER_RESULTS_KEY (no secret, no artifact).
+# A public repository's logs, step summaries and artifacts are public, so
+# a dry run's say only how many findings there were. Claude's output is
+# kept out of the log and summary in every run.
 #
 # Claude never runs beside a token that can write: the scan and the fixes
 # run in jobs whose token can only read the code, with no git credential
@@ -37,7 +37,7 @@ on:
   workflow_dispatch:
     inputs:
       max_fixes:
-        description: Small fixes to try at most, when publishing is on
+        description: Small fixes to try at most
         type: number
         default: 3
 
@@ -124,7 +124,7 @@ jobs:
       - name: Refuse debug logging
         # Debug logging makes the action print all of Claude's output into
         # the run's public log.
-        if: runner.debug == '1' && vars.VULNHUNTER_PUBLISH != 'true'
+        if: runner.debug == '1' && vars.VULNHUNTER_PUBLISH == 'false'
         run: |
           echo "Debug logging would print what the scan finds in public; run again without it." >> "$GITHUB_STEP_SUMMARY"
           exit 1
@@ -148,7 +148,7 @@ jobs:
       # A dry run: match what was found against what is already filed,
       # say only how many, and seal the rest.
       - name: Count what was found
-        if: always() && vars.VULNHUNTER_PUBLISH != 'true'
+        if: always() && vars.VULNHUNTER_PUBLISH == 'false'
         env:
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
@@ -159,7 +159,7 @@ jobs:
             --findings "$RUNNER_TEMP/vulnhunt/findings.json" \
             --known "$RUNNER_TEMP/known/known.json" --out "$RUNNER_TEMP/vulnhunt/report"
       - name: Seal what was found
-        if: always() && vars.VULNHUNTER_PUBLISH != 'true'
+        if: always() && vars.VULNHUNTER_PUBLISH == 'false'
         shell: bash
         env:
           RESULTS_KEY: ${{ secrets.VULNHUNTER_RESULTS_KEY }}
@@ -177,7 +177,7 @@ jobs:
                 --output "$RUNNER_TEMP/sealed/vulnhunter-results.tar.gz.gpg"
           echo "What was found is sealed in the artifact vulnhunter-results (specs/077-vulnhunter/quickstart.md says how to open it)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && vars.VULNHUNTER_PUBLISH != 'true'
+        if: always() && vars.VULNHUNTER_PUBLISH == 'false'
         with:
           name: vulnhunter-results
           path: ${{ runner.temp }}/sealed
@@ -187,7 +187,7 @@ jobs:
       # Its proofs of concept are then as public as the repository's
       # artifacts, so they are kept a week only.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && vars.VULNHUNTER_PUBLISH == 'true'
+        if: always() && vars.VULNHUNTER_PUBLISH != 'false'
         with:
           name: vulnhunter-scan
           path: ${{ runner.temp }}/vulnhunt
@@ -195,7 +195,7 @@ jobs:
 
   file:
     needs: [known, scan]
-    if: vars.VULNHUNTER_PUBLISH == 'true'
+    if: vars.VULNHUNTER_PUBLISH != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -238,7 +238,7 @@ jobs:
 
   fix:
     needs: file
-    if: vars.VULNHUNTER_PUBLISH == 'true' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]'
+    if: vars.VULNHUNTER_PUBLISH != 'false' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -307,7 +307,7 @@ jobs:
   # scan read, after checking it again; no model runs here.
   pr:
     needs: [file, fix]
-    if: ${{ !cancelled() && vars.VULNHUNTER_PUBLISH == 'true' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]' }}
+    if: ${{ !cancelled() && vars.VULNHUNTER_PUBLISH != 'false' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:

@@ -91,12 +91,11 @@ Every week, [VulnHunter](https://github.com/capitalone/VulnHunter),
 Capital One's open-source scanner, reads sesh as an attacker would, from
 each input to what it can reach, and keeps only what it can show is
 exploitable. The [`vulnhunter`](.github/workflows/vulnhunter.yml)
-workflow runs it with Claude at a pinned commit. What it finds stays
-private until it is fixed: a run opens nothing in public, says only how
-many findings there were, and keeps the details encrypted for the
-maintainer (ADR 0075). The workflow can also file findings as issues and
-open small fixes as pull requests that merge only on the maintainer's
-approval, but that is off. To run
+workflow runs it with Claude at a pinned commit and files each new
+finding as an issue labelled
+[`vulnhunter`](https://github.com/rypit/sesh/issues?q=label%3Avulnhunter).
+When the fix is small it also opens a pull request, which merges only
+once the maintainer approves it and every check passes (ADR 0075). To run
 the same scan in Claude Code, use the `vulnhunter` skill in
 `.claude/skills/`. sesh's threat model is
 [#162](https://github.com/rypit/sesh/issues/162). To report a

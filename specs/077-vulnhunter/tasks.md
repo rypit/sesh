@@ -7,5 +7,5 @@
 - [x] T005 `.claude/skills/vulnhunter/`, the README's section and badge
 - [x] T006 ADR 0075 and its row; `quickstart.md` for the repository's setup
 - [x] T006a Test first: `SECURITY.md` exists and sends a report to private advisories, not to a public issue (`principles.rs`); write it, link it from the README
-- [x] T006b Test first: a job that writes runs only with `VULNHUNTER_PUBLISH`, nothing is uploaded in the clear, Claude's output and debug logging are kept out, the results are sealed (`principles.rs`); a dry run says only how many (`selftest`); then the workflow and the docs
-- [ ] T007 After merge: the owner's setup (quickstart), then a dry run by hand
+- [x] T006b Test first: a job that writes doesn't run when `VULNHUNTER_PUBLISH` is `false`, nothing is uploaded in the clear, Claude's output and debug logging are kept out, the results are sealed (`principles.rs`); a dry run says only how many (`selftest`); then the workflow and the docs
+- [ ] T007 After merge: the owner's setup (quickstart), then a run by hand

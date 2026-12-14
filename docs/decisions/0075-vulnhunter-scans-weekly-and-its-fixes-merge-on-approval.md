@@ -1,4 +1,4 @@
-# 0075. VulnHunter scans sesh weekly in private; its small fixes merge on the owner's approval
+# 0075. VulnHunter scans sesh weekly; its small fixes merge on the owner's approval
 
 - **Status**: Proposed
 - **Date**: 2026-12-14
@@ -12,8 +12,9 @@ sesh's threat model (#162) was followed by a VulnHunter baseline run by
 hand, and the owner asked that it run every week, that its findings be
 filed as issues labelled `security` and `vulnhunter`, that small fixes
 come as pull requests, and that a fix merge once he approves it. He then
-asked that findings stay hidden from the public until they are fixed,
-and that every run be a dry run for now.
+weighed keeping findings hidden from the public until they are fixed
+against a scan that files and fixes by itself, and chose the second, with
+a switch to keep a run private.
 VulnHunter (capitalone/VulnHunter, Apache 2.0) is a set of Claude Code
 skills; `/vulnhunt` scans, built for Opus.
 
@@ -41,8 +42,8 @@ the hole open, so a person decides each merge.
    runs `/vulnhunt` read-only with Anthropic's Claude Code Action and
    writes `findings.json`; `file` opens an issue per new finding; `fix`
    tries each small one (three a week at most); `pr` pushes each fix that
-   passes and opens its pull request. `file`, `fix` and `pr` run only
-   when publishing is on (decision 8).
+   passes and opens its pull request. `file`, `fix` and `pr` don't run
+   when publishing is off (decision 8).
 3. **Claude never runs beside a token that writes.** `scan` and `fix`
    have `contents: read` only, keep no git credential, and give Claude
    only Read, Write, Edit, Grep, Glob (and Agent to scan): no shell.
@@ -76,45 +77,46 @@ the hole open, so a person decides each merge.
 7. **The bot's pushes get CI.** A push by the workflow's token starts no
    workflow, so `pr` starts `ci` on the branch by hand
    (`workflow_dispatch`), which runs every job.
-8. **Every run is a dry run until the owner publishes.** Filing and
-   fixing run only when the repository variable `VULNHUNTER_PUBLISH` is
-   `true`; it is unset. A dry run opens no issue and no pull request.
-   Nothing that says what was found goes where the public can read it:
-   the scan's step summary and log say only how many findings were new,
-   already filed or dropped; Claude's output is kept out of the log and
-   the summary (`show_full_output` and `display_report` off), and the
-   scan refuses to run under debug logging, which would print it all.
-   What was found, with what would have been filed, is encrypted (GnuPG,
-   AES-256, with the repository secret `VULNHUNTER_RESULTS_KEY`) and kept
-   as the artifact `vulnhunter-results` for 30 days; without the secret
-   nothing is kept. The owner fixes privately, or opens a draft security
-   advisory, and publishing is for when findings may be public.
+8. **Publishing is on, with a switch to keep a run private.** A run
+   files and fixes unless the repository variable `VULNHUNTER_PUBLISH` is
+   `false`. Then it is a dry run: it opens no issue and no pull request,
+   and nothing that says what was found goes where the public can read
+   it. Its step summary and log say only how many findings were new,
+   already filed or dropped, and the scan refuses to run under debug
+   logging, which would print Claude's output. What was found, with what
+   would have been filed, is encrypted (GnuPG, AES-256, with the
+   repository secret `VULNHUNTER_RESULTS_KEY`) and kept as the artifact
+   `vulnhunter-results` for 30 days; without the secret nothing is kept.
+   In every run Claude's output is kept out of the log and the summary
+   (`show_full_output` and `display_report` off).
 
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
 `a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested`
-and `vulnhunter_keeps_its_findings_private_until_the_owner_publishes`
+and `vulnhunter_keeps_its_findings_private_when_publishing_is_off`
 fail if any of this is undone; `make vulnhunter-check` tests the script.
 
 ## Consequences
 
+- A finding is public as soon as it is filed, before its fix merges, and
+  its proofs of concept are an artifact any signed-in GitHub user can
+  download for a week. The owner chose this for a scan that runs by
+  itself.
 - In a dry run, anyone can see that a scan ran and how many findings it
   had, not what they are. Only someone with the results key can read
   them, so the key is kept outside GitHub too (a password manager).
-- With publishing on, a finding is public as soon as it is filed, and
-  its proofs of concept are an artifact any signed-in GitHub user can
-  download for a week.
 - Each run is a long Opus session billed to the repository's
   `ANTHROPIC_API_KEY`. VulnHunter warns that an account outside
   Anthropic's Cyber Verification Program may have scans blocked by
   real-time safeguards and flagged.
 - The scan can't run exploit tests (no shell), so a finding rests on a
   static trace; the fix's own test runs in CI.
-- With publishing on, GitHub must allow Actions to open pull requests;
-  until it does, `pr` fails and the fixes stay as artifacts.
+- GitHub must allow Actions to open pull requests; until it does, `pr`
+  fails and the fixes stay as artifacts.
 - The Duet routine that scanned by hand and drafted issues does the same
   work; once this workflow has run, it can stop.
 - Outside reporters use `SECURITY.md`, which sends them to GitHub's
   private vulnerability reporting. The scan can't read private
-  advisories, so with publishing on it may file publicly a problem
-  someone reported privately; in a dry run that can't happen.
+  advisories, so it may file publicly a problem someone reported
+  privately. While a private report is open, the owner sets
+  `VULNHUNTER_PUBLISH` to `false` until the fix is on `main`.

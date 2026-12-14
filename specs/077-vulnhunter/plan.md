@@ -11,9 +11,9 @@
   Read,Write,Edit,Grep,Glob,Agent`), `file` (issues: write; script only),
   `fix` (matrix; contents: read; Claude without Agent), `pr` (matrix;
   contents, pull-requests and actions write; script and git only).
-  `file`, `fix` and `pr` run only when `vars.VULNHUNTER_PUBLISH` is
-  `true`; then artifacts carry the known issues, the scan's results, the
-  filed findings and each fix, for a week. Otherwise `scan` runs `file
+  `file`, `fix` and `pr` run unless `vars.VULNHUNTER_PUBLISH` is
+  `false`; artifacts carry the known issues, the scan's results, the
+  filed findings and each fix, for a week. In a dry run `scan` runs `file
   --dry-run` itself (counts to the summary, details to a report), seals
   its results with GnuPG and `secrets.VULNHUNTER_RESULTS_KEY`, and uploads
   only that, as `vulnhunter-results`, for 30 days.
