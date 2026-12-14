@@ -76,6 +76,12 @@ pub struct Event {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
+/// A command sent whose answer isn't yet waited for.
+pub struct Sent {
+    id: u64,
+    rx: oneshot::Receiver<Result<Value, String>>,
+}
+
 /// A connection to one browser.
 #[derive(Clone)]
 pub struct Cdp {
@@ -164,6 +170,18 @@ impl Cdp {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
+        let sent = self.send_in(session, method, params).await?;
+        self.answer(sent, method, timeout).await
+    }
+
+    /// Sends a command without waiting for its answer, so a later one
+    /// is sent after it: the browser takes them in the order sent.
+    pub async fn send_in(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Sent, String> {
         if self.is_closed() {
             return Err("the browser connection closed".into());
         }
@@ -178,6 +196,17 @@ impl Cdp {
             self.pending.lock().await.remove(&id);
             return Err("the browser connection closed".into());
         }
+        Ok(Sent { id, rx })
+    }
+
+    /// The answer to a command sent, waited for up to `timeout`.
+    pub async fn answer(
+        &self,
+        sent: Sent,
+        method: &str,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let Sent { id, rx } = sent;
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err("the browser connection closed".into()),
@@ -773,8 +802,11 @@ impl Page {
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(session.clone(), ready.clone());
             tokio::spawn(async move {
+                // Not waited for: Chrome may answer only once the tab goes
+                // on, and the page under it is told before that.
                 let _ = p
-                    .call_on(&session, "Target.setAutoAttach", auto_attach())
+                    .cdp
+                    .send_in(Some(&session), "Target.setAutoAttach", auto_attach())
                     .await;
                 // The tab goes on once the page under it is taken, or
                 // after a while if Chrome tells of none.
@@ -1075,13 +1107,27 @@ impl Page {
         tab: Option<Arc<tokio::sync::Notify>>,
     ) {
         let mut events = self.cdp.subscribe();
-        let _ = self.call_on(&session, "Fetch.enable", documents()).await;
-        let _ = self
-            .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+        // Sent, not waited for: under a tab that waits, Chrome may answer
+        // only once the tab goes on. The tab's own go-on is sent after
+        // these, so the window's requests are paused before it loads.
+        let enable = self
+            .cdp
+            .send_in(Some(&session), "Fetch.enable", documents())
             .await;
-        // Its requests are paused: the tab it is under may go on.
+        let run = self
+            .cdp
+            .send_in(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}))
+            .await;
         if let Some(n) = tab {
             n.notify_one();
+        }
+        for (sent, method) in [
+            (enable, "Fetch.enable"),
+            (run, "Runtime.runIfWaitingForDebugger"),
+        ] {
+            if let Ok(sent) = sent {
+                let _ = self.cdp.answer(sent, method, Duration::from_secs(30)).await;
+            }
         }
         let first = tokio::time::timeout(WINDOW_WAIT, async {
             loop {
