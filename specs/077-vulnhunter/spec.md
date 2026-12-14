@@ -7,7 +7,8 @@
   a weekly GitHub workflow that files findings as issues labelled
   `security` and `vulnhunter` and opens small fix pull requests, those
   merging once he approves, and VulnHunter named in the README with a
-  badge.
+  badge. He then asked that findings stay hidden from the public until
+  fixed, and that every run be a dry run for now (user story 7).
 
 ## Why
 
@@ -35,7 +36,12 @@ scheduled runs outside GitHub can't file issues by themselves.
    findings, and shows the workflow's badge.
 6. **A private way to report.** `SECURITY.md` says how to report a
    vulnerability privately (GitHub's private vulnerability reporting),
-   what is in scope, and how the weekly scan's public issues fit in.
+   what is in scope, and how the weekly scan fits in.
+7. **Private until fixed.** Every run, scheduled or by hand, is a dry run
+   unless the owner turns publishing on: it opens no issue and no pull
+   request, the public log and summary say only how many findings there
+   were, and the owner can download what was found, encrypted with a key
+   only he holds, for 30 days.
 
 ## Requirements
 
@@ -51,8 +57,17 @@ scheduled runs outside GitHub can't file issues by themselves.
    `ci` passed in full and the owner approved, and starts main's `ci`.
 6. Every Action is pinned by commit (specs/073), and the workflow token's
    default is nothing.
+7. A job that can open an issue or a pull request, or push, runs only
+   when the repository variable `VULNHUNTER_PUBLISH` is `true`. Without
+   it nothing that says what was found is written to a log, step summary
+   or artifact in the clear: Claude's output stays out of both, the scan
+   won't run under debug logging, and the results are sealed with the
+   secret `VULNHUNTER_RESULTS_KEY` or not kept.
 
 ## Left out
+
+- Draft security advisories for findings: the owner may open one by hand
+  for a finding he wants to fix in a private fork; the workflow doesn't.
 
 - Running exploit tests: the scan has no shell, so it stays read-only.
 - `/vulnhunter-fix` and `/vulnhunt-fix-verify` in the workflow: the fix

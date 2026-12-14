@@ -11,14 +11,18 @@
   Read,Write,Edit,Grep,Glob,Agent`), `file` (issues: write; script only),
   `fix` (matrix; contents: read; Claude without Agent), `pr` (matrix;
   contents, pull-requests and actions write; script and git only).
-  Artifacts carry the known issues, the scan's results, the filed
-  findings and each fix, for a week.
+  `file`, `fix` and `pr` run only when `vars.VULNHUNTER_PUBLISH` is
+  `true`; then artifacts carry the known issues, the scan's results, the
+  filed findings and each fix, for a week. Otherwise `scan` runs `file
+  --dry-run` itself (counts to the summary, details to a report), seals
+  its results with GnuPG and `secrets.VULNHUNTER_RESULTS_KEY`, and uploads
+  only that, as `vulnhunter-results`, for 30 days.
 - `.github/workflows/security-fix-review.yml`: the review signal, nothing
   else. `.github/workflows/security-fix-merge.yml`: the merge, modelled
   on `dependabot-merge.yml`.
 - `.claude/skills/vulnhunter/SKILL.md`; the README's section and badge.
-- `crates/sesh-cli/tests/principles.rs`: both workflows' rules, each
-  shown failing on a planted break.
+- `crates/sesh-cli/tests/principles.rs`: both workflows' rules and the
+  dry run's secrecy, each shown failing on a planted break.
 
 ## Constitution Check
 

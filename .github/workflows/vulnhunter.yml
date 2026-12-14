@@ -1,10 +1,21 @@
 name: vulnhunter
 
 # Runs Capital One's VulnHunter (`/vulnhunt`) over sesh once a week with
-# Claude, files each new finding as an issue labelled `security` and
-# `vulnhunter`, and tries the small fixes, each as a pull request
-# labelled `security-autofix` that merges only on the owner's approval
-# (security-fix-merge.yml). ADR 0075, specs/077.
+# Claude. ADR 0075, specs/077.
+#
+# By default every run is a dry run: it opens no issue and no pull
+# request, and what it found leaves the runner only sealed, in the
+# artifact `vulnhunter-results`, encrypted with the repository secret
+# VULNHUNTER_RESULTS_KEY (no secret, no artifact). A public repository's
+# logs, step summaries and artifacts are public, so they say only how
+# many findings there were; Claude's output is kept out of them, and the
+# scan refuses to run under debug logging, which would print it.
+#
+# Only when the owner sets the repository variable VULNHUNTER_PUBLISH to
+# `true` does a run file each new finding as a public issue labelled
+# `security` and `vulnhunter` and try the small fixes, each as a pull
+# request labelled `security-autofix` that merges only on the owner's
+# approval (security-fix-merge.yml).
 #
 # Claude never runs beside a token that can write: the scan and the fixes
 # run in jobs whose token can only read the code, with no git credential
@@ -25,12 +36,8 @@ on:
     - cron: "23 6 * * 1"
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: Scan, but only say what would be filed; open nothing
-        type: boolean
-        default: false
       max_fixes:
-        description: Small fixes to try at most
+        description: Small fixes to try at most, when publishing is on
         type: number
         default: 3
 
@@ -114,10 +121,19 @@ jobs:
           python3 -I scripts/vulnhunter.py prompt scan \
             --set "TARGET=$GITHUB_WORKSPACE" --set "RESULTS=$RESULTS" --set "KNOWN=$KNOWN" \
             --set "BRANCH=$BRANCH [${SHA:0:7}]" --set "REPO_URL=$REPO_URL" >> "$GITHUB_OUTPUT"
+      - name: Refuse debug logging
+        # Debug logging makes the action print all of Claude's output into
+        # the run's public log.
+        if: runner.debug == '1' && vars.VULNHUNTER_PUBLISH != 'true'
+        run: |
+          echo "Debug logging would print what the scan finds in public; run again without it." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Scan with VulnHunter
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           prompt: ${{ steps.prompt.outputs.prompt }}
+          show_full_output: "false"
+          display_report: "false"
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           claude_args: >-
@@ -129,17 +145,57 @@ jobs:
             --add-dir /home/runner/.claude/skills/vulnhunt
             --add-dir /home/runner/.claude/skills/vulnhunt/phases
             --allowedTools Edit(/${{ runner.temp }}/vulnhunt/**)
+      # A dry run: match what was found against what is already filed,
+      # say only how many, and seal the rest.
+      - name: Count what was found
+        if: always() && vars.VULNHUNTER_PUBLISH != 'true'
+        env:
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -I scripts/vulnhunter.py file --dry-run \
+            --findings "$RUNNER_TEMP/vulnhunt/findings.json" \
+            --known "$RUNNER_TEMP/known/known.json" --out "$RUNNER_TEMP/vulnhunt/report"
+      - name: Seal what was found
+        if: always() && vars.VULNHUNTER_PUBLISH != 'true'
+        shell: bash
+        env:
+          RESULTS_KEY: ${{ secrets.VULNHUNTER_RESULTS_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sealed"
+          if [ -z "$RESULTS_KEY" ]; then
+            echo "Nothing was kept: set the secret VULNHUNTER_RESULTS_KEY to keep what a run finds, sealed (specs/077-vulnhunter/quickstart.md)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          tar -C "$RUNNER_TEMP" -czf - vulnhunt \
+            | gpg --batch --quiet --pinentry-mode loopback \
+                --passphrase-file <(printf '%s' "$RESULTS_KEY") \
+                --symmetric --cipher-algo AES256 \
+                --output "$RUNNER_TEMP/sealed/vulnhunter-results.tar.gz.gpg"
+          echo "What was found is sealed in the artifact vulnhunter-results (specs/077-vulnhunter/quickstart.md says how to open it)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && vars.VULNHUNTER_PUBLISH != 'true'
+        with:
+          name: vulnhunter-results
+          path: ${{ runner.temp }}/sealed
+          if-no-files-found: ignore
+          retention-days: 30
+      # Publishing: the later jobs file and fix from the scan in the clear.
+      # Its proofs of concept are then as public as the repository's
+      # artifacts, so they are kept a week only.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && vars.VULNHUNTER_PUBLISH == 'true'
         with:
           name: vulnhunter-scan
           path: ${{ runner.temp }}/vulnhunt
-          # Its proofs of concept are as public as the repository's
-          # artifacts, so they are kept a week only.
           retention-days: 7
 
   file:
     needs: [known, scan]
+    if: vars.VULNHUNTER_PUBLISH == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -167,12 +223,10 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
           MAX_FIXES: ${{ inputs.max_fixes || 3 }}
         run: |
           set -euo pipefail
-          dry=""; [ "$DRY_RUN" = true ] && dry=--dry-run
-          python3 -I scripts/vulnhunter.py file $dry --max-fixes "$MAX_FIXES" \
+          python3 -I scripts/vulnhunter.py file --max-fixes "$MAX_FIXES" \
             --findings "$RUNNER_TEMP/scan/findings.json" \
             --known "$RUNNER_TEMP/known/known.json" --out "$RUNNER_TEMP/filed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -184,7 +238,7 @@ jobs:
 
   fix:
     needs: file
-    if: needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]'
+    if: vars.VULNHUNTER_PUBLISH == 'true' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -217,6 +271,8 @@ jobs:
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           prompt: ${{ steps.prompt.outputs.prompt }}
+          show_full_output: "false"
+          display_report: "false"
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           claude_args: >-
@@ -251,7 +307,7 @@ jobs:
   # scan read, after checking it again; no model runs here.
   pr:
     needs: [file, fix]
-    if: ${{ !cancelled() && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]' }}
+    if: ${{ !cancelled() && vars.VULNHUNTER_PUBLISH == 'true' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:

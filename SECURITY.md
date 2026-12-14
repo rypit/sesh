@@ -53,8 +53,9 @@ already controls the host or the operator's account.
 
 Every week the [`vulnhunter`](.github/workflows/vulnhunter.yml) workflow
 scans sesh with [VulnHunter](https://github.com/capitalone/VulnHunter).
-Its findings are filed as public issues labelled `security` and
-`vulnhunter`, and a small fix opens a pull request that merges only on
-the maintainer's approval ([ADR 0075](docs/decisions/0075-vulnhunter-scans-weekly-and-its-fixes-merge-on-approval.md)).
+What it finds is treated like a private report: a run opens no issue
+and no pull request, its public log says only how many findings there
+were, and the details are kept encrypted for the maintainer until they
+are fixed ([ADR 0075](docs/decisions/0075-vulnhunter-scans-weekly-and-its-fixes-merge-on-approval.md)).
 Dependabot keeps dependencies current
 ([ADR 0074](docs/decisions/0074-dependabot-merges-what-ci-passed.md)).

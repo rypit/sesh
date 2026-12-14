@@ -22,7 +22,9 @@ Commands:
   file --findings F --known K --out DIR [--max-fixes N] [--dry-run]
                            open an issue for each new finding, labelled
                            security and vulnhunter, and list the small fixes
-                           to try (needs GH_TOKEN, REPO, OWNER, SHA, RUN_URL)
+                           to try (needs GH_TOKEN, REPO, OWNER, SHA, RUN_URL);
+                           with --dry-run open nothing, write what would be
+                           filed into DIR and say only how many
   check-patch --patch P    refuse a fix that is too big or reaches past
                            sesh's code (exits 1 with the reasons)
   pr --issue N --dir D     write a fix's commit message, pull request title
@@ -32,6 +34,7 @@ Commands:
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -40,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -373,7 +377,7 @@ def cmd_file(args):
     out.mkdir(parents=True, exist_ok=True)
     notes = ["### VulnHunter findings", ""]
     notes += [f"- dropped {d}" for d in dropped]
-    fixes, filed, this_run = [], 0, set()
+    fixes, filed, known_count, this_run = [], 0, 0, set()
     for f in findings:
         fp = fingerprint(f)
         if fp in this_run:
@@ -383,8 +387,9 @@ def cmd_file(args):
         verdict, detail = decide(f, known, umbrella)
         if verdict == "skip":
             notes.append(f"- {f['title']}: {detail}")
+            known_count += 1
             continue
-        if filed >= MAX_NEW_ISSUES:
+        if filed >= MAX_NEW_ISSUES and not args.dry_run:
             notes.append(f"- {f['title']}: over this run's {MAX_NEW_ISSUES} new issues")
             continue
         title = f"VulnHunter: {f['title']}"
@@ -392,6 +397,7 @@ def cmd_file(args):
         filed += 1
         if args.dry_run:
             notes.append(f"- {f['title']}: would file ({f['severity']}, {f['cwe']})")
+            (out / f"would-file-{filed}.md").write_text(f"# {title}\n\n{body}\n")
             continue
         issue = gh(
             "-X", "POST", f"repos/{repo}/issues", "--input", "-",
@@ -406,7 +412,18 @@ def cmd_file(args):
             fixes.append(number)
     if len(notes) == 2:
         notes.append("- nothing new")
-    summary(notes)
+    if args.dry_run:
+        # A public repository's log and step summary are public: they say
+        # how many, and what was found stays in the report, to be sealed.
+        (out / "report.md").write_text("\n".join(notes) + "\n")
+        summary([
+            "### VulnHunter findings (dry run)",
+            "",
+            f"{filed} new, {known_count} already filed, {len(dropped)} dropped. "
+            "Nothing was opened; what was found is only in the sealed results.",
+        ])
+    else:
+        summary(notes)
     output = env.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a") as o:
@@ -549,6 +566,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(decide(dict(f, known_issue=8), [issue(7, "open")], 162), ("file", None))
         # The threat model's issue never stands in for a finding's own.
         self.assertEqual(decide(dict(f, known_issue=162), [issue(162, "open")], 162), ("file", None))
+
+    def test_a_dry_run_says_only_how_many_and_seals_the_rest(self):
+        secret = dict(self.FINDING, title="Redirect skips the new-site ask")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "findings.json").write_text(json.dumps({"findings": [secret, "x"]}))
+            (d / "known.json").write_text("[]")
+            env = {"REPO": "o/r", "OWNER": "o", "SHA": "a" * 40, "RUN_URL": "u",
+                   "GITHUB_STEP_SUMMARY": str(d / "summary.md"), "GITHUB_OUTPUT": str(d / "out")}
+            args = argparse.Namespace(findings=str(d / "findings.json"), known=str(d / "known.json"),
+                                      out=str(d / "report"), max_fixes=3, dry_run=True)
+            old = dict(os.environ)
+            os.environ.update(env)
+            try:
+                with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
+                    cmd_file(args)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            public = printed.getvalue() + (d / "summary.md").read_text()
+            self.assertIn("1 new", public)
+            self.assertIn("1 dropped", public)
+            for word in ("Redirect", "actions.rs", "CWE", "High"):
+                self.assertNotIn(word, public)
+            self.assertIn("Redirect skips the new-site ask", (d / "report/report.md").read_text())
+            self.assertIn("### What", (d / "report/would-file-1.md").read_text())
+            self.assertIn("fixes=[]", (d / "out").read_text())
 
     def test_a_fix_is_small_and_inside_seshs_code(self):
         ok = "3\t1\tcrates/sesh-gateway/src/core/outside.rs\n12\t0\tcrates/sesh-gateway/tests/outside.rs\n"

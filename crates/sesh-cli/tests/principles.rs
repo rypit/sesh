@@ -1117,6 +1117,103 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
     );
 }
 
+/// Where the VulnHunter workflow could make a finding public before it is
+/// fixed (ADR 0075): a job that can open an issue or a pull request, or
+/// push, runs only when the owner sets `VULNHUNTER_PUBLISH`; Claude's
+/// output stays out of the log and the step summary, and the scan won't
+/// run under debug logging, which would print it; what the scan found
+/// leaves the runner only sealed, since a public repository's artifacts
+/// are public too.
+fn vulnhunter_secrecy_breaks(workflow: &str) -> Vec<String> {
+    let publish = "vars.VULNHUNTER_PUBLISH == 'true'";
+    let mut found = vec![];
+    for (name, body) in jobs(workflow) {
+        let gated = body
+            .lines()
+            .take_while(|l| !l.trim_start().starts_with("steps:"))
+            .any(|l| l.trim_start().starts_with("if:") && l.contains(publish));
+        let writes = ["contents: write", "issues: write", "pull-requests: write"]
+            .iter()
+            .any(|w| body.contains(w));
+        if writes && !gated {
+            found.push(format!("{name} can publish without the switch"));
+        }
+        let steps: Vec<&str> = body.split("\n      - ").skip(1).collect();
+        for step in &steps {
+            if step.contains("actions/upload-artifact@")
+                && !gated
+                && !step.contains(publish)
+                && !step.contains("path: ${{ runner.temp }}/known\n")
+                && !step.contains("path: ${{ runner.temp }}/sealed\n")
+            {
+                found.push(format!("{name} uploads findings in the clear"));
+            }
+            if step.contains("anthropics/claude-code-action@")
+                && !(step.contains("show_full_output: \"false\"")
+                    && step.contains("display_report: \"false\""))
+            {
+                found.push(format!("{name} shows Claude's output"));
+            }
+        }
+        if body.contains("anthropics/claude-code-action@")
+            && !gated
+            && !body.contains("runner.debug == '1'")
+        {
+            found.push(format!("{name} runs Claude under debug logging"));
+        }
+    }
+    let sealed = workflow.contains("secrets.VULNHUNTER_RESULTS_KEY")
+        && workflow.contains("--symmetric --cipher-algo AES256")
+        && workflow.contains("scripts/vulnhunter.py file --dry-run");
+    if !sealed {
+        found.push("doesn't seal what the scan found".to_string());
+    }
+    found
+}
+
+#[test]
+fn vulnhunter_keeps_its_findings_private_until_the_owner_publishes() {
+    let workflow = workflow("vulnhunter.yml");
+    let breaks = vulnhunter_secrecy_breaks(&workflow);
+    assert!(breaks.is_empty(), "{breaks:#?}");
+    // It fails on each one planted.
+    let planted = workflow.replace("    if: vars.VULNHUNTER_PUBLISH == 'true'\n", "");
+    assert!(
+        vulnhunter_secrecy_breaks(&planted)
+            .iter()
+            .any(|b| b == "file can publish without the switch"),
+        "{:#?}",
+        vulnhunter_secrecy_breaks(&planted)
+    );
+    let planted = workflow.replace(
+        "path: ${{ runner.temp }}/sealed\n",
+        "path: ${{ runner.temp }}/vulnhunt\n",
+    );
+    assert_eq!(
+        vulnhunter_secrecy_breaks(&planted),
+        vec!["scan uploads findings in the clear"]
+    );
+    let planted = workflow.replacen(
+        "show_full_output: \"false\"",
+        "show_full_output: \"true\"",
+        1,
+    );
+    assert_eq!(
+        vulnhunter_secrecy_breaks(&planted),
+        vec!["scan shows Claude's output"]
+    );
+    let planted = workflow.replace("runner.debug == '1'", "false");
+    assert_eq!(
+        vulnhunter_secrecy_breaks(&planted),
+        vec!["scan runs Claude under debug logging"]
+    );
+    let planted = workflow.replace("secrets.VULNHUNTER_RESULTS_KEY", "secrets.NONE");
+    assert_eq!(
+        vulnhunter_secrecy_breaks(&planted),
+        vec!["doesn't seal what the scan found"]
+    );
+}
+
 /// Where the security-fix merge breaks its rules (ADR 0075): like the
 /// Dependabot merge (ADR 0074) it runs no code from a pull request and
 /// merges only the commit CI tested, then starts main's `ci`; and it
