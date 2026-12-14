@@ -28,8 +28,13 @@ name: vulnhunter
 # VulnHunter is fetched from capitalone/VulnHunter at the commit
 # `.github/vulnhunter/pin` names, and that commit is checked.
 #
-# Needs the repository secret ANTHROPIC_API_KEY. Each run is a long Opus
-# session and is billed to that key.
+# Reaches Anthropic by workload identity federation: the jobs that run
+# Claude ask GitHub for an identity token, and Anthropic trades it for a
+# short-lived one under the federation rule the repository variables
+# ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID and
+# ANTHROPIC_SERVICE_ACCOUNT_ID name. While no rule is set, the repository
+# secret ANTHROPIC_API_KEY is used instead. Each run is a long Opus session,
+# billed to the workspace the rule (or key) belongs to.
 on:
   schedule:
     # Mondays 06:23 UTC: Sunday night, US time.
@@ -79,6 +84,9 @@ jobs:
     timeout-minutes: 300
     permissions:
       contents: read
+      # An identity token for Anthropic's federation, never for GitHub;
+      # Claude has no shell to ask for one itself.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,7 +142,12 @@ jobs:
           prompt: ${{ steps.prompt.outputs.prompt }}
           show_full_output: "false"
           display_report: "false"
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          # A key beside a rule would win over it, so it is passed only
+          # while no rule is set.
+          anthropic_api_key: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID == '' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ github.token }}
           claude_args: >-
             --model opus
@@ -247,6 +260,9 @@ jobs:
         issue: ${{ fromJSON(needs.file.outputs.fixes) }}
     permissions:
       contents: read
+      # An identity token for Anthropic's federation, never for GitHub;
+      # Claude has no shell to ask for one itself.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -273,7 +289,12 @@ jobs:
           prompt: ${{ steps.prompt.outputs.prompt }}
           show_full_output: "false"
           display_report: "false"
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          # A key beside a rule would win over it, so it is passed only
+          # while no rule is set.
+          anthropic_api_key: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID == '' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ github.token }}
           claude_args: >-
             --model opus
