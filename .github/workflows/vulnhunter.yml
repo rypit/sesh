@@ -137,6 +137,7 @@ jobs:
           echo "Debug logging would print what the scan finds in public; run again without it." >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: Scan with VulnHunter
+        id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           prompt: ${{ steps.prompt.outputs.prompt }}
@@ -158,6 +159,13 @@ jobs:
             --add-dir /home/runner/.claude/skills/vulnhunt
             --add-dir /home/runner/.claude/skills/vulnhunt/phases
             --allowedTools Edit(/${{ runner.temp }}/vulnhunt/**)
+      # Why Claude stopped, when it failed: the error's words only when it
+      # was refused before it began, which holds no finding.
+      - name: Say why Claude stopped
+        if: failure() && steps.claude.outcome == 'failure'
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: python3 -I scripts/vulnhunter.py why "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
       # A dry run: match what was found against what is already filed,
       # say only how many, and seal the rest.
       - name: Count what was found
@@ -284,6 +292,7 @@ jobs:
             --set "FINDING=$RUNNER_TEMP/filed/fix-$ISSUE.json" --set "SCAN=$RUNNER_TEMP/scan" \
             --set "OUT=$RUNNER_TEMP/out" >> "$GITHUB_OUTPUT"
       - name: Make the fix
+        id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           prompt: ${{ steps.prompt.outputs.prompt }}
@@ -304,6 +313,13 @@ jobs:
             --add-dir ${{ runner.temp }}/scan
             --add-dir ${{ runner.temp }}/out
             --allowedTools Edit(/${{ runner.temp }}/out/**)
+      # Why Claude stopped, when it failed: the error's words only when it
+      # was refused before it began, which holds no finding.
+      - name: Say why Claude stopped
+        if: failure() && steps.claude.outcome == 'failure'
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: python3 -I scripts/vulnhunter.py why "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
       - name: Check the fix
         env:
           ISSUE: ${{ matrix.issue }}

@@ -7,8 +7,10 @@ Once, in github.com/rypit/sesh:
    Connect workload → GitHub Actions. The wizard registers GitHub's
    issuer (`https://token.actions.githubusercontent.com`, discovery),
    makes a service account and a federation rule. Make the rule:
-   - subject prefix `repo:rypit/sesh:ref:refs/heads/main`, audience
-     `https://api.anthropic.com`;
+   - subject prefix `repo:rypit@191847/sesh@1463611672:ref:refs/heads/main`
+     (GitHub puts the owner's and repository's ids in this repository's
+     subject; the Console's sign-in history shows the one it sent),
+     audience `https://api.anthropic.com`;
    - claims `repository_id` `1463611672`, `repository_owner_id`
      `191847`, `ref` `refs/heads/main` and `workflow_ref`
      `rypit/sesh/.github/workflows/vulnhunter.yml@refs/heads/main`;
@@ -20,7 +22,8 @@ Once, in github.com/rypit/sesh:
    (Console → Settings → Organization) and `ANTHROPIC_SERVICE_ACCOUNT_ID`
    (`svac_…`). Once a run works, delete the secret `ANTHROPIC_API_KEY`,
    which is used only while no rule is set. A refused exchange shows its
-   reason in the Console's authentication history. VulnHunter asks that
+   reason in the Console's authentication history; when Claude is refused
+   after signing in, the step "Say why Claude stopped" prints the reason. VulnHunter asks that
    the account be enrolled in Anthropic's Cyber Verification Program
    first, or its scans may be blocked and flagged.
 2. **Actions may open pull requests.** Settings → Actions → General →
