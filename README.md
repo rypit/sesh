@@ -3,6 +3,7 @@
 <div align="center">
 
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
+[![vulnhunter](https://github.com/rypit/sesh/actions/workflows/vulnhunter.yml/badge.svg)](https://github.com/rypit/sesh/actions/workflows/vulnhunter.yml)
 [![license](https://img.shields.io/github/license/rypit/sesh)](LICENSE)
 [![rust](https://img.shields.io/badge/rust-1.97-orange?logo=rust)](rust-toolchain.toml)
 [![last commit](https://img.shields.io/github/last-commit/rypit/sesh)](https://github.com/rypit/sesh/commits/main)
@@ -83,6 +84,22 @@ The [constitution](.specify/memory/constitution.md) is binding. In short:
 - Each user's agent reaches only that user's data.
 - Side effects need a human yes, written by the gateway, not the agent.
 - Every guarantee has an automated check.
+
+## Security scanning
+
+Every week, [VulnHunter](https://github.com/capitalone/VulnHunter),
+Capital One's open-source scanner, reads sesh as an attacker would, from
+each input to what it can reach, and keeps only what it can show is
+exploitable. The [`vulnhunter`](.github/workflows/vulnhunter.yml)
+workflow runs it with Claude at a pinned commit and files each new
+finding as an issue labelled
+[`vulnhunter`](https://github.com/rypit/sesh/issues?q=label%3Avulnhunter).
+When the fix is small it also opens a pull request, which merges only
+once the maintainer approves it and every check passes (ADR 0075). To run
+the same scan in Claude Code, use the `vulnhunter` skill in
+`.claude/skills/`. sesh's threat model is
+[#162](https://github.com/rypit/sesh/issues/162). To report a
+vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## Status
 

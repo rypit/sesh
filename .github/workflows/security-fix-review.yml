@@ -1,0 +1,19 @@
+name: security-fix-review
+
+# Says that a review was submitted on a VulnHunter fix, and nothing more
+# (ADR 0075). A review runs the pull request's own copy of this file, so
+# it holds no token, no secret and no Action: security-fix-merge.yml,
+# which runs from main, starts when this ends and decides everything.
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: startsWith(github.event.pull_request.head.ref, 'vulnhunter/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "A review on a VulnHunter fix; security-fix-merge decides whether it merges."

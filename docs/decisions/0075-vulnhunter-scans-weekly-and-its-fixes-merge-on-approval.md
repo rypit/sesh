@@ -1,0 +1,100 @@
+# 0075. VulnHunter scans sesh weekly; its small fixes merge on the owner's approval
+
+- **Status**: Proposed
+- **Date**: 2026-12-14
+- **Feature**: specs/077-vulnhunter
+- **Supersedes / Amends**: none; builds on ADR 0074 (Dependabot's merge)
+  and specs/073 US6 (Actions pinned by commit)
+
+## Context
+
+sesh's threat model (#162) was followed by a VulnHunter baseline run by
+hand, and the owner asked that it run every week, that its findings be
+filed as issues labelled `security` and `vulnhunter`, that small fixes
+come as pull requests, and that a fix merge once he approves it.
+VulnHunter (capitalone/VulnHunter, Apache 2.0) is a set of Claude Code
+skills; `/vulnhunt` scans, built for Opus.
+
+Two risks shape the design. A model that reads code and writes issues or
+code can be steered by what it reads, so it must not hold a token that
+writes. And a fix written by a model can pass every test and still leave
+the hole open, so a person decides each merge.
+
+## Decision
+
+1. **Fetched at a pinned commit, not copied.** `.github/vulnhunter/pin`
+   names `capitalone/VulnHunter` and one whole commit SHA; the workflow
+   checks it out at that SHA, checks `HEAD`, and copies the skills to
+   `~/.claude/skills/` before removing the checkout, so the scan reads
+   sesh alone. `scripts/vulnhunter.py install` does the same for a person's
+   Claude Code, and `.claude/skills/vulnhunter/` says how to run it here.
+   Nothing to keep in step, no licence text to carry, and a tag that
+   moves can't change what runs; moving the pin is a reviewed change.
+2. **A weekly workflow, `.github/workflows/vulnhunter.yml`**, on a
+   schedule and by hand (with a dry run), never on a pull request. Its
+   jobs: `known` lists the issues a finding may already be (the threat
+   model's and every `security` issue the owner or this workflow opened;
+   no one else's text is read, since anyone can open an issue); `scan`
+   runs `/vulnhunt` read-only with Anthropic's Claude Code Action and
+   writes `findings.json`; `file` opens an issue per new finding; `fix`
+   tries each small one (three a week at most); `pr` pushes each fix that
+   passes and opens its pull request.
+3. **Claude never runs beside a token that writes.** `scan` and `fix`
+   have `contents: read` only, keep no git credential, and give Claude
+   only Read, Write, Edit, Grep, Glob (and Agent to scan): no shell.
+   `file` and `pr` write, and run no model: only `scripts/vulnhunter.py`
+   from main.
+4. **What the model wrote is checked, never followed.** A finding is
+   validated field by field and dropped if any is wrong; its text can't
+   forge the workflow's marker, mention anyone or link another
+   repository's issue. A finding is the same as an earlier one when its
+   fingerprint (weakness, file, function) matches an issue's marker, or
+   the model matched it to a listed issue: open, or closed as not
+   planned, it isn't filed again; closed as fixed, it is filed again and
+   says so. Ten new issues a run at most.
+5. **A fix is small and stays in sesh's code.** At most 4 files and 150
+   lines, only under `crates/`, `runtime/src/`, `executor/src/` or
+   `deploy/`; no dependency or toolchain file, no binary, mode change,
+   link, deletion or rename, no test line removed. The patch is checked
+   where it was made and again, from a fresh checkout, before it is
+   pushed. A refused fix stays on its issue for a person.
+6. **Approve to merge.** `.github/workflows/security-fix-merge.yml`, on
+   main, merges a pull request from a `vulnhunter/` branch, labelled
+   `security-autofix`, only when the repository owner's latest review
+   approves its head commit, every commit is the bot's or the owner's,
+   it merges cleanly, and `ci` ran in full on that commit and passed,
+   with no check failing or running. It merges that commit by SHA, then
+   starts main's `ci`. Like ADR 0074 it checks nothing out and no pull
+   request starts it: a review starts `security-fix-review.yml`, which
+   holds no token, secret or Action (a review runs the pull request's
+   copy of it), and the merge runs when that ends, when `ci` ends on a
+   `vulnhunter/` branch, and daily.
+7. **The bot's pushes get CI.** A push by the workflow's token starts no
+   workflow, so `pr` starts `ci` on the branch by hand
+   (`workflow_dispatch`), which runs every job.
+
+The principles tests
+`vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
+and `a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested`
+fail if any of this is undone; `make vulnhunter-check` tests the script.
+
+## Consequences
+
+- A finding is public as soon as it is filed, as the owner chose for
+  #162, and its proofs of concept are an artifact any signed-in GitHub
+  user can download for a week.
+- Each run is a long Opus session billed to the repository's
+  `ANTHROPIC_API_KEY`. VulnHunter warns that an account outside
+  Anthropic's Cyber Verification Program may have scans blocked by
+  real-time safeguards and flagged.
+- The scan can't run exploit tests (no shell), so a finding rests on a
+  static trace; the fix's own test runs in CI.
+- GitHub must allow Actions to open pull requests; until it does, `pr`
+  fails and the fixes stay as artifacts.
+- The Duet routine that scanned by hand and drafted issues does the same
+  work; once this workflow has run, it can stop.
+- Outside reporters use `SECURITY.md`, which sends them to GitHub's
+  private vulnerability reporting. The scan can't read private advisories,
+  so it may file publicly a problem someone reported privately; the
+  maintainer fixes reported problems before the next Monday's run or
+  holds the run.

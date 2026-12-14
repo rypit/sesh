@@ -935,3 +935,315 @@ fn dependabot_merges_only_what_ci_tested_and_runs_none_of_its_code() {
         vec!["merges without naming the tested commit"]
     );
 }
+
+fn workflow(name: &str) -> String {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.github/workflows")
+        .join(name);
+    std::fs::read_to_string(&file).unwrap_or_else(|_| panic!("the workflow {name}"))
+}
+
+/// A workflow's jobs, by name: each job's own lines, up to the next job.
+fn jobs(workflow: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    let mut in_jobs = false;
+    for line in workflow.lines() {
+        if line == "jobs:" {
+            in_jobs = true;
+            continue;
+        }
+        if !in_jobs {
+            continue;
+        }
+        let top = !line.starts_with(' ') && !line.trim().is_empty() && !line.starts_with('#');
+        if top {
+            in_jobs = false;
+            continue;
+        }
+        let job = line.starts_with("  ")
+            && !line.starts_with("   ")
+            && !line.trim().starts_with('#')
+            && line.trim_end().ends_with(':');
+        if job {
+            out.push((line.trim().trim_end_matches(':').to_string(), String::new()));
+        } else if let Some((_, body)) = out.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    out
+}
+
+/// Whether a workflow is started by a pull request's own event.
+fn started_by_a_pull_request(workflow: &str) -> bool {
+    workflow.lines().any(|l| {
+        let l = l.trim();
+        l.starts_with("pull_request:")
+            || l.starts_with("pull_request_target")
+            || l.starts_with("on: pull_request")
+    })
+}
+
+/// The commit VulnHunter is pinned to (`.github/vulnhunter/pin`), if the
+/// pin names Capital One's repository and a whole commit SHA.
+fn vulnhunter_pin(pin: &str) -> Option<String> {
+    let value = |key: &str| {
+        pin.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    let commit = value("commit")?;
+    (value("repository") == Some("capitalone/VulnHunter")
+        && commit.len() == 40
+        && commit
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    .then(|| commit.to_string())
+}
+
+/// Where the weekly VulnHunter workflow breaks its rules (ADR 0075): it is
+/// started only by the schedule or by hand, never by a pull request; its
+/// token holds nothing by default; a job that runs Claude has a token
+/// that can only read, keeps no git credential and gives Claude no shell;
+/// VulnHunter is fetched only at the pinned commit, which is checked; a
+/// patch is checked before it is uploaded and again before it is pushed;
+/// and a fix's branch gets its `ci` run.
+fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
+    let mut found = vec![];
+    if started_by_a_pull_request(workflow) {
+        found.push("is started by a pull request".to_string());
+    }
+    if !workflow.contains("\npermissions: {}\n") {
+        found.push("gives its token something by default".to_string());
+    }
+    for (name, body) in jobs(workflow) {
+        if !body.contains("anthropics/claude-code-action@") {
+            continue;
+        }
+        let writes = body.lines().any(|l| {
+            let l = l.trim();
+            !l.starts_with('#') && l.ends_with(": write")
+        });
+        if writes {
+            found.push(format!("{name} runs Claude with a token that can write"));
+        }
+        let checkouts = body.matches("uses: actions/checkout@").count();
+        if checkouts != body.matches("persist-credentials: false").count() {
+            found.push(format!("{name} keeps a git credential beside Claude"));
+        }
+        let tools = body
+            .lines()
+            .find_map(|l| l.split("--tools ").nth(1))
+            .map(|t| t.split_whitespace().next().unwrap_or("").trim_matches('"'));
+        match tools {
+            Some(t) if !t.split(',').any(|t| t.trim() == "Bash") => {}
+            _ => found.push(format!(
+                "{name} doesn't keep Claude to its tools without a shell"
+            )),
+        }
+    }
+    let pinned_fetch = workflow.contains("repository: capitalone/VulnHunter")
+        && workflow.contains("ref: ${{ steps.pin.outputs.commit }}")
+        && workflow.contains(r#"git -C .vulnhunter rev-parse HEAD)" = "$COMMIT""#);
+    if !pinned_fetch || workflow.contains("git clone") {
+        found.push("doesn't fetch VulnHunter at its pinned commit".to_string());
+    }
+    if workflow
+        .matches("scripts/vulnhunter.py check-patch")
+        .count()
+        < 2
+    {
+        found.push("pushes a patch it didn't check twice".to_string());
+    }
+    if !workflow.contains("actions/workflows/ci.yml/dispatches") {
+        found.push("leaves a fix's ci unrun".to_string());
+    }
+    found
+}
+
+#[test]
+fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pin = std::fs::read_to_string(root.join(".github/vulnhunter/pin")).expect("the pin");
+    assert!(vulnhunter_pin(&pin).is_some(), "{pin}");
+    assert_eq!(
+        vulnhunter_pin("repository=capitalone/VulnHunter\ncommit=main\n"),
+        None
+    );
+    assert_eq!(
+        vulnhunter_pin(&pin.replace("capitalone/VulnHunter", "someone/VulnHunter")),
+        None
+    );
+
+    let workflow = workflow("vulnhunter.yml");
+    let breaks = vulnhunter_workflow_breaks(&workflow);
+    assert!(breaks.is_empty(), "{breaks:#?}");
+    // It fails on each one planted.
+    let planted = workflow.replace(
+        "    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout",
+        "    permissions:\n      contents: write\n    steps:\n      - uses: actions/checkout",
+    );
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("runs Claude with a token that can write")),
+        "{planted}"
+    );
+    let planted = workflow.replacen("--tools Read,", "--tools Bash,Read,", 1);
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("without a shell"))
+    );
+    let planted = workflow.replace(
+        "          path: .vulnhunter\n          persist-credentials: false\n",
+        "          path: .vulnhunter\n",
+    );
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("keeps a git credential beside Claude"))
+    );
+    let planted = workflow.replace("ref: ${{ steps.pin.outputs.commit }}", "ref: main");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["doesn't fetch VulnHunter at its pinned commit"]
+    );
+    let planted = workflow.replace("on:\n", "on:\n  pull_request:\n");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["is started by a pull request"]
+    );
+}
+
+/// Where the security-fix merge breaks its rules (ADR 0075): like the
+/// Dependabot merge (ADR 0074) it runs no code from a pull request and
+/// merges only the commit CI tested, then starts main's `ci`; and it
+/// merges only a VulnHunter fix, labelled for it, that the repository's
+/// owner approved at that very commit.
+fn security_merge_breaks(workflow: &str) -> Vec<&'static str> {
+    let has = |s: &str| workflow.contains(s);
+    let mut found = vec![];
+    if has("actions/checkout") || has("git clone") || has("git fetch") {
+        found.push("checks code out");
+    }
+    if started_by_a_pull_request(workflow) {
+        found.push("is started by a pull request");
+    }
+    if !has("workflow_run:") || !has("workflows: [ci, security-fix-review]") {
+        found.push("doesn't wait for ci and the review");
+    }
+    if !has(r#"-f sha="$sha""#) {
+        found.push("merges without naming the tested commit");
+    }
+    if !has("startsWith(github.event.workflow_run.head_branch, 'vulnhunter/')")
+        || !has(r#""security-autofix""#)
+    {
+        found.push("doesn't keep to VulnHunter's labelled fixes");
+    }
+    if !has(r#"--arg owner "$OWNER""#) || !has(".commit_id == $sha") || !has(r#""APPROVED""#) {
+        found.push("merges without the owner's approval of the tested commit");
+    }
+    if !has("actions/workflows/ci.yml/dispatches") {
+        found.push("leaves main's ci unrun");
+    }
+    found
+}
+
+#[test]
+fn a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested() {
+    let workflow = workflow("security-fix-merge.yml");
+    assert!(
+        security_merge_breaks(&workflow).is_empty(),
+        "{:#?}",
+        security_merge_breaks(&workflow)
+    );
+    let planted = workflow.replace(".commit_id == $sha", "true");
+    assert_eq!(
+        security_merge_breaks(&planted),
+        vec!["merges without the owner's approval of the tested commit"]
+    );
+    let planted = workflow.replace(
+        "    steps:\n",
+        "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+    );
+    assert_eq!(security_merge_breaks(&planted), vec!["checks code out"]);
+    let planted = workflow.replace(r#"-f sha="$sha""#, "");
+    assert_eq!(
+        security_merge_breaks(&planted),
+        vec!["merges without naming the tested commit"]
+    );
+
+    // The review signal only says a review happened: it holds no token,
+    // no secret and no Action, since a pull request's own copy of it runs.
+    let signal = workflow_text_breaks_signal(&workflow_signal());
+    assert!(signal.is_empty(), "{signal:#?}");
+    let planted = workflow_signal().replace("permissions: {}", "permissions: write-all");
+    assert_eq!(
+        workflow_text_breaks_signal(&planted),
+        vec!["gives its token something"]
+    );
+    let planted = format!(
+        "{}      - run: echo ${{{{ secrets.ANTHROPIC_API_KEY }}}}\n",
+        workflow_signal()
+    );
+    assert_eq!(
+        workflow_text_breaks_signal(&planted),
+        vec!["reaches a secret, a token or an Action"]
+    );
+}
+
+fn workflow_signal() -> String {
+    workflow("security-fix-review.yml")
+}
+
+fn workflow_text_breaks_signal(workflow: &str) -> Vec<&'static str> {
+    let mut found = vec![];
+    if !workflow.contains("\npermissions: {}\n")
+        || workflow
+            .lines()
+            .skip_while(|l| *l != "jobs:")
+            .any(|l| l.trim_start().starts_with("permissions:"))
+    {
+        found.push("gives its token something");
+    }
+    if ["uses:", "secrets.", "github.token", "GITHUB_TOKEN"]
+        .iter()
+        .any(|s| workflow.contains(s))
+    {
+        found.push("reaches a secret, a token or an Action");
+    }
+    if !workflow.contains("pull_request_review:") {
+        found.push("isn't the review's signal");
+    }
+    found
+}
+
+/// What is wrong with a security policy: it must send a report to the
+/// repository's private advisories, and never ask for a public issue.
+fn security_policy_breaks(policy: &str) -> Vec<&'static str> {
+    let mut out = vec![];
+    if !policy.contains("https://github.com/rypit/sesh/security/advisories/new") {
+        out.push("has no private way to report");
+    }
+    if policy.contains("/issues/new") {
+        out.push("asks for a public issue");
+    }
+    out
+}
+
+#[test]
+fn a_vulnerability_is_reported_privately() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../SECURITY.md");
+    let policy = std::fs::read_to_string(&file).expect("SECURITY.md");
+    assert_eq!(security_policy_breaks(&policy), Vec::<&str>::new());
+    let planted = policy.replace(
+        "https://github.com/rypit/sesh/security/advisories/new",
+        "https://github.com/rypit/sesh/issues/new",
+    );
+    assert_eq!(
+        security_policy_breaks(&planted),
+        vec!["has no private way to report", "asks for a public issue"]
+    );
+}

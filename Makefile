@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test test-db test-db-stop deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check vulnhunter-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
 
-check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
+check: fmt clippy test deny npm-check vulnhunter-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
 
 fmt:
 	cargo fmt --all --check
@@ -44,6 +44,11 @@ test-db-stop:
 # like cargo-deny for the Rust side (#38).
 npm-check:
 	python3 -I scripts/npm-check.py
+
+# The checks scripts/vulnhunter.py makes on what the weekly scan writes
+# (ADR 0075): findings, duplicates and the size and place of a fix.
+vulnhunter-check:
+	python3 -I scripts/vulnhunter.py selftest
 
 diagram:
 	python3 scripts/render-architecture.py --check
