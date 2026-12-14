@@ -57,7 +57,7 @@ COPY .ci/bin/ /out/
 FROM ${BINARIES} AS bins
 
 # The executor's script runtime: the Code Mode bundle and workerd.
-FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS bundle
+FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
@@ -69,7 +69,7 @@ RUN npm run build \
 
 # The agent runtime's bundle (specs/019): its tests and its bundle guard
 # run here, so a failing test or an optional SDK module fails the build.
-FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS runtime-bundle
+FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS runtime-bundle
 WORKDIR /src
 COPY runtime/package.json runtime/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
