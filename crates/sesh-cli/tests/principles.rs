@@ -1313,6 +1313,24 @@ fn vulnhunter_secrecy_breaks(workflow: &str) -> Vec<String> {
                 found.push(format!("{name} shows Claude's output"));
             }
         }
+        for step in &steps {
+            let reads_output =
+                step.contains("execution_file") || step.contains("claude-execution-output");
+            if reads_output && !step.contains("scripts/vulnhunter.py why ") {
+                found.push(format!("{name} reads Claude's output"));
+            }
+        }
+        let claude_steps = steps
+            .iter()
+            .filter(|s| s.contains("anthropics/claude-code-action@"))
+            .count();
+        let says_why = steps
+            .iter()
+            .filter(|s| s.contains("scripts/vulnhunter.py why "))
+            .count();
+        if claude_steps != says_why {
+            found.push(format!("{name} doesn't say why Claude stopped"));
+        }
         if body.contains("anthropics/claude-code-action@")
             && !gated
             && !body.contains("runner.debug == '1'")
@@ -1334,6 +1352,15 @@ fn vulnhunter_keeps_its_findings_private_when_publishing_is_off() {
     let workflow = workflow("vulnhunter.yml");
     let breaks = vulnhunter_secrecy_breaks(&workflow);
     assert!(breaks.is_empty(), "{breaks:#?}");
+    // Only the script's `why`, which says no more than why a refused start
+    // was refused, reads what Claude wrote.
+    let planted = workflow.replace("scripts/vulnhunter.py why ", "cat ");
+    assert!(
+        vulnhunter_secrecy_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("reads Claude's output")),
+        "{planted}"
+    );
     // It fails on each one planted.
     let planted = workflow.replace("    if: vars.VULNHUNTER_PUBLISH != 'false'\n", "");
     assert!(

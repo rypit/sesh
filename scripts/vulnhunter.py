@@ -508,6 +508,23 @@ def cmd_pr(args):
 # ---------------------------------------------------------------- tests
 
 
+def why_claude_stopped(messages):
+    """Why a Claude step stopped, safe for a public log: the error's own
+    words only when Claude was refused before it did anything (one turn,
+    nothing spent), since after that its words may describe a finding."""
+    results = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"]
+    if not results:
+        return "Claude left no result: it was stopped before it answered."
+    last = results[-1]
+    turns = last.get("num_turns") or 0
+    if last.get("is_error") and turns <= 1 and not last.get("total_cost_usd"):
+        words = str(last.get("result") or "no reason given")
+        words = re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[token]", words)
+        words = " ".join(words.split())[:300]
+        return f"Claude was refused before it started: {words}"
+    return f"Claude stopped after {turns} turns; what it said stays out of the log."
+
+
 class Tests(unittest.TestCase):
     FINDING = {
         "title": "SSRF through a redirect",
@@ -612,6 +629,21 @@ class Tests(unittest.TestCase):
             found = patch_problems(numstat, summary_lines)
             self.assertTrue(any(why in f for f in found), (numstat, found))
 
+    def test_why_names_a_refused_start_and_nothing_else(self):
+        refused = [{"type": "system", "subtype": "init"},
+                   {"type": "result", "is_error": True, "num_turns": 1, "total_cost_usd": 0,
+                    "result": "Credit balance is too low sk-ant-oat01-abcdefghij"}]
+        said = why_claude_stopped(refused)
+        self.assertIn("Credit balance is too low", said)
+        self.assertNotIn("sk-ant-oat01-abcdefghij", said)
+        self.assertLessEqual(len(said), 400)
+        # After the scan has started, its words may be a finding: none is said.
+        midway = [{"type": "result", "is_error": True, "num_turns": 40, "total_cost_usd": 3.5,
+                   "result": "SSRF in fetch_url: attacker reaches 127.0.0.1"}]
+        self.assertNotIn("SSRF", why_claude_stopped(midway))
+        self.assertIn("40 turns", why_claude_stopped(midway))
+        self.assertIn("no result", why_claude_stopped([]))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -636,6 +668,8 @@ def main():
     p = sub.add_parser("pr")
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--dir", required=True)
+    p = sub.add_parser("why")
+    p.add_argument("execution_file")
     sub.add_parser("selftest")
     args = parser.parse_args()
 
@@ -661,6 +695,12 @@ def main():
         cmd_check_patch(args)
     elif args.cmd == "pr":
         cmd_pr(args)
+    elif args.cmd == "why":
+        try:
+            messages = json.loads(Path(args.execution_file).read_text())
+        except (OSError, ValueError):
+            messages = []
+        print(why_claude_stopped(messages if isinstance(messages, list) else []))
     elif args.cmd == "selftest":
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(Tests)
         result = unittest.TextTestRunner(verbosity=1).run(suite)

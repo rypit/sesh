@@ -10,4 +10,5 @@
 - [x] T006b Test first: a job that writes doesn't run when `VULNHUNTER_PUBLISH` is `false`, nothing is uploaded in the clear, Claude's output and debug logging are kept out, the results are sealed (`principles.rs`); a dry run says only how many (`selftest`); then the workflow and the docs
 - [x] T006c Test first: `ci-ok` names a pull request's gate and the VulnHunter bot's own run's on a `vulnhunter/` branch, no other (`principles.rs`); then `ci.yml` and ADR 0075 d9
 - [x] T006d Test first: `scan` and `fix` reach Anthropic by workload identity federation, the key only while no rule is set, and no other job asks for an identity token (`principles.rs`); then the workflow, ADR 0075 d10 and the quickstart
+- [x] T006e Test first: after a Claude step fails, the run says why only when Claude was refused before it began, and nothing else reads its output (`selftest`, `principles.rs`); then the workflow
 - [ ] T007 After merge: the owner's setup (quickstart), then a run by hand
