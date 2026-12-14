@@ -1363,7 +1363,9 @@ fn a_calendar_through_a_grant(h: &H) {
         "specs/039 FR-024, FR-013",
         "a change is asked of the person every time, and runs on their yes",
     );
-    let allowed = "agent = 'sam-agent' AND feature = 'google_calendar' AND action = 'add' AND outcome = 'allowed'";
+    let allowed = &format!(
+        "agent = '{SAM}' AND feature = 'google_calendar' AND action = 'add' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(allowed);
     let add =
@@ -1381,7 +1383,9 @@ fn a_calendar_through_a_grant(h: &H) {
         "specs/039 FR-024, FR-010a",
         "where the service asks the person itself, its question is on a card of the core's, and the call ends on their answer there",
     );
-    let removed = "agent = 'sam-agent' AND feature = 'google_calendar' AND action = 'remove' AND outcome = 'allowed'";
+    let removed = &format!(
+        "agent = '{SAM}' AND feature = 'google_calendar' AND action = 'remove' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(removed);
     s.call(SAM, "google_calendar_remove", json!({"id": "ev-asks"}));
@@ -1484,7 +1488,9 @@ fn drive_files_through_a_grant(h: &H) {
         "specs/040 FR-016, FR-005",
         "a new document is asked of the person every time, and written on their yes",
     );
-    let created = "agent = 'sam-agent' AND feature = 'google_docs' AND action = 'create' AND outcome = 'allowed'";
+    let created = &format!(
+        "agent = '{SAM}' AND feature = 'google_docs' AND action = 'create' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(created);
     let out = s.call(
@@ -1511,7 +1517,9 @@ fn drive_files_through_a_grant(h: &H) {
         "specs/040 FR-016, FR-001",
         "where Google asks the person itself about an edit, its question is on a card of the core's, and the edit is made on their answer there",
     );
-    let appended = "agent = 'sam-agent' AND feature = 'google_docs' AND action = 'append' AND outcome = 'allowed'";
+    let appended = &format!(
+        "agent = '{SAM}' AND feature = 'google_docs' AND action = 'append' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(appended);
     s.call(
@@ -1614,7 +1622,7 @@ fn mail_through_a_grant(h: &H) {
     );
     let allowed = |action: &str| {
         format!(
-            "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
+            "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
         )
     };
     let sent = allowed("send");
@@ -1773,7 +1781,9 @@ fn contacts_through_a_grant(h: &H) {
         "specs/043 FR-015, FR-006",
         "an add is asked, and made on the person's yes",
     );
-    let added = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_contacts' AND action = 'add' AND outcome = 'allowed'";
+    let added = &format!(
+        "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_contacts' AND action = 'add' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let asked = s.call(
         SAM,
@@ -1884,7 +1894,9 @@ fn sheets_through_a_grant(h: &H) {
         "specs/045 FR-011, FR-005",
         "an append is asked, and made on the person's yes",
     );
-    let appended = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_sheets' AND action = 'append' AND outcome = 'allowed'";
+    let appended = &format!(
+        "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_sheets' AND action = 'append' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let asked = s.call(
         SAM,
@@ -1995,7 +2007,9 @@ fn slides_through_a_grant(h: &H) {
         "specs/046 FR-012, FR-005",
         "a new slide is asked, and added on the person's yes",
     );
-    let added = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_slides' AND action = 'add_slide' AND outcome = 'allowed'";
+    let added = &format!(
+        "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_slides' AND action = 'add_slide' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let asked = s.call(
         SAM,
