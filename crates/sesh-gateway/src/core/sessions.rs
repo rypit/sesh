@@ -84,6 +84,13 @@ pub trait Screen: Sync {
     fn send<'a>(&'a self, _at: &'a str, _host: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
+    /// The person handed the session at `at` back (their button, their
+    /// window closing, or the takeover's time): told before the agent's
+    /// calls go on, so what their input allowed ends first (specs/074
+    /// FR-006).
+    fn handed_back<'a>(&'a self, _at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// What a viewer gets: JPEG pictures, and the marks the live view draws
@@ -519,6 +526,7 @@ impl Kernel {
                 Some(Control::Person { since, .. })
                     if since.elapsed() >= self.settings.takeover_max =>
                 {
+                    self.screen_handed_back(feature, &agent.0).await;
                     if self.live.give(feature, &agent.0, None) {
                         self.session_given_back(agent, feature);
                         self.live_audit(
@@ -1053,10 +1061,25 @@ impl Kernel {
             .await;
             *inputs = Inputs::default();
         }
+        let mine = matches!(self.live.now(feature, agent), Some(Control::Person { grant: g, .. }) if g == grant);
+        if mine {
+            self.screen_handed_back(feature, agent).await;
+        }
         if self.live.give(feature, agent, Some(grant)) {
             self.live_audit(Some(owner), feature, "live.hand_back", why, json!({}))
                 .await;
             self.session_given_back(&AgentId(agent.to_string()), feature);
+        }
+    }
+
+    /// Tells `feature`'s screen that the person is handing `agent`'s
+    /// session back, before control returns (specs/074 FR-006).
+    async fn screen_handed_back(&self, feature: &str, agent: &str) {
+        let Some(f) = self.registry.iter().find(|f| f.id == feature) else {
+            return;
+        };
+        if let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) {
+            s.screen.handed_back(&at).await;
         }
     }
 
