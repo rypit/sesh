@@ -2,6 +2,8 @@
 
 IMPORTANT: This is running in non-interactive headless mode. Do NOT ask for approval or confirmation. Execute immediately.  Perform a read-only scan, skip instructions related to getting dependencies and executing code
 
+Before you finish, for any reason (zero findings, a stopping rule, a failed phase), write `{{RESULTS}}/findings.json` as the end of this prompt says. The run can do nothing without it.
+
 Pre-resolved scan metadata (use these literal values — do NOT run shell commands to recompute them):
 - VULNHUNT_DIR: {{RESULTS}}
 - VULNHUNT_BRANCH: {{BRANCH}}

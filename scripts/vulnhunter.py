@@ -370,7 +370,10 @@ def cmd_file(args):
     umbrella = p["threat-model-issue"]
     path = Path(args.findings)
     if not path.exists():
-        raise SystemExit("the scan wrote no findings.json; see its run")
+        # A dry run seals what the scan left, so its names stay out too.
+        if args.dry_run:
+            raise SystemExit("the scan wrote no findings.json; see its run")
+        raise SystemExit(no_findings_file(path.parent))
     findings, dropped = validate(json.loads(path.read_text()))
     known = json.loads(Path(args.known).read_text())
     out = Path(args.out)
@@ -508,6 +511,23 @@ def cmd_pr(args):
 # ---------------------------------------------------------------- tests
 
 
+def no_findings_file(results):
+    """Why filing stopped when the scan wrote no findings.json: the names
+    and sizes of the files it did leave, which say how far it got. Only
+    names: the scan's files are in its artifact, public while publishing."""
+    results = Path(results)
+    files = sorted(f for f in results.rglob("*") if f.is_file()) if results.is_dir() else []
+    if not files:
+        return "the scan wrote no findings.json and left nothing; see its run"
+    lines = ["the scan wrote no findings.json; it left:"]
+    for f in files[:60]:
+        name = "".join(c if c.isprintable() else "?" for c in str(f.relative_to(results)))[:120]
+        lines.append(f"- {name} ({f.stat().st_size} bytes)")
+    if len(files) > 60:
+        lines.append(f"- and {len(files) - 60} more")
+    return "\n".join(lines)
+
+
 def why_claude_stopped(messages):
     """Why a Claude step stopped, safe for a public log: the error's own
     words only when Claude was refused before it did anything (one turn,
@@ -540,6 +560,18 @@ class Tests(unittest.TestCase):
         "known_issue": None,
         "threat_model": "F2",
     }
+
+    def test_no_findings_file_names_what_the_scan_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "phase1_recon.md").write_text("x" * 10)
+            (d / "sub").mkdir()
+            (d / "sub" / "bad\x1bname.md").write_text("")
+            words = no_findings_file(d)
+        self.assertIn("phase1_recon.md (10 bytes)", words)
+        self.assertIn("sub/bad?name.md (0 bytes)", words)
+        self.assertNotIn("\x1b", words)
+        self.assertIn("left nothing", no_findings_file(Path("/nonexistent-vulnhunt")))
 
     def test_the_pin_names_a_commit_of_capital_ones_repository(self):
         self.assertEqual(len(pin()["commit"]), 40)

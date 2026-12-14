@@ -11,4 +11,5 @@
 - [x] T006c Test first: `ci-ok` names a pull request's gate and the VulnHunter bot's own run's on a `vulnhunter/` branch, no other (`principles.rs`); then `ci.yml` and ADR 0075 d9
 - [x] T006d Test first: `scan` and `fix` reach Anthropic by workload identity federation, the key only while no rule is set, and no other job asks for an identity token (`principles.rs`); then the workflow, ADR 0075 d10 and the quickstart
 - [x] T006e Test first: after a Claude step fails, the run says why only when Claude was refused before it began, and nothing else reads its output (`selftest`, `principles.rs`); then the workflow
+- [x] T006f Test first: when a published scan writes no findings.json, filing names the files it left and their sizes, never their contents, and a dry run names none (`selftest`); then the scan prompt asks for findings.json before any stop
 - [ ] T007 After merge: the owner's setup (quickstart), then a run by hand
