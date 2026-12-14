@@ -26,7 +26,66 @@ pub struct Config {
     /// (specs/029): a fact about the model, said by the operator.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub context: BTreeMap<String, u32>,
+    /// Which search engines SearXNG asks (threat model F32): each one
+    /// sees every query.
+    #[serde(default)]
+    pub searxng: Searxng,
 }
+
+/// `[searxng]`: the engines the web feature's searches go to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Searxng {
+    /// Engine names as SearXNG ships them (`deploy/searxng/engines.txt`).
+    #[serde(default = "default_engines")]
+    pub engines: Vec<String>,
+}
+
+impl Default for Searxng {
+    fn default() -> Self {
+        Searxng {
+            engines: default_engines(),
+        }
+    }
+}
+
+/// The engines sesh asks unless `sesh.toml` says otherwise: two general
+/// web engines and Wikipedia.
+pub const DEFAULT_ENGINES: [&str; 3] = ["duckduckgo", "brave", "wikipedia"];
+
+/// The most engines `[searxng] engines` may name.
+pub const MAX_ENGINES: usize = 20;
+
+/// Where the engine names are listed, for the operator.
+pub const ENGINES_DOC: &str = "https://docs.searxng.org/user/configured_engines.html";
+
+fn default_engines() -> Vec<String> {
+    DEFAULT_ENGINES.map(String::from).to_vec()
+}
+
+/// Every engine the pinned SearXNG image ships, as `scripts/searxng-engines.sh`
+/// wrote them from it.
+const ENGINES_TXT: &str = include_str!("../../../deploy/searxng/engines.txt");
+
+/// The engine names the pinned SearXNG knows, with how it ships each
+/// (`on`, `disabled` or `inactive`).
+pub fn known_engines() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ENGINES_TXT
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter_map(|l| l.split_once('\t'))
+}
+
+/// The comment written above `[searxng]` in `sesh.toml`.
+const SEARXNG_NOTE: &str = "\
+# Search engines SearXNG asks; each one sees every query. Names as
+# SearXNG ships them: the Name column of
+# https://docs.searxng.org/user/configured_engines.html, and every name
+# this install's SearXNG knows is in deploy/searxng/engines.txt in the
+# sesh repository. An engine SearXNG ships disabled or inactive is turned
+# on when named here; inactive ones often need an API key or meet a
+# CAPTCHA, so they may return nothing.
+";
 
 /// One setting a real install still lacks (specs/029 FR-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +156,27 @@ fn default_ntfy_base() -> String {
 
 fn default_ntfy_upstream() -> String {
     "https://ntfy.sh".into()
+}
+
+impl Searxng {
+    /// One to [`MAX_ENGINES`] engines, each once, each one the pinned
+    /// SearXNG ships.
+    pub fn validate(&self) -> Result<()> {
+        if self.engines.is_empty() || self.engines.len() > MAX_ENGINES {
+            bail!("searxng.engines must name 1 to {MAX_ENGINES} engines");
+        }
+        for (i, name) in self.engines.iter().enumerate() {
+            if self.engines[..i].contains(name) {
+                bail!("searxng.engines names {name:?} twice");
+            }
+            if !known_engines().any(|(n, _)| n == name) {
+                bail!(
+                    "searxng.engines: SearXNG has no engine named {name:?}. Names are case-sensitive; they are the Name column of {ENGINES_DOC}, and every one this install knows is in deploy/searxng/engines.txt"
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Whether a URL's host is this machine (a phone can't open it).
@@ -209,6 +289,7 @@ impl Config {
             gateway: sesh_core::GatewaySettings::default(),
             ntfy: Ntfy::default(),
             context: BTreeMap::new(),
+            searxng: Searxng::default(),
         }
     }
 
@@ -244,7 +325,11 @@ impl Config {
     }
 
     pub fn to_toml(&self) -> Result<String> {
-        Ok(toml::to_string_pretty(self)?)
+        let text = toml::to_string_pretty(self)?;
+        Ok(match text.find("[searxng]\n") {
+            Some(at) => format!("{}{SEARXNG_NOTE}{}", &text[..at], &text[at..]),
+            None => text,
+        })
     }
 
     pub fn load(dir: &Path) -> Result<Self> {
@@ -465,6 +550,7 @@ impl Config {
             }
         }
         self.gateway.validate()?;
+        self.searxng.validate()?;
         if self.ports.webui == self.ports.router {
             bail!("ports.webui and ports.router must differ");
         }
@@ -613,6 +699,49 @@ agent-main = "qwen3"
     fn rejects_unknown_keys() {
         let bad = format!("{GOOD}\n[extra]\nx = 1\n");
         assert!(Config::parse(&bad).is_err());
+    }
+
+    /// Threat model F32: the operator picks SearXNG's engines; only names
+    /// the pinned SearXNG ships are taken, and the file says where they are.
+    #[test]
+    fn searxng_engines_are_configurable_and_checked() {
+        let c = Config::parse(GOOD).unwrap();
+        assert_eq!(c.searxng.engines, ["duckduckgo", "brave", "wikipedia"]);
+        let toml = c.to_toml().unwrap();
+        assert!(
+            toml.contains(&format!("{ENGINES_DOC}, and every name")),
+            "{toml}"
+        );
+        assert!(toml.contains("deploy/searxng/engines.txt"), "{toml}");
+        assert!(toml.contains("\n[searxng]\nengines = ["), "{toml}");
+        assert_eq!(Config::parse(&toml).unwrap(), c);
+        let mine = Config::parse(&format!(
+            "{GOOD}\n[searxng]\nengines = [\"mojeek\", \"Torznab EZTV\"]\n"
+        ))
+        .unwrap();
+        assert_eq!(mine.searxng.engines, ["mojeek", "Torznab EZTV"]);
+        let many = format!(
+            "engines = [{}]",
+            vec!["\"duckduckgo\""; MAX_ENGINES + 1].join(", ")
+        );
+        for (bad, why) in [
+            ("engines = []", "1 to 20 engines"),
+            (many.as_str(), "1 to 20 engines"),
+            ("engines = [\"brave\", \"brave\"]", "\"brave\" twice"),
+            ("engines = [\"Brave\"]", "no engine named \"Brave\""),
+            ("engines = [\"google\\nx\"]", "no engine named"),
+            ("other = 1", "unknown field"),
+        ] {
+            let e = format!(
+                "{:#}",
+                Config::parse(&format!("{GOOD}\n[searxng]\n{bad}\n")).unwrap_err()
+            );
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        let e = Config::parse(&format!("{GOOD}\n[searxng]\nengines = [\"nope\"]\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ENGINES_DOC) && e.contains("engines.txt"), "{e}");
     }
 
     #[test]

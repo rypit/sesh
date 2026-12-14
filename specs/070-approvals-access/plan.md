@@ -31,4 +31,6 @@
 - F31: `core/grants.rs` (cookie binder), `cards/routes.rs`,
   the stub authority.
 - F32: `core/agents/status.rs` (token, no name), `core/audit.rs` (name
-  hash), `deploy/searxng/settings.yml`.
+  hash), `deploy/searxng/settings.yml` (rendered from `[searxng]
+  engines` by `up/compose.rs`), `config.rs` (the setting and its check),
+  `deploy/searxng/engines.txt` and `scripts/searxng-engines.sh`.

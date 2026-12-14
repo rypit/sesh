@@ -39,7 +39,10 @@ relay with its signed user header.
    Connect are the person's own deliberate steps, so a consent with
    another of their accounts is theirs to choose.
 6. The status page needs a token keyed by the gateway and names no
-   person; the audit hashes `name`; SearXNG keeps four engines.
+   person; the audit hashes `name`; SearXNG asks only the engines the
+   operator names in `sesh.toml` (`[searxng] engines`, by default
+   DuckDuckGo, Brave and Wikipedia), each turned on, and refuses a name
+   its pinned image doesn't ship.
 7. An agent's every-kind search reads only its granted features; Paperless
    tags are the owner's; `sesh` is a reserved user name.
 
@@ -53,3 +56,7 @@ relay with its signed user header.
 - The stack tests and the eval answer through the test stack's admin
   port, playing the chat; a household's gateway has no such route.
 - A separate database role for all-owner sweeps is left for later.
+- A new SearXNG image needs `scripts/searxng-engines.sh` run again; a
+  test fails until the engine list names the pinned image.
+- Wikipedia's requests carry sesh's project page as their contact, as
+  Wikimedia requires; without one SearXNG doesn't load Wikipedia.

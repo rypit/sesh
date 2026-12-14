@@ -71,7 +71,13 @@ fields, and every SearXNG default engine saw each query (F32).
   HMAC of the id under a key drawn at start; a wrong token is 404. It
   names the agent, never the person.
 - FR-014 The audit keeps a `name` field as a 12-character hash.
-- FR-015 SearXNG keeps only four general engines.
+- FR-015 SearXNG asks only the engines `[searxng] engines` in
+  `sesh.toml` names (1 to 20), by default DuckDuckGo, Brave and
+  Wikipedia, and turns each on, even one it ships disabled or inactive.
+  A name the pinned SearXNG doesn't ship is refused, with where the
+  names are listed (`deploy/searxng/engines.txt`, written from the
+  pinned image, and SearXNG's own engine list). SearXNG's settings carry
+  sesh's project page as the contact Wikipedia and Wikidata require.
 
 ## Kept, and why
 

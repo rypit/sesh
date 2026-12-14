@@ -95,6 +95,36 @@ pub fn relax(g: &mut GatewaySettings) {
 }
 
 pub const SEARXNG_SETTINGS: &str = include_str!("../../../../deploy/searxng/settings.yml");
+
+/// SearXNG's settings for `engines`: the shipped file with the lines
+/// between its `# engines:` markers written from them, keeping only those
+/// engines and turning each on, even one SearXNG ships disabled or
+/// inactive (threat model F32). The names are checked against the pinned
+/// image's list (`Config::validate`); each is written as a JSON string,
+/// which YAML reads as the same string.
+pub fn searxng_settings(engines: &[String]) -> String {
+    let quoted: Vec<String> = engines
+        .iter()
+        .map(|e| serde_json::Value::String(e.clone()).to_string())
+        .collect();
+    let mut block = String::from("use_default_settings:\n  engines:\n    keep_only:\n");
+    for q in &quoted {
+        block.push_str(&format!("      - {q}\n"));
+    }
+    block.push_str("engines:\n");
+    for q in &quoted {
+        block.push_str(&format!(
+            "  - name: {q}\n    disabled: false\n    inactive: false\n"
+        ));
+    }
+    let (head, rest) = SEARXNG_SETTINGS
+        .split_once("# engines: begin\n")
+        .expect("the settings' begin marker");
+    let (_, tail) = rest
+        .split_once("# engines: end\n")
+        .expect("the settings' end marker");
+    format!("{head}# engines: begin\n{block}# engines: end\n{tail}")
+}
 /// The browser's seccomp profile (specs/010 research.md R3): Docker's
 /// default (moby v28.3.3) plus one rule letting Chromium build its own
 /// sandbox (user namespaces and chroot) without any capability.
@@ -403,7 +433,10 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     let cdir = dir.join("compose");
     std::fs::create_dir_all(&cdir)?;
     std::fs::write(cdir.join("compose.yaml"), COMPOSE_YAML)?;
-    std::fs::write(cdir.join("searxng-settings.yml"), SEARXNG_SETTINGS)?;
+    std::fs::write(
+        cdir.join("searxng-settings.yml"),
+        searxng_settings(&config.searxng.engines),
+    )?;
     std::fs::write(cdir.join("browser-seccomp.json"), BROWSER_SECCOMP)?;
     // Postgres's login rules (specs/008 R10): local administration only,
     // until `sesh up` has read the networks' ranges.
@@ -523,5 +556,48 @@ mod tests {
         assert!(
             !include_str!("../../../../deploy/browser/start.sh").contains("SESH_BROWSER_FLAGS")
         );
+    }
+
+    /// Threat model F32: SearXNG keeps only the configured engines and
+    /// turns each on; the shipped file is what the default writes.
+    #[test]
+    fn searxng_asks_only_the_configured_engines_each_turned_on() {
+        let default = crate::config::Searxng::default().engines;
+        assert_eq!(searxng_settings(&default), SEARXNG_SETTINGS);
+        let some = vec!["mojeek".to_string(), "Torznab EZTV".to_string()];
+        let s = searxng_settings(&some);
+        assert!(
+            s.contains("    keep_only:\n      - \"mojeek\"\n      - \"Torznab EZTV\"\nengines:\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("  - name: \"mojeek\"\n    disabled: false\n    inactive: false\n"),
+            "{s}"
+        );
+        assert!(!s.contains("duckduckgo") && !s.contains("wikipedia"), "{s}");
+        assert!(s.ends_with("    - json\n") && s.contains("  limiter: false\n"));
+    }
+
+    /// The engine list is the pinned image's: written from the image
+    /// compose.yaml runs (`scripts/searxng-engines.sh`).
+    #[test]
+    fn the_engine_list_is_the_pinned_images() {
+        let image = COMPOSE_YAML
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("image: searxng/searxng:"))
+            .expect("compose.yaml's searxng image");
+        let list = include_str!("../../../../deploy/searxng/engines.txt");
+        assert!(
+            list.contains(&format!("\n# image: searxng/searxng:{image}\n")),
+            "deploy/searxng/engines.txt is from another image: run scripts/searxng-engines.sh"
+        );
+        let known: Vec<_> = crate::config::known_engines().collect();
+        assert!(known.len() > 100, "{}", known.len());
+        for (name, state) in &known {
+            assert!(["on", "disabled", "inactive"].contains(state), "{name}");
+        }
+        for name in crate::config::DEFAULT_ENGINES {
+            assert!(known.iter().any(|(n, _)| *n == name), "{name}");
+        }
     }
 }

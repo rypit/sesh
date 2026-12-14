@@ -8,3 +8,4 @@
 - [x] T006 Tests then F31: consent cookie
 - [x] T007 Tests then F32: status token; name hash; trimmed engines
 - [x] T008 ADR 0068, architecture notes
+- [x] T009 Tests then F32: the engines are a `sesh.toml` setting, checked against the pinned image's list

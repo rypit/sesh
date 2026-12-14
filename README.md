@@ -185,6 +185,15 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   the same host as `approvals_base_url`. If you open Open WebUI at
   another address, list it in `sesh.toml`, or the cards stay empty:
   `[gateway]` `webui_origins = ["https://chat.example.net"]`.
+- **Search engines:** web searches go to DuckDuckGo, Brave and
+  Wikipedia, through the install's own SearXNG. Each engine sees every
+  query, so pick them in `sesh.toml`, for example
+  `[searxng]` `engines = ["duckduckgo", "wikipedia"]`. Names are the Name
+  column of [SearXNG's engine list](https://docs.searxng.org/user/configured_engines.html);
+  every one this install's SearXNG knows is in
+  [deploy/searxng/engines.txt](deploy/searxng/engines.txt), and `sesh up`
+  refuses any other. An engine SearXNG ships off is turned on when you
+  name it.
 
 ### Google
 
