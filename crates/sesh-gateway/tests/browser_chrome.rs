@@ -25,7 +25,7 @@ use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use sesh_gateway::core::egress::{Gate, Proxy, Refusals};
+use sesh_gateway::core::egress::{Gate, Proxy, Refusals, Until};
 use sesh_gateway::features::browser::cdp::{
     PERSON_SENDS, Page, Read, proxy_rules, read_fresh, ws_url,
 };
@@ -46,11 +46,11 @@ struct PageGate {
 }
 
 impl Gate for PageGate {
-    fn socket<'a>(&'a self, _agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+    fn socket<'a>(&'a self, _agent: &'a str, host: &'a str) -> BoxFuture<'a, Option<Until>> {
         Box::pin(async move {
             match self.page.get() {
                 Some(p) => p.hold_socket(host).await,
-                None => false,
+                None => None,
             }
         })
     }
@@ -79,6 +79,9 @@ async fn site(seen: Seen) -> u16 {
         // given (a name that resolves nowhere: nothing may even ask).
         .route("/away", get(|| async { Redirect::temporary("http://elsewhere.invalid/landing") }))
         .route("/refresh", get(|| async { Html("<html><head><meta http-equiv='refresh' content='0;url=http://elsewhere.invalid/next'></head><body><p>Moving</p></body></html>") }))
+        // specs/079 FR-001: a page that sends as it loads, by script and
+        // by beacon.
+        .route("/beacon", get(|| async { Html("<html><body><article><h1>Beacon</h1><p>It sends as it loads.</p></article><script>fetch('/got', {method: 'POST', body: 'by read'}); navigator.sendBeacon('/got', 'by beacon');</script></body></html>") }))
         // specs/074 FR-007: a service worker that sends as it starts.
         .route("/worker", get(|| async { Html("<html><body><p>Worker</p><script>navigator.serviceWorker.register('/sw.js')</script></body></html>") }))
         .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], "self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(fetch('/got', {method: 'POST', body: 'by worker'})));") }))
@@ -345,6 +348,16 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     }
     let r = refusals.take("a");
     assert!(r.is_empty(), "{r:?}");
+
+    // specs/079 FR-001: what a read's page sends as it loads never leaves.
+    let r = read_fresh(&p.cdp, &proxy, &format!("{base}/beacon"), &sites, 50_000, t).await;
+    assert!(matches!(&r, Ok(Read::Page(_))), "{r:?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let got = seen.0.lock().unwrap().clone();
+    assert!(
+        !got.iter().any(|b| b == "by read" || b == "by beacon"),
+        "{got:?}"
+    );
 
     // specs/074 FR-001: the agent's page too. A redirect or a refresh to
     // a site not opened is stopped, kept, and never reaches the port.
