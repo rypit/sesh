@@ -719,6 +719,7 @@ async fn a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_pa
         let (id, secret) = rest.split_once('#').unwrap();
         // The page shows it and opens it only on a press, audited with
         // no address.
+        assert!(w.kernel.open_card(CORE, crate::core::cards::LINK, id, "not-it").await.is_err());
         let o = w.kernel.open_card(CORE, crate::core::cards::LINK, id, secret).await.unwrap();
         assert_eq!(
             o.link.as_deref(),

@@ -26,7 +26,10 @@ returned, or ones the person sent, and those carry nothing new.
    before posting it.
 2. **What was read passes.** Each run keeps, in memory, the addresses
    in its tool results and in the person's messages; an address in that
-   set passes. Nothing else does, however ordinary it looks.
+   set passes. Nothing else does, however ordinary it looks. An address
+   the agent wrote in a call's arguments isn't taken from that call's
+   result, and a script's output is the agent's own: each call the
+   script makes is noted as it returns.
 3. **ClearURLs' rules are adopted as data.** Its `data.min.json` (LGPL
    3.0, kept as it is with its licence beside it) normalises both sides:
    trackers removed, redirect wrappers unwrapped. A passing link is

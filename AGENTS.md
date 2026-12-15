@@ -34,6 +34,10 @@ sesh is developed spec-first. Before changing anything:
   configuration (constitution VI).
 - The gateway derives every scope from the calling agent's owner, never
   from arguments.
+- A reply's links pass `core/links` on every way to the chat (the
+  relay, streamed or whole, and a background run's post): an address
+  sesh didn't see that turn becomes a link to its outside link page.
+  Nothing sends an address anywhere to be checked (ADR 0086).
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs` or one core seam, and its OAuth endpoints only
   by `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
@@ -125,7 +129,11 @@ the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/deferred.rs`), the operator's generic commands
 (`core/commands.rs`), standing rules (`core/policy.rs`), who the
 person knows (`core/known.rs`: a feature asks `cx.known`, a feature
-keeping contacts answers; ADR 0084), asks
+keeping contacts answers; ADR 0084), the links in a reply
+(`core/links/`: a link opens only if sesh saw its address that turn,
+any other leads to the core's outside link page, `core/cards/link.rs`;
+ClearURLs' rules are data read only by `core/links/clean.rs`; ADR
+0086), asks
 (`core/asks.rs`), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP

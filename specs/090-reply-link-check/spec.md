@@ -54,8 +54,12 @@ read, or one the person sent, is ordinary and should just work.
   first, and tabs and newlines in an attribute value are dropped, as a
   browser does.
 - FR-003 A tool result in a run, and every message the person sent in
-  the chat, add the web addresses in them to the run's read set. The
-  set is in memory only, capped, and forgotten when the run ends.
+  the chat, add the web addresses in them to the run's read set; an
+  address the agent wrote in the call's own arguments is not added from
+  that call's result (a result that echoes its arguments launders
+  nothing), and a script's output is the agent's own (each call the
+  script makes is noted as it returns). The set is in memory only,
+  capped, and forgotten when the run ends.
 - FR-004 Both sides are compared after the same normalisation: parsed
   as a URL, redirect wrappers unwrapped and tracking parameters removed
   by ClearURLs' rules.

@@ -768,6 +768,11 @@ mod tests {
             "data-leave",
             "u.host !== location.host || !u.pathname.startsWith(prefix)",
             "window.open(u.pathname, \"_blank\", \"noopener\")",
+            // An outside link's address: a web one only, with no referrer
+            // (specs/090 FR-008).
+            "data-out",
+            "u.protocol !== \"https:\" && u.protocol !== \"http:\"",
+            "window.open(u.href, \"_blank\", \"noopener,noreferrer\")",
             // An ask's answer goes to the chat, which sends it signed in
             // (threat model F6).
             "parent.postMessage({type: \"input:prompt:submit\", text: t.chat}, \"*\")",
