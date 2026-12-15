@@ -228,7 +228,9 @@ pub fn reduce_event(ev: &[u8]) -> (Option<Vec<u8>>, Vec<Kind>) {
         if let Some(d) = line.strip_prefix("data:") {
             data.push(d.strip_prefix(' ').unwrap_or(d));
         } else if line.starts_with(':') {
-            comments.push(line);
+            // A bare CR ends a line for an SSE reader: a comment is cut
+            // there, so nothing after it reaches Open WebUI unreduced.
+            comments.push(line.split('\r').next().unwrap_or(""));
         }
     }
     if data.is_empty() {
@@ -451,6 +453,16 @@ mod tests {
         // Multi-line data is joined, as SSE defines.
         let (out, _) = reduce_event(b"data: {\"choices\":\ndata: []}\n\n");
         assert_eq!(out.unwrap(), b"data: {\"choices\":[]}\n\n");
+    }
+
+    #[test]
+    fn a_comment_carries_no_bare_cr_line_past_the_reduction() {
+        let ev = b":x\rdata: {\"event\":{\"type\":\"embeds\"}}\r\revent: y\n\n";
+        let (out, kinds) = reduce_event(ev);
+        let out = out.unwrap();
+        assert_eq!(out, b":x\n\n");
+        assert!(!out.contains(&b'\r'));
+        assert!(kinds.is_empty());
     }
 
     #[test]
