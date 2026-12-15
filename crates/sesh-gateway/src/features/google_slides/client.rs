@@ -16,6 +16,7 @@
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside};
 use crate::core::mcp_out::content;
+use crate::core::seams::google_drive;
 use crate::core::text::{cut, strip_tags};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,9 +30,13 @@ pub const SLIDES: Outside = Outside {
     secs: 30,
 };
 
-/// The one scope the mapped tools need: the person's presentations, and
-/// nothing else of their Drive.
-pub const SCOPES: &[&str] = &["https://www.googleapis.com/auth/presentations"];
+/// The scopes the mapped tools need: the person's presentations, and of
+/// the rest of their Drive only a file's name and owner, so a change card
+/// can say whose presentation it is (specs/087, ADR 0083).
+pub const SCOPES: &[&str] = &[
+    "https://www.googleapis.com/auth/presentations",
+    google_drive::METADATA,
+];
 
 pub const READ_PRESENTATION: &str = "read_presentation";
 pub const READ_SLIDE_PAGE: &str = "read_slide_page";

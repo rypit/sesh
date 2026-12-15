@@ -1,6 +1,7 @@
 //! google_docs' seam (constitution VIII; ADR 0045 d2, d5): the one
-//! module that holds the Drive server's host and the Docs server's, and
-//! the names of their tools. It reaches them through the core's `cx.mcp`
+//! module that holds the Docs server's host, and the names of the Drive
+//! and Docs tools it maps. Drive's host and scopes are the core's shared
+//! seam's (`core::seams::google_drive`, ADR 0083). It reaches them through the core's `cx.mcp`
 //! only, with the person's grant, and maps what comes back.
 //!
 //! - It sends the arguments `contracts/google-docs-tools.md` lists for
@@ -16,17 +17,12 @@
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside};
 use crate::core::mcp_out::content;
+use crate::core::seams::google_drive;
 use crate::core::text::{cut, strip_tags};
 use serde_json::{Value, json};
 
-/// Google's hosted MCP server for Drive, unless the operator puts it
-/// elsewhere (a test stack's fake).
-pub const DRIVE: Outside = Outside {
-    component: "google-drive",
-    hosts: Hosts::At("https://drivemcp.googleapis.com"),
-    reply_max: 4 << 20,
-    secs: 30,
-};
+/// Google's hosted MCP server for Drive: the core's shared seam's.
+pub use crate::core::seams::google_drive::DRIVE;
 
 /// Google's hosted MCP server for Docs.
 pub const DOCS: Outside = Outside {
@@ -39,15 +35,15 @@ pub const DOCS: Outside = Outside {
 /// The least the mapped tools need: reading any file the person can,
 /// editing a Google Doc, creating a file.
 pub const SCOPES: &[&str] = &[
-    "https://www.googleapis.com/auth/drive.readonly",
+    google_drive::READONLY,
     "https://www.googleapis.com/auth/documents",
-    "https://www.googleapis.com/auth/drive.file",
+    google_drive::FILE,
 ];
 
 pub const SEARCH_FILES: &str = "search_files";
 pub const LIST_RECENT_FILES: &str = "list_recent_files";
 pub const READ_FILE_CONTENT: &str = "read_file_content";
-pub const GET_FILE_METADATA: &str = "get_file_metadata";
+pub const GET_FILE_METADATA: &str = google_drive::GET_FILE_METADATA;
 pub const CREATE_FILE: &str = "create_file";
 pub const UPDATE_DOC: &str = "update_doc";
 

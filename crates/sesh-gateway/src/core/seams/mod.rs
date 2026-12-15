@@ -1,11 +1,13 @@
 //! The seams the core owns (ADR 0043 d9; constitution VIII): one module
 //! for each outside service the core, or several features, use
-//! (`geocode`: Nominatim, for `places` and `weather`; ADR 0051). Each is
+//! (`geocode`: Nominatim, for `places` and `weather`; ADR 0051;
+//! `google_drive`: Drive's MCP server, for the Google features; ADR 0083). Each is
 //! the only module that knows its service's protocol; the rest of the
 //! core holds a trait or a client from here.
 
 pub mod executor;
 pub mod geocode;
+pub mod google_drive;
 pub mod keys;
 pub mod model;
 pub mod ntfy;
@@ -20,7 +22,7 @@ use crate::core::declare::{Hosts, Outside};
 /// 0051): a feature that uses one declares this very `Outside`, so the
 /// operator's address for it and the handle's checks are the same for
 /// every feature, and no feature declares it otherwise.
-pub const SHARED: &[Outside] = &[geocode::NOMINATIM];
+pub const SHARED: &[Outside] = &[geocode::NOMINATIM, google_drive::DRIVE];
 
 /// The shared service `o` names, if it names one; whether it is declared
 /// as the core declares it.
