@@ -9,6 +9,7 @@ use crate::core::cx::{Owner, RunId};
 use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
+use crate::core::seams::google_drive::DRIVE;
 use crate::core::testing::fakes::{Asked, FakeService};
 use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
@@ -159,6 +160,10 @@ fn slides(mode: &Mutex<Mode>, a: &Asked) -> (u16, Vec<u8>) {
             "slides": deck_slides(),
             "masters": [{"objectId": "PRIVATE"}],
         }})),
+        // Drive's server, asked only who owns the presentation.
+        "get_file_metadata" => said(json!({"id": p["arguments"]["fileId"],
+            "title": "Annual meeting 2027", "ownerName": "Harbour <i>office</i>",
+            "mimeType": "application/vnd.google-apps.presentation"})),
         "read_slide_page" => {
             let id = p["arguments"]["pageId"].as_str().unwrap_or("");
             let Some(mut s) = deck_slides().into_iter().find(|s| s["objectId"] == id) else {
@@ -216,7 +221,8 @@ async fn served() -> Gp {
     .await;
     let (sv, au) = (server.url.clone(), authority.url.clone());
     let w = world(REG, move |s| {
-        s.outside.insert(SLIDES.component.into(), sv);
+        s.outside.insert(SLIDES.component.into(), sv.clone());
+        s.outside.insert(DRIVE.component.into(), sv);
         s.outside.insert("google-oauth".into(), au);
         s.cards_base = "https://sesh.example".into();
     })
@@ -277,7 +283,7 @@ impl Gp {
             .filter(|b| {
                 !matches!(
                     b["params"]["name"].as_str(),
-                    Some("read_presentation" | "read_slide_page")
+                    Some("read_presentation" | "read_slide_page" | "get_file_metadata")
                 )
             })
             .count()
@@ -342,7 +348,8 @@ fn the_declaration_is_what_it_should_be() {
     assert_eq!(f.id, "google_slides");
     assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
     let outside: Vec<&str> = f.outside.iter().map(|o| o.component).collect();
-    assert_eq!(outside, ["google-slides"]);
+    // Drive only to say who owns a presentation (specs/087, ADR 0083).
+    assert_eq!(outside, ["google-slides", "google-drive"]);
     let (c, g) = f.grant().expect("a grant");
     assert!(matches!(c.kind, CredentialKind::Grant(_)) && c.whose == Whose::Person);
     assert_eq!(g.authority.component, "google-oauth");
@@ -350,9 +357,12 @@ fn the_declaration_is_what_it_should_be() {
         (g.scopes, SCOPES),
         (
             SCOPES,
-            &["https://www.googleapis.com/auth/presentations"][..]
+            &[
+                "https://www.googleapis.com/auth/presentations",
+                "https://www.googleapis.com/auth/drive.metadata.readonly",
+            ][..]
         ),
-        "presentations, and nothing else of Drive"
+        "presentations, and of the rest of Drive only who owns a file"
     );
     for id in ["get", "read"] {
         let a = action(id);
@@ -666,6 +676,16 @@ async fn a_slide_is_added_and_text_changed_only_on_a_yes_with_every_word_on_the_
     // The presentation as Google names it, read as the person and drawn
     // as text; every word to be written.
     assert!(html.contains("Annual meeting 2027") && !html.contains("<b>meeting</b>"));
+    // Whose it is, as Drive names them, drawn as text (specs/087).
+    assert!(
+        html.contains("Owner") && html.contains("Harbour office"),
+        "{html}"
+    );
+    assert!(!html.contains("<i>office</i>"));
+    assert_eq!(
+        g.sent("get_file_metadata"),
+        json!({"fileId": DECK, "excludeContentSnippets": true})
+    );
     assert!(html.contains("Ready by June") && html.contains("Twelve more berths"));
     assert!(html.contains("pier") && !html.contains("<i>pier</i>"));
     assert!(
@@ -812,6 +832,7 @@ async fn a_slide_is_moved_or_removed_only_if_it_is_one() {
         .await;
     assert!(html.contains("Move this slide in your presentation?"));
     assert!(html.contains("3: Accounts 2026") && html.contains("Annual meeting 2027"));
+    assert!(html.contains("Harbour office"));
 
     let remove = json!({"id": DECK, "slide": "p2"});
     let html = g.asked("remove_slide", remove.clone()).await;
