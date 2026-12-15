@@ -16,8 +16,8 @@
 ## Changes
 
 - `core/outside.rs`: Teredo in `outside_home`.
-- `proxy.rs`: `Route::own`, `--own <ip>` in `parse`; `main.rs` calls
-  `set_own_addresses` before `proxy::run`.
+- `proxy.rs`: `Route::own`, `--own <ip>` in `parse`; `run` calls
+  `set_own_addresses` before it listens.
 - `sesh-cli/src/ways_out.rs`: `overlay` writes `ntfy-out`'s command
   with the own addresses, and in a household `searxng-out`'s and
   `feeds-out`'s.
