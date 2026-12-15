@@ -5,7 +5,7 @@ use super::*;
 use crate::core::seams::keys::Keys;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::A1;
-use crate::core::testing::world::{World, world};
+use crate::core::testing::world::{START, World, world};
 use axum::Json;
 use axum::extract::Path as P;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -14,10 +14,20 @@ static REG: &[&crate::core::declare::Feature] = &[&PROBE];
 const SECRET: &str = "jwt-test-secret";
 const CARDS: &str = "http://people.test";
 
-/// A token Open WebUI would send for account `sub`.
+/// A token Open WebUI would send for account `sub`: signed five minutes
+/// before `exp`, as Open WebUI signs one.
 pub(crate) fn jwt(sub: &str, secret: &str, exp: i64, alg: &str) -> String {
+    signed(
+        &json!({"sub": sub, "iat": exp - 300, "exp": exp}),
+        secret,
+        alg,
+    )
+}
+
+/// A token with these claims, signed with `secret`.
+fn signed(claims: &Value, secret: &str, alg: &str) -> String {
     let h = B64.encode(json!({"alg": alg, "typ": "JWT"}).to_string());
-    let p = B64.encode(json!({"sub": sub, "exp": exp}).to_string());
+    let p = B64.encode(claims.to_string());
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(format!("{h}.{p}").as_bytes());
     let sig = B64.encode(mac.finalize().into_bytes());
@@ -36,12 +46,26 @@ struct Seen {
     bodies: Vec<Value>,
     headers: Vec<Vec<String>>,
     results: Vec<String>,
+    /// How many times the model list was asked for.
+    models: usize,
 }
 
 async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) {
     let seen: Arc<Mutex<Seen>> = Arc::default();
     let s2 = seen.clone();
-    let app = Router::new().route(
+    let listed = seen.clone();
+    let app = Router::new()
+        .route(
+            "/{agent}/v1/models",
+            get(move |P(agent): P<String>| {
+                let seen = listed.clone();
+                async move {
+                    seen.lock().unwrap().models += 1;
+                    Json(json!({"object": "list", "data": [{"id": agent, "object": "model"}]}))
+                }
+            }),
+        )
+        .route(
         "/{agent}/v1/chat/completions",
         post(move |P(agent): P<String>, h: HeaderMap, Json(b): Json<Value>| {
             let (k, seen) = (k.clone(), s2.clone());
@@ -105,7 +129,7 @@ async fn send(base: &str, account: Option<&str>, chat: Option<&str>, body: Value
         .bearer_auth("runtime-key")
         .json(&body);
     if let Some(a) = account {
-        r = r.header(USER_HEADER, jwt(a, SECRET, 4_000_000_000, "HS256"));
+        r = r.header(USER_HEADER, jwt(a, SECRET, START + 300, "HS256"));
     }
     if let Some(c) = chat {
         r = r.header(CHAT_HEADER, c);
@@ -157,6 +181,85 @@ fn the_user_header_verifies_only_as_an_unexpired_hs256_token_with_the_secret() {
     parts[1] = B64.encode(json!({"sub": "webui-ben", "exp": now + 60}).to_string());
     assert_eq!(verify_user(&parts.join("."), SECRET, now), None, "tampered");
     assert_eq!(verify_user("garbage", SECRET, now), None);
+}
+
+#[test]
+fn the_user_header_must_say_when_it_was_signed_and_be_short_lived() {
+    // specs/080 FR-006 (ADR 0077 d6): Open WebUI signs `iat` = now and
+    // `exp` = now + 300.
+    let now = 1_800_000_000;
+    let t = |iat: Option<i64>, exp: i64| {
+        let mut c = json!({"sub": "webui-ana", "exp": exp});
+        if let Some(i) = iat {
+            c["iat"] = json!(i);
+        }
+        verify_user(&signed(&c, SECRET, "HS256"), SECRET, now)
+    };
+    assert_eq!(t(Some(now), now + 300).as_deref(), Some("webui-ana"));
+    assert_eq!(t(Some(now - 290), now + 10).as_deref(), Some("webui-ana"));
+    assert_eq!(t(Some(now - 600), now).as_deref(), Some("webui-ana"));
+    assert_eq!(t(Some(now + 60), now + 360).as_deref(), Some("webui-ana"));
+    assert_eq!(t(None, now + 300), None, "no iat");
+    assert_eq!(t(Some(now), now + 601), None, "signed to last too long");
+    assert_eq!(
+        t(Some(now), 4_000_000_000),
+        None,
+        "signed to last for years"
+    );
+    assert_eq!(t(Some(now - 601), now + 300), None, "signed too long ago");
+    assert_eq!(t(Some(now + 61), now + 361), None, "signed in the future");
+    let mut c = json!({"sub": "webui-ana", "iat": "now", "exp": now + 300});
+    assert_eq!(verify_user(&signed(&c, SECRET, "HS256"), SECRET, now), None);
+    c["iat"] = json!(now as f64 + 0.5);
+    assert_eq!(verify_user(&signed(&c, SECRET, "HS256"), SECRET, now), None);
+    assert_eq!((USER_JWT_MAX_SECS, USER_JWT_SKEW_SECS), (600, 60));
+}
+
+#[tokio::test]
+async fn the_model_list_answers_only_open_webuis_signed_header() {
+    // specs/080 FR-005 (ADR 0077 d5)
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let list = |header: Option<String>| {
+        let mut r = http
+            .get(format!("{base}/agent/{A1}/v1/models"))
+            .bearer_auth("runtime-key");
+        if let Some(h) = header {
+            r = r.header(USER_HEADER, h);
+        }
+        async move {
+            let r = r.send().await.unwrap();
+            (r.status().as_u16(), r.text().await.unwrap())
+        }
+    };
+    for refused in [
+        None,
+        Some("garbage".to_string()),
+        Some(jwt("webui-ana", "other", START + 300, "HS256")),
+        Some(jwt("webui-ana", SECRET, START - 1, "HS256")),
+        Some(signed(
+            &json!({"sub": "webui-ana", "exp": START + 300}),
+            SECRET,
+            "HS256",
+        )),
+    ] {
+        let (s, body) = list(refused.clone()).await;
+        assert_eq!(s, 404, "{refused:?}");
+        assert!(!body.contains(A1));
+    }
+    assert_eq!(
+        seen.lock().unwrap().models,
+        0,
+        "nothing reached the runtime"
+    );
+    // Any account Open WebUI signs for: it keeps one model list for all.
+    for who in ["webui-ana", "webui-ben"] {
+        let (s, body) = list(Some(jwt(who, SECRET, START + 300, "HS256"))).await;
+        assert_eq!(s, 200, "{who}");
+        assert!(body.contains(A1));
+    }
+    assert_eq!(seen.lock().unwrap().models, 2);
 }
 
 #[test]

@@ -36,9 +36,29 @@
     if (m.click === true) { p.classList.remove('click'); void p.offsetWidth; p.classList.add('click'); }
   };
   const unpoint = () => { const p = document.getElementById('pointer'); if (p) p.hidden = true; };
-  function open() {
-    const u = location.pathname.replace(/\/$/, '') + '/control#' + secret;
-    window.open(u, 'sesh-live-' + location.pathname.split('/')[4], 'popup,width=1320,height=900');
+  // The larger window has a grant of its own, which the gateway issues
+  // for this press (ADR 0077): the window opens first, so that nothing
+  // blocks it, then goes to the address the gateway gave, if it is the
+  // gateway's own live window.
+  async function open() {
+    const name = 'sesh-live-' + location.pathname.split('/')[4];
+    const w = window.open('about:blank', name, 'popup,width=1320,height=900');
+    let t = null;
+    try {
+      const r = await fetch(location.pathname.replace(/\/$/, '') + '/act', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secret, action: 'open' }),
+      });
+      if (r.ok) t = await r.json();
+    } catch (e) { t = null; }
+    let u = null;
+    try { u = new URL(t && t.control && typeof t.control.address === 'string' ? t.control.address : '', location.href); } catch (e) { u = null; }
+    if (!u || u.host !== location.host || !/^\/c\/core\/live\/[0-9a-f]+\/control$/.test(u.pathname) || !u.hash) {
+      if (w) w.close();
+      said('The window could not be opened', 'error');
+      return;
+    }
+    if (w) w.location.replace(u.href);
+    else window.open(u.href, name, 'popup,width=1320,height=900');
   }
   // "Open" and the picture open the window; the card script never posts
   // for them.

@@ -10,6 +10,8 @@
 //! - A row holds the call as it was made, the one tool the state is
 //!   bound to, the service's message made plain, whether "always" was
 //!   offered, and the state, erased the moment the person answers.
+//! - The person answers in their signed-in chat: a press on the card
+//!   only gives the words to send there (`core/answers.rs`, ADR 0077 d1).
 //! - The answer is a compare-and-set: one wins. It is audited first, as
 //!   the person's. Allowed, the same action runs again through the
 //!   kernel as the agent that called, with the answer attached to that
@@ -240,7 +242,8 @@ impl Kernel {
             .await
     }
 
-    /// The person answers their confirmation `id`: what they are told.
+    /// The person answers their confirmation `id`, from their signed-in
+    /// chat ([`Kernel::answer_in_chat`]): what they are told.
     pub(in crate::core) async fn confirm_answer(
         &self,
         owner: &Owner,
