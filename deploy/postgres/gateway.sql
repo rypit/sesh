@@ -73,11 +73,12 @@ REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 -- The schema's steps `sesh up` applied (ADR 0043 d25, d30): each part's
--- (`core` or a feature's id) numbered steps, once each, recorded in the
--- step's own transaction. `sesh up` refuses a database holding a step
--- the gateway image doesn't know. Only the superuser reads or writes it.
+-- (`core` or a feature's id, which may hold underscores) numbered steps,
+-- once each, recorded in the step's own transaction. `sesh up` refuses a
+-- database holding a step the gateway image doesn't know. Only the
+-- superuser reads or writes it.
 CREATE TABLE IF NOT EXISTS schema_steps (
-  part        text NOT NULL CHECK (part ~ '^[a-z][a-z0-9-]{0,31}$'),
+  part        text NOT NULL CHECK (part ~ '^[a-z][a-z0-9_]{0,31}$'),
   n           int NOT NULL CHECK (n > 0),
   sesh        text NOT NULL,
   applied_at  timestamptz NOT NULL DEFAULT now(),

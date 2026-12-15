@@ -11,6 +11,7 @@
 
 use super::client::{self, Place};
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::data;
 use crate::core::declare::{Described, Shows, Words};
 use crate::core::input::NoArgs;
 use crate::core::policy::address;
@@ -136,6 +137,13 @@ const BAD_LABEL: Words = Words::new(
 done.",
 );
 const UNREADABLE: Words = Words::new("Gmail sent an answer that could not be read.");
+const DRAFTS_FULL: Words = Words::new(
+    "That is as many drafts as may be left in an hour without asking the person; nothing was \
+drafted. Try again later.",
+);
+
+/// The bound's period: a plain draft counts for an hour (specs/082).
+const HOUR: i64 = 3600;
 
 fn id(s: &str, or: Words) -> Result<(), Refusal> {
     if client::valid_id(s) {
@@ -316,18 +324,67 @@ async fn posted(cx: &Cx<'_>, a: &Letter, sending: bool) -> Result<Value, Refusal
     Ok(args)
 }
 
+/// A plain draft: no file, answering no message. It asks nobody
+/// (`draft_asks`), so it is counted against the bound (specs/082 FR-004).
+fn plain(a: &Letter) -> bool {
+    a.files.iter().flatten().next().is_none() && a.reply_to.is_none()
+}
+
+/// Whether one more plain draft is within the bound of the last hour
+/// (specs/082 FR-002). Calls made at the same moment may pass it by as
+/// many as run at once: the row is written only after Gmail answers.
+async fn room(cx: &Cx<'_>) -> Result<(), Refusal> {
+    let row = cx
+        .rows
+        .query_one(
+            "SELECT count(*) AS n FROM google_mail_drafts WHERE at > $1",
+            &[&(cx.now - HOUR)],
+        )
+        .await?;
+    let n: i64 = data::col(&row, "n")?;
+    let most = i64::try_from(cx.settings.count(super::DRAFTS_PER_HOUR)).unwrap_or(i64::MAX);
+    if n >= most {
+        return Err(Refusal::Conflict(DRAFTS_FULL));
+    }
+    Ok(())
+}
+
 pub fn check_draft<'a>(cx: &'a mut Cx<'_>, a: Letter) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
         letter(&a, false)?;
-        named_files(cx, &a).await
+        named_files(cx, &a).await?;
+        if plain(&a) {
+            room(cx).await?;
+        }
+        Ok(())
     })
 }
 
 pub fn draft<'a>(cx: &'a mut Cx<'_>, a: Letter) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
+        let counted = plain(&a);
+        if counted {
+            room(cx).await?;
+        }
         let args = posted(cx, &a, false).await?;
         let r = client::call(cx, client::CREATE_DRAFT, args).await?;
         let made = client::made(&r).ok_or(Refusal::Outside(UNREADABLE))?;
+        if counted {
+            // Written after Gmail's answer: a handler holds no changed row
+            // across an outside call (contract §4).
+            cx.rows
+                .execute(
+                    "DELETE FROM google_mail_drafts WHERE at <= $1",
+                    &[&(cx.now - HOUR)],
+                )
+                .await?;
+            cx.rows
+                .execute(
+                    "INSERT INTO google_mail_drafts (at) VALUES ($1)",
+                    &[&cx.now],
+                )
+                .await?;
+        }
         Ok(Outcome::result(json!({"drafted": made})))
     })
 }

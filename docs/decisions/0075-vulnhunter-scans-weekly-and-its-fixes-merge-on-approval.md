@@ -124,10 +124,24 @@ the hole open, so a person decides each merge.
    or flag more falsely. The scan leaves out tests, what only tests use,
    and docs, reading only the trust-model files for context.
 
+12. **The README says how many findings are open and when a scan last
+   passed.** One badge counts open issues labelled `vulnhunter`, leaving
+   out the fix pull requests that carry the label too. The other gives
+   the day the newest `vulnhunter` run on main passed: when a run ends,
+   `.github/workflows/vulnhunter-badge.yml` reads that day through
+   GitHub's API and writes it, in shields.io's endpoint format, as the
+   only commit of the branch `badges`, which it replaces each time. It
+   runs no model, no Action and no code of the repository's, names no
+   secret, and its token can only write the repository's contents and
+   read its runs; it pushes nowhere but `badges`, which main's rule
+   doesn't cover. A run that fails leaves the old day, so a badge that
+   doesn't move says the scan stopped passing.
+
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
-`a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested`
-and `vulnhunter_keeps_its_findings_private_when_publishing_is_off`
+`a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested`,
+`vulnhunter_keeps_its_findings_private_when_publishing_is_off`
+and `the_vulnhunter_badge_runs_no_code_and_writes_only_its_branch`
 fail, and `ci_ok_passes_only_when_every_job_did` fails if the gate's
 name reaches any other manual run if any of this is undone; `make vulnhunter-check` tests the script.
 

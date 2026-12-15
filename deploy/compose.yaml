@@ -588,7 +588,9 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # Miniflux's way out: public addresses on ports 80 and 443 only.
+  # Miniflux's way out: public addresses on ports 80 and 443 only. In a
+  # household, `sesh up` adds the home's own addresses, which it refuses
+  # (compose/ways-out.yaml, specs/081).
   feeds-out:
     <<: *proxy
     command: ["proxy", "3128", "public"]
@@ -626,7 +628,9 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # SearXNG's way out: public addresses on ports 80 and 443 only.
+  # SearXNG's way out: public addresses on ports 80 and 443 only. In a
+  # household, `sesh up` adds the home's own addresses, which it refuses
+  # (compose/ways-out.yaml, specs/081).
   searxng-out:
     <<: *proxy
     command: ["proxy", "3128", "public"]

@@ -31,7 +31,10 @@
 //!   Nothing is drawn in the page for them.
 //! - [`read_fresh`] reads a page in a fresh browser context, with none of
 //!   the agent's logins, through the egress port, and disposes of it; its
-//!   page, too, goes only to the sites it is given.
+//!   page, too, goes only to the sites it is given, and nothing it, its
+//!   frames or its workers send leaves (specs/079).
+//! - A request whose address is longer than [`REQUEST_URL_MAX`] is failed
+//!   unless the page may send there now (specs/079, threat model F2).
 //! - Downloads never land in the container: a document response that is
 //!   a download is taken here (its body read in pieces, refused past the
 //!   limit) and the request failed, so the page never gets it.
@@ -46,12 +49,12 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::downloads::{self, Captured};
+use super::downloads::{self, Captured, TOO_LARGE, TOO_MANY};
 use super::sites;
-use crate::core::sessions::{Button, Edit, Mark, Mods};
+use crate::core::sessions::{Button, Edit, Mark, Mods, Until};
 
 /// The page's size in CSS pixels: what the window is sized around.
 pub const WIDTH: f64 = 1280.0;
@@ -298,13 +301,6 @@ pub async fn ws_url(at: &str) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 // One agent's browser
 
-/// Captured downloads and refusals since the last call took them.
-#[derive(Default)]
-struct Taken {
-    fresh: Vec<Captured>,
-    refused: Vec<String>,
-}
-
 /// A request that sends (not GET, HEAD or OPTIONS) the page made with no
 /// yes behind it, paused until the person says (threat model F1).
 #[derive(Clone)]
@@ -328,12 +324,45 @@ struct Sends {
     /// Until when, and to which host (`None`: any host).
     open: Option<(Instant, Option<String>)>,
     /// The WebSockets held, by the number in their `Held`'s id: each
-    /// waits at the egress port for the answer (ADR 0070 d1).
-    sockets: HashMap<u64, oneshot::Sender<bool>>,
+    /// waits at the egress port for the answer (ADR 0070 d1), and is told
+    /// with a yes until when it stays open.
+    sockets: HashMap<u64, oneshot::Sender<Option<Until>>>,
     next_socket: u64,
+    /// The WebSockets open now, by what let them open: each closes with
+    /// it (specs/079 FR-004).
+    live: Vec<(Under, watch::Sender<bool>)>,
+}
+
+/// What let a WebSocket open, and so what closes it.
+#[derive(Clone, Copy, PartialEq)]
+enum Under {
+    /// The person's input in a takeover: closed when they hand back.
+    Person,
+    /// An approved submit or login: closed when it ends.
+    Agent,
+    /// The person's yes to `browser.send`: closed when the agent moves on.
+    Released,
 }
 
 impl Sends {
+    /// A WebSocket opens under `under`: until when it stays open.
+    fn live(&mut self, under: Under) -> Until {
+        self.live.retain(|(_, tx)| !tx.is_closed());
+        let (tx, rx) = watch::channel(false);
+        self.live.push((under, tx));
+        Until::closed_by(rx)
+    }
+
+    /// Closes the WebSockets open under what `which` names.
+    fn close_live(&mut self, which: impl Fn(Under) -> bool) {
+        self.live.retain(|(u, tx)| {
+            if which(*u) {
+                let _ = tx.send(true);
+            }
+            !which(*u)
+        });
+    }
+
     /// Whether the page may send to `to` now.
     fn open_to(&self, to: &str) -> bool {
         match &self.open {
@@ -357,6 +386,24 @@ fn fetches(method: &str) -> bool {
     )
 }
 
+/// Whether a paused request sends: a method that doesn't only fetch, or
+/// one that carries a body whatever its method (specs/079 FR-003).
+fn sends(request: &Value) -> bool {
+    !fetches(request["method"].as_str().unwrap_or("GET")) || request["hasPostData"] == true
+}
+
+/// The longest address a page's own request may have, unless the page
+/// may send there now (specs/079 FR-002, threat model F2): twice what
+/// `browser.open` takes, room for any page's own and not for much of
+/// what the page read.
+pub const REQUEST_URL_MAX: usize = 2048;
+
+/// Whether `url` is a web address too long to leave the browser. A
+/// `data:` or `blob:` address never leaves it.
+fn too_long(url: &str) -> bool {
+    (url.starts_with("https:") || url.starts_with("http:")) && url.len() > REQUEST_URL_MAX
+}
+
 /// How a target is attached to: as it starts, waiting until the gateway
 /// has paused its requests (specs/074 FR-004, FR-007).
 fn auto_attach() -> Value {
@@ -378,12 +425,12 @@ const WINDOW_GRACE: Duration = Duration::from_millis(500);
 /// The most windows' targets remembered as taken; past it, all are let go.
 const WINDOWS_KEPT: usize = 256;
 
-/// Fetch's pause for every request of a frame or a worker.
+/// Fetch's pause for every request of a frame, a worker or a read's page.
 fn every_request() -> Value {
     json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
 }
 
-/// Fetch's pause for documents only: a window's first, a read's page's.
+/// Fetch's pause for documents only: a window's first.
 fn documents() -> Value {
     json!({"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}]})
 }
@@ -397,12 +444,17 @@ struct Guard {
     opened: Vec<String>,
     persons: Vec<String>,
     stopped: Vec<String>,
+    /// The hosts a request with too long an address went to, failed
+    /// (specs/079 FR-002).
+    long: Vec<String>,
 }
 
 /// The most addresses kept stopped; past it, the oldest go.
 const STOPPED_KEPT: usize = 16;
 
-/// How long a window the page opened is waited on for its first request.
+/// How long a window the page opened is waited on for its first request,
+/// and a new tab for the page under it (past it, the agent's tab is
+/// closed; specs/079 FR-005).
 const WINDOW_WAIT: Duration = Duration::from_secs(2);
 
 /// A request's host, as the held list keeps it.
@@ -429,7 +481,7 @@ pub struct Page {
     pub marks: broadcast::Sender<Mark>,
     last_frame: StdMutex<Option<Arc<Vec<u8>>>>,
     viewers: AtomicUsize,
-    taken: StdMutex<Taken>,
+    taken: StdMutex<downloads::Waiting>,
     /// The main frame's id and the page's address, as Chromium last said.
     main_frame: StdMutex<String>,
     place: StdMutex<String>,
@@ -801,6 +853,7 @@ impl Page {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(session.clone(), ready.clone());
+            let windows = ours || info["openerId"].is_string();
             tokio::spawn(async move {
                 // Not waited for: Chrome may answer only once the tab goes
                 // on, and the page under it is told before that.
@@ -808,12 +861,38 @@ impl Page {
                     .cdp
                     .send_in(Some(&session), "Target.setAutoAttach", auto_attach())
                     .await;
-                // The tab goes on once the page under it is taken, or
-                // after a while if Chrome tells of none.
-                let _ = tokio::time::timeout(WINDOW_WAIT, ready.notified()).await;
+                // The tab goes on once the page under it is taken. If
+                // Chrome tells of none within the wait, the agent's tab
+                // (a window) is closed, never let go to load (specs/079
+                // FR-005); another (a read's page) goes on.
+                let caught = tokio::time::timeout(WINDOW_WAIT, ready.notified())
+                    .await
+                    .is_ok();
+                if caught || !windows {
+                    let _ = p
+                        .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                        .await;
+                    return;
+                }
+                p.tabs
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&session);
+                let url = p
+                    .cdp
+                    .call("Target.getTargetInfo", json!({"targetId": id}))
+                    .await
+                    .ok()
+                    .and_then(|v| v["targetInfo"]["url"].as_str().map(String::from))
+                    .unwrap_or_default();
                 let _ = p
-                    .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                    .cdp
+                    .call("Target.closeTarget", json!({"targetId": id}))
                     .await;
+                let _ = p.page_call("Page.bringToFront", json!({})).await;
+                if ours && !url.is_empty() && url != "about:blank" {
+                    p.stop(&url);
+                }
             });
         } else if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
             if self.take_window(&id) {
@@ -1237,20 +1316,39 @@ impl Page {
         std::mem::take(&mut self.guard.lock().unwrap_or_else(|p| p.into_inner()).stopped)
     }
 
+    /// A request to `host` was failed for too long an address.
+    fn note_long(&self, host: &str) {
+        let mut g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
+        if g.long.iter().any(|h| h == host) {
+            return;
+        }
+        if g.long.len() >= STOPPED_KEPT {
+            g.long.remove(0);
+        }
+        g.long.push(host.to_string());
+    }
+
+    /// The hosts of the requests failed for too long an address since
+    /// they were last taken: a reply names them once.
+    pub fn take_long(&self) -> Vec<String> {
+        std::mem::take(&mut self.guard.lock().unwrap_or_else(|p| p.into_inner()).long)
+    }
+
     fn refuse(&self, why: String) {
         self.taken
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .refused
-            .push(why);
+            .refuse(why);
     }
 
     /// A request at its start: one that only fetches goes on (the egress
     /// port still checks where); one that sends goes on only while the
     /// page may send there, and is otherwise held until the person says.
     /// The page's own document going to a site it may not is failed
-    /// there, and its address kept (specs/074 FR-001). `session` is the
-    /// one it was paused on: the page's, a frame's or a worker's.
+    /// there, and its address kept (specs/074 FR-001); so is a request
+    /// whose address is too long, unless the page may send there now,
+    /// and its host kept (specs/079 FR-002). `session` is the one it was
+    /// paused on: the page's, a frame's or a worker's.
     async fn on_request(&self, session: &str, p: Value) {
         let id = p["requestId"].clone();
         let url = p["request"]["url"].as_str().unwrap_or("");
@@ -1273,7 +1371,24 @@ impl Page {
         }
         let method = p["request"]["method"].as_str().unwrap_or("GET").to_string();
         let to = host_of(url);
-        let go = fetches(&method) || {
+        let open = || {
+            self.sends
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .open_to(&to)
+        };
+        if too_long(url) && !open() {
+            self.note_long(&to);
+            let _ = self
+                .call_on(
+                    session,
+                    "Fetch.failRequest",
+                    json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                )
+                .await;
+            return;
+        }
+        let go = !sends(&p["request"]) || {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
             let open = s.open_to(&to);
             if !open {
@@ -1308,13 +1423,18 @@ impl Page {
     /// A WebSocket the page opens to `host`, which Fetch never sees and
     /// the egress port hands here (threat model F1, ADR 0070 d1): it opens
     /// as a send does, at once while the page may send there, and is
-    /// otherwise held with the sends until the person says.
-    pub async fn hold_socket(&self, host: &str) -> bool {
+    /// otherwise held with the sends until the person says. Open, it stays
+    /// open until what let it closes (specs/079 FR-004).
+    pub async fn hold_socket(&self, host: &str) -> Option<Until> {
         let to = host.trim_end_matches('.').to_ascii_lowercase();
         let rx = {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
             if s.open_to(&to) {
-                return true;
+                let under = match s.open {
+                    Some((_, None)) => Under::Person,
+                    _ => Under::Agent,
+                };
+                return Some(s.live(under));
             }
             let n = s.next_socket;
             s.next_socket += 1;
@@ -1329,7 +1449,7 @@ impl Page {
             });
             rx
         };
-        rx.await.unwrap_or(false)
+        rx.await.ok().flatten()
     }
 
     /// Answers held requests: a WebSocket at the egress port, any other
@@ -1337,14 +1457,9 @@ impl Page {
     async fn answer_held(&self, held: Vec<Held>, go: bool) {
         for h in held {
             if let Some(n) = h.id["socket"].as_u64() {
-                let tx = self
-                    .sends
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .sockets
-                    .remove(&n);
-                if let Some(tx) = tx {
-                    let _ = tx.send(go);
+                let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(tx) = s.sockets.remove(&n) {
+                    let _ = tx.send(go.then(|| s.live(Under::Released)));
                 }
             } else if go {
                 let _ = self
@@ -1372,19 +1487,24 @@ impl Page {
             Some((Instant::now() + ttl, host.map(str::to_ascii_lowercase)));
     }
 
-    /// The page may send nowhere without asking again.
+    /// The page may send nowhere without asking again: the WebSockets
+    /// opened while it could close (specs/079 FR-004).
     pub fn close_sends(&self) {
-        self.sends.lock().unwrap_or_else(|p| p.into_inner()).open = None;
+        let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+        s.open = None;
+        s.close_live(|u| u != Under::Released);
     }
 
     /// The person handed the browser back: what their input let the page
-    /// send ends now (specs/074 FR-006). An approved submit's or login's
-    /// window, to its one host, is the agent's and stays.
+    /// send ends now (specs/074 FR-006), and the WebSockets it let open
+    /// close (specs/079 FR-004). An approved submit's or login's window,
+    /// to its one host, is the agent's and stays.
     pub fn close_person_sends(&self) {
         let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
         if matches!(s.open, Some((_, None))) {
             s.open = None;
         }
+        s.close_live(|u| u == Under::Person);
     }
 
     /// The sends held now, each marked as told to the agent.
@@ -1411,10 +1531,12 @@ impl Page {
     }
 
     /// The held sends the agent was told of and moved on from fail: the
-    /// page sees a network error, and nothing was sent.
+    /// page sees a network error, and nothing was sent. The WebSockets the
+    /// person let go with `browser.send` close (specs/079 FR-004).
     pub async fn drop_told_sends(&self) {
         let gone: Vec<Held> = {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+            s.close_live(|u| u == Under::Released);
             let (gone, keep) = s.held.drain(..).partition(|h| h.reported);
             s.held = keep;
             gone
@@ -1450,25 +1572,35 @@ impl Page {
         };
         let declared: u64 = header(headers, "content-length").parse().unwrap_or(0);
         if declared > downloads::MAX_BYTES {
-            self.refuse(format!("{name}: that download is too large (limit 25 MB)"));
+            self.refuse(format!("{name}: {TOO_LARGE}"));
             return fail().await;
         }
-        // Read as a stream, 1 MB at a time, stopping past the limit: a
+        // The captures waiting for the agent's next reply are limited
+        // (issue #189): with no room left, nothing of the body is read.
+        let room = self.taken.lock().unwrap_or_else(|p| p.into_inner()).room();
+        let Some(room) = room.filter(|r| declared <= *r) else {
+            self.refuse(format!("{name}: {TOO_MANY}"));
+            return fail().await;
+        };
+        // Read as a stream, 1 MB at a time, stopping past the room left: a
         // server may not say the size (research.md R9).
-        match self.read_body(&id).await {
-            Ok(bytes) if bytes.len() as u64 <= downloads::MAX_BYTES => {
-                self.taken
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .fresh
-                    .push(Captured {
-                        name,
-                        mime: mime.to_string(),
-                        bytes,
-                    });
+        match self.read_body(&id, room).await {
+            Ok(bytes) => {
+                let mut t = self.taken.lock().unwrap_or_else(|p| p.into_inner());
+                let c = Captured {
+                    name,
+                    mime: mime.to_string(),
+                    bytes,
+                };
+                if let Err(c) = t.hold(c) {
+                    t.refuse(format!("{}: {TOO_MANY}", c.name));
+                }
             }
-            Ok(_) | Err(BodyError::TooLarge) => {
-                self.refuse(format!("{name}: that download is too large (limit 25 MB)"));
+            Err(BodyError::TooLarge) if room < downloads::MAX_BYTES => {
+                self.refuse(format!("{name}: {TOO_MANY}"));
+            }
+            Err(BodyError::TooLarge) => {
+                self.refuse(format!("{name}: {TOO_LARGE}"));
             }
             Err(BodyError::Failed) => {
                 self.refuse(format!("{name}: the download didn't arrive"));
@@ -1478,8 +1610,8 @@ impl Page {
     }
 
     /// A paused response's body through a stream, in pieces small enough
-    /// for one CDP message each.
-    async fn read_body(&self, id: &Value) -> Result<Vec<u8>, BodyError> {
+    /// for one CDP message each, refused past `limit` bytes.
+    async fn read_body(&self, id: &Value, limit: u64) -> Result<Vec<u8>, BodyError> {
         let handle = self
             .page_call("Fetch.takeResponseBodyAsStream", json!({"requestId": id}))
             .await
@@ -1503,7 +1635,7 @@ impl Page {
             } else {
                 out.extend_from_slice(data.as_bytes());
             }
-            if out.len() as u64 > downloads::MAX_BYTES {
+            if out.len() as u64 > limit {
                 break Err(BodyError::TooLarge);
             }
             if chunk["eof"] == true {
@@ -1516,8 +1648,7 @@ impl Page {
 
     /// The downloads taken, and the refusals, since the last call.
     pub fn take_downloads(&self) -> (Vec<Captured>, Vec<String>) {
-        let mut t = self.taken.lock().unwrap_or_else(|p| p.into_inner());
-        (std::mem::take(&mut t.fresh), std::mem::take(&mut t.refused))
+        self.taken.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 
     /// The gateway's isolated world in the current document.
@@ -1912,7 +2043,8 @@ pub enum Read {
 /// the page's main text as Markdown, at most `max_bytes` of it. Its main
 /// frame goes only to `sites` (or their subdomains): a document for any
 /// other is failed at Fetch's pause, and the read is `Read::Stopped`; the
-/// address it ends at is checked as one the agent names.
+/// address it ends at is checked as one the agent names. Nothing the page,
+/// its frames or its workers send leaves (specs/079 FR-001).
 pub async fn read_fresh(
     cdp: &Cdp,
     proxy: &str,
@@ -1963,8 +2095,11 @@ pub async fn read_fresh(
                     .await
             }
         };
-        // Each document of the read's page waits at Fetch's pause: one in
-        // its main frame for a site it wasn't given is failed (specs/074).
+        // Every request of the read's page waits at Fetch's pause, and its
+        // frames' and workers', each attached to as it starts. A document
+        // in its main frame for a site it wasn't given is stopped
+        // (specs/074); a send, a frame's document for such a site and an
+        // address too long are failed (specs/079 FR-001).
         let tree = call("Page.getFrameTree", json!({})).await?;
         let main = tree["frameTree"]["frame"]["id"]
             .as_str()
@@ -1974,36 +2109,78 @@ pub async fn read_fresh(
         let mut events = cdp.subscribe();
         let (c, on, given, kept) = (cdp.clone(), sess.clone(), sites.to_vec(), stopped.clone());
         let pauses = tokio::spawn(async move {
+            // The read's sessions: its page's, and its frames' and workers'.
+            let mut reads = HashSet::from([on.clone()]);
             loop {
                 let ev = match events.recv().await {
                     Ok(ev) => ev,
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
-                if ev.session.as_deref() != Some(on.as_str()) || ev.method != "Fetch.requestPaused"
-                {
+                let Some(at) = ev.session.clone().filter(|s| reads.contains(s)) else {
                     continue;
-                }
-                let to = ev.params["request"]["url"].as_str().unwrap_or("");
-                let in_main = ev.params["frameId"].as_str() == Some(main.as_str());
-                let id = ev.params["requestId"].clone();
-                let (m, p) = if in_main && !sites::covered(&host_of(to), &given) {
-                    kept.lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .get_or_insert_with(|| to.to_string());
-                    (
-                        "Fetch.failRequest",
-                        json!({"requestId": id, "errorReason": "BlockedByClient"}),
-                    )
-                } else {
-                    ("Fetch.continueRequest", json!({"requestId": id}))
                 };
-                let _ = c.call_in(Some(&on), m, p, Duration::from_secs(30)).await;
+                match ev.method.as_str() {
+                    "Target.attachedToTarget" => {
+                        let Some(child) = ev.params["sessionId"].as_str().map(String::from) else {
+                            continue;
+                        };
+                        reads.insert(child.clone());
+                        let c = c.clone();
+                        tokio::spawn(async move {
+                            for (m, p) in [
+                                ("Fetch.enable", every_request()),
+                                ("Target.setAutoAttach", auto_attach()),
+                                ("Runtime.runIfWaitingForDebugger", json!({})),
+                            ] {
+                                let _ =
+                                    c.call_in(Some(&child), m, p, Duration::from_secs(30)).await;
+                            }
+                        });
+                    }
+                    "Target.detachedFromTarget" => {
+                        if let Some(gone) = ev.params["sessionId"].as_str() {
+                            reads.remove(gone);
+                        }
+                    }
+                    "Fetch.requestPaused" => {
+                        let req = &ev.params["request"];
+                        let to = req["url"].as_str().unwrap_or("");
+                        let doc = ev.params["resourceType"] == "Document";
+                        let in_main =
+                            at == on && ev.params["frameId"].as_str() == Some(main.as_str());
+                        let elsewhere = !sites::covered(&host_of(to), &given);
+                        let fail = if doc && in_main && elsewhere {
+                            kept.lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .get_or_insert_with(|| to.to_string());
+                            true
+                        } else {
+                            sends(req) || too_long(to) || (doc && elsewhere)
+                        };
+                        let id = ev.params["requestId"].clone();
+                        let (m, p) = if fail {
+                            (
+                                "Fetch.failRequest",
+                                json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                            )
+                        } else {
+                            ("Fetch.continueRequest", json!({"requestId": id}))
+                        };
+                        // Answered apart, so the read's end can't cut it short.
+                        let c = c.clone();
+                        tokio::spawn(async move {
+                            let _ = c.call_in(Some(&at), m, p, Duration::from_secs(30)).await;
+                        });
+                    }
+                    _ => {}
+                }
             }
         });
         let stop = || stopped.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let r = async {
-            call("Fetch.enable", documents()).await?;
+            call("Fetch.enable", every_request()).await?;
+            call("Target.setAutoAttach", auto_attach()).await?;
             let nav = call("Page.navigate", json!({"url": url})).await?;
             if let Some(at) = stop() {
                 return Ok(Read::Stopped(at));

@@ -15,11 +15,15 @@
 //!   operator named it, as ntfy's upstream);
 //! - `none`: nothing.
 //!
+//! `--own <address>`, once for each of `[gateway] own_addresses` (specs/081
+//! FR-002), names the home's own addresses on the internet, which
+//! `public` refuses as the gateway does.
+//!
 //! It reads no setting, holds no secret and keeps no log of what passes;
 //! it is the gateway's binary only so that it is one more image to build
 //! and pin.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -63,24 +67,41 @@ impl Allow {
 pub struct Route {
     pub port: u16,
     pub allow: Allow,
+    /// The home's own addresses on the internet: not public here.
+    pub own: Vec<IpAddr>,
 }
 
 /// The arguments after `proxy`: a port, then `none`, or `public` and/or
-/// `host:port` entries.
+/// `host:port` entries, with any number of `--own <address>`.
 pub fn parse(args: &[String]) -> Result<Route, String> {
-    const USAGE: &str = "usage: sesh-gateway proxy <port> none | public | <host:port>...";
-    let (port, rest) = args.split_first().ok_or(USAGE)?;
+    const USAGE: &str =
+        "usage: sesh-gateway proxy <port> [--own <address>]... none | public | <host:port>...";
+    let (port, all) = args.split_first().ok_or(USAGE)?;
     let port = port
         .parse::<u16>()
         .ok()
         .filter(|p| *p != 0)
         .ok_or_else(|| format!("{port:?} isn't a port"))?;
+    let mut own = vec![];
+    let mut rest = vec![];
+    let mut it = all.iter();
+    while let Some(a) = it.next() {
+        if a == "--own" {
+            let ip = it.next().ok_or(USAGE)?;
+            own.push(
+                ip.parse::<IpAddr>()
+                    .map_err(|_| format!("--own {ip:?} isn't an address"))?,
+            );
+        } else {
+            rest.push(a.as_str());
+        }
+    }
     if rest.is_empty() {
         return Err(USAGE.into());
     }
     let mut allow = Allow::default();
     if rest == ["none"] {
-        return Ok(Route { port, allow });
+        return Ok(Route { port, allow, own });
     }
     for a in rest {
         if a == "public" {
@@ -100,11 +121,13 @@ pub fn parse(args: &[String]) -> Result<Route, String> {
             _ => return Err(format!("{a:?} isn't public or host:port")),
         }
     }
-    Ok(Route { port, allow })
+    Ok(Route { port, allow, own })
 }
 
-/// Listens on `route.port` and relays until the process ends.
+/// Listens on `route.port` and relays until the process ends, the
+/// home's own addresses set first.
 pub async fn run(route: Route) -> std::io::Result<()> {
+    crate::core::outside::set_own_addresses(&route.own);
     let listener = TcpListener::bind(("0.0.0.0", route.port)).await?;
     eprintln!("sesh-gateway proxy: :{} for {:?}", route.port, route.allow);
     serve(listener, route.allow).await
@@ -230,7 +253,8 @@ mod tests {
             parse(&args(&["3128", "none"])),
             Ok(Route {
                 port: 3128,
-                allow: Allow::default()
+                allow: Allow::default(),
+                own: vec![],
             })
         );
         assert_eq!(
@@ -240,8 +264,34 @@ mod tests {
                 allow: Allow {
                     public: true,
                     exact: vec![("stub-llm".into(), 8000)]
-                }
+                },
+                own: vec![],
             })
+        );
+        // The home's own addresses (specs/081 FR-002), before or after.
+        let own: Vec<std::net::IpAddr> =
+            vec!["192.0.3.7".parse().unwrap(), "2001:db8::7".parse().unwrap()];
+        assert_eq!(
+            parse(&args(&[
+                "3128",
+                "--own",
+                "192.0.3.7",
+                "public",
+                "--own",
+                "2001:db8::7"
+            ])),
+            Ok(Route {
+                port: 3128,
+                allow: Allow {
+                    public: true,
+                    exact: vec![]
+                },
+                own: own.clone(),
+            })
+        );
+        assert_eq!(
+            parse(&args(&["3128", "none", "--own", "192.0.3.7"])).map(|r| r.own),
+            Ok(own[..1].to_vec())
         );
         for bad in [
             &[][..],
@@ -252,6 +302,10 @@ mod tests {
             &["3128", "ntfy.sh:0"][..],
             &["3128", "http://ntfy.sh:443"][..],
             &["3128", "none", "public"][..],
+            &["3128", "--own", "192.0.3.7"][..],
+            &["3128", "public", "--own"][..],
+            &["3128", "public", "--own", "home.example"][..],
+            &["3128", "public", "--own", "192.0.3.7:80"][..],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
