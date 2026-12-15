@@ -803,6 +803,32 @@ pub(crate) fn sample_ask(
     t: &Texts,
     state: ask::Settled,
 ) -> Option<Card> {
+    sample_ask_during(f, a, s, t, state, None)
+}
+
+/// As [`sample_ask`], made by a goal's run, with the goal's title as `t`
+/// has it (specs/091).
+pub(crate) fn sample_ask_in_goal(
+    f: &Feature,
+    a: &super::declare::Action,
+    s: &super::declare::Sample,
+    t: &Texts,
+) -> Option<Card> {
+    let during = ask::During {
+        kind: super::runs::Background::Goal,
+        name: Some(t.t("Find a quiet table for Friday")),
+    };
+    sample_ask_during(f, a, s, t, ask::Settled::Pending, Some(during))
+}
+
+fn sample_ask_during(
+    f: &Feature,
+    a: &super::declare::Action,
+    s: &super::declare::Sample,
+    t: &Texts,
+    state: ask::Settled,
+    during: Option<ask::During>,
+) -> Option<Card> {
     let super::declare::Does::Change(change) = &a.does else {
         return None;
     };
@@ -844,6 +870,7 @@ pub(crate) fn sample_ask(
                 })
             })
             .collect(),
+        during,
     }))
 }
 
@@ -937,6 +964,10 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
             if let Some(card) = sample_ask(f, a, s, t, settled) {
                 out.push(Shot::new(stem(CORE, ASK, Some(state)), card));
             }
+        }
+        // An ask a goal's run made, outside any chat (specs/091).
+        if let Some(card) = sample_ask_in_goal(f, a, s, t) {
+            out.push(Shot::new(stem(CORE, ASK, Some("in-goal")), card));
         }
     }
     for (c, fx) in core_fixtures(t) {

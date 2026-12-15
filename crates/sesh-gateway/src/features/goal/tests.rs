@@ -576,6 +576,17 @@ async fn a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn() {
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("waiting"));
     let ask = w.channel.last();
     let by = w.channel.owner(&ask);
+    // Its card says a goal asked, outside any chat, and which (specs/091
+    // FR-001, FR-002).
+    let html = w
+        .draw(&w.card("ana", "core", "ask", Some(&ask), None).await)
+        .await
+        .unwrap();
+    assert!(html.contains("outside any chat"), "{html}");
+    assert!(
+        html.contains("Your goal") && html.contains("<bdi dir=auto>Clear</bdi>"),
+        "{html}"
+    );
     // Ben can't; no agent can.
     let bens = w.card("ben", "goal", "list", None, Some(B1)).await;
     assert_eq!(

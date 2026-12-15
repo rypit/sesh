@@ -194,6 +194,15 @@ impl RunSource for Goals {
         })
     }
 
+    fn named<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        _kind: Background,
+        id: String,
+    ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
+        Box::pin(async move { Ok(store::get(&cx.rows, &id).await?.map(|x| x.title)) })
+    }
+
     fn ended<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,

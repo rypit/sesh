@@ -549,6 +549,7 @@ pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::r
     fn due(&self, cx, now) -> Vec<Due>;                     // what is due for cx.owner
     fn resume(&self, cx, kind, id) -> Option<Due>;          // a follow-up's request again
     fn ended(&self, cx, Ended) -> Posting;                  // Post | PostWith(CardRef) | PostRinging(CardRef) | Nothing
+    fn named(&self, cx, kind, id) -> Option<String>;        // its name, for an ask its run made (specs/091)
 }
 // What a source may ask of the core through its Cx (never an agent's):
 //   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now
