@@ -363,6 +363,52 @@ pub struct Kernel {
     pub(in crate::core) answers: super::answers::Offered,
     /// Keys each ask's status page address (`core/agents/status.rs`).
     pub(in crate::core) status_key: super::agents::status::StatusKey,
+    /// Each agent's calls holding a connection now (`Slots`).
+    pub(in crate::core) slots: Slots,
+}
+
+/// The most calls one agent has holding a connection at once: well under
+/// the pool's size, so that no agent's slow calls take every connection
+/// from the other owners, their cards and their chats.
+pub(in crate::core) const CALLS_AT_ONCE: usize = 4;
+
+/// Each agent's calls under way, by agent id.
+#[derive(Default)]
+pub(in crate::core) struct Slots(std::sync::Mutex<std::collections::HashMap<String, usize>>);
+
+impl Slots {
+    /// A place for one more of `agent`'s calls, or none if it has
+    /// `CALLS_AT_ONCE` already; it is given back when dropped.
+    pub(in crate::core) fn take(&self, agent: &str) -> Option<Slot<'_>> {
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let n = m.entry(agent.to_string()).or_default();
+        if *n >= CALLS_AT_ONCE {
+            return None;
+        }
+        *n += 1;
+        Some(Slot {
+            slots: self,
+            agent: agent.to_string(),
+        })
+    }
+}
+
+/// One of an agent's places; dropped, it is free again.
+pub(in crate::core) struct Slot<'a> {
+    slots: &'a Slots,
+    agent: String,
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut m = self.slots.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.agent) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.agent);
+            }
+        }
+    }
 }
 
 /// What the kernel keeps of an agent's call for the run's record.
@@ -466,6 +512,7 @@ fn stop_same(status: u16, reason: &str) -> Stop {
 const DB_DOWN: &str = "the database is unavailable; nothing was done";
 const APPROVALS_DOWN: &str = "approvals unavailable; nothing was run";
 const AUDIT_DOWN: &str = "audit log unavailable; call not completed";
+const TOO_MANY: &str = "too many calls at once; nothing was done";
 
 /// What the gate lets through.
 enum Pass {
@@ -531,6 +578,7 @@ impl Kernel {
             grants: Default::default(),
             answers: Default::default(),
             status_key: Default::default(),
+            slots: Slots::default(),
         }
     }
 
@@ -1392,6 +1440,19 @@ impl Kernel {
             logged: Logged::Failed,
             reason: "database unavailable".into(),
             refused: refused(503, DB_DOWN),
+        };
+        // An agent's call holds a connection while its handler waits on
+        // the outside: one agent has at most `CALLS_AT_ONCE` of them.
+        let _slot = match actor {
+            Actor::Agent { agent, .. } => {
+                let slot = self.slots.take(&agent.0).ok_or_else(|| Failure {
+                    logged: Logged::Refused,
+                    reason: "too many calls at once".into(),
+                    refused: refused(429, TOO_MANY),
+                })?;
+                Some(slot)
+            }
+            _ => None,
         };
         let now = self.now();
         let repeat = confirmed.is_some();
