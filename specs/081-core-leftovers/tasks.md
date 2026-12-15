@@ -6,7 +6,7 @@
 - [x] T004 `proxy::parse`, `main.rs` sets them before `proxy::run`; `ways_out::overlay` writes the three proxies' commands
 - [x] T005 Tests first: two same-named pending uploads, neither given away; one left, given to its owner
 - [x] T006 `find_unassigned` gives an owner only to the one match
-- [ ] T007 Tests first: the run's header on a background run and a chat; a call naming an ended run refused; a call naming its run lands there; the runtime sends `_meta`
-- [ ] T008 Runtimes and the relay send `x-sesh-run`; `direct` and `execute` take the named run; the runtime passes it on each call
-- [ ] T009 ADR 0078 and its README row; contracts/runtime.md
+- [x] T007 Tests first: the run's header on a background run and a chat; a call naming an ended run refused; a call naming its run lands there; the runtime sends `_meta`
+- [x] T008 Runtimes and the relay send `x-sesh-run`; `direct` and `execute` take the named run; the runtime passes it on each call
+- [x] T009 ADR 0078 and its README row; contracts/runtime.md
 - [ ] T010 `make stack-test` (CI; not run here)

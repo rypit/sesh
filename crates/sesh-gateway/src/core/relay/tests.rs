@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::core::seams::keys::Keys;
+use crate::core::seams::runtime::RUN_HEADER;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::A1;
 use crate::core::testing::world::{World, world};
@@ -58,8 +59,11 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
                         json!({"error": {"message": "boom", "detail": "secret stack"}}).to_string(),
                     );
                 }
-                // The agent's calls, in its run in progress.
+                // The agent's calls, in the run the gateway named (ADR
+                // 0078), which is its run in progress.
+                let named = RunId(h[RUN_HEADER].to_str().unwrap().parse().unwrap());
                 let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
+                assert_eq!(named, run.id);
                 let who = k.agent(&crate::core::testing::world::token(&agent), run.id).unwrap();
                 for (action, args) in [("show", json!({"card": "items"})), ("pin", json!({"text": "p"}))] {
                     let o = k.act(&who, "probe", action, args).await.unwrap();
@@ -331,7 +335,8 @@ async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
                 "content-type",
                 "accept",
                 "host",
-                "content-length"
+                "content-length",
+                RUN_HEADER,
             ]
             .contains(&h.as_str())),
             "{:?}",

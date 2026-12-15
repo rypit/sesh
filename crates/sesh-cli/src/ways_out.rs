@@ -266,7 +266,8 @@ mod tests {
                 "{svc}: {y}"
             );
         }
-        c.gateway.own_addresses = vec!["192.0.3.7".parse().unwrap(), "2001:db8::7".parse().unwrap()];
+        c.gateway.own_addresses =
+            vec!["192.0.3.7".parse().unwrap(), "2001:db8::7".parse().unwrap()];
         let y = overlay(&c).unwrap();
         for (svc, opens) in [
             ("ntfy-out", "ntfy.sh:443"),
@@ -289,7 +290,10 @@ mod tests {
             y.contains("  ntfy-out:\n    command: [\"proxy\", \"3128\", \"--own\", \"192.0.3.7\", \"none\"]\n"),
             "{y}"
         );
-        assert!(!y.contains("searxng-out") && !y.contains("feeds-out"), "{y}");
+        assert!(
+            !y.contains("searxng-out") && !y.contains("feeds-out"),
+            "{y}"
+        );
     }
 
     fn routed_url(c: &Config) -> String {

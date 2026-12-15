@@ -587,7 +587,11 @@ async fn chat(
         guard.end(true).await;
         return refused(StatusCode::BAD_REQUEST, "not a JSON chat request");
     };
-    let resp = match r.runtimes.chat(&agent, passed_on(&headers), forward).await {
+    let resp = match r
+        .runtimes
+        .chat(&agent, started.run, passed_on(&headers), forward)
+        .await
+    {
         Ok(resp) => resp,
         Err(_) => {
             guard.end(true).await;

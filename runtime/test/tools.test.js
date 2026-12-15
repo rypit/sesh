@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_TIMEOUT_MS, SCRIPT_DEADLINE_MS, LONGEST_WAIT_MS, gatewayTools, withTimeout } from "../src/tools.js";
+import { TOOL_TIMEOUT_MS, SCRIPT_DEADLINE_MS, LONGEST_WAIT_MS, RUN_HEADER, gatewayTools, runOf, withTimeout } from "../src/tools.js";
 
 function fakeMcp(reply) {
   const calls = [];
@@ -118,4 +118,40 @@ test("a turn's tool results share its room and say when they were cut (specs/030
   // An error is still thrown, uncut.
   const bad = fakeMcp({ isError: true, content: [{ type: "text", text: "approval_pending" }] });
   await assert.rejects(withTimeout(sdkTools(), bad, toolRoom(2000)).tool_sesh_news_latest.execute({}), /approval_pending/);
+});
+
+test("each call names the turn's run, as the gateway named it (ADR 0078)", async () => {
+  const mcp = fakeMcp({ content: [] });
+  const tools = withTimeout(sdkTools(), mcp, undefined, "1042");
+  await tools.tool_sesh_news_latest.execute({ query: "x" });
+  assert.deepEqual(mcp.calls, [
+    {
+      params: { serverId: "sesh", name: "news_latest", arguments: { query: "x" }, _meta: { "sesh/run": "1042" } },
+      options: { timeout: TOOL_TIMEOUT_MS },
+    },
+  ]);
+  // gatewayTools passes it on to every tool it loads; without a run, a
+  // call names none.
+  const calls = [];
+  const m = {
+    ...loadingMcp([true]),
+    callTool: async (params) => {
+      calls.push(params);
+      return { content: [] };
+    },
+  };
+  await (await gatewayTools(m, async () => {}, undefined, "7")).tool_sesh_weather_forecast.execute({});
+  await (await gatewayTools(m, async () => {})).tool_sesh_weather_forecast.execute({});
+  assert.deepEqual(calls[0]._meta, { "sesh/run": "7" });
+  assert.ok(!("_meta" in calls[1]));
+});
+
+test("the run is read from the gateway's header, digits only", () => {
+  assert.equal(RUN_HEADER, "x-sesh-run");
+  const h = (v) => new Headers(v === undefined ? {} : { [RUN_HEADER]: v });
+  assert.equal(runOf(h("1042")), "1042");
+  assert.equal(runOf(h(undefined)), undefined);
+  assert.equal(runOf(h("1042; drop")), undefined);
+  assert.equal(runOf(h("")), undefined);
+  assert.equal(runOf(h("9".repeat(20))), undefined);
 });
