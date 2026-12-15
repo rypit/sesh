@@ -1,0 +1,62 @@
+name: vulnhunter-badge
+
+# Keeps the README's "VulnHunter passed" badge: the day the newest
+# `vulnhunter` run on main passed (ADR 0075 d12, specs/077). It runs when
+# a `vulnhunter` run ends, and can be run by hand to draw the badge now.
+#
+# It runs no model, no Action and no code of the repository's, and names
+# no secret: it checks nothing out, and reads the day through GitHub's API
+# from the newest successful run of vulnhunter.yml on main, whatever
+# started this one. It writes one file, vulnhunter.json in shields.io's
+# endpoint format, as the only commit of the branch `badges`, which holds
+# nothing else and is replaced each time. main's rule doesn't cover that
+# branch, and a push by the workflow's token starts no workflow.
+on:
+  workflow_run:
+    workflows: [vulnhunter]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: vulnhunter-badge
+  cancel-in-progress: false
+
+jobs:
+  badge:
+    # A run that failed or was cancelled changes nothing.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # replace the `badges` branch
+      actions: read # find the newest passing scan
+    steps:
+      - name: Write the badge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          at=$(gh api "repos/$REPO/actions/workflows/vulnhunter.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].updated_at // ""')
+          if [[ ! "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
+            echo "No passing scan on main yet." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          day=${at:0:10}
+          dir=$(mktemp -d)
+          cd "$dir"
+          git init -q -b badges
+          printf '{"schemaVersion":1,"label":"VulnHunter passed","message":"%s","color":"brightgreen"}\n' "$day" > vulnhunter.json
+          git add vulnhunter.json
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "VulnHunter last passed on $day"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q --force "https://github.com/$REPO.git" HEAD:refs/heads/badges
+          echo "VulnHunter last passed on $day." >> "$GITHUB_STEP_SUMMARY"

@@ -3,7 +3,8 @@
 <div align="center">
 
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
-[![vulnhunter](https://img.shields.io/github/issues-search/rypit/sesh?query=is%3Aissue%20is%3Aopen%20label%3Avulnhunter&label=vulnhunter%20issues)](https://github.com/rypit/sesh/issues?q=is%3Aissue%20is%3Aopen%20label%3Avulnhunter)
+[![VulnHunter issues](https://img.shields.io/github/issues-search/rypit/sesh?query=is%3Aissue%20is%3Aopen%20label%3Avulnhunter&label=VulnHunter%20issues)](https://github.com/rypit/sesh/issues?q=is%3Aissue%20is%3Aopen%20label%3Avulnhunter)
+[![VulnHunter passed](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2Fvulnhunter.json)](https://github.com/rypit/sesh/actions/workflows/vulnhunter.yml?query=branch%3Amain+is%3Asuccess)
 [![license](https://img.shields.io/github/license/rypit/sesh)](LICENSE)
 [![rust](https://img.shields.io/badge/rust-1.97-orange?logo=rust)](rust-toolchain.toml)
 [![last commit](https://img.shields.io/github/last-commit/rypit/sesh)](https://github.com/rypit/sesh/commits/main)
@@ -95,6 +96,8 @@ exploitable. The [`vulnhunter`](.github/workflows/vulnhunter.yml)
 workflow runs it with Claude at a pinned commit and files each new
 finding as an issue labelled
 [`vulnhunter`](https://github.com/rypit/sesh/issues?q=label%3Avulnhunter).
+The badges up top count the open ones and give the day the last scan
+passed.
 When the fix is small it also opens a pull request, which merges only
 once the maintainer approves it and every check passes (ADR 0075). To run
 the same scan in Claude Code, use the `vulnhunter` skill in
