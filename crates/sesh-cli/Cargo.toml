@@ -25,6 +25,7 @@ bcrypt.workspace = true
 tar.workspace = true
 flate2.workspace = true
 sha2.workspace = true
+psl.workspace = true
 age.workspace = true
 
 [target.'cfg(unix)'.dependencies]

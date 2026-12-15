@@ -1,365 +1,367 @@
 # Every engine the pinned SearXNG image ships, by the name sesh.toml's
-# [searxng] engines takes, and how SearXNG ships it: on, disabled (off
-# until enabled) or inactive (left out, often for a missing API key or
-# a CAPTCHA). sesh turns on exactly the engines it is given.
+# [searxng] engines takes, how SearXNG ships it (on, disabled: off
+# until enabled, or inactive: left out, often for a missing API key or
+# a CAPTCHA), and the hosts its code and settings name. sesh turns on
+# exactly the engines it is given, and SearXNG's way out opens only
+# their hosts' domains (specs/083); an engine with no host can't be used.
 # Written by scripts/searxng-engines.sh from:
 # image: searxng/searxng:2026.12.6-760026281@sha256:834fdc3d76da13e1a8e37a76209d327051d0a222ceed5a96d5e55de25fd173fa
-360search	disabled
-360search videos	disabled
-500px	on
-9gag	disabled
-abcnyheter	disabled
-acfun	disabled
-astrophysics data system	inactive
-alpine linux packages	disabled
-annas archive	disabled
-ansa	disabled
-apk mirror	disabled
-apple app store	disabled
-ahmia	on
-anaconda	disabled
-arch linux wiki	on
-nixos wiki	disabled
-artic	disabled
-artstation	disabled
-arxiv	on
-authentic	inactive
-avalw	inactive
-ayo	inactive
-azure	inactive
-bandcamp	on
-baidu	disabled
-baidu images	disabled
-baidu kaifa	disabled
-wikipedia	on
-bilibili	disabled
-bing	disabled
-bing images	on
-bing news	on
-bing videos	on
-bitchute	disabled
-bitbucket	disabled
-boardreader	disabled
-bpb	disabled
-btdigg	disabled
-openverse	disabled
-media.ccc.de	disabled
-cachy os packages	disabled
-chefkoch	on
-chinaso news	inactive
-cl0q	inactive
-cloudflareai	inactive
-core.ac.uk	inactive
-crossref	disabled
-crowdview	disabled
-yep	disabled
-currency	on
-deezer	disabled
-destatis	disabled
-deviantart	inactive
-devicons	disabled
-ddg definitions	disabled
-docker hub	on
-encyclosearch	disabled
-europepmc	on
-erowid	disabled
-elasticsearch	inactive
-wikidata	on
-dogpile	inactive
-dogpile images	inactive
-dogpile videos	inactive
-dogpile news	inactive
-duckduckgo	on
-duckduckgo web	disabled
-duckduckgo images	on
-duckduckgo videos	on
-duckduckgo news	on
-duckduckgo weather	disabled
-apple maps	disabled
-emojipedia	disabled
-tineye	disabled
-etymonline	on
-ebay	inactive
-ecosystems	inactive
-1x	on
-fastbot	disabled
-fdroid	disabled
-findborg	inactive
-findborg images	inactive
-findborg videos	inactive
-findborg news	inactive
-findfiles	disabled
-findfiles images	disabled
-findfiles videos	disabled
-findfiles music	disabled
-findthatmeme	disabled
-fireball	disabled
-fireball news	disabled
-fireball videos	disabled
-flaticon	disabled
-flickr	disabled
-flickr_api	inactive
-free software directory	disabled
-freesound	inactive
-frinkiac	disabled
-fynd	disabled
-fyyd	disabled
-gabanza	disabled
-geizhals	disabled
-genius	on
-gentoo	on
-giphy	disabled
-gitlab	disabled
-github	on
-github code	inactive
-codeberg	disabled
-gitea.com	disabled
-gmx	disabled
-goodreads	disabled
-google	disabled
-google images	disabled
-google news	on
-google videos	on
-google cse	on
-google cse images	on
-google scholar	on
-google play apps	disabled
-google play movies	disabled
-grokipedia	inactive
-material icons	disabled
-habrahabr	disabled
-hackernews	disabled
-hex	disabled
-crates.io	disabled
-hoogle	on
-iconify	disabled
-iseek	inactive
-il post	disabled
-huggingface	disabled
-huggingface datasets	disabled
-huggingface spaces	disabled
-imdb	disabled
-imgur	disabled
-ina	disabled
-ipernity	disabled
-iqiyi	disabled
-jina	inactive
-kavunka demo	inactive
-keenable	inactive
-kozmonavt	inactive
-jisho	disabled
-kickass	on
-kukei	inactive
-lemmy communities	on
-lemmy users	on
-lemmy posts	on
-lemmy comments	on
-library genesis	disabled
-z-library	inactive
-libretranslate	inactive
-littlelayer	inactive
-lingva	on
-lobste.rs	disabled
-lucide	disabled
-luxxle	inactive
-luxxle images	inactive
-luxxle videos	inactive
-luxxle news	inactive
-magnific	disabled
-marginalia	inactive
-mastodon users	on
-mastodon hashtags	on
-mdn	on
-metacpan	disabled
-microsoft learn	disabled
-mixcloud	on
-mozhi	disabled
-mwmbl	disabled
-neocities	inactive
-niconico	disabled
-npm	disabled
-nuget	disabled
-nyaa	disabled
-mankier	on
-odysee	disabled
-ollama	disabled
-openairedatasets	on
-openairepublications	on
-openalex	disabled
-openclipart	inactive
-openlibrary	disabled
-openmeteo	disabled
-openstreetmap	on
-openrepos	disabled
-packagist	disabled
-pdbe	on
-pexels	on
-photon	on
-picjumbo	on
-pinterest	on
-piped	inactive
-piped.music	inactive
-piratebay	on
-pixabay images	disabled
-pixabay videos	disabled
-pixiv	inactive
-podchaser	disabled
-pub.dev	disabled
-public domain image archive	disabled
-pubmed	on
-purili	inactive
-purili images	inactive
-purili news	inactive
-pypi	on
-quark	disabled
-quark images	disabled
-qwant	disabled
-qwant news	disabled
-qwant images	disabled
-qwant videos	disabled
-radio browser	on
-rawweb	inactive
-readerfunded	inactive
-reuters	on
-rottentomatoes	disabled
-searchmysite	disabled
-searchrockit	inactive
-searchrockit images	inactive
-searchrockit news	inactive
-selfhst icons	disabled
-sepiasearch	on
-shopify stock	on
-sogou	disabled
-sogou images	disabled
-sogou videos	disabled
-sogou wechat	disabled
-soundcloud	on
-stackoverflow	on
-stocksnap	on
-askubuntu	on
-superuser	on
-discuss.python	disabled
-caddy.community	disabled
-pi-hole.community	disabled
-privacywall	disabled
-privacywall images	disabled
-privacywall videos	disabled
-seekninja	inactive
-semantic scholar	on
-springer nature	inactive
-startpage	inactive
-startpage news	inactive
-startpage images	inactive
-steam	disabled
-tokyotoshokan	disabled
-solidtorrents	on
-tagesschau	disabled
-tiger	inactive
-tiger news	inactive
-tmdb	disabled
-tonline	inactive
-tonline images	inactive
-tonline videos	inactive
-tonline news	inactive
-torch	on
-Torznab EZTV	inactive
-tusksearch	disabled
-tusksearch images	disabled
-tusksearch videos	disabled
-tusksearch news	disabled
-unsplash	on
-unobtanium	inactive
-yandex	disabled
-yandex images	disabled
-yandex api	inactive
-yandex music	disabled
-yahoo	disabled
-yahoo news	inactive
-youtube	on
-youtube_api	inactive
-dailymotion	on
-vimeo	on
-wiby	disabled
-wikibooks	disabled
-wikinews	on
-wikiquote	disabled
-wikisource	disabled
-wikispecies	disabled
-wiktionary	on
-wikiversity	disabled
-wikivoyage	disabled
-wikicommons.images	on
-wikicommons.videos	on
-wikicommons.audio	on
-wikicommons.files	on
-wolframalpha	disabled
-wolframalpha_api	inactive
-dictzone	on
-mymemory translated	on
-1337x	disabled
-duden	disabled
-seznam	disabled
-deepl	inactive
-mojeek	inactive
-mojeek images	inactive
-mojeek news	inactive
-moviepilot	disabled
-national vulnerability database	disabled
-naver	disabled
-naver images	disabled
-naver news	disabled
-naver videos	disabled
-neosearch	inactive
-rubygems	disabled
-peertube	disabled
-mediathekviewweb	disabled
-yacy	disabled
-yacy images	disabled
-rumble	disabled
-reloado	disabled
-repology	inactive
-resulthunter	disabled
-resulthunter images	disabled
-searchch	disabled
-searchzee	inactive
-searchzee news	inactive
-startpagina	inactive
-startpagina images	inactive
-startpagina videos	inactive
-startpagina news	inactive
-swisscows	inactive
-swisscows images	inactive
-swisscows videos	inactive
-swisscows news	inactive
-wordnik	on
-woxikon.de synonyme	disabled
-tootfinder	on
-uxwing	disabled
-voidlinux	disabled
-vuhuv	disabled
-vuhuv images	disabled
-vuhuv videos	disabled
-wallhaven	inactive
-wikimini	disabled
-wttr.in	on
-xonaly	inactive
-xprivo	inactive
-xprivo news	inactive
-xprivo videos	inactive
-zapmeta	disabled
-braveapi	inactive
-brave	disabled
-brave.images	on
-brave.videos	on
-brave.news	on
-exaapi	inactive
-lib.rs	disabled
-sourcehut	disabled
-bt4g	on
-pkg.go.dev	disabled
-senscritique	disabled
-minecraft wiki	disabled
-sina	inactive
-metacrawler	inactive
-zoo search	inactive
-s1search	inactive
+360search	disabled	www.so.com
+360search videos	disabled	tv.360kan.com
+500px	on	500px.com api-neo.500px.com
+9gag	disabled	9gag.com
+abcnyheter	disabled	abcnyheter.no startsiden.abcnyheter.no
+acfun	disabled	www.acfun.cn
+astrophysics data system	inactive	api.adsabs.harvard.edu ui.adsabs.harvard.edu
+alpine linux packages	disabled	pkgs.alpinelinux.org www.alpinelinux.org
+annas archive	disabled	annas-archive.gd annas-archive.gl annas-archive.pk annas-archive.vg
+ansa	disabled	www.ansa.it
+apk mirror	disabled	www.apkmirror.com
+apple app store	disabled	itunes.apple.com www.apple.com
+ahmia	on	juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion
+anaconda	disabled	anaconda.org
+arch linux wiki	on	wiki.archlinux.org
+nixos wiki	disabled	wiki.nixos.org wikipedia.org
+artic	disabled	api.artic.edu www.artic.edu
+artstation	disabled	www.artstation.com
+arxiv	on	arxiv.org export.arxiv.org
+authentic	inactive	authentic.inbeta.cc
+avalw	inactive	avalw.com avalw.org
+ayo	inactive	search.ayo.de
+azure	inactive	www.portal.azure.com
+bandcamp	on	bandcamp.com
+baidu	disabled	image.baidu.com www.baidu.com
+baidu images	disabled	image.baidu.com www.baidu.com
+baidu kaifa	disabled	image.baidu.com www.baidu.com
+wikipedia	on	www.wikipedia.org
+bilibili	disabled	api.bilibili.com www.bilibili.com
+bing	disabled	www.bing.com
+bing images	on	www.bing.com
+bing news	on	www.bing.com
+bing videos	on	www.bing.com
+bitchute	disabled	api.bitchute.com bitchute.com
+bitbucket	disabled	bitbucket.org
+boardreader	disabled	boardreader.com
+bpb	disabled	www.bpb.de
+btdigg	disabled	btdig.com
+openverse	disabled	api.openverse.org openverse.org
+media.ccc.de	disabled	api.media.ccc.de media.ccc.de
+cachy os packages	disabled	cachyos.org packages.cachyos.org
+chefkoch	on	api.chefkoch.de www.chefkoch.de
+chinaso news	inactive	www.chinaso.com
+cl0q	inactive	cl0q.com
+cloudflareai	inactive	ai.cloudflare.com
+core.ac.uk	inactive	api.core.ac.uk core.ac.uk
+crossref	disabled	api.crossref.org www.crossref.org
+crowdview	disabled	crowdview-next-js.onrender.com crowdview.ai
+yep	disabled	api.yep.com yep.com
+currency	on	duckduckgo.com
+deezer	disabled	api.deezer.com deezer.com
+destatis	disabled	www.destatis.de
+deviantart	inactive	www.deviantart.com
+devicons	disabled	cdn.jsdelivr.net devicon.dev
+ddg definitions	disabled	api.duckduckgo.com duckduckgo.com
+docker hub	on	hub.docker.com
+encyclosearch	disabled	encyclosearch.org
+europepmc	on	europepmc.org www.ebi.ac.uk
+erowid	disabled	www.erowid.org
+elasticsearch	inactive	www.elastic.co
+wikidata	on	query.wikidata.org wikidata.org www.wikidata.org
+dogpile	inactive	www.dogpile.com
+dogpile images	inactive	www.dogpile.com
+dogpile videos	inactive	www.dogpile.com
+dogpile news	inactive	www.dogpile.com
+duckduckgo	on	html.duckduckgo.com lite.duckduckgo.com
+duckduckgo web	disabled	duckduckgo.com
+duckduckgo images	on	duckduckgo.com
+duckduckgo videos	on	duckduckgo.com
+duckduckgo news	on	duckduckgo.com
+duckduckgo weather	disabled	duckduckgo.com
+apple maps	disabled	api.apple-mapkit.com www.apple.com
+emojipedia	disabled	emojipedia.org
+tineye	disabled	tineye.com
+etymonline	on	etymonline.com www.etymonline.com
+ebay	inactive	www.ebay.com
+ecosystems	inactive	ecosyste.ms packages.ecosyste.ms
+1x	on	1x.com gallery.1x.com
+fastbot	disabled	fastbot.de
+fdroid	disabled	f-droid.org search.f-droid.org
+findborg	inactive	www.findborg.com
+findborg images	inactive	www.findborg.com
+findborg videos	inactive	www.findborg.com
+findborg news	inactive	www.findborg.com
+findfiles	disabled	findfiles.net
+findfiles images	disabled	findfiles.net
+findfiles videos	disabled	findfiles.net
+findfiles music	disabled	findfiles.net
+findthatmeme	disabled	findthatmeme.com
+fireball	disabled	fireball.com
+fireball news	disabled	fireball.com
+fireball videos	disabled	fireball.com
+flaticon	disabled	www.flaticon.com
+flickr	disabled	www.flickr.com
+flickr_api	inactive	api.flickr.com www.flickr.com
+free software directory	disabled	directory.fsf.org wikipedia.org
+freesound	inactive	freesound.org
+frinkiac	disabled	frinkiac.com
+fynd	disabled	fynd.bot
+fyyd	disabled	api.fyyd.de fyyd.de
+gabanza	disabled	www.gabanza.com
+geizhals	disabled	geizhals.de
+genius	on	genius.com
+gentoo	on	wiki.gentoo.org wikipedia.org
+giphy	disabled	api.giphy.com giphy.com
+gitlab	disabled	gitlab.com
+github	on	api.github.com github.com
+github code	inactive	api.github.com github.com
+codeberg	disabled	about.gitea.com codeberg.org
+gitea.com	disabled	about.gitea.com gitea.com
+gmx	disabled	search.gmx.com
+goodreads	disabled	www.goodreads.com
+google	disabled	www.google.com
+google images	disabled	images.google.com
+google news	on	www.google.com
+google videos	on	www.google.com
+google cse	on	www.google.com
+google cse images	on	www.google.com
+google scholar	on	scholar.google.com
+google play apps	disabled	play.google.com
+google play movies	disabled	play.google.com
+grokipedia	inactive	grokipedia.com
+material icons	disabled	fonts.google.com fonts.gstatic.com
+habrahabr	disabled	habr.com
+hackernews	disabled	hn.algolia.com news.ycombinator.com
+hex	disabled	hex.pm
+crates.io	disabled	crates.io
+hoogle	on	hoogle.haskell.org
+iconify	disabled	api.iconify.design iconify.design
+iseek	inactive	api.iseek.com www.iseek.com
+il post	disabled	api.ilpost.org www.ilpost.it
+huggingface	disabled	huggingface.co
+huggingface datasets	disabled	huggingface.co
+huggingface spaces	disabled	huggingface.co
+imdb	disabled	imdb.com v2.sg.media-imdb.com
+imgur	disabled	imgur.com
+ina	disabled	www.ina.fr
+ipernity	disabled	www.ipernity.com
+iqiyi	disabled	mesh.if.iqiyi.com www.iqiyi.com
+jina	inactive	jina.ai s.jina.ai
+kavunka demo	inactive	kavunka.net
+keenable	inactive	api.keenable.ai keenable.ai
+kozmonavt	inactive	kozmonavt.su
+jisho	disabled	jisho.org
+kickass	on	kat.am kickass.sx kickasstorrent.cr kickasstorrents.cr kickasstorrents.to
+kukei	inactive	kukei.eu
+lemmy communities	on	lemmy.ml
+lemmy users	on	lemmy.ml
+lemmy posts	on	lemmy.ml
+lemmy comments	on	lemmy.ml
+library genesis	disabled	libgen.fun libgen.rs
+z-library	inactive	zlibrary-global.se
+libretranslate	inactive	libretranslate.com
+littlelayer	inactive	litterlayer.com littlelayer.com
+lingva	on	github.com lingva.ml
+lobste.rs	disabled	lobste.rs
+lucide	disabled	cdn.jsdelivr.net lucide.dev
+luxxle	inactive	luxxle.com
+luxxle images	inactive	luxxle.com
+luxxle videos	inactive	luxxle.com
+luxxle news	inactive	luxxle.com
+magnific	disabled	www.magnific.com
+marginalia	inactive	api2.marginalia-search.com marginalia.nu
+mastodon users	on	joinmastodon.org mastodon.social
+mastodon hashtags	on	joinmastodon.org mastodon.social
+mdn	on	developer.mozilla.org
+metacpan	disabled	fastapi.metacpan.org metacpan.org
+microsoft learn	disabled	learn.microsoft.com
+mixcloud	on	api.mixcloud.com www.mixcloud.com
+mozhi	disabled	codeberg.org mozhi.aryak.me nyc1.mz.ggtyler.dev translate.bus-hit.me
+mwmbl	disabled	api.mwmbl.org github.com
+neocities	inactive	neocities.org
+niconico	disabled	embed.nicovideo.jp www.nicovideo.jp
+npm	disabled	api.npms.io npms.io
+nuget	disabled	api.nuget.org nuget.org
+nyaa	disabled	nyaa.si
+mankier	on	www.mankier.com
+odysee	disabled	lighthouse.odysee.tv odysee.com
+ollama	disabled	ollama.com
+openairedatasets	on	api.openaire.eu www.openaire.eu
+openairepublications	on	api.openaire.eu www.openaire.eu
+openalex	disabled	api.openalex.org openalex.org
+openclipart	inactive	openclipart.org
+openlibrary	disabled	openlibrary.org
+openmeteo	disabled	api.open-meteo.com geocoding-api.open-meteo.com open-meteo.com
+openstreetmap	on	graphhopper.com nominatim.openstreetmap.org openstreetmap.org www.openstreetmap.org
+openrepos	disabled	openrepos.net
+packagist	disabled	packagist.org
+pdbe	on	www.ebi.ac.uk
+pexels	on	www.pexels.com
+photon	on	openstreetmap.org photon.komoot.io
+picjumbo	on	picjumbo.com
+pinterest	on	www.pinterest.com
+piped	inactive	api.piped.private.coffee github.com pipedapi.ducks.party srv.piped.video
+piped.music	inactive	github.com
+piratebay	on	apibay.org thepiratebay.org
+pixabay images	disabled	pixabay.com
+pixabay videos	disabled	pixabay.com
+pixiv	inactive	www.pixiv.net
+podchaser	disabled	api.podchaser.com www.podchaser.com
+pub.dev	disabled	pub.dev
+public domain image archive	disabled	pdimagearchive.org
+pubmed	on	eutils.ncbi.nlm.nih.gov www.ncbi.nlm.nih.gov
+purili	inactive	puri.li
+purili images	inactive	puri.li
+purili news	inactive	puri.li
+pypi	on	pypi.org
+quark	disabled	quark.sm.cn
+quark images	disabled	quark.sm.cn
+qwant	disabled	api.qwant.com www.qwant.com
+qwant news	disabled	api.qwant.com www.qwant.com
+qwant images	disabled	api.qwant.com www.qwant.com
+qwant videos	disabled	api.qwant.com www.qwant.com
+radio browser	on	www.radio-browser.info
+rawweb	inactive	api.rawweb.org rawweb.org
+readerfunded	inactive	readerfunded.com
+reuters	on	www.reuters.com
+rottentomatoes	disabled	www.rottentomatoes.com
+searchmysite	disabled	searchmysite.net
+searchrockit	inactive	searchrockit.com
+searchrockit images	inactive	searchrockit.com
+searchrockit news	inactive	searchrockit.com
+selfhst icons	disabled	cdn.jsdelivr.net selfh.st
+sepiasearch	on	sepiasearch.org
+shopify stock	on	www.shopify.com
+sogou	disabled	www.sogou.com
+sogou images	disabled	pic.sogou.com
+sogou videos	disabled	v.sogou.com
+sogou wechat	disabled	weixin.sogou.com
+soundcloud	on	api-v2.soundcloud.com soundcloud.com
+stackoverflow	on	api.stackexchange.com stackexchange.com
+stocksnap	on	cdn.stocksnap.io stocksnap.io
+askubuntu	on	api.stackexchange.com stackexchange.com
+superuser	on	api.stackexchange.com stackexchange.com
+discuss.python	disabled	discourse.org discuss.python.org
+caddy.community	disabled	caddy.community discourse.org
+pi-hole.community	disabled	discourse.org discourse.pi-hole.net
+privacywall	disabled	privacywall.org www.privacywall.org
+privacywall images	disabled	privacywall.org www.privacywall.org
+privacywall videos	disabled	privacywall.org www.privacywall.org
+seekninja	inactive	seek.ninja
+semantic scholar	on	www.semanticscholar.org
+springer nature	inactive	api.springernature.com www.springernature.com
+startpage	inactive	startpage.com www.startpage.com
+startpage news	inactive	startpage.com www.startpage.com
+startpage images	inactive	startpage.com www.startpage.com
+steam	disabled	store.steampowered.com
+tokyotoshokan	disabled	www.tokyotosho.info
+solidtorrents	on	bitsearch.to solidtorrents.to www.solidtorrents.to
+tagesschau	disabled	tagesschau.de www.tagesschau.de
+tiger	inactive	tiger.ch
+tiger news	inactive	tiger.ch
+tmdb	disabled	www.themoviedb.org
+tonline	inactive	suche.t-online.de
+tonline images	inactive	suche.t-online.de
+tonline videos	inactive	suche.t-online.de
+tonline news	inactive	suche.t-online.de
+torch	on	xmh57jrknzkhv6y3ls3ubitzfqnkrwxhopf5aygthi7d6rplyvk3noyd.onion
+Torznab EZTV	inactive	
+tusksearch	disabled	api.tusksearch.com tusksearch.com
+tusksearch images	disabled	api.tusksearch.com tusksearch.com
+tusksearch videos	disabled	api.tusksearch.com tusksearch.com
+tusksearch news	disabled	api.tusksearch.com tusksearch.com
+unsplash	on	unsplash.com
+unobtanium	inactive	unobtanium.rocks
+yandex	disabled	yandex.com
+yandex images	disabled	yandex.com
+yandex api	inactive	searchapi.api.cloud.yandex.net yandex.cloud
+yandex music	disabled	music.yandex.ru
+yahoo	disabled	search.yahoo.com
+yahoo news	inactive	news.search.yahoo.com news.yahoo.com
+youtube	on	www.youtube.com
+youtube_api	inactive	www.googleapis.com www.youtube.com
+dailymotion	on	api.dailymotion.com www.dailymotion.com
+vimeo	on	api.vimeo.com vimeo.com
+wiby	disabled	wiby.me
+wikibooks	disabled	wikibooks.org wikipedia.org www.wikibooks.org
+wikinews	on	wikinews.org wikipedia.org www.wikinews.org
+wikiquote	disabled	wikipedia.org wikiquote.org www.wikiquote.org
+wikisource	disabled	wikipedia.org wikisource.org www.wikisource.org
+wikispecies	disabled	species.wikimedia.org wikipedia.org
+wiktionary	on	wikipedia.org wiktionary.org www.wiktionary.org
+wikiversity	disabled	wikipedia.org wikiversity.org www.wikiversity.org
+wikivoyage	disabled	wikipedia.org wikivoyage.org www.wikivoyage.org
+wikicommons.images	on	commons.wikimedia.org
+wikicommons.videos	on	commons.wikimedia.org
+wikicommons.audio	on	commons.wikimedia.org
+wikicommons.files	on	commons.wikimedia.org
+wolframalpha	disabled	www.wolframalpha.com
+wolframalpha_api	inactive	api.wolframalpha.com www.wolframalpha.com
+dictzone	on	dictzone.com
+mymemory translated	on	api.mymemory.translated.net mymemory.translated.net
+1337x	disabled	1337x.to
+duden	disabled	www.duden.de
+seznam	disabled	search.seznam.cz www.seznam.cz
+deepl	inactive	api-free.deepl.com deepl.com
+mojeek	inactive	mojeek.com www.mojeek.com
+mojeek images	inactive	mojeek.com www.mojeek.com
+mojeek news	inactive	mojeek.com www.mojeek.com
+moviepilot	disabled	assets.cdn.moviepilot.de www.moviepilot.de
+national vulnerability database	disabled	nvd.nist.gov
+naver	disabled	search.naver.com
+naver images	disabled	search.naver.com
+naver news	disabled	search.naver.com
+naver videos	disabled	search.naver.com
+neosearch	inactive	neosearch.org
+rubygems	disabled	rubygems.org
+peertube	disabled	joinpeertube.org peer.tube
+mediathekviewweb	disabled	mediathekviewweb.de
+yacy	disabled	yacy.net yacy.searchlab.eu
+yacy images	disabled	yacy.net
+rumble	disabled	rumble.com
+reloado	disabled	reloado.com
+repology	inactive	repology.org
+resulthunter	disabled	resulthunter.com
+resulthunter images	disabled	resulthunter.com
+searchch	disabled	search.ch
+searchzee	inactive	searchzee.com
+searchzee news	inactive	searchzee.com
+startpagina	inactive	search.kompas.services startpagina.nl
+startpagina images	inactive	search.kompas.services startpagina.nl
+startpagina videos	inactive	search.kompas.services startpagina.nl
+startpagina news	inactive	search.kompas.services startpagina.nl
+swisscows	inactive	api.swisscows.com swisscows.com
+swisscows images	inactive	api.swisscows.com swisscows.com
+swisscows videos	inactive	api.swisscows.com swisscows.com
+swisscows news	inactive	api.swisscows.com swisscows.com
+wordnik	on	www.wordnik.com
+woxikon.de synonyme	disabled	synonyme.woxikon.de www.woxikon.de
+tootfinder	on	www.tootfinder.ch
+uxwing	disabled	uxwing.com
+voidlinux	disabled	github.com voidlinux.org xq-api.voidlinux.org
+vuhuv	disabled	vuhuv.com
+vuhuv images	disabled	vuhuv.com
+vuhuv videos	disabled	vuhuv.com
+wallhaven	inactive	wallhaven.cc
+wikimini	disabled	fr.wikimini.org wikimini.org
+wttr.in	on	wttr.in
+xonaly	inactive	xonaly.com
+xprivo	inactive	www.xprivo.com
+xprivo news	inactive	www.xprivo.com
+xprivo videos	inactive	www.xprivo.com
+zapmeta	disabled	www.zapmeta.com
+braveapi	inactive	api.search.brave.com
+brave	disabled	search.brave.com
+brave.images	on	search.brave.com
+brave.videos	on	search.brave.com
+brave.news	on	search.brave.com
+exaapi	inactive	api.exa.ai exa.ai
+lib.rs	disabled	lib.rs
+sourcehut	disabled	sourcehut.org sr.ht
+bt4g	on	bt4gprx.com
+pkg.go.dev	disabled	pkg.go.dev
+senscritique	disabled	apollo.senscritique.com www.senscritique.com
+minecraft wiki	disabled	minecraft.wiki wikipedia.org
+sina	inactive	search.sina.com.cn
+metacrawler	inactive	s1search.co search.metacrawler.com
+zoo search	inactive	s1search.co search.zoo.com
+s1search	inactive	s1search.co search.answers.com

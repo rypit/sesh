@@ -1,6 +1,6 @@
 # 0071. One way out per service, encrypted backups, and the images sesh names
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0079
 - **Date**: 2026-12-13
 - **Feature**: specs/073-stack-backups
 - **Supersedes / Amends**: amends ADR 0024 (backups are encrypted and leave the secret store's key out), ADR 0026 (its host egress follow-up), ADR 0052 (no way out for four more services) and ADR 0063 (the operator's shell reaches Compose only through an allowlist)
@@ -73,4 +73,5 @@ aged the browser image (F27).
 - A test stack's `SESH_*_IMAGE` overrides no longer reach a household
   stack; a `sesh up` with one set refuses.
 - SearXNG and Miniflux reach any public web server, not only their
-  engines or feeds; narrowing that is a later choice.
+  engines or feeds; narrowing that is a later choice (SearXNG's: ADR
+  0079).

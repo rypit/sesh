@@ -610,6 +610,22 @@ fn every_network_path_is_the_layouts(s: &Stack) {
     }
 
     s.step(
+        "L-EGR-035",
+        "SearXNG's way out opens only its engines' domains: another public host is refused before any lookup (specs/083, #198)",
+    );
+    let refused = "not a place this service goes";
+    let other = through_proxy(s, "searxng", "searxng-out:3128", "example.com:443");
+    assert!(
+        other.starts_with("HTTP/1.1 403") && other.contains(refused),
+        "#198: searxng-out opened a host no engine names: {other:?}"
+    );
+    let engine = through_proxy(s, "searxng", "searxng-out:3128", "search.brave.com:443");
+    assert!(
+        !engine.contains(refused),
+        "#198: searxng-out refused a default engine's host: {engine:?}"
+    );
+
+    s.step(
         "L-OPS-045",
         "`sesh doctor`'s network-layout fails naming the service and the network when a container is on an extra network, and passes when put right",
     );
@@ -639,6 +655,35 @@ fn every_network_path_is_the_layouts(s: &Stack) {
     }
     let (st, detail) = s.check("secret-store-port");
     assert_eq!(st, "pass", "specs/067: {detail}");
+}
+
+/// The first line and body of the proxy at `proxy`'s answer to a CONNECT
+/// for `target`, asked from `service`'s network namespace with bash from
+/// the gateway image.
+fn through_proxy(s: &Stack, service: &str, proxy: &str, target: &str) -> String {
+    let id = s.container(service);
+    assert!(!id.is_empty(), "{service} isn't running");
+    let (host, port) = proxy.rsplit_once(':').unwrap();
+    let script = format!(
+        "exec 3<>/dev/tcp/{host}/{port} || exit 1\n\
+         printf 'CONNECT {target} HTTP/1.1\\r\\nHost: {target}\\r\\n\\r\\n' >&3\n\
+         timeout 20 head -c 512 <&3\n"
+    );
+    let out = Command::new("docker")
+        .args([
+            "run",
+            "--rm",
+            "--network",
+            &format!("container:{id}"),
+            "--entrypoint",
+            "bash",
+            "sesh-gateway:dev",
+            "-c",
+            &script,
+        ])
+        .output()
+        .expect("docker run");
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// Whether `service`'s published `port` (as `8080/tcp`) binds loopback only.
