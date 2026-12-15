@@ -3,7 +3,7 @@
 <div align="center">
 
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
-[![vulnhunter](https://github.com/rypit/sesh/actions/workflows/vulnhunter.yml/badge.svg)](https://github.com/rypit/sesh/actions/workflows/vulnhunter.yml)
+[![vulnhunter](https://img.shields.io/github/issues-search/rypit/sesh?query=is%3Aissue%20is%3Aopen%20label%3Avulnhunter&label=vulnhunter%20issues)](https://github.com/rypit/sesh/issues?q=is%3Aissue%20is%3Aopen%20label%3Avulnhunter)
 [![license](https://img.shields.io/github/license/rypit/sesh)](LICENSE)
 [![rust](https://img.shields.io/badge/rust-1.97-orange?logo=rust)](rust-toolchain.toml)
 [![last commit](https://img.shields.io/github/last-commit/rypit/sesh)](https://github.com/rypit/sesh/commits/main)
