@@ -2835,6 +2835,7 @@ dependencies = [
  "jiff",
  "pdf-writer",
  "psl",
+ "regex-automata",
  "reqwest",
  "rmcp",
  "schemars",

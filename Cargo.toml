@@ -73,6 +73,9 @@ url = "2"
 # The public-suffix list, built into the binary: a standing rule never
 # widens to a whole public suffix (threat model F21, ADR 0068).
 psl = "2"
+# ClearURLs' rules in a reply's link check (specs/090, ADR 0086): the
+# regex engine already in the tree through tracing-subscriber.
+regex-automata = "0.4"
 # specs/073: `sesh backup` encrypts its archive with a passphrase (scrypt
 # and ChaCha20-Poly1305, the age format), and restore checks it.
 age = { version = "0.13", default-features = false }
