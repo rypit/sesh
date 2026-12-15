@@ -29,7 +29,8 @@ const SECRET: &str = "jwt-test-secret";
 fn jwt(sub: &str) -> String {
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let h = b64.encode(json!({"alg": "HS256"}).to_string());
-    let p = b64.encode(json!({"sub": sub, "exp": 4_000_000_000i64}).to_string());
+    let at = crate::core::testing::world::START;
+    let p = b64.encode(json!({"sub": sub, "iat": at, "exp": at + 300}).to_string());
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(SECRET.as_bytes()).unwrap();
     mac.update(format!("{h}.{p}").as_bytes());
     format!("{h}.{p}.{}", b64.encode(mac.finalize().into_bytes()))

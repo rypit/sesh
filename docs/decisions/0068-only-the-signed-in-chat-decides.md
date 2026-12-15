@@ -1,6 +1,6 @@
 # 0068. Only the person's signed-in chat decides an ask
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0077 (d1: a service's confirmation is answered the same way)
 - **Date**: 2026-12-13
 - **Feature**: specs/070-approvals-access
 - **Supersedes / Amends**: amends ADR 0007, ADR 0016, ADR 0018 (the one-time approval link), ADR 0023 (standing rules), ADR 0045 d6 (a grant's consent)

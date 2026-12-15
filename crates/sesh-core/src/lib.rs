@@ -1062,7 +1062,9 @@ pub struct GatewaySettings {
     /// The home's own addresses on the internet (its router's WAN
     /// address), which the gateway refuses wherever it refuses the home
     /// network, so a page can't reach the router's outside face
-    /// (specs/072 FR-006). Unset, only private addresses are refused.
+    /// (specs/072 FR-006), and so do the proxies of the services that
+    /// fetch from the internet (specs/081 FR-002). Unset, only private
+    /// addresses are refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own_addresses: Vec<std::net::IpAddr>,
 }

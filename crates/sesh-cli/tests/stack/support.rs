@@ -1092,15 +1092,23 @@ impl Stack {
             .and_then(|c| c.last())
             .and_then(Value::as_str)
             .unwrap_or_else(|| panic!("no pending ask: {v}"));
+        self.in_chat(user, card)
+    }
+
+    /// A card in `user`'s chat whose press counts only once their
+    /// signed-in chat sends it: an ask's, or a service's confirmation's
+    /// (ADR 0077 d1).
+    pub(crate) fn in_chat(&self, user: &str, link: &str) -> Ask {
         Ask {
-            card: Card::from_link(card),
+            card: Card::from_link(link),
             owner: user.to_string(),
             admin: self.secret("SESH_GATEWAY_ADMIN_TOKEN"),
         }
     }
 }
 
-/// An ask's card in a person's chat. A press on it decides nothing: it
+/// An ask's (or a confirmation's) card in a person's chat. A press on it
+/// decides nothing: it
 /// gives the words to send in the person's signed-in chat, which the
 /// test stack's admin port takes as Open WebUI's relay would (threat
 /// model F6).
@@ -1333,7 +1341,7 @@ pub(crate) fn webui_jwt(secret: &str, sub: &str) -> String {
         .unwrap()
         .as_secs();
     let h = b64.encode(json!({"alg": "HS256", "typ": "JWT"}).to_string());
-    let p = b64.encode(json!({"sub": sub, "exp": now + 300}).to_string());
+    let p = b64.encode(json!({"sub": sub, "iat": now, "exp": now + 300}).to_string());
     let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(format!("{h}.{p}").as_bytes());
     format!("{h}.{p}.{}", b64.encode(mac.finalize().into_bytes()))

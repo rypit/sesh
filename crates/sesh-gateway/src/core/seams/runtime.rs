@@ -6,6 +6,7 @@
 //! same rules as a chat's ([`crate::core::relay::reply`]).
 
 use super::keys::Keys;
+use crate::core::cx::RunId;
 use crate::core::relay::Events;
 use crate::core::relay::reply;
 use crate::core::runs::scheduler::{Reply, RunRequest, Runtime, RuntimeFailed};
@@ -13,6 +14,11 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The header that names the run a turn belongs to (ADR 0078): the
+/// runtime sends it back on each of the turn's tool calls, so a call is
+/// counted in its own run, never in a later one.
+pub const RUN_HEADER: &str = "x-sesh-run";
 
 /// The most of a background run's reply kept.
 pub const RUN_TEXT_MAX: usize = 64 * 1024;
@@ -45,16 +51,18 @@ impl Runtimes {
 
     /// Forwards a chat's request, as the relay made it, with only the
     /// headers it passes on (the runtime's key from Open WebUI, the body's
-    /// type, what it accepts).
+    /// type, what it accepts) and the chat's run.
     pub async fn chat(
         &self,
         agent: &str,
+        run: RunId,
         headers: reqwest::header::HeaderMap,
         body: Vec<u8>,
     ) -> Result<reqwest::Response, RuntimeFailed> {
         self.http
             .post(self.url(agent, "/v1/chat/completions"))
             .headers(headers)
+            .header(RUN_HEADER, run.0.to_string())
             .body(body)
             .send()
             .await
@@ -121,6 +129,7 @@ impl Runtime for Runtimes {
                 .http
                 .post(self.url(&req.agent.0, "/v1/chat/completions"))
                 .bearer_auth(key)
+                .header(RUN_HEADER, req.run.0.to_string())
                 .json(&body)
                 .send()
                 .await
@@ -173,7 +182,9 @@ mod tests {
                 let s2 = s2.clone();
                 async move {
                     let auth = h["authorization"].to_str().unwrap().to_string();
-                    s2.lock().unwrap().push((auth, b));
+                    // The run named (ADR 0078), for its tool calls.
+                    let run = h[RUN_HEADER].to_str().unwrap().to_string();
+                    s2.lock().unwrap().push((format!("{auth} {run}"), b));
                     let ev = |v: Value| format!("data: {v}\n\n");
                     let mut out = ev(json!({"choices": [{"index": 0, "delta": {"content": "Done "}}]}));
                     // What Open WebUI would act on is dropped.
@@ -205,7 +216,7 @@ mod tests {
         let reply = rt.run(&req).await.unwrap();
         assert_eq!(reply.text, "Done it.");
         let (auth, body) = seen.lock().unwrap()[0].clone();
-        assert_eq!(auth, "Bearer rk-a1");
+        assert_eq!(auth, "Bearer rk-a1 1000");
         let m = body["messages"].as_array().unwrap();
         assert_eq!(m[0]["content"], "IDENTITY");
         assert_eq!(m[1]["content"], "CONTEXT");

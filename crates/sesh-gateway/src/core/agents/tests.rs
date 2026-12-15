@@ -267,7 +267,7 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     .to_string();
     let pointed = Pointed::default();
     let (err, out) = s
-        .execute(&a1, &script, std::future::pending(), &pointed)
+        .execute(&a1, None, &script, std::future::pending(), &pointed)
         .await;
     let b = body(&out);
     assert!(!err, "{out}");
@@ -309,7 +309,9 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
         .await
         .unwrap();
     let pointed = Pointed::default();
-    let (_, out) = s.execute(&a1, "[]", std::future::pending(), &pointed).await;
+    let (_, out) = s
+        .execute(&a1, None, "[]", std::future::pending(), &pointed)
+        .await;
     let b = body(&out);
     assert!(
         b["notices"][0]
@@ -319,7 +321,9 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
         "{out}"
     );
     assert!(pointed.1.lock().unwrap().contains(&ask));
-    let (_, out) = s.execute(&a1, "[]", std::future::pending(), &Plain).await;
+    let (_, out) = s
+        .execute(&a1, None, "[]", std::future::pending(), &Plain)
+        .await;
     assert!(body(&out).get("notices").is_none());
 }
 
@@ -335,7 +339,13 @@ async fn without_a_run_in_progress_nothing_runs() {
     .await;
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
-        .execute(&AgentId(A2.into()), &script, std::future::pending(), &Plain)
+        .execute(
+            &AgentId(A2.into()),
+            None,
+            &script,
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(err);
     assert!(out.contains("no run in progress"));
@@ -351,6 +361,7 @@ async fn a_cancelled_request_stops_waiting_at_once() {
     let (err, out) = s
         .execute(
             &AgentId(A1.into()),
+            None,
             "[]",
             tokio::time::sleep(Duration::from_millis(50)),
             &Plain,
@@ -370,11 +381,18 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     let never = std::future::pending::<()>;
     let (err, out) = s
-        .direct(&a1, "probe_add", json!({"text": "milk"}), never(), &Plain)
+        .direct(
+            &a1,
+            None,
+            "probe_add",
+            json!({"text": "milk"}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let (err, out) = s
-        .direct(&a1, "probe_list", json!({}), never(), &Plain)
+        .direct(&a1, None, "probe_list", json!({}), never(), &Plain)
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -382,7 +400,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     assert!(b.get("status").is_none(), "no script's envelope");
     // A read with effects: the core's words, never a card's address.
     let (_, out) = s
-        .direct(&a1, "probe_show", json!({"card": "items"}), never(), &Plain)
+        .direct(
+            &a1,
+            None,
+            "probe_show",
+            json!({"card": "items"}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(
         body(&out)["told"]
@@ -398,6 +423,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, out) = s
         .direct(
             &a1,
+            None,
             "probe_remove",
             json!({"text": "milk"}),
             never(),
@@ -415,7 +441,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .unwrap();
     let pointed = Pointed::default();
     let (_, out) = s
-        .direct(&a1, "probe_list", json!({}), never(), &pointed)
+        .direct(&a1, None, "probe_list", json!({}), never(), &pointed)
         .await;
     assert!(
         body(&out)["notices"][0]
@@ -435,7 +461,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         ("ghost_list", json!({}), ""),
         ("nounderscore", json!({}), ""),
     ] {
-        let (err, out) = s.direct(&a1, name, args, never(), &Plain).await;
+        let (err, out) = s.direct(&a1, None, name, args, never(), &Plain).await;
         assert!(err && out.contains(says), "{name}: {out}");
         assert!(!out.starts_with(UNTRUSTED_HEADER));
     }
@@ -450,6 +476,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, _) = s
         .direct(
             &AgentId(A2.into()),
+            None,
             "probe_list",
             json!({}),
             never(),
@@ -467,7 +494,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         },
     ));
     let (_, out) = small
-        .direct(&a1, "probe_list", json!({}), never(), &Plain)
+        .direct(&a1, None, "probe_list", json!({}), never(), &Plain)
         .await;
     assert!(out.contains("truncated"), "{out}");
 }
@@ -493,6 +520,7 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     let (err, out) = s
         .direct(
             &a1,
+            None,
             "probe_pin",
             json!({"text": "milk"}),
             std::future::pending(),
@@ -517,6 +545,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let (err, out) = s
         .direct(
             &AgentId(A1.into()),
+            None,
             "probe_remove",
             json!({"text": "milk"}),
             tokio::time::sleep(Duration::from_millis(100)),
@@ -532,6 +561,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let (err, out) = s
         .direct(
             &AgentId(A2.into()),
+            None,
             "probe_list",
             json!({}),
             std::future::pending(),
@@ -551,7 +581,7 @@ async fn scripts_are_a_grant() {
     let a1 = AgentId(A1.into());
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
-        .execute(&a1, &script, std::future::pending(), &Plain)
+        .execute(&a1, None, &script, std::future::pending(), &Plain)
         .await;
     assert!(err && out == super::mcp::NO_SCRIPTS, "{out}");
     // A capability made before the grant was taken away opens nothing.
@@ -580,7 +610,9 @@ async fn scripts_are_a_grant() {
         call("probe", "list", json!({})),
     ])
     .to_string();
-    let (err, out) = s.execute(&a1, &two, std::future::pending(), &Plain).await;
+    let (err, out) = s
+        .execute(&a1, None, &two, std::future::pending(), &Plain)
+        .await;
     assert!(!err, "{out}");
     let b = body(&out);
     assert_eq!(b["result"][0]["status"], 200);
@@ -933,6 +965,7 @@ async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
     let (err, out) = s
         .direct(
             &a1,
+            None,
             "two_words_read_it",
             json!({}),
             std::future::pending::<()>(),
@@ -941,4 +974,104 @@ async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
         .await;
     assert!(!err, "{out}");
     assert_eq!(body(&out)["result"]["two"], true);
+}
+
+#[tokio::test]
+async fn a_call_runs_only_in_the_run_it_names() {
+    // specs/081 FR-005 (ADR 0078): a run's late call, after its run has
+    // ended, is refused, never counted in the next run, a chat's
+    // included; a call that names its run lands there.
+    let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId(A1.into());
+    let ana = Owner("ana".into());
+    let never = std::future::pending::<()>;
+    let first = w.kernel.run_in_progress(&a1).await.unwrap().id;
+    let (err, out) = s
+        .direct(
+            &a1,
+            Some(first),
+            "probe_add",
+            json!({"text": "milk"}),
+            never(),
+            &Plain,
+        )
+        .await;
+    assert!(!err, "{out}");
+    // The first run ends (a background run timed out), a chat's begins.
+    w.db.admin(&format!(
+        "UPDATE runs SET state = 'ended', end_state = 'failed', ended_at = 1 WHERE id = {}",
+        first.0
+    ))
+    .await;
+    let chat = w.kernel.start_chat(&a1, Some("chat-1")).await.unwrap().run;
+    assert_ne!(chat, first);
+    // The first run's late calls: refused, and in no run.
+    let (err, out) = s
+        .direct(
+            &a1,
+            Some(first),
+            "probe_add",
+            json!({"text": "late"}),
+            never(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out.contains("that run has ended"), "{out}");
+    let (err, out) = s
+        .execute(&a1, Some(first), "[]", std::future::pending(), &Plain)
+        .await;
+    assert!(err && out.contains("that run has ended"), "{out}");
+    let in_chat = w.kernel.record(&ana, chat).await.unwrap();
+    assert!(in_chat.is_empty(), "{in_chat:?}");
+    // Another agent's run, or none at all, is no run of this agent's.
+    let theirs = w
+        .kernel
+        .run_in_progress(&AgentId(A2.into()))
+        .await
+        .unwrap()
+        .id;
+    for named in [theirs, RunId(-1), RunId(i64::MAX)] {
+        let (err, out) = s
+            .direct(&a1, Some(named), "probe_list", json!({}), never(), &Plain)
+            .await;
+        assert!(
+            err && out.contains("that run has ended"),
+            "{named:?}: {out}"
+        );
+    }
+    // The chat's own call: in the chat's run.
+    let (err, out) = s
+        .direct(&a1, Some(chat), "probe_list", json!({}), never(), &Plain)
+        .await;
+    assert!(!err, "{out}");
+    let in_chat = w.kernel.record(&ana, chat).await.unwrap();
+    assert!(in_chat.iter().any(|e| e.action == "list"), "{in_chat:?}");
+    let in_first = w.kernel.record(&ana, first).await.unwrap();
+    assert!(in_first.iter().all(|e| e.action == "add"), "{in_first:?}");
+    // A script's capability is bound to the run it names.
+    let script = json!([call("probe", "list", json!({}))]).to_string();
+    let (err, out) = s
+        .execute(&a1, Some(chat), &script, std::future::pending(), &Plain)
+        .await;
+    assert!(!err, "{out}");
+    assert_eq!(body(&out)["result"][0]["status"], 200, "{out}");
+}
+
+#[test]
+fn a_calls_run_is_read_from_its_meta() {
+    // specs/081 FR-004: as the runtime sends it, a number or its digits;
+    // anything else names no run (refused), and none names none.
+    use super::mcp::named_run;
+    let params = |meta: Value| -> rmcp::model::CallToolRequestParams {
+        serde_json::from_value(json!({"name": "probe_list", "arguments": {}, "_meta": meta}))
+            .unwrap()
+    };
+    let of = |meta: Value| params(meta).meta.as_ref().and_then(|m| named_run(m));
+    assert_eq!(of(json!({"sesh/run": "1042"})), Some(RunId(1042)));
+    assert_eq!(of(json!({"sesh/run": 1042})), Some(RunId(1042)));
+    assert_eq!(of(json!({"sesh/run": "last"})), Some(RunId(-1)));
+    assert_eq!(of(json!({"sesh/run": null})), Some(RunId(-1)));
+    assert_eq!(of(json!({"progressToken": 1})), None);
 }

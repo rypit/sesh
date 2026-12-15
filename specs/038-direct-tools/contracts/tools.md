@@ -21,8 +21,11 @@ own description carries that.
 ## `tools/call <feature>_<action>`
 
 1. The agent's record; gone: error `this agent no longer exists`.
-2. Its run in progress; none: error `no run in progress for this
-   agent; nothing was run`.
+2. The run the call's `_meta` names (`sesh/run`, as the runtime got it
+   from the gateway; ADR 0078) while it is this agent's and running;
+   otherwise error `that run has ended; nothing was run`. A call that
+   names none: its run in progress; none: error `no run in progress for
+   this agent; nothing was run`. `execute` takes its run the same way.
 3. `Kernel::act` as that agent in that run. The kernel refuses and
    audits: an unknown feature or action, a feature not granted, a tool
    not offered in this run, bad arguments, another owner's anything.

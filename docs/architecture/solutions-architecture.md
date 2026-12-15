@@ -248,7 +248,10 @@ and the audit log.
   sends in their chat; the answer counts only when the relay receives it
   under Open WebUI's signed user header for the ask's owner. The agent
   never sees it. Always allow is offered only there, and a rule lapses
-  after 90 days unless the operator sets another time.
+  after 90 days unless the operator sets another time. A service's own
+  confirmation (Google's) is answered the same way (ADR 0077). Open
+  WebUI's signed header must say when it was signed and last no more than
+  ten minutes (ADR 0077).
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
@@ -1240,7 +1243,9 @@ is a feature under `specs/`.
    - only the Open WebUI user who owns the agent can watch or drive,
      with a short-lived token the agent never sees; view and input pass
      through the gateway; what the person types is never shown to the
-     agent.
+     agent. The view's token slides with use for twelve hours at most;
+     the larger window gets a control token of its own, good for one
+     window, and only it can take over (ADR 0077).
    - Accept: `read(url)` returns Markdown and refuses a LAN address;
      `login(site)` refuses on a lookalike domain; the agent can't read a
      filled password field; the live window shows the session, takeover
