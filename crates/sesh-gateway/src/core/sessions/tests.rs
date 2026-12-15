@@ -401,6 +401,37 @@ async fn socket(base: &str, link: &CardLink, secret: &str, control: bool) -> Soc
     ws
 }
 
+/// Presses the small view's "Open": the status and what came back.
+async fn press_open(base: &str, link: &CardLink) -> (u16, Value) {
+    let r = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("http://{base}{}/act", link.path))
+        .json(&json!({"secret": link.secret, "action": "open"}))
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+}
+
+/// The larger window's own grant, as "Open" issues it: its address is
+/// the window's, `…/control#<secret>`.
+async fn control_link(base: &str, link: &CardLink) -> CardLink {
+    let (s, v) = press_open(base, link).await;
+    assert_eq!(s, 200, "{v}");
+    let address = v["control"]["address"]
+        .as_str()
+        .expect("a window's address");
+    let (path, secret) = address.split_once('#').unwrap();
+    let path = path.strip_suffix("/control").expect("the window's page");
+    assert!(path.starts_with("/c/core/live/"), "{path}");
+    CardLink {
+        path: path.into(),
+        secret: secret.into(),
+    }
+}
+
 /// The next text message, as JSON, skipping pictures.
 async fn next_text(ws: &mut Socket) -> Value {
     loop {
@@ -454,7 +485,9 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
         json!({"type": "error", "error": "This live view has expired"})
     );
 
-    let mut view = socket(&base, &link, &link.secret, false).await;
+    // The small view's grant is never the larger window's, whatever its
+    // window says (specs/080 FR-003).
+    let mut view = socket(&base, &link, &link.secret, true).await;
     assert_eq!(
         next_text(&mut view).await,
         json!({"type": "name", "name": "Robin"})
@@ -494,7 +527,12 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     };
     assert_eq!(mine(&w), 0);
 
-    let mut win = socket(&base, &link, &link.secret, true).await;
+    // "Open" issues the larger window a grant of its own; a control
+    // grant issues none.
+    let control = control_link(&base, &link).await;
+    assert_ne!(control.path, link.path);
+    assert_eq!(press_open(&base, &control).await.0, 400);
+    let mut win = socket(&base, &control, &control.secret, false).await;
     // Only the larger window is told where the session is, as bounded,
     // plain text.
     assert_eq!(
@@ -629,6 +667,12 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     assert_eq!(o.notices.len(), 1, "{:?}", o.notices);
     let said = o.notices[0].text();
     assert!(said.contains("took over") && !said.contains(typed));
+    // A control grant is good for one window.
+    let mut again = socket(&base, &control, &control.secret, false).await;
+    assert_eq!(
+        next_text(&mut again).await,
+        json!({"type": "error", "error": "This live view has expired"})
+    );
 
     let rows = w.db.audit_rows().await;
     let live: Vec<&Value> = rows
@@ -638,6 +682,7 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     let actions: Vec<&str> = live.iter().map(|r| r["action"].as_str().unwrap()).collect();
     for a in [
         "live.view",
+        "live.open",
         "live.control",
         "live.take_over",
         "live.input",
@@ -914,4 +959,33 @@ fn the_windows_draw_the_pointer_from_numbers_and_show_the_address_as_a_value() {
     assert!(CONTROL_HTML.contains("stays signed in"));
     // ...and the agent asks before it uses a site they were on (F10).
     assert!(CONTROL_HTML.contains("asks you before"));
+}
+
+#[tokio::test]
+async fn a_live_grant_slides_with_use_but_not_past_its_cap() {
+    // specs/080 FR-002 (ADR 0077 d2)
+    let w = bench().await;
+    let base = serve(&w).await;
+    let link = live_link(&w).await;
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let state = |at: i64| {
+        w.clock.set(at);
+        http.post(format!("http://{base}{}/state", link.path))
+            .json(&json!({"secret": link.secret}))
+            .send()
+    };
+    // Used every 25 minutes, it lives on until the cap, and no longer.
+    let cap = START + 12 * 3600;
+    let mut at = START;
+    while at + 1500 < cap {
+        at += 1500;
+        assert_eq!(state(at).await.unwrap().status(), 200, "at {}", at - START);
+    }
+    let until: i64 =
+        w.db.admin_rows("SELECT expires_at FROM card_grants WHERE card = 'live'")
+            .await[0]
+            .get(0);
+    assert_eq!(until, cap, "the slide stops at the cap");
+    assert_eq!(state(cap).await.unwrap().status(), 403);
+    assert_eq!(LIVE_MAX_SECS, 12 * 3600);
 }

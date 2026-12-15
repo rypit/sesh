@@ -454,6 +454,10 @@ impl World {
                 Pressed::Opened(TestCard::of(&link).expect("a card's address"))
             }
             crate::core::cards::Acted::Leave(path) => Pressed::Left(path),
+            // A live view's larger window, by its own grant.
+            crate::core::cards::Acted::Control(link) => {
+                Pressed::Left(format!("{}/control", link.path))
+            }
             // An ask's answer: the person confirms the words in Open WebUI,
             // which sends them in their signed-in chat (threat model F6).
             crate::core::cards::Acted::Chat(words) => {

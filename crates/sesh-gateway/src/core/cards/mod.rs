@@ -119,6 +119,9 @@ pub enum Acted {
     /// to confirm and sends them signed in as that person (an ask's or a
     /// confirmation's answer, threat model F6). The card stays.
     Chat(String),
+    /// A live view's larger window, by its own grant: the stream opens
+    /// it at `<path>/control`, the secret in the fragment. The card stays.
+    Control(CardLink),
 }
 
 /// One state of a card, for its screenshot.
@@ -189,6 +192,18 @@ pub(in crate::core) struct Opened {
     pub about: Option<String>,
     pub agent: Option<String>,
     pub used: bool,
+    /// A live view's control grant: the larger window's (ADR 0077 d3).
+    pub control: bool,
+    /// The grant whose button issued this one, if one did.
+    pub opened_by: Option<String>,
+}
+
+/// What a grant carries beside its card: whether it is a live view's
+/// control grant, and the grant whose button opened it.
+#[derive(Clone, Copy, Default)]
+pub(in crate::core) struct Issue<'a> {
+    pub control: bool,
+    pub opened_by: Option<&'a str>,
 }
 
 fn bad() -> Refused {
@@ -235,6 +250,32 @@ impl Kernel {
         lifetime: i64,
         one_use: bool,
     ) -> Result<CardLink, data::Error> {
+        self.grant_card_with(
+            owner,
+            feature,
+            card,
+            about,
+            agent,
+            lifetime,
+            one_use,
+            Issue::default(),
+        )
+        .await
+    }
+
+    /// [`Kernel::grant_card`], with what the grant carries beside.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::core) async fn grant_card_with(
+        &self,
+        owner: &Owner,
+        feature: &str,
+        card: &str,
+        about: Option<&str>,
+        agent: Option<&AgentId>,
+        lifetime: i64,
+        one_use: bool,
+        more: Issue<'_>,
+    ) -> Result<CardLink, data::Error> {
         let id = sesh_core::util::random_hex(16).unwrap_or_default();
         let secret = super::asks::new_secret();
         let now = self.now();
@@ -244,12 +285,15 @@ impl Kernel {
         let agent = agent.map(|a| a.0.clone());
         let o = owner.0.clone();
         let rid = id.clone();
+        let control = more.control;
+        let opened_by = more.opened_by.map(str::to_string);
         self.in_tx(owner, |rows| {
             Box::pin(async move {
                 rows.execute(
                     "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
-                     created_at, expires_at, one_use) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-                    &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &one_use],
+                     created_at, expires_at, one_use, control, opened_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                    &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &one_use, &control, &opened_by],
                 )
                 .await
             })
@@ -382,7 +426,7 @@ impl Kernel {
             tx.rows()
                 .query_opt(
                     "SELECT owner, feature, card, about, agent, secret_sha256, expires_at, \
-                     used_at FROM card_grants WHERE id = $1",
+                     used_at, control, opened_by FROM card_grants WHERE id = $1",
                     &[&read_id],
                 )
                 .await
@@ -412,6 +456,8 @@ impl Kernel {
             about: g.get("about"),
             agent: data::agent_col_opt(&g, "agent").map_err(|_| bad())?,
             used: g.get::<_, Option<i64>>("used_at").is_some(),
+            control: g.get("control"),
+            opened_by: g.get("opened_by"),
         };
         // The person must still be one.
         if self.directory.user(opened.owner.as_str()).is_none() {
@@ -522,8 +568,9 @@ impl Kernel {
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
             (CORE, CONFIRM) => return self.confirm_act(o, verb).await,
-            // The live view's one button opens its window in the browser:
-            // nothing is posted for it.
+            // The live view's one button issues its larger window a grant
+            // of its own, which the stream opens (ADR 0077 d3).
+            (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
             (CORE, LIVE) => {
                 return Err(Refused {
                     status: 400,

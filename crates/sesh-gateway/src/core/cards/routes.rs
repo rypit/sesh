@@ -12,7 +12,8 @@
 //! - `POST …/act` with `{secret, action, …}`: the button pressed; for an
 //!   ask's or a confirmation's answer, the words the chat sends for it
 //!   (`chat`), which count only once sent there signed in (threat model
-//!   F6);
+//!   F6); for a live view's "Open", its larger window's own address
+//!   (`control`);
 //! - `/theme.css` (the operator's stylesheet, read fresh, never written)
 //!   and `/card-icons.woff2` (compiled in).
 //!
@@ -293,6 +294,14 @@ async fn card_act(
         Ok(super::Acted::Leave(path)) => {
             leave = Some(json!({"address": path}));
             "A window has opened for you to sign in.".to_string()
+        }
+        // A live view's larger window, by its own grant: the stream
+        // opens it, the secret in the fragment only (ADR 0077 d3).
+        Ok(super::Acted::Control(link)) => {
+            return Json(
+                json!({"control": {"address": format!("{}/control#{}", link.path, link.secret)}}),
+            )
+            .into_response();
         }
         // Another card in this one's place: its address, the secret in
         // the fragment only.
