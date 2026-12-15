@@ -43,7 +43,7 @@ use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::model::icon::Icon;
 use super::cards::model::words::{Line, Outside, Words};
 use super::cards::model::{Action, Block, Card, Style, Target};
-use super::cards::{CORE, CardLink, Issue, LIVE, Opened};
+use super::cards::{CORE, CardLink, LIVE, OPENED_ENOUGH, Opened};
 use super::cx::{AgentId, Cx, Effect, Owner, Refusal, SessionRef};
 use super::declare::Feature;
 use super::kernel::{Kernel, Refused};
@@ -624,8 +624,8 @@ impl Kernel {
 
     /// The small view's "Open": a control grant for its larger window,
     /// bound to the same person, agent and session, good for one window
-    /// (ADR 0077 d3). Audited first, as the person's. A control grant
-    /// issues none.
+    /// (ADR 0077 d3), at most [`super::cards::OPENS_MAX`] of them. Audited
+    /// first, as the person's. A control grant issues none.
     pub(in crate::core) async fn live_open(&self, o: &Opened) -> Result<CardLink, Refused> {
         if o.control {
             return Err(Refused {
@@ -647,21 +647,21 @@ impl Kernel {
         e.action = Some("live.open".into());
         e.reason = Some("the larger window's grant issued".into());
         self.audit.write(&e).await.map_err(|_| unavailable())?;
-        self.grant_card_with(
-            &o.owner,
+        self.grant_from(
+            o,
             CORE,
             LIVE,
             Some(f.id),
             Some(&AgentId(agent)),
             self.settings.live_secs,
             true,
-            Issue {
-                control: true,
-                opened_by: Some(&o.grant),
-            },
         )
         .await
-        .map_err(|_| unavailable())
+        .map_err(|_| unavailable())?
+        .ok_or_else(|| Refused {
+            status: 429,
+            message: OPENED_ENOUGH.into(),
+        })
     }
 
     /// The live view's card.

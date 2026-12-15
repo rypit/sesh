@@ -178,6 +178,13 @@ impl std::fmt::Debug for CardLink {
 /// another person's (L-CRD-017, L-ISO-055).
 pub const BAD_GRANT: &str =
     "This card has expired or isn't yours. Ask your agent to show it again.";
+/// The most cards one grant opens through its buttons (`opens`, and a
+/// live view's "Open"): each press issues a grant, and the core keeps
+/// only a grant's hash, so it can't hand one out again (ADR 0077 d4).
+pub const OPENS_MAX: i64 = 20;
+/// What a press past [`OPENS_MAX`] is told.
+pub const OPENED_ENOUGH: &str =
+    "This card has opened as many cards as it may. Ask your agent to show it again.";
 /// A one-time card already answered.
 pub const USED: &str = "This card was already answered.";
 
@@ -196,14 +203,6 @@ pub(in crate::core) struct Opened {
     pub control: bool,
     /// The grant whose button issued this one, if one did.
     pub opened_by: Option<String>,
-}
-
-/// What a grant carries beside its card: whether it is a live view's
-/// control grant, and the grant whose button opened it.
-#[derive(Clone, Copy, Default)]
-pub(in crate::core) struct Issue<'a> {
-    pub control: bool,
-    pub opened_by: Option<&'a str>,
 }
 
 fn bad() -> Refused {
@@ -250,32 +249,6 @@ impl Kernel {
         lifetime: i64,
         one_use: bool,
     ) -> Result<CardLink, data::Error> {
-        self.grant_card_with(
-            owner,
-            feature,
-            card,
-            about,
-            agent,
-            lifetime,
-            one_use,
-            Issue::default(),
-        )
-        .await
-    }
-
-    /// [`Kernel::grant_card`], with what the grant carries beside.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::core) async fn grant_card_with(
-        &self,
-        owner: &Owner,
-        feature: &str,
-        card: &str,
-        about: Option<&str>,
-        agent: Option<&AgentId>,
-        lifetime: i64,
-        one_use: bool,
-        more: Issue<'_>,
-    ) -> Result<CardLink, data::Error> {
         let id = sesh_core::util::random_hex(16).unwrap_or_default();
         let secret = super::asks::new_secret();
         let now = self.now();
@@ -285,15 +258,12 @@ impl Kernel {
         let agent = agent.map(|a| a.0.clone());
         let o = owner.0.clone();
         let rid = id.clone();
-        let control = more.control;
-        let opened_by = more.opened_by.map(str::to_string);
         self.in_tx(owner, |rows| {
             Box::pin(async move {
                 rows.execute(
                     "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
-                     created_at, expires_at, one_use, control, opened_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-                    &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &one_use, &control, &opened_by],
+                     created_at, expires_at, one_use) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                    &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &one_use],
                 )
                 .await
             })
@@ -303,6 +273,70 @@ impl Kernel {
             path: format!("/c/{feature}/{card}/{id}"),
             secret,
         })
+    }
+
+    /// A grant that the opened grant `from`'s button issues, for the same
+    /// owner, recording `from`: `None` once `from` has issued
+    /// [`OPENS_MAX`] (ADR 0077 d4). `control` marks a live view's larger
+    /// window's (d3).
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::core) async fn grant_from(
+        &self,
+        from: &Opened,
+        feature: &str,
+        card: &str,
+        about: Option<&str>,
+        agent: Option<&AgentId>,
+        lifetime: i64,
+        control: bool,
+    ) -> Result<Option<CardLink>, data::Error> {
+        let id = sesh_core::util::random_hex(16).unwrap_or_default();
+        let secret = super::asks::new_secret();
+        let now = self.now();
+        let sha = super::asks::sha256_hex(&secret);
+        let (f, c) = (feature.to_string(), card.to_string());
+        let about = about.map(str::to_string);
+        let agent = agent.map(|a| a.0.clone());
+        let o = from.owner.0.clone();
+        let (rid, parent) = (id.clone(), from.grant.clone());
+        let made = self
+            .in_tx(&from.owner, |rows| {
+                Box::pin(async move {
+                    // One press at a time per opening grant, so the count
+                    // holds.
+                    rows.query_opt(
+                        "SELECT id FROM card_grants WHERE id = $1 FOR UPDATE",
+                        &[&parent],
+                    )
+                    .await?;
+                    let n: i64 = data::col(
+                        &rows
+                            .query_one(
+                                "SELECT count(*) AS n FROM card_grants WHERE opened_by = $1",
+                                &[&parent],
+                            )
+                            .await?,
+                        "n",
+                    )?;
+                    if n >= OPENS_MAX {
+                        return Ok(false);
+                    }
+                    rows.execute(
+                        "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
+                         created_at, expires_at, one_use, control, opened_by) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                        // A control grant is good for one window.
+                        &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &control, &control, &parent],
+                    )
+                    .await?;
+                    Ok(true)
+                })
+            })
+            .await?;
+        Ok(made.then(|| CardLink {
+            path: format!("/c/{feature}/{card}/{id}"),
+            secret,
+        }))
     }
 
     /// The address of a delivered effect that is a card, with a grant
@@ -596,8 +630,8 @@ impl Kernel {
             self.audit.write(&e).await.map_err(|_| unavailable())?;
             let agent = o.agent.clone().map(AgentId);
             let link = self
-                .grant_card(
-                    &o.owner,
+                .grant_from(
+                    o,
                     f.id,
                     other.id,
                     None,
@@ -606,7 +640,11 @@ impl Kernel {
                     false,
                 )
                 .await
-                .map_err(|_| unavailable())?;
+                .map_err(|_| unavailable())?
+                .ok_or_else(|| Refused {
+                    status: 429,
+                    message: OPENED_ENOUGH.into(),
+                })?;
             return Ok(Acted::Open(link));
         }
         let Some(b) = c.buttons.iter().find(|b| b.verb == verb) else {
