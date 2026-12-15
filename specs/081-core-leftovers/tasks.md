@@ -1,7 +1,7 @@
 # Tasks: The core's leftovers from the threat model
 
-- [ ] T001 Tests first: Teredo addresses refused, other 2001:: kept
-- [ ] T002 `outside_home` refuses 2001:0000::/32
+- [x] T001 Tests first: Teredo addresses refused, other 2001:: kept
+- [x] T002 `outside_home` refuses 2001:0000::/32
 - [ ] T003 Tests first: `proxy::parse` takes `--own`; `ways-out.yaml` gives each proxy the own addresses
 - [ ] T004 `proxy::parse`, `main.rs` sets them before `proxy::run`; `ways_out::overlay` writes the three proxies' commands
 - [ ] T005 Tests first: two same-named pending uploads, neither given away; one left, given to its owner
