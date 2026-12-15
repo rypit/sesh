@@ -67,13 +67,36 @@ fn default_engines() -> Vec<String> {
 /// wrote them from it.
 const ENGINES_TXT: &str = include_str!("../../../deploy/searxng/engines.txt");
 
-/// The engine names the pinned SearXNG knows, with how it ships each
-/// (`on`, `disabled` or `inactive`).
-pub fn known_engines() -> impl Iterator<Item = (&'static str, &'static str)> {
+/// Each engine's line: its name, how it ships and its hosts.
+fn engine_lines() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     ENGINES_TXT
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|l| {
+            let mut f = l.splitn(3, '\t');
+            Some((f.next()?, f.next()?, f.next().unwrap_or("")))
+        })
+}
+
+/// The engine names the pinned SearXNG knows, with how it ships each
+/// (`on`, `disabled` or `inactive`).
+pub fn known_engines() -> impl Iterator<Item = (&'static str, &'static str)> {
+    engine_lines().map(|(name, state, _)| (name, state))
+}
+
+/// The hosts engine `name`'s code and settings name (specs/083).
+pub fn engine_hosts(name: &str) -> impl Iterator<Item = &'static str> {
+    engine_lines()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, _, hosts)| hosts)
+        .unwrap_or("")
+        .split_whitespace()
+}
+
+/// The domain a person registers for `host` (`html.duckduckgo.com` is
+/// `duckduckgo.com`), or the host itself when the suffix list knows none.
+fn registered_domain(host: &str) -> String {
+    psl::domain_str(host).unwrap_or(host).to_string()
 }
 
 /// The comment written above `[searxng]` in `sesh.toml`.
@@ -84,7 +107,8 @@ const SEARXNG_NOTE: &str = "\
 # this install's SearXNG knows is in deploy/searxng/engines.txt in the
 # sesh repository. An engine SearXNG ships disabled or inactive is turned
 # on when named here; inactive ones often need an API key or meet a
-# CAPTCHA, so they may return nothing.
+# CAPTCHA, so they may return nothing. SearXNG reaches only those engines'
+# domains, as that file lists their hosts.
 ";
 
 /// One setting a real install still lacks (specs/029 FR-002).
@@ -174,8 +198,26 @@ impl Searxng {
                     "searxng.engines: SearXNG has no engine named {name:?}. Names are case-sensitive; they are the Name column of {ENGINES_DOC}, and every one this install knows is in deploy/searxng/engines.txt"
                 );
             }
+            if engine_hosts(name).next().is_none() {
+                bail!(
+                    "searxng.engines: the engine {name:?} names no host (it needs one set up for it), so SearXNG's way out can't open it (specs/083); pick another engine"
+                );
+            }
         }
         Ok(())
+    }
+
+    /// The domains SearXNG's way out opens: each engine's hosts' domains,
+    /// sorted and each once (specs/083, #198).
+    pub fn domains(&self) -> Vec<String> {
+        let mut d: Vec<String> = self
+            .engines
+            .iter()
+            .flat_map(|e| engine_hosts(e).map(registered_domain))
+            .collect();
+        d.sort();
+        d.dedup();
+        d
     }
 }
 
@@ -701,6 +743,48 @@ agent-main = "qwen3"
         assert!(Config::parse(&bad).is_err());
     }
 
+    /// specs/083 (#198): SearXNG's way out opens only its engines' domains,
+    /// each engine's hosts reduced to the domain a person registers.
+    #[test]
+    fn searxng_reaches_only_its_engines_domains() {
+        let c = Config::parse(GOOD).unwrap();
+        assert_eq!(
+            c.searxng.domains(),
+            ["brave.com", "duckduckgo.com", "wikipedia.org"]
+        );
+        let mine = Searxng {
+            engines: vec![
+                "mojeek".into(),
+                "duckduckgo".into(),
+                "duckduckgo images".into(),
+            ],
+        };
+        assert_eq!(mine.domains(), ["duckduckgo.com", "mojeek.com"]);
+        // Every engine the list names a host for has a domain to open.
+        for (name, _) in known_engines() {
+            let one = Searxng {
+                engines: vec![name.to_string()],
+            };
+            if engine_hosts(name).next().is_some() {
+                assert!(!one.domains().is_empty(), "{name}");
+                assert!(one.validate().is_ok(), "{name}");
+                // And the proxy takes each one.
+                let mut args = vec!["3128".to_string()];
+                args.extend(one.domains().into_iter().map(|d| format!("public:{d}")));
+                assert!(
+                    sesh_gateway::proxy::parse(&args).is_ok(),
+                    "{name}: {args:?}"
+                );
+            } else {
+                assert!(one.validate().is_err(), "{name}");
+            }
+        }
+        assert!(
+            SEARXNG_NOTE.contains("only those engines'\n# domains"),
+            "{SEARXNG_NOTE}"
+        );
+    }
+
     /// Threat model F32: the operator picks SearXNG's engines; only names
     /// the pinned SearXNG ships are taken, and the file says where they are.
     #[test]
@@ -716,10 +800,10 @@ agent-main = "qwen3"
         assert!(toml.contains("\n[searxng]\nengines = ["), "{toml}");
         assert_eq!(Config::parse(&toml).unwrap(), c);
         let mine = Config::parse(&format!(
-            "{GOOD}\n[searxng]\nengines = [\"mojeek\", \"Torznab EZTV\"]\n"
+            "{GOOD}\n[searxng]\nengines = [\"mojeek\", \"duckduckgo images\"]\n"
         ))
         .unwrap();
-        assert_eq!(mine.searxng.engines, ["mojeek", "Torznab EZTV"]);
+        assert_eq!(mine.searxng.engines, ["mojeek", "duckduckgo images"]);
         let many = format!(
             "engines = [{}]",
             vec!["\"duckduckgo\""; MAX_ENGINES + 1].join(", ")
@@ -730,6 +814,8 @@ agent-main = "qwen3"
             ("engines = [\"brave\", \"brave\"]", "\"brave\" twice"),
             ("engines = [\"Brave\"]", "no engine named \"Brave\""),
             ("engines = [\"google\\nx\"]", "no engine named"),
+            // specs/083: an engine that names no host has no domain to open.
+            ("engines = [\"Torznab EZTV\"]", "names no host"),
             ("other = 1", "unknown field"),
         ] {
             let e = format!(

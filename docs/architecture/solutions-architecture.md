@@ -505,7 +505,8 @@ and the audit log.
   - SearXNG and Miniflux reach the internet through `searxng-out` and
     `feeds-out`, which open public addresses on ports 80 and 443 only,
     each checked as it connects, so the home network, the host and the
-    tailnet are refused.
+    tailnet are refused; `searxng-out` opens only the configured
+    engines' domains (ADR 0079).
 - `sesh doctor` (`network-layout`) fails when a container is on a
   network outside its row, when the old shared network exists, or when
   the database login rules don't match the networks' ranges.

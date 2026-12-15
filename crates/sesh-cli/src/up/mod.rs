@@ -1410,7 +1410,7 @@ mod tests {
         // specs/073 US1.
         let y = super::COMPOSE_YAML;
         assert!(
-            block(y, "searxng-out").contains("    command: [\"proxy\", \"3128\", \"public\"]\n")
+            block(y, "searxng-out").contains("    command: [\"proxy\", \"3128\", \"public:brave.com\", \"public:duckduckgo.com\", \"public:wikipedia.org\"]\n")
         );
         assert!(
             super::SEARXNG_SETTINGS

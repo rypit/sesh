@@ -11,6 +11,8 @@
 //!   rule, `core::outside::pinned`: resolved once and connected to as
 //!   checked, so the home network, the host and the tailnet are refused),
 //!   on ports 80 and 443 only;
+//! - `public:<domain>`: the same, but only that domain and its subdomains
+//!   (specs/083: SearXNG's engines, #198);
 //! - `host:port`: that host on that port, whatever its address (the
 //!   operator named it, as ntfy's upstream);
 //! - `none`: nothing.
@@ -48,18 +50,48 @@ pub struct Allow {
     pub public: bool,
     /// These hosts (lower case) on these ports.
     pub exact: Vec<(String, u16)>,
+    /// These domains (lower case) and their subdomains, public, on
+    /// [`PUBLIC_PORTS`].
+    pub domains: Vec<String>,
 }
 
 impl Allow {
     /// Whether `host:port` may be opened, and if so under which rule:
-    /// `Some(true)` for the public rule, `Some(false)` for a named one.
+    /// `Some(true)` for a public rule, `Some(false)` for a named one.
     fn rule(&self, host: &str, port: u16) -> Option<bool> {
         let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
         if self.exact.iter().any(|(h, p)| *h == host && *p == port) {
             return Some(false);
         }
-        (self.public && PUBLIC_PORTS.contains(&port)).then_some(true)
+        if !PUBLIC_PORTS.contains(&port) {
+            return None;
+        }
+        let name = host.trim_end_matches('.');
+        let listed = self.domains.iter().any(|d| {
+            name == d
+                || name
+                    .strip_suffix(d.as_str())
+                    .is_some_and(|rest| rest.ends_with('.'))
+        });
+        (self.public || listed).then_some(true)
     }
+}
+
+/// A domain `public:` may name: two or more dot-separated labels of
+/// letters, digits and hyphens, the last not all digits (no address).
+fn domain(d: &str) -> Option<String> {
+    let d = d.to_ascii_lowercase();
+    let labels: Vec<&str> = d.split('.').collect();
+    let ok = labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && !labels[labels.len() - 1].chars().all(|c| c.is_ascii_digit());
+    ok.then_some(d)
 }
 
 /// What a proxy was started with.
@@ -74,8 +106,7 @@ pub struct Route {
 /// The arguments after `proxy`: a port, then `none`, or `public` and/or
 /// `host:port` entries, with any number of `--own <address>`.
 pub fn parse(args: &[String]) -> Result<Route, String> {
-    const USAGE: &str =
-        "usage: sesh-gateway proxy <port> [--own <address>]... none | public | <host:port>...";
+    const USAGE: &str = "usage: sesh-gateway proxy <port> [--own <address>]... none | public | public:<domain> | <host:port>...";
     let (port, all) = args.split_first().ok_or(USAGE)?;
     let port = port
         .parse::<u16>()
@@ -106,6 +137,11 @@ pub fn parse(args: &[String]) -> Result<Route, String> {
     for a in rest {
         if a == "public" {
             allow.public = true;
+            continue;
+        }
+        if let Some(d) = a.strip_prefix("public:") {
+            let d = domain(d).ok_or_else(|| format!("{a:?} doesn't name a domain"))?;
+            allow.domains.push(d);
             continue;
         }
         let (host, p) = a
@@ -263,7 +299,8 @@ mod tests {
                 port: 3128,
                 allow: Allow {
                     public: true,
-                    exact: vec![("stub-llm".into(), 8000)]
+                    exact: vec![("stub-llm".into(), 8000)],
+                    domains: vec![],
                 },
                 own: vec![],
             })
@@ -284,7 +321,8 @@ mod tests {
                 port: 3128,
                 allow: Allow {
                     public: true,
-                    exact: vec![]
+                    exact: vec![],
+                    domains: vec![],
                 },
                 own: own.clone(),
             })
@@ -316,6 +354,7 @@ mod tests {
         let a = Allow {
             public: true,
             exact: vec![("ntfy.sh".into(), 443)],
+            domains: vec![],
         };
         assert_eq!(a.rule("example.com", 443), Some(true));
         assert_eq!(a.rule("example.com", 80), Some(true));
@@ -324,11 +363,76 @@ mod tests {
         let n = Allow {
             public: false,
             exact: vec![("ntfy.sh".into(), 443)],
+            domains: vec![],
         };
         assert_eq!(n.rule("ntfy.sh", 443), Some(false));
         assert_eq!(n.rule("ntfy.sh", 80), None);
         assert_eq!(n.rule("example.com", 443), None);
         assert_eq!(Allow::default().rule("ntfy.sh", 443), None);
+    }
+
+    #[test]
+    fn a_public_domain_opens_only_that_domain_and_its_subdomains() {
+        // specs/083 (#198): SearXNG's way out opens only its engines'
+        // domains, each still checked as public when it connects.
+        let r = parse(&args(&[
+            "3128",
+            "public:DuckDuckGo.com",
+            "public:wikipedia.org",
+        ]))
+        .unwrap();
+        assert_eq!(
+            r.allow,
+            Allow {
+                public: false,
+                exact: vec![],
+                domains: vec!["duckduckgo.com".into(), "wikipedia.org".into()],
+            }
+        );
+        let a = r.allow;
+        assert_eq!(a.rule("duckduckgo.com", 443), Some(true));
+        assert_eq!(a.rule("html.DuckDuckGo.com", 443), Some(true));
+        assert_eq!(a.rule("en.wikipedia.org.", 80), Some(true));
+        assert_eq!(a.rule("en.wikipedia.org", 22), None, "web ports only");
+        for other in [
+            "example.com",
+            "evilduckduckgo.com",
+            "duckduckgo.com.example.com",
+            "wikipedia.org.evil",
+            "org",
+            "93.184.216.34",
+            "[2606:2800:220:1::]",
+        ] {
+            assert_eq!(a.rule(other, 443), None, "{other}");
+        }
+        for bad in [
+            &["3128", "public:"][..],
+            &["3128", "public:com"][..],
+            &["3128", "public:.com"][..],
+            &["3128", "public:a..com"][..],
+            &["3128", "public:*.duckduckgo.com"][..],
+            &["3128", "public:duckduckgo.com:443"][..],
+            &["3128", "public:93.184.216.34"][..],
+            &["3128", "none", "public:duckduckgo.com"][..],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_domain_outside_the_list_is_refused_before_any_lookup() {
+        let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let door = front.local_addr().unwrap();
+        tokio::spawn(serve(
+            front,
+            Allow {
+                domains: vec!["duckduckgo.com".into()],
+                ..Allow::default()
+            },
+        ));
+        let r = ask(door, "CONNECT example.com:443 HTTP/1.1\r\n\r\n").await;
+        assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+        assert!(r.ends_with("not a place this service goes\n"), "{r}");
     }
 
     async fn ask(door: SocketAddr, head: &str) -> String {
@@ -370,6 +474,7 @@ mod tests {
             Allow {
                 public: true,
                 exact: vec![("localhost".into(), at.port())],
+                domains: vec![],
             },
         ));
         // Public, but a private address: refused (F25's rule).

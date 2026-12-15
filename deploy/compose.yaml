@@ -628,12 +628,14 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # SearXNG's way out: public addresses on ports 80 and 443 only. In a
-  # household, `sesh up` adds the home's own addresses, which it refuses
-  # (compose/ways-out.yaml, specs/081).
+  # SearXNG's way out: its engines' domains only, at public addresses on
+  # ports 80 and 443 (specs/083). These are the default engines'; in a
+  # household `sesh up` writes the configured engines' domains and the
+  # home's own addresses, which it refuses (compose/ways-out.yaml,
+  # specs/081).
   searxng-out:
     <<: *proxy
-    command: ["proxy", "3128", "public"]
+    command: ["proxy", "3128", "public:brave.com", "public:duckduckgo.com", "public:wikipedia.org"]
     networks: [searxng-proxy, searxng-egress]
 
 volumes:

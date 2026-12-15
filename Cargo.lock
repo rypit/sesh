@@ -2784,6 +2784,7 @@ dependencies = [
  "flate2",
  "hmac",
  "nix",
+ "psl",
  "serde",
  "serde_json",
  "sesh-core",
