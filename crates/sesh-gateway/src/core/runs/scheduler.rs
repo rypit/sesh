@@ -17,6 +17,10 @@
 //!   whether the result is posted; if not, the run's effects are dropped.
 //! - At start-up, runs a restart cut off end failed and are never run
 //!   again ([`Scheduler::recover`]).
+//! - Before a goal's or a schedule's first run, the core makes its plan
+//!   of likely approvals once and puts it to the person; a goal's first
+//!   run waits for their answer, at most an hour (specs/092,
+//!   `core/plans.rs`).
 
 use super::post::Chats;
 use super::source::{Background, Due, Ended, Posting, RunSource, Why};
@@ -118,6 +122,7 @@ impl Scheduler {
             posted: self.post_pending().await,
             ..Tick::default()
         };
+        self.plan_fresh().await;
         let work = self.due_now().await;
         t.started = work.len();
         join_all(work.into_iter().map(|w| self.start(w))).await;
@@ -151,6 +156,7 @@ impl Scheduler {
                     if !crate::core::deferred::item_id(&d.id)
                         || taken.contains(&d.agent.0)
                         || self.busy(&owner, &d.agent).await
+                        || k.plan_waits(&owner, d.kind, &d.id).await
                     {
                         continue;
                     }
@@ -160,6 +166,29 @@ impl Scheduler {
             }
         }
         work
+    }
+
+    /// Makes the plan of each goal or schedule that has never run and has
+    /// none yet, for an agent that may run it (specs/092).
+    async fn plan_fresh(&self) {
+        let k = &self.kernel;
+        let mut fresh = vec![];
+        for name in k.directory.owners() {
+            let owner = Owner(name);
+            for f in k.registry.iter().copied() {
+                let Some(src) = f.runs else { continue };
+                let items = self
+                    .with_source(&owner, f, move |cx| src.fresh(cx))
+                    .await
+                    .unwrap_or_default();
+                for d in items {
+                    if self.may_run(&owner, &d.agent, Some(f.id)) {
+                        fresh.push((owner.clone(), f, d));
+                    }
+                }
+            }
+        }
+        join_all(fresh.iter().map(|(o, f, d)| k.make_plan(o, f, d))).await;
     }
 
     /// Whether `agent` has a run in progress.

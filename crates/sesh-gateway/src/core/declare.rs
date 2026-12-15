@@ -1096,7 +1096,8 @@ mod tests {
                 "notes",
                 "notify_prefs",
                 "site_logins",
-                "confirmations"
+                "confirmations",
+                "plans"
             ])
         );
     }

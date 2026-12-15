@@ -17,6 +17,9 @@
 //! - Rules are written only by the kernel, for a person or the operator
 //!   (never an agent's call); they are never changed but to be revoked
 //!   or to note when one last matched, which the table's grants enforce.
+//! - A rule may be bound to one goal or schedule (`run_source`,
+//!   specs/092): it decides only calls made in that one's runs, so it
+//!   does nothing once that ends, and it lapses as any rule does.
 
 use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::{Value, json};
@@ -401,11 +404,24 @@ pub struct Rule {
     pub revoked_at: Option<i64>,
     pub last_matched_at: Option<i64>,
     pub version: i64,
+    /// The one goal or schedule whose runs it decides (`goal:<id>`,
+    /// `schedule:<id>`); `None`: every chat and run.
+    pub run_source: Option<String>,
 }
 
 impl Rule {
     pub fn active(&self, now: i64) -> bool {
         self.revoked_at.is_none() && self.expires_at.is_none_or(|e| e > now)
+    }
+
+    /// Whether it decides a call made in a run of `source` (`None`: a
+    /// chat's, or no run's): an unbound rule everywhere, a bound one only
+    /// in its own goal's or schedule's runs.
+    pub fn binds(&self, source: Option<&str>) -> bool {
+        match &self.run_source {
+            None => true,
+            Some(s) => source == Some(s.as_str()),
+        }
     }
 
     /// The audit's summary of a rule: its effect, its action and how many
@@ -419,6 +435,7 @@ impl Rule {
             "all_agents": self.agent.is_none(),
             "values": self.scope.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
             "expires": self.expires_at.is_some(),
+            "bound": self.run_source.is_some(),
         })
     }
 }
@@ -442,13 +459,14 @@ impl FromRow for Rule {
             revoked_at: data::col(r, "revoked_at")?,
             last_matched_at: data::col(r, "last_matched_at")?,
             version: data::col(r, "version")?,
+            run_source: data::col(r, "run_source")?,
         })
     }
 }
 
 /// A rule's columns as [`Rule::from_row`] reads them.
 const RULE_COLS: &str = "id, owner, agent, action, scope::text AS scope, effect, expires_at, \
-     created_at, created_by, revoked_at, last_matched_at, version";
+     created_at, created_by, revoked_at, last_matched_at, version, run_source";
 
 /// A new rule, before it is stored.
 pub(in crate::core) struct NewRule<'a> {
@@ -458,6 +476,19 @@ pub(in crate::core) struct NewRule<'a> {
     pub effect: Effect,
     pub expires_at: Option<i64>,
     pub made_by: MadeBy,
+    /// The goal or schedule it is bound to, if any ([`run_source`]).
+    pub run_source: Option<&'a str>,
+}
+
+/// How a run's source names a bound rule: `goal:<id>` or
+/// `schedule:<id>`, the id as the source keeps it.
+pub fn run_source(kind: &str, id: &str) -> Option<String> {
+    let ok = matches!(kind, "goal" | "schedule")
+        && id.len() == 32
+        && id
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+    ok.then(|| format!("{kind}:{id}"))
 }
 
 /// How long a rule lasts when none is chosen: 90 days (threat model
@@ -485,8 +516,8 @@ pub(in crate::core) async fn insert(
     let row = rows
         .query_one(
             &format!(
-                "INSERT INTO standing_rules (id, owner, agent, action, scope, effect, expires_at, created_at, created_by)
-                 VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7, $8, $9) RETURNING {RULE_COLS}"
+                "INSERT INTO standing_rules (id, owner, agent, action, scope, effect, expires_at, created_at, created_by, run_source)
+                 VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7, $8, $9, $10) RETURNING {RULE_COLS}"
             ),
         &[
             &id,
@@ -498,6 +529,7 @@ pub(in crate::core) async fn insert(
             &expires_at,
             &now,
             &r.made_by.as_str(),
+            &r.run_source,
         ],
         )
         .await?;
@@ -543,8 +575,10 @@ pub enum Decision {
 }
 
 /// The decision for one call that would ask: only the transaction's
-/// owner's rules for this agent or all their agents, and only for an
-/// action that offers standing rules. If the rules can't be read, ask.
+/// owner's rules for this agent or all their agents, unbound or bound to
+/// the calling run's goal or schedule (`source`), and only for an action
+/// that offers standing rules. If the rules can't be read, ask.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::core) async fn decide(
     rows: &Rows<'_>,
     agent: &str,
@@ -552,6 +586,7 @@ pub(in crate::core) async fn decide(
     fields: &[ScopeField],
     standing: bool,
     call: &Scope,
+    source: Option<&str>,
     now: i64,
 ) -> Decision {
     if !standing {
@@ -563,6 +598,7 @@ pub(in crate::core) async fn decide(
     let mut matching: Vec<Rule> = found
         .into_iter()
         .filter(|r| r.action == action && r.agent.as_deref().is_none_or(|a| a == agent))
+        .filter(|r| r.binds(source))
         .filter(|r| covers(fields, &r.scope, call))
         .collect();
     // The most specific first, then the newest.

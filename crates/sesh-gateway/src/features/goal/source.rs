@@ -203,6 +203,19 @@ impl RunSource for Goals {
         Box::pin(async move { Ok(store::get(&cx.rows, &id).await?.map(|x| x.title)) })
     }
 
+    /// Its live goals that haven't run yet: each one's plan of likely
+    /// approvals comes before its first run (specs/092).
+    fn fresh<'a>(&'a self, cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<Vec<Due>, Refusal>> {
+        Box::pin(async move {
+            Ok(store::live(&cx.rows)
+                .await?
+                .iter()
+                .filter(|g| g.state == "due" && g.runs == 0)
+                .map(due_of)
+                .collect())
+        })
+    }
+
     fn ended<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,

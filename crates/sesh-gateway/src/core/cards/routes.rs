@@ -26,7 +26,7 @@
 use super::model::icon::{FONT, Icon};
 use super::model::words::Words;
 use super::model::{render, shell};
-use super::{ASK, CONFIRM, CONNECT, CORE, LINK, LIVE, LOGIN};
+use super::{ASK, CONFIRM, CONNECT, CORE, LINK, LIVE, LOGIN, PLAN};
 use crate::core::kernel::{Kernel, Refused};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -227,6 +227,7 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             false,
         ),
         (CORE, LINK) => shell(Some(super::link::ICON), super::link::LABEL, "", full, false),
+        (CORE, PLAN) => shell(Some(super::plan::ICON), super::plan::LABEL, "", full, false),
         (CORE, CONNECT) => shell(
             Some(super::connect::ICON),
             super::connect::LABEL,

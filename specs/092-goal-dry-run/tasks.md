@@ -1,11 +1,13 @@
-# Tasks: Collect a goal's likely approvals before it runs (draft)
+# Tasks: Collect a goal's likely approvals before it runs
 
-Written once D1 to D4 are decided. For D1 A, D2 A, D4 both:
+For D1 A, D2 A, D3 as written, D4 both:
 
-- [ ] T001 Tests first (kernel): a rule bound to a goal matches only in that goal's runs, ends with it, and never for an action that takes no rule (FR-004)
-- [ ] T002 `policy.rs`: a rule's `run_source`; `make_rule` and `matches` take it
-- [ ] T003 Tests first (runs): after a goal's start, one plan turn with no tools; its list is kept only where it parses, at most 10 (FR-001, FR-002)
-- [ ] T004 The plan run, its words, and the list's card (FR-003)
-- [ ] T005 Tests first (goal and schedule): the first run waits for the card or its expiry (FR-005)
-- [ ] T006 Hostile plan text on the card in the conformance walk; `make screenshots`
-- [ ] T007 ADR 0088; contracts/core.md
+- [x] T001 Tests first (kernel): a rule bound to a goal decides only in that goal's runs and its follow-ups, not in another goal's, a schedule's or a chat's, and lapses as any rule (FR-004)
+- [x] T002 `policy.rs`: a rule's `run_source`; `decide` takes the run's source; the kernel's gate reads it from the run
+- [x] T003 Tests first (unit): what a plan may name; the reply kept only where it parses, never wider, at most 10 (FR-002)
+- [x] T004 `core/plans.rs`: the `plan-approvals` purpose, the `plans` table, making a plan once and posting its card by a note (FR-001)
+- [x] T005 Tests first (goal and schedule): the card is posted; a goal's first run waits for the answer or an hour, a schedule's doesn't; nothing waits when no plan can be made (FR-001, FR-003, FR-005)
+- [x] T006 `RunSource::fresh`; goals and schedules list theirs that never ran; the scheduler plans them before what is due
+- [x] T007 The core's `plan` card and its answer in the chat (`core/answers.rs`): bound rules, audited as the person's, once (FR-003, FR-004)
+- [x] T008 The card's fixtures (hostile in the conformance walk); `make screenshots`
+- [x] T009 ADR 0088; contracts/core.md

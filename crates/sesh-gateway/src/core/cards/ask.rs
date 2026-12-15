@@ -727,35 +727,42 @@ impl Kernel {
     /// that is always rolled back; `None` for a chat's run (specs/091).
     async fn during_of(&self, o: &Opened, run: &crate::core::runs::Run) -> Option<During> {
         let kind = run.source_kind.background()?;
-        let name = async {
-            let f = self
-                .registry
-                .iter()
-                .copied()
-                .find(|f| Some(f.id) == run.feature.as_deref())?;
-            let src = f.runs?;
-            let mut conn = self.pool.conn().await.ok()?;
-            let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
-            let tx = conn.begin(scope).await.ok()?;
-            let actor = Self::person_of(o);
-            let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let r = {
-                let mut cx = crate::core::cx::Cx::new(
-                    self,
-                    f,
-                    &o.owner,
-                    &actor,
-                    tx.rows(),
-                    self.now(),
-                    added,
-                );
-                src.named(&mut cx, kind, run.source.clone()).await
-            };
-            let _ = tx.rollback().await;
-            r.ok().flatten()
-        }
-        .await;
+        let name = self
+            .source_named(
+                &o.owner,
+                Self::person_of(o),
+                run.feature.as_deref()?,
+                kind,
+                &run.source,
+            )
+            .await;
         Some(During { kind, name })
+    }
+
+    /// The name the person knows goal or schedule `id` by, from the source
+    /// of `feature`, read as `actor` in a transaction of the owner's that
+    /// is always rolled back: outside text; `None` once it is gone.
+    pub(in crate::core) async fn source_named(
+        &self,
+        owner: &crate::core::cx::Owner,
+        actor: crate::core::cx::Actor,
+        feature: &str,
+        kind: crate::core::runs::Background,
+        id: &str,
+    ) -> Option<String> {
+        let f = self.registry.iter().copied().find(|f| f.id == feature)?;
+        let src = f.runs?;
+        let mut conn = self.pool.conn().await.ok()?;
+        let scope = crate::core::data::Scope::owner(owner.as_str()).ok()?;
+        let tx = conn.begin(scope).await.ok()?;
+        let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = {
+            let mut cx =
+                crate::core::cx::Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added);
+            src.named(&mut cx, kind, id.to_string()).await
+        };
+        let _ = tx.rollback().await;
+        r.ok().flatten()
     }
 
     /// The files an ask's `Shows::File` fields name, in order, one for

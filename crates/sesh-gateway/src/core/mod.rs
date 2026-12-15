@@ -34,6 +34,7 @@ pub mod links;
 pub mod mcp_out;
 pub mod notify;
 pub mod outside;
+pub mod plans;
 pub mod policy;
 pub mod ports;
 pub mod refs;

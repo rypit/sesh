@@ -28,6 +28,7 @@ pub mod connect;
 pub mod link;
 pub mod login;
 pub mod model;
+pub mod plan;
 pub mod routes;
 
 use super::audit::{Entry, Outcome as Logged, Who};
@@ -36,6 +37,7 @@ use super::data::{self, AgentRef, Scope};
 use super::declare::{Feature, Words};
 use super::effects::{Delivery, DeliveryKind};
 use super::kernel::{Kernel, Refused};
+use super::runs::Background;
 use futures_util::future::BoxFuture;
 use model::Card;
 use model::icon::Icon;
@@ -58,6 +60,9 @@ pub const CONNECT: &str = "connect";
 pub const CONFIRM: &str = "confirm";
 /// An outside link's page ([`link`]; specs/090).
 pub const LINK: &str = "link";
+/// A goal's or a schedule's plan of likely approvals ([`plan`];
+/// specs/092).
+pub const PLAN: &str = "plan";
 
 /// A card a feature declares.
 pub struct CardDecl {
@@ -240,7 +245,7 @@ impl Kernel {
     /// Whether `/c/<feature>/<card>/` is a card's address: a declared card
     /// or one of the core's.
     pub(in crate::core) fn is_card(&self, feature: &str, card: &str) -> bool {
-        (feature == CORE && matches!(card, ASK | LOGIN | LIVE | CONNECT | CONFIRM | LINK))
+        (feature == CORE && matches!(card, ASK | LOGIN | LIVE | CONNECT | CONFIRM | LINK | PLAN))
             || self.card_decl(feature, card).is_some()
     }
 
@@ -363,6 +368,18 @@ impl Kernel {
                     Some((c, a)) => (c, Some(a)),
                     None => (d.key.as_str(), None),
                 };
+                // The core's one card a note carries: a plan's (specs/092).
+                if d.feature == CORE {
+                    let p = self.plan(owner, about?).await.ok().flatten()?;
+                    if card != PLAN || !p.open(self.now()) {
+                        return None;
+                    }
+                    let left = (p.expires_at - self.now()).max(60);
+                    return self
+                        .grant_card(owner, CORE, PLAN, Some(&p.id), agent, left, false)
+                        .await
+                        .ok();
+                }
                 let (_, c) = self.card_decl(&d.feature, card)?;
                 self.grant_card(owner, &d.feature, c.id, about, agent, c.lifetime.0, false)
                     .await
@@ -532,6 +549,7 @@ impl Kernel {
             (CORE, CONNECT) => self.connect_card(o).await,
             (CORE, CONFIRM) => self.confirm_card(o).await,
             (CORE, LINK) => self.link_card(o),
+            (CORE, PLAN) => self.plan_card(o).await,
             _ => self.feature_card(o).await,
         };
         let card = match card {
@@ -613,6 +631,7 @@ impl Kernel {
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
             (CORE, CONFIRM) => return self.confirm_act(o, verb).await,
             (CORE, LINK) => return self.link_act(o, verb).await,
+            (CORE, PLAN) => return self.plan_act(o, verb, sent).await,
             // The live view's one button issues its larger window a grant
             // of its own, which the stream opens (ADR 0077 d3).
             (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
@@ -1034,6 +1053,44 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
                         about: Words::new("Adds an event to a calendar."),
                         message: t.t("Dinner with Sam\nFri 16 Jan · 19:00 - 21:00\nYou, sam@example.com\n\nAllow sesh to use create_event for these guests?"),
                         always,
+                        stands,
+                        expires_at: SAMPLE_EXPIRES,
+                    }),
+                },
+            )
+        }),
+    )
+    .chain(
+        // A goal's plan of likely approvals: its name and every value are
+        // outside text.
+        [
+            (None, Background::Goal, plan::Stands::Pending),
+            (Some("schedule"), Background::Schedule, plan::Stands::Pending),
+            (Some("answered"), Background::Goal, plan::Stands::Answered),
+            (Some("expired"), Background::Goal, plan::Stands::Expired),
+        ]
+        .into_iter()
+        .map(|(state, kind, stands)| {
+            let scope = |field: &str, v: &'static str| {
+                [(field.to_string(), vec![t.t(v)])].into_iter().collect()
+            };
+            (
+                PLAN,
+                Fixture {
+                    state,
+                    card: plan::draw(&plan::View {
+                        kind,
+                        name: Some(t.t("Restock the pantry")),
+                        items: vec![
+                            plan::ItemView {
+                                about: Words::new("Sends a message to recipients."),
+                                scope: scope("to", "shop@grocer.example"),
+                            },
+                            plan::ItemView {
+                                about: Words::new("Adds an event to a calendar."),
+                                scope: scope("calendar", "Family"),
+                            },
+                        ],
                         stands,
                         expires_at: SAMPLE_EXPIRES,
                     }),

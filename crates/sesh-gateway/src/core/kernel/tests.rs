@@ -6,7 +6,7 @@ use super::*;
 use crate::core::cx::Effect;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::{A1, A2, B1};
-use crate::core::testing::world::{START, World, world};
+use crate::core::testing::world::{START, World, chat_run, world};
 use serde_json::json;
 use std::sync::atomic::Ordering;
 
@@ -1383,6 +1383,88 @@ async fn standing_rules_decide_only_calls_that_would_ask() {
     assert!(!asked(&send(&w, A1, "https://soon.example/").await));
     w.clock.set(START + 10);
     assert!(asked(&send(&w, A1, "https://a.soon.example/").await));
+}
+
+#[tokio::test]
+async fn a_rule_bound_to_a_goal_decides_only_in_that_goals_runs() {
+    // specs/092 FR-004
+    let w = w().await;
+    let (goal, other) = ("a".repeat(32), "b".repeat(32));
+    // Two runs of a1's: one of the goal, one of another goal.
+    w.db.admin(&format!(
+        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, \
+           queued_at, started_at) OVERRIDING SYSTEM VALUE VALUES \
+         (5001, 'ana', '{A1}', 'goal', 'goal', '{goal}', 'running', {START}, {START}), \
+         (5002, 'ana', '{A1}', 'answer', 'goal', '{goal}', 'running', {START}, {START}), \
+         (5003, 'ana', '{A1}', 'goal', 'goal', '{other}', 'running', {START}, {START}), \
+         (5004, 'ana', '{A1}', 'schedule', 'schedule', '{goal}', 'running', {START}, {START})"
+    ))
+    .await;
+    w.db.admin(&format!(
+        "INSERT INTO standing_rules (id, owner, agent, action, scope, effect, expires_at, \
+           created_at, created_by, run_source) VALUES \
+         ('rgoal1', 'ana', '{A1}', 'probe.send', '{{\"site\": [\"shop.example\"]}}', 'allow', \
+           {}, {START}, 'person', 'goal:{goal}'), \
+         ('rgoal2', 'ana', '{A1}', 'probe.send', '{{\"site\": [\"denied.example\"]}}', 'deny', \
+           {}, {START}, 'person', 'goal:{goal}')",
+        START + 86_400,
+        START + 86_400
+    ))
+    .await;
+    let call = |run: i64, url: &str| {
+        let (w, url) = (&w, url.to_string());
+        async move {
+            w.kernel
+                .act(
+                    &w.agent_in("a1", RunId(run)),
+                    "probe",
+                    "send",
+                    json!({"url": url, "text": format!("from run {run}")}),
+                )
+                .await
+        }
+    };
+    // In the goal's runs, its first and an answer's after it, the rule
+    // decides.
+    for run in [5001, 5002] {
+        assert_eq!(
+            call(run, "https://shop.example/").await.unwrap().result,
+            json!({"sent": true}),
+            "run {run}"
+        );
+        let e = call(run, "https://denied.example/").await.unwrap_err();
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (
+                403,
+                "probe.send is refused by the person's rule; don't retry it"
+            ),
+            "run {run}"
+        );
+        assert!(asked(&call(run, "https://www.shop.example/").await));
+    }
+    // Anywhere else it decides nothing: another goal's run, a schedule's
+    // with the same id, a chat's.
+    for run in [5003, 5004, chat_run(A1, 1)] {
+        assert!(
+            asked(&call(run, "https://shop.example/").await),
+            "run {run}"
+        );
+        assert!(asked(&call(run, "https://denied.example/").await));
+    }
+    // A bound rule lapses as any does.
+    w.clock.set(START + 86_400);
+    assert!(asked(&call(5001, "https://shop.example/").await));
+    // Only a goal's or a schedule's id binds a rule.
+    use crate::core::policy::run_source;
+    assert_eq!(run_source("goal", &goal), Some(format!("goal:{goal}")));
+    assert_eq!(
+        run_source("schedule", &goal),
+        Some(format!("schedule:{goal}"))
+    );
+    assert_eq!(run_source("chat", &goal), None);
+    assert_eq!(run_source("goal", "chat-a1-1"), None);
+    assert_eq!(run_source("goal", &goal.to_uppercase()), None);
 }
 
 #[tokio::test]

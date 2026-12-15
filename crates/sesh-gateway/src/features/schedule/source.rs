@@ -291,6 +291,20 @@ impl RunSource for Schedules {
         Box::pin(async move { Ok(store::get(&cx.rows, &id).await?.map(|x| x.name)) })
     }
 
+    /// Its active schedules that haven't run yet: each one's plan of
+    /// likely approvals is put to the person beside its first run, which
+    /// doesn't wait for it (specs/092).
+    fn fresh<'a>(&'a self, cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<Vec<Due>, Refusal>> {
+        Box::pin(async move {
+            Ok(store::list(&cx.rows, false)
+                .await?
+                .iter()
+                .filter(|s| s.state == "active" && s.last_run_at.is_none())
+                .map(due_of)
+                .collect())
+        })
+    }
+
     fn ended<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,

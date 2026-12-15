@@ -133,6 +133,14 @@ pub trait RunSource: Sync {
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>>;
 
+    /// Its live goals or schedules that have never run, as each one's
+    /// first run would be due: the core makes each one's plan of likely
+    /// approvals once, before that run (specs/092). Read only; none by
+    /// default.
+    fn fresh<'a>(&'a self, _cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<Vec<Due>, Refusal>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
     /// A run of `id` ended: the source moves on, and says whether the
     /// result is posted.
     fn ended<'a>(

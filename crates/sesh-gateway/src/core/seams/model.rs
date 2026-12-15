@@ -570,6 +570,7 @@ pub static CORE_PURPOSES: &[&Purpose] = &[
     &EMBED_QUERY,
     &EMBED,
     &RERANK,
+    &crate::core::plans::PLAN,
 ];
 
 #[cfg(test)]

@@ -2,8 +2,9 @@
 //! signed-in chat (threat model F6; ADR 0068, ADR 0077): a press on its
 //! card decides nothing by itself.
 //!
-//! - A press on an ask's card ([`Kernel::offer_answer`]) or a
-//!   confirmation's ([`Kernel::offer_confirm`]) keeps what was pressed
+//! - A press on an ask's card ([`Kernel::offer_answer`]), a
+//!   confirmation's ([`Kernel::offer_confirm`]) or a plan's
+//!   ([`Kernel::offer_plan`]) keeps what was pressed
 //!   (yes, no, a standing rule and the person's choices; allow or don't)
 //!   under a fresh one-use code, in memory only, and gives the card the
 //!   words to send: a fixed line of the core's and the code. The card
@@ -54,6 +55,11 @@ enum Pressed {
     },
     /// A service's confirmation: allow it, or don't.
     Confirm { id: String, allow: bool },
+    /// A plan's choices, one an item (specs/092).
+    Plan {
+        id: String,
+        choices: Vec<crate::core::plans::Choice>,
+    },
 }
 
 impl Pressed {
@@ -62,6 +68,7 @@ impl Pressed {
         match self {
             Pressed::Ask { ask, .. } => ("ask", ask),
             Pressed::Confirm { id, .. } => ("confirm", id),
+            Pressed::Plan { id, .. } => ("plan", id),
         }
     }
 }
@@ -74,6 +81,15 @@ fn line(p: &Pressed) -> &'static str {
         }
         Pressed::Confirm { allow: false, .. } => {
             return "My answer to the confirmation card: don't allow it.";
+        }
+        Pressed::Plan { choices, .. } => {
+            return if choices.contains(&crate::core::plans::Choice::May)
+                || choices.contains(&crate::core::plans::Choice::Never)
+            {
+                "My answer to the plan card: save my choices."
+            } else {
+                "My answer to the plan card: ask me each time."
+            };
         }
         Pressed::Ask { answer, .. } => answer,
     };
@@ -159,6 +175,22 @@ impl Kernel {
         self.offer(owner, expires_at, what, "Confirmations are unavailable.")
     }
 
+    /// The person pressed save (or skip) on plan `id`'s card: kept as an
+    /// ask's answer is. The words for the chat.
+    pub(in crate::core) fn offer_plan(
+        &self,
+        owner: &Owner,
+        id: &str,
+        expires_at: i64,
+        choices: Vec<crate::core::plans::Choice>,
+    ) -> Result<String, Refused> {
+        let what = Pressed::Plan {
+            id: id.to_string(),
+            choices,
+        };
+        self.offer(owner, expires_at, what, "Plans are unavailable.")
+    }
+
     fn offer(
         &self,
         owner: &Owner,
@@ -216,6 +248,13 @@ impl Kernel {
             Pressed::Confirm { id, allow } => {
                 return Some(
                     self.confirm_answer(by, &id, allow)
+                        .await
+                        .map(|said| InChat { said, card: None }),
+                );
+            }
+            Pressed::Plan { id, choices } => {
+                return Some(
+                    self.plan_answer(by, &id, &choices)
                         .await
                         .map(|said| InChat { said, card: None }),
                 );

@@ -43,6 +43,10 @@
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
 //!   content.
+//! - `plans` holds each goal's and schedule's plan of likely approvals
+//!   (specs/092; `core/plans.rs`): whose, which agent's, which one it is
+//!   for, what came of it and the changes it expects (actions and
+//!   scopes, never the request). Answered once (column grants).
 
 use super::declare::{Rights, Schema, SchemaStep};
 
@@ -67,6 +71,7 @@ pub static SCHEMA: Schema = Schema {
         "notify_prefs",
         "site_logins",
         "confirmations",
+        "plans",
     ],
     grants: &[
         Rights {
@@ -114,6 +119,11 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE site_logins"),
         Rights::all("TABLE confirmations"),
+        Rights {
+            on: "TABLE plans",
+            // A plan is answered once; nothing else of it changes.
+            rights: "SELECT, INSERT, UPDATE (state, answered_at)",
+        },
     ],
 };
 
@@ -195,7 +205,10 @@ CREATE TABLE standing_rules (
   created_at      bigint NOT NULL,
   created_by      text NOT NULL CHECK (created_by IN ('person', 'operator')),
   revoked_at      bigint,
-  last_matched_at bigint
+  last_matched_at bigint,
+  -- The one goal or schedule whose runs it decides (specs/092); none:
+  -- every chat and run.
+  run_source      text CHECK (run_source IS NULL OR run_source ~ '^(goal|schedule):[0-9a-f]{32}$')
 );
 REVOKE ALL ON standing_rules FROM PUBLIC;
 
@@ -382,6 +395,25 @@ CREATE TABLE notes (
 );
 CREATE INDEX notes_waiting ON notes (id) WHERE posted_at IS NULL;
 REVOKE ALL ON notes FROM PUBLIC;
+
+CREATE TABLE plans (
+  id          text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+  owner       text NOT NULL,
+  agent       uuid NOT NULL,
+  feature     text NOT NULL,
+  source_kind text NOT NULL CHECK (source_kind IN ('goal', 'schedule')),
+  source      text NOT NULL CHECK (source ~ '^[0-9a-f]{32}$'),
+  -- pending: put to the person; answered: they chose; empty: nothing
+  -- likely; failed: it couldn't be made; off: no model serves it.
+  state       text NOT NULL CHECK (state IN ('pending', 'answered', 'empty', 'failed', 'off')),
+  items       jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at  bigint NOT NULL,
+  expires_at  bigint NOT NULL,
+  answered_at bigint,
+  UNIQUE (owner, source_kind, source),
+  CHECK ((state = 'answered') = (answered_at IS NOT NULL))
+);
+REVOKE ALL ON plans FROM PUBLIC;
 
 CREATE TABLE notify_prefs (
   owner       text PRIMARY KEY,

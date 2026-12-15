@@ -17,6 +17,7 @@ gw/
     data.rs          the pool, the transaction, the owner-bound handle (§5)
     audit.rs         the only writer of the audit log, and its summaries
     policy.rs        standing rules: matching and their store
+    plans.rs         a goal's or schedule's likely approvals, asked before it runs (specs/092)
     asks.rs          the asks an agent's changes wait on
     input.rs         an action's arguments: its type, the schema derived from it, checked
     directory.rs     who the people and agents are
@@ -345,7 +346,8 @@ order:
    audited and nobody is asked), and only if it asks for these
    arguments: an earlier identical ask
    (still waiting, running, or its outcome collected once), then the
-   owner's standing rules (deny, then the most specific allow; asks if
+   owner's standing rules (deny, then the most specific allow; a rule
+   bound to a goal or schedule counts only in its runs, specs/092; asks if
    they can't be read), then a new ask, within the agent's limits. The
    new ask is audited first, stored with the exact call and the hash of
    its secret, and handed to the approval channel (`AskChannel`, the
@@ -550,6 +552,7 @@ pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::r
     fn resume(&self, cx, kind, id) -> Option<Due>;          // a follow-up's request again
     fn ended(&self, cx, Ended) -> Posting;                  // Post | PostWith(CardRef) | PostRinging(CardRef) | Nothing
     fn named(&self, cx, kind, id) -> Option<String>;        // its name, for an ask its run made (specs/091)
+    fn fresh(&self, cx, now) -> Vec<Due>;                   // what never ran, for the core's plan (specs/092; default none)
 }
 // What a source may ask of the core through its Cx (never an agent's):
 //   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now

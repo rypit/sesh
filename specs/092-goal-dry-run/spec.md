@@ -1,8 +1,9 @@
-# Spec: Collect a goal's likely approvals before it runs (draft)
+# Spec: Collect a goal's likely approvals before it runs
 
 - **Feature**: 092-goal-dry-run
 - **Date**: 2026-12-15
-- **Status**: Draft, waiting on the person's decisions below
+- **Status**: Built for review (draft PR 221); D1 A, D2 A, D4 both, as
+  RJ chose on 2026-12-15 ("Build it")
 - **Asked by**: RJ, on #193: "when a plan or goal is created, we should
   try to use a dry run mode to collect likely required approvals. Read
   operations for websites should be safe to do this. Write operations
@@ -32,7 +33,7 @@ stopping.
 5. Anything the runs need later that wasn't on the list still asks, as
    specs/091 shows it.
 
-## Decisions needed
+## Decisions (taken: D1 A, D2 A, D3 as written, D4 both)
 
 ### D1. How sesh finds the likely approvals
 
@@ -106,29 +107,47 @@ only for its exact recipients, as its standing rules are today.
 
 **Lean:** both, the same way.
 
-## Requirements (once decided; written for D1 A, D2 A, D4 both)
+## Requirements
 
-- FR-001 After the person's yes to `goal.start` or `schedule.propose`,
-  the core asks the goal's agent for its plan, once, as a run of its
-  own with no tools (one model turn, within `run_secs`).
-- FR-002 The plan is a list of likely calls: an action (`<feature>.<action>`)
-  and the arguments its scope reads (a site, a recipient). The gateway
-  keeps only actions the agent is granted, that ask, and whose scope
-  parses from those arguments; at most 10.
-- FR-003 One card lists them: for each, what it is (the action's
-  question, the scope's values as outside text) and the choices this
-  goal may, ask each time (the default), or never; an action that takes
-  no rule shows "asks each time" alone.
-- FR-004 A "this goal may" is a standing rule bound to the goal or
-  schedule: it matches only in runs whose source is that one, and ends
-  when it ends or after 90 days.
-- FR-005 The goal's first run starts when the person answers the card,
-  or after its ask expires (everything then asks as today).
+- FR-001 Before a goal's or a schedule's first run, the core makes its
+  plan once: one call on the core's model channel (purpose
+  `plan-approvals`, the text alias, no tools, nothing fetched or
+  called), given the stored request as untrusted content and the
+  agent's own changes that a plan may name, in the core's words. A plan
+  is made only for an agent still the owner's and granted the source's
+  feature. When no model serves the purpose, the agent has no such
+  change, the call fails, or nothing is likely, the plan is stored as
+  such, nothing is posted and nothing waits.
+- FR-002 A plan may name only a change the agent is granted, offered as
+  a tool in a background run, that asks (not `Ask::Never`) and takes a
+  standing rule with at least one scope field. Of the reply, the
+  gateway keeps only lines that name such a change and give every one
+  of its fields at least one value that parses as a rule's value, never
+  wider than the value itself (no `*.`); repeats dropped; at most 10.
+  Anything else in the reply is dropped. A change that takes no rule
+  isn't named, since it asks every time anyway (D3).
+- FR-003 The plan's card is posted in the goal's or schedule's chat,
+  with the core's note: the name the person knows it by (outside text),
+  then for each item what the action does (its own words) and its
+  values (outside text), with three choices: let it do this without
+  asking, ask each time (the default), never. Save and skip buttons; it
+  expires after an hour. A goal's first run waits for the answer, and
+  no longer than that hour; a schedule's never waits.
+- FR-004 A press decides nothing: it gives the words the person sends
+  in their signed-in chat (ADR 0077). There, once and while the plan is
+  open, each "may" becomes an allow rule and each "never" a deny rule,
+  for that agent, that action and exactly those values, bound to that
+  one goal or schedule (`run_source`), audited as the person's, lasting
+  as any rule does (90 days) and deciding nothing outside that one's
+  runs (its follow-up runs included).
+- FR-005 Skipping, choosing "ask each time" for every item, or letting
+  the plan expire makes no rule: every call asks as it does today.
 - FR-006 Nothing in the plan is an instruction or a permission until the
-  person chooses it on the card; the plan is never shown to another
-  agent.
+  person chooses it; the reply is read only by the parser; the request
+  is never read by the core but to send it.
 
 ## Out of scope
 
-- Doing any change in a rehearsal.
+- A rehearsal run (D1 B), reads in a plan, or changes done ahead.
 - A plan for a chat's work.
+- Asking again: a plan is made once, before the first run.

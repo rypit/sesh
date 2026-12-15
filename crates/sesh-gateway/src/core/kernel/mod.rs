@@ -1060,6 +1060,10 @@ impl Kernel {
         let call_scope = policy::scope_of(change.scope, args);
         let decision = {
             let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
+            // The goal or schedule the call's run works for, if any: a
+            // rule bound to it decides only there (specs/092). If it
+            // can't be read, only unbound rules decide.
+            let source = run_source_of(&tx.rows(), run).await;
             let d = policy::decide(
                 &tx.rows(),
                 &agent.0,
@@ -1067,6 +1071,7 @@ impl Kernel {
                 change.scope,
                 change.standing,
                 &call_scope,
+                source.as_deref(),
                 now,
             )
             .await;
@@ -1842,6 +1847,7 @@ impl Kernel {
                 effect: r.effect,
                 expires_at: r.expires_at,
                 made_by: MadeBy::Person,
+                run_source: None,
             };
             // Rolled back with the decision if either fails.
             self.rule_in(&tx.rows(), &owner, &new, entry.clone(), now)
@@ -2260,6 +2266,7 @@ impl Kernel {
                 effect,
                 expires_at: req.expires_at,
                 made_by,
+                run_source: None,
             };
             self.save_rule(&owner, &new, entry.clone()).await
         }
@@ -2477,4 +2484,20 @@ fn check_args(a: &Action, args: &Value) -> Result<(), Stop> {
         .map_err(|_| stop_same(500, "the action's input is not one the gateway checks"))?;
     input::validate(&schema, args).map_err(|p| stop(400, p.to_string(), p.what))?;
     (a.run.take)(args).map_err(|p| stop(400, p.to_string(), p.what))
+}
+
+/// The goal or schedule a run works for, as a bound rule names it
+/// (`policy::run_source`): `None` for a chat's run, or when it can't be
+/// read. An answer's run has its first run's source.
+async fn run_source_of(rows: &crate::core::data::Rows<'_>, run: RunId) -> Option<String> {
+    let r = rows
+        .query_opt(
+            "SELECT source_kind, source FROM runs WHERE id = $1",
+            &[&run.0],
+        )
+        .await
+        .ok()??;
+    let kind: String = r.try_get("source_kind").ok()?;
+    let id: String = r.try_get("source").ok()?;
+    policy::run_source(&kind, &id)
 }

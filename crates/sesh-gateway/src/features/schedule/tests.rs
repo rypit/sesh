@@ -1427,3 +1427,71 @@ while you are away, until it ends or you cancel it.</p>"
         "{html}"
     );
 }
+
+// -- The plan of likely approvals (specs/092) -------------------------------------
+
+static PLANNING: &[&Feature] = &[&SCHEDULE, &crate::core::testing::probe::PROBE];
+
+#[tokio::test]
+async fn a_schedules_likely_approvals_are_put_to_its_owner_and_it_doesnt_wait_for_them() {
+    // specs/092 FR-001, FR-003 (a schedule never waits), FR-004 (rules
+    // bound to it alone)
+    let w = crate::core::testing::world::world_serving(
+        PLANNING,
+        |_| {},
+        &[sesh_core::CHANNEL_TEXT_ALIAS],
+    )
+    .await;
+    *w.router.chat.lock().unwrap() =
+        crate::core::testing::fakes::says("probe.send site=ferry.example");
+    end_chats(&w).await;
+    let rt = Arc::new(FakeRuntime::default());
+    let chats = Arc::new(FakeChats::default());
+    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let id = schedule(
+        &w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    // Planned and put to ana before its first time; asked once only.
+    assert_eq!(sched.tick().await.started, 0);
+    assert_eq!(sched.tick().await.started, 0);
+    assert_eq!(w.router.seen.lock().unwrap().len(), 1);
+    let posts = chats.posts();
+    let d = posts
+        .iter()
+        .flat_map(|(p, _)| p.effects.iter())
+        .find(|d| d.feature == "core")
+        .unwrap()
+        .clone();
+    assert!(d.key.starts_with("plan/"));
+    let card = w.delivered("ana", A1, &d).await.unwrap();
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Ferry") && html.contains("ferry.example"),
+        "{html}"
+    );
+    assert!(html.contains("Let this schedule do it without asking"));
+    // Its time comes before her answer: it runs, and asks as usual.
+    w.clock.set(START + 60);
+    rt.reply(A1, "Nothing yet.");
+    assert_eq!(sched.tick().await.started, 1);
+    // Her answer later still counts, for this schedule's runs only.
+    let said = w.press(&card, "save", json!({"i0": "may"})).await.unwrap();
+    assert!(matches!(said, Pressed::Said(_)));
+    assert_eq!(
+        count(
+            &w,
+            &format!(
+                "SELECT count(*) FROM standing_rules WHERE effect = 'allow' \
+                 AND run_source = 'schedule:{id}'"
+            )
+        )
+        .await,
+        1
+    );
+}
