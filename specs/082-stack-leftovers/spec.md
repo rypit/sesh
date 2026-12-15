@@ -37,8 +37,8 @@
    to wait or to ask the person. A draft that asks is the person's yes
    and is never refused by the bound.
 2. `sesh doctor` warns when Time Machine backs up the data folder, and
-   when `own_addresses` is empty while an agent has the browser, web or
-   news.
+   when `own_addresses` is empty while an agent has the browser, news or
+   schedule.
 
 ## Requirements
 
@@ -59,8 +59,11 @@
   skipped off macOS, without `tmutil`, or when its answer can't be read.
   It changes nothing.
 - FR-006 `sesh doctor`'s `own-addresses` warns when `[gateway]
-  own_addresses` is empty and any agent has the `browser`, `web` or
-  `news` feature, naming the setting; it passes otherwise.
+  own_addresses` is empty and any agent has the `browser`, `news` or
+  `schedule` feature, naming the setting; it passes otherwise. These
+  are the features that refuse the home's own addresses where an agent
+  names a public one (the egress port, a feed, a watched page). `web`
+  reaches only SearXNG, so it doesn't count.
 - FR-007 The strict stack's reachability step also looks up an outside
   name (`example.com`) from every container with no edge network, and
   fails if one resolves. The lookup first proves it can resolve

@@ -755,13 +755,25 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // An agent granted the browser gets its session container (the
     // browser's image, network and profile volume), and stub mode relaxes
     // one of its settings.
+    // The doctor's own-addresses (specs/082): the features that refuse
+    // the home's own address where an agent names a public one.
     (
         "browser",
-        &["up/compose.rs", "up/mod.rs", "main.rs", "agent.rs"],
+        &[
+            "up/compose.rs",
+            "up/mod.rs",
+            "main.rs",
+            "agent.rs",
+            "doctor/own_addresses.rs",
+        ],
     ),
     // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`),
     // and the eval's same one, for its fake feeds' private address.
-    ("news", &["up/compose.rs", "eval/mod.rs"]),
+    (
+        "news",
+        &["up/compose.rs", "eval/mod.rs", "doctor/own_addresses.rs"],
+    ),
+    ("schedule", &["doctor/own_addresses.rs"]),
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
     // Other things by the same word: Open WebUI's own switches, the
