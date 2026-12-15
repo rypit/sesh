@@ -169,6 +169,11 @@ fn keys(owner: &str) -> (String, String) {
 /// A world serving the feature, ana connected: her client and a refresh
 /// token stored, the authority answering a refresh with `at-cal`.
 async fn served() -> Cal {
+    served_in(REG).await
+}
+
+/// As [`served`], serving `registry`.
+async fn served_in(registry: &'static [&'static Feature]) -> Cal {
     let mode = Arc::new(Mutex::new(Mode::default()));
     let m = mode.clone();
     let server = FakeService::start(move |a| calendar(&m, a)).await;
@@ -183,7 +188,7 @@ async fn served() -> Cal {
     })
     .await;
     let (su, au) = (server.url.clone(), authority.url.clone());
-    let w = world(REG, move |s| {
+    let w = world(registry, move |s| {
         s.outside.insert(CALENDAR.component.into(), su);
         s.outside.insert("google-oauth".into(), au);
         s.cards_base = "https://sesh.example".into();
@@ -808,4 +813,123 @@ async fn a_change_removal_or_answer_card_names_the_event_and_its_people() {
     let card = c.w.delivered("ana", A1, &d[0]).await.unwrap();
     let html = c.w.draw(&card).await.unwrap();
     assert!(html.contains("its notes and its meeting link"), "{html}");
+}
+
+/// A test's stand-in for a feature that keeps the person's contacts
+/// (`core/known.rs`): anyone at harbour.example is one. It names no
+/// feature, as the core asks it.
+struct Harbour;
+
+static ASKED_KNOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+impl crate::core::declare::Knows for Harbour {
+    fn known<'a>(
+        &'a self,
+        _: &'a mut crate::core::cx::Cx<'_>,
+        addresses: &'a [String],
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<bool>, crate::core::cx::Refusal>> {
+        ASKED_KNOWN
+            .lock()
+            .unwrap()
+            .extend(addresses.iter().cloned());
+        Box::pin(async move {
+            Ok(addresses
+                .iter()
+                .map(|a| a.ends_with("@harbour.example"))
+                .collect())
+        })
+    }
+}
+
+static HARBOUR: Harbour = Harbour;
+
+static KNOWER: Feature = Feature {
+    id: "knower",
+    about: crate::core::declare::Words::new("Keeps the person's contacts."),
+    actions: &[],
+    cards: &[],
+    hooks: crate::core::declare::Hooks::NONE,
+    knows: Some(&HARBOUR),
+    schema: crate::core::declare::Schema::NONE,
+    outside: &[],
+    credentials: &[],
+    purposes: &[],
+    searchable: &[],
+    searches: crate::core::declare::Searches::Own,
+    files: None,
+    shelf: false,
+    deferred: &[],
+    runs: None,
+    settings: &[],
+    session: None,
+    test_only: true,
+    seed: None,
+};
+
+static WITH_CONTACTS: &[&Feature] = &[&GOOGLE_CALENDAR, &KNOWER];
+
+/// The card an action of a1's asks with, drawn.
+async fn drawn(c: &Cal, action: &str, args: Value) -> String {
+    let asked = c.act(A1, action, args).await.unwrap();
+    assert_eq!(asked["asked"], true, "{asked}");
+    let d = c.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
+    let card = c.w.delivered("ana", A1, d.last().unwrap()).await.unwrap();
+    c.w.draw(&card).await.unwrap()
+}
+
+/// The text of a drawn card's row `label`.
+fn row<'h>(html: &'h str, label: &str) -> Option<&'h str> {
+    let at = html.find(&format!("<dt>{label}</dt>"))?;
+    let rest = &html[at..];
+    Some(&rest[..rest.find("</dd>")?])
+}
+
+#[tokio::test]
+async fn invitees_are_shown_and_those_not_in_contacts_are_marked() {
+    // specs/088 FR-004 to FR-006 (threat model F17, #194)
+    // With contacts: an invitee who isn't one is marked, one who is isn't.
+    let c = served_in(WITH_CONTACTS).await;
+    let invite = json!(["sam@harbour.example", "eve@far.example"]);
+    for (action, args) in [
+        ("change", json!({"id": "ev1", "invite": invite})),
+        (
+            "add",
+            json!({"title": "Pier", "start": "2026-05-01T10:00", "end": "2026-05-01T11:00",
+                "people": invite}),
+        ),
+    ] {
+        let html = drawn(&c, action, args).await;
+        assert!(html.contains("People invited"), "{action}: {html}");
+        let marked =
+            row(&html, "Not in your contacts").unwrap_or_else(|| panic!("{action}: {html}"));
+        assert!(marked.contains("eve@far.example"), "{action}: {marked}");
+        assert!(
+            !marked.contains("sam@harbour.example"),
+            "{action}: {marked}"
+        );
+    }
+    // Only the people being invited are asked about.
+    let asked = ASKED_KNOWN.lock().unwrap().clone();
+    assert!(
+        asked
+            .iter()
+            .all(|a| a == "sam@harbour.example" || a == "eve@far.example"),
+        "{asked:?}"
+    );
+    // Everyone invited a contact: nothing is marked.
+    let html = drawn(
+        &c,
+        "change",
+        json!({"id": "ev1", "invite": ["sam@harbour.example"]}),
+    )
+    .await;
+    assert!(row(&html, "Not in your contacts").is_none(), "{html}");
+    // Without contacts the invitees are still shown, and nobody is marked.
+    let c = served().await;
+    let html = drawn(&c, "change", json!({"id": "ev1", "invite": invite})).await;
+    assert!(
+        html.contains("People invited") && html.contains("eve@far.example"),
+        "{html}"
+    );
+    assert!(row(&html, "Not in your contacts").is_none(), "{html}");
 }

@@ -855,3 +855,48 @@ fn what_is_sent_and_read_is_pinned() {
     p["resourceName"] = json!("people/c1/../me");
     assert!(client::whole(&p).is_none() && client::summary(&p).is_none());
 }
+
+#[tokio::test]
+async fn the_core_learns_which_addresses_are_contacts_and_nothing_else() {
+    // specs/088 FR-002, FR-003; ADR 0084
+    let g = served().await;
+    let ask = |agent: &'static str, owner: &'static str, a: Vec<&str>| {
+        let addresses: Vec<String> = a.into_iter().map(str::to_string).collect();
+        let agent = crate::core::cx::AgentId(g.w.dir_agent(agent).id.to_string());
+        let k = g.w.kernel.clone();
+        async move { k.known(&Owner(owner.into()), &agent, &addresses).await }
+    };
+    // A contact's own address, case aside, is known; an address the
+    // search found other contacts for is not, nor one it found nothing for.
+    assert_eq!(
+        ask(
+            "a1",
+            "ana",
+            vec!["JONAS@plumbing.example", "stranger@away.example", "nobody"]
+        )
+        .await,
+        Some(vec![true, false, false])
+    );
+    // Each address is searched for itself, with the person's own grant.
+    let searched: Vec<String> = g
+        .sent("GET")
+        .iter()
+        .filter(|a| a.path == "/v1/people:searchContacts")
+        .filter_map(|a| a.param("query").map(str::to_string))
+        .collect();
+    assert!(
+        searched.contains(&"jonas@plumbing.example".to_string()),
+        "{searched:?}"
+    );
+    assert!(
+        g.sent("GET")
+            .iter()
+            .all(|a| a.bearer.as_deref() == Some("at-contacts"))
+    );
+    // An agent not granted contacts gets no answer, nor does a person who
+    // hasn't connected them.
+    assert_eq!(ask("a2", "ana", vec!["jonas@plumbing.example"]).await, None);
+    assert_eq!(ask("b1", "ben", vec!["jonas@plumbing.example"]).await, None);
+    // Nothing is written.
+    assert!(g.sent("POST").is_empty() && g.sent("PATCH").is_empty());
+}

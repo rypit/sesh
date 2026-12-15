@@ -161,6 +161,7 @@ pub(in crate::core) static WORK: Feature = Feature {
     actions: &[],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[],
     credentials: &[],

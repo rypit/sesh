@@ -152,6 +152,7 @@ pub(crate) static LINKED: Feature = Feature {
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[SERVICE],
     credentials: &[Credential {
@@ -203,6 +204,7 @@ macro_rules! granted {
             }],
             cards: &[],
             hooks: Hooks::NONE,
+            knows: None,
             schema: Schema::NONE,
             outside: &[],
             credentials: &[Credential {

@@ -271,6 +271,7 @@ is Google's to say.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: Some(&actions::KNOWN),
     schema: Schema::NONE,
     outside: &[client::CONTACTS],
     credentials: &[Credential {

@@ -218,40 +218,29 @@ tools it uses the calendar service lacks.",
                         },
                     ],
                     choices: &[],
-                    about: None,
-                    samples: &[
-                        Sample {
-                            name: "alone",
-                            args: || {
-                                json!({
-                                    "title": "Dentist",
-                                    "start": "2026-04-30T10:00",
-                                    "end": "2026-04-30T10:45",
-                                    "place": "12 Harbour Street",
-                                })
-                            },
-                            about: &[],
-                            here: false,
-                            files: &[],
+                    about: Some(crate::about!(actions::about_add)),
+                    samples: &[Sample {
+                        name: "with-people",
+                        args: || {
+                            json!({
+                                "title": "Allotment committee",
+                                "start": "2026-05-04T19:00",
+                                "end": "2026-05-04T20:30",
+                                "zone": "Europe/Zurich",
+                                "people": ["mira@allotment.example", "jo@allotment.example"],
+                                "repeats": ["RRULE:FREQ=MONTHLY;BYDAY=1MO"],
+                                "notes": "Agenda: the water butts, the autumn rota.",
+                            })
                         },
-                        Sample {
-                            name: "with-people",
-                            args: || {
-                                json!({
-                                    "title": "Allotment committee",
-                                    "start": "2026-05-04T19:00",
-                                    "end": "2026-05-04T20:30",
-                                    "zone": "Europe/Zurich",
-                                    "people": ["mira@allotment.example", "jo@allotment.example"],
-                                    "repeats": ["RRULE:FREQ=MONTHLY;BYDAY=1MO"],
-                                    "notes": "Agenda: the water butts, the autumn rota.",
-                                })
-                            },
-                            about: &[],
-                            here: false,
-                            files: &[],
-                        },
-                    ],
+                        // Contacts are kept, and Jo isn't one (specs/088).
+                        about: &[SampleAbout {
+                            label: Words::new("Not in your contacts"),
+                            value: "jo@allotment.example",
+                            kind: Shows::Line,
+                        }],
+                        here: false,
+                        files: &[],
+                    }],
                 },
                 "added",
                 crate::checked!(actions::check_add),
@@ -440,6 +429,7 @@ a few words if wanted. Google tells the organizer.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[client::CALENDAR],
     credentials: &[Credential {

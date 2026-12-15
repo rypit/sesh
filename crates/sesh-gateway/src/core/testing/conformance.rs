@@ -1615,6 +1615,7 @@ mod tests {
             after_turn: Some(rogue_turn),
             ..Hooks::NONE
         },
+        knows: None,
         schema: Schema {
             steps: &[SchemaStep {
                 n: 1,
@@ -1797,6 +1798,7 @@ mod tests {
         ],
         cards: &[],
         hooks: Hooks::NONE,
+        knows: None,
         schema: Schema {
             steps: &[SchemaStep {
                 n: 1,

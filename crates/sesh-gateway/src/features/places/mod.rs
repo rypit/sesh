@@ -70,6 +70,7 @@ found) and up to 10 places, each's name, coordinates and distance_km or distance
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[crate::core::seams::geocode::NOMINATIM],
     credentials: &[],

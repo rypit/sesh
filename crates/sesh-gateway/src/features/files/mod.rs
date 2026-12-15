@@ -170,6 +170,7 @@ the chat app, and from the gateway and the index.",
         }),
         ..Hooks::NONE
     },
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

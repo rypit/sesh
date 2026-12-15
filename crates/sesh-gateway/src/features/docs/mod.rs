@@ -106,6 +106,7 @@ takes one; the file itself never comes back.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

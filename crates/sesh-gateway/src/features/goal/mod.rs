@@ -200,6 +200,7 @@ also each one's title and request.",
         }),
         ..Hooks::NONE
     },
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,
