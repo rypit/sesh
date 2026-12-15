@@ -3451,7 +3451,7 @@ mod tests {
             "Open WebUI reaches no runtime directly: {ow}"
         );
         assert!(
-            ow.contains("OPENAI_API_BASE_URLS: \"http://litellm:4000/v1;http://gateway-chat:7003/agent/house/v1\""),
+            ow.contains("OPENAI_API_BASE_URLS: \"http://router-gate:8080/v1;http://gateway-chat:7003/agent/house/v1\""),
             "{ow}"
         );
         assert!(

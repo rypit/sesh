@@ -191,7 +191,8 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     let mut gateway_nets = Vec::new();
     let mut volumes = String::new();
     let mut litellm_nets = vec![];
-    let mut urls = vec!["http://litellm:4000/v1".to_string()];
+    // Open WebUI reaches the router only through its gate (specs/085).
+    let mut urls = vec!["http://router-gate:8080/v1".to_string()];
     let mut keys = vec![format!("${{{}:-pending}}", secrets::WEBUI_ROUTER_KEY)];
     // Agent runtimes (specs/009 research.md R4-R6), reached by Open WebUI
     // through the gateway's chat listener (specs/010 R2).
