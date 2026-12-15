@@ -71,6 +71,9 @@ const PERSON_SITE: Words = Words::new(
 const UNREADABLE_LOGIN: Words = Words::new("The stored login couldn't be read.");
 const STOPPED: &str = "The page tried to go on to a site not opened in this chat (a redirect, a refresh, a script or a new window) and was stopped before it loaded there. To go there, open its address with browser.open, which asks your owner first.";
 
+const LONG: &str =
+    "The page asked these sites for an address too long to be only a fetch; nothing was sent.";
+
 /// The longest address `browser.open` takes (specs/072 FR-002).
 const ADDRESS_MAX: usize = 1024;
 
@@ -319,6 +322,11 @@ async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, R
     let stopped = p.take_stopped();
     if !stopped.is_empty() {
         snap["stopped"] = stopped_json(&stopped);
+    }
+    // Where the page asked for an address too long (specs/079 FR-002).
+    let long = p.take_long();
+    if !long.is_empty() {
+        snap["long_requests"] = json!({"note": LONG, "sites": long});
     }
     // What the page tried to send with no yes behind it (F1).
     let held = p.held_sends();

@@ -267,7 +267,10 @@ can be uploaded.
   open live views (the window says so) and asks again for a site's first
   login. Persisting them is a small follow-up if that proves annoying.
 - **Downloads are held in memory** (at most 20 per agent, 25 MB each),
-  not spilled to a directory; references last 24 hours.
+  not spilled to a directory; references last 24 hours. Captures
+  waiting for the agent's next reply are limited too: past 20, or 100 MB
+  in all, a capture is refused before its body is read, and at most 50
+  refusals wait (issue #189, CWE-770).
 - **Uploading from the person's own device during a takeover** (FR-020,
   a MAY) is not built: the person can click and type in the page, and
   downloads during a takeover are captured, but the control window has no

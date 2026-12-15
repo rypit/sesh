@@ -31,7 +31,13 @@ only main runs `images-in-docker`.
 3. **Both runs count.** On a pull request from this repository the gate
    also waits for ci's latest push run on the head commit and needs it
    to have succeeded, since `check` and `card-screenshots` run there. A
-   fork's pull request runs them in its own run, in `needs`.
+   fork's pull request runs them in its own run, in `needs`. A
+   VulnHunter fix branch (`vulnhunter/*`) gets no push run, since its
+   token's push starts none; there the gate also counts the bot's
+   manual run on the head commit (ADR 0075 d9), by who started it, which
+   a person's re-run keeps. Both runs exist before the gate starts, so
+   it stops after five minutes with neither rather than hold a runner
+   for its whole limit.
 4. **What merges itself is labelled.** The Dependabot merge workflow
    (ADR 0074) adds `security-autofix`, the label VulnHunter's fixes
    carry, to each pull request before merging it, and leaves one it
@@ -42,8 +48,10 @@ only main runs `images-in-docker`.
 
 The principles test `ci_ok_passes_only_when_every_job_did` fails if a
 job of `ci` is missing from the gate's `needs`, the gate can be
-skipped, its name is the same on every run, or it stops reading the
-push run; and the merge test fails if the workflow stops labelling.
+skipped, its name is the same on every run, it stops reading the
+push run, it waits for a push run on a VulnHunter branch, or it waits
+out its limit for a run that was never made; and the merge test fails
+if the workflow stops labelling.
 
 ## Consequences
 

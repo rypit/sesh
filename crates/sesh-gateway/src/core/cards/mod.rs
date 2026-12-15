@@ -116,9 +116,12 @@ pub enum Acted {
     Leave(String),
     /// Words the person sends in their chat to make what they pressed
     /// count: the card hands them to the chat app, which asks the person
-    /// to confirm and sends them signed in as that person (an ask's
-    /// answer, threat model F6). The card stays.
+    /// to confirm and sends them signed in as that person (an ask's or a
+    /// confirmation's answer, threat model F6). The card stays.
     Chat(String),
+    /// A live view's larger window, by its own grant: the stream opens
+    /// it at `<path>/control`, the secret in the fragment. The card stays.
+    Control(CardLink),
 }
 
 /// One state of a card, for its screenshot.
@@ -175,6 +178,13 @@ impl std::fmt::Debug for CardLink {
 /// another person's (L-CRD-017, L-ISO-055).
 pub const BAD_GRANT: &str =
     "This card has expired or isn't yours. Ask your agent to show it again.";
+/// The most cards one grant opens through its buttons (`opens`, and a
+/// live view's "Open"): each press issues a grant, and the core keeps
+/// only a grant's hash, so it can't hand one out again (ADR 0077 d4).
+pub const OPENS_MAX: i64 = 20;
+/// What a press past [`OPENS_MAX`] is told.
+pub const OPENED_ENOUGH: &str =
+    "This card has opened as many cards as it may. Ask your agent to show it again.";
 /// A one-time card already answered.
 pub const USED: &str = "This card was already answered.";
 
@@ -189,6 +199,10 @@ pub(in crate::core) struct Opened {
     pub about: Option<String>,
     pub agent: Option<String>,
     pub used: bool,
+    /// A live view's control grant: the larger window's (ADR 0077 d3).
+    pub control: bool,
+    /// The grant whose button issued this one, if one did.
+    pub opened_by: Option<String>,
 }
 
 fn bad() -> Refused {
@@ -259,6 +273,70 @@ impl Kernel {
             path: format!("/c/{feature}/{card}/{id}"),
             secret,
         })
+    }
+
+    /// A grant that the opened grant `from`'s button issues, for the same
+    /// owner, recording `from`: `None` once `from` has issued
+    /// [`OPENS_MAX`] (ADR 0077 d4). `control` marks a live view's larger
+    /// window's (d3).
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::core) async fn grant_from(
+        &self,
+        from: &Opened,
+        feature: &str,
+        card: &str,
+        about: Option<&str>,
+        agent: Option<&AgentId>,
+        lifetime: i64,
+        control: bool,
+    ) -> Result<Option<CardLink>, data::Error> {
+        let id = sesh_core::util::random_hex(16).unwrap_or_default();
+        let secret = super::asks::new_secret();
+        let now = self.now();
+        let sha = super::asks::sha256_hex(&secret);
+        let (f, c) = (feature.to_string(), card.to_string());
+        let about = about.map(str::to_string);
+        let agent = agent.map(|a| a.0.clone());
+        let o = from.owner.0.clone();
+        let (rid, parent) = (id.clone(), from.grant.clone());
+        let made = self
+            .in_tx(&from.owner, |rows| {
+                Box::pin(async move {
+                    // One press at a time per opening grant, so the count
+                    // holds.
+                    rows.query_opt(
+                        "SELECT id FROM card_grants WHERE id = $1 FOR UPDATE",
+                        &[&parent],
+                    )
+                    .await?;
+                    let n: i64 = data::col(
+                        &rows
+                            .query_one(
+                                "SELECT count(*) AS n FROM card_grants WHERE opened_by = $1",
+                                &[&parent],
+                            )
+                            .await?,
+                        "n",
+                    )?;
+                    if n >= OPENS_MAX {
+                        return Ok(false);
+                    }
+                    rows.execute(
+                        "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
+                         created_at, expires_at, one_use, control, opened_by) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                        // A control grant is good for one window.
+                        &[&rid, &o, &f, &c, &about, &agent.as_deref().map(AgentRef), &sha, &now, &(now + lifetime), &control, &control, &parent],
+                    )
+                    .await?;
+                    Ok(true)
+                })
+            })
+            .await?;
+        Ok(made.then(|| CardLink {
+            path: format!("/c/{feature}/{card}/{id}"),
+            secret,
+        }))
     }
 
     /// The address of a delivered effect that is a card, with a grant
@@ -382,7 +460,7 @@ impl Kernel {
             tx.rows()
                 .query_opt(
                     "SELECT owner, feature, card, about, agent, secret_sha256, expires_at, \
-                     used_at FROM card_grants WHERE id = $1",
+                     used_at, control, opened_by FROM card_grants WHERE id = $1",
                     &[&read_id],
                 )
                 .await
@@ -412,6 +490,8 @@ impl Kernel {
             about: g.get("about"),
             agent: data::agent_col_opt(&g, "agent").map_err(|_| bad())?,
             used: g.get::<_, Option<i64>>("used_at").is_some(),
+            control: g.get("control"),
+            opened_by: g.get("opened_by"),
         };
         // The person must still be one.
         if self.directory.user(opened.owner.as_str()).is_none() {
@@ -521,9 +601,10 @@ impl Kernel {
             (CORE, ASK) => return self.ask_act(o, verb, sent).await,
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
-            (CORE, CONFIRM) => return self.confirm_act(o, verb).await.map(Acted::Said),
-            // The live view's one button opens its window in the browser:
-            // nothing is posted for it.
+            (CORE, CONFIRM) => return self.confirm_act(o, verb).await,
+            // The live view's one button issues its larger window a grant
+            // of its own, which the stream opens (ADR 0077 d3).
+            (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
             (CORE, LIVE) => {
                 return Err(Refused {
                     status: 400,
@@ -549,8 +630,8 @@ impl Kernel {
             self.audit.write(&e).await.map_err(|_| unavailable())?;
             let agent = o.agent.clone().map(AgentId);
             let link = self
-                .grant_card(
-                    &o.owner,
+                .grant_from(
+                    o,
                     f.id,
                     other.id,
                     None,
@@ -559,7 +640,11 @@ impl Kernel {
                     false,
                 )
                 .await
-                .map_err(|_| unavailable())?;
+                .map_err(|_| unavailable())?
+                .ok_or_else(|| Refused {
+                    status: 429,
+                    message: OPENED_ENOUGH.into(),
+                })?;
             return Ok(Acted::Open(link));
         }
         let Some(b) = c.buttons.iter().find(|b| b.verb == verb) else {

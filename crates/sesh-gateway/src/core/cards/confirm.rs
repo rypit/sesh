@@ -2,7 +2,9 @@
 //! ADR 0045 d9): the service's own message as outside text, under the
 //! core's heading and with the core's two buttons. The message is never
 //! a label, a button or a link; the choices the service lists are never
-//! drawn: sesh offers the two it sends. Answered once.
+//! drawn: sesh offers the two it sends. Answered once, and only in the
+//! person's signed-in chat: a press gives the words to send there
+//! (`core/answers.rs`; ADR 0077 d1).
 
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
@@ -125,11 +127,14 @@ impl Kernel {
         }))
     }
 
+    /// A press on the card decides nothing: it gives the words the
+    /// person sends in their signed-in chat, where the answer counts
+    /// (threat model F6, `core/answers.rs`).
     pub(in crate::core) async fn confirm_act(
         &self,
         o: &Opened,
         verb: &str,
-    ) -> Result<String, Refused> {
+    ) -> Result<super::Acted, Refused> {
         let allow = match verb {
             "allow" => true,
             "deny" => false,
@@ -141,8 +146,19 @@ impl Kernel {
             }
         };
         let c = self.confirm_of(o).await?;
-        self.confirm_answer(&o.owner, &c.id, allow)
-            .await
-            .map(String::from)
+        if c.status != "pending" {
+            return Err(Refused {
+                status: 409,
+                message: super::USED.into(),
+            });
+        }
+        if c.expires_at <= self.now() {
+            return Err(Refused {
+                status: 410,
+                message: "This has expired.".into(),
+            });
+        }
+        let words = self.offer_confirm(&o.owner, &c.id, c.expires_at, allow)?;
+        Ok(super::Acted::Chat(words))
     }
 }
