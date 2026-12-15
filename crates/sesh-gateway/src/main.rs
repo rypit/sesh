@@ -47,6 +47,8 @@
 //!   admin port, starts a chat for an agent (`Settings::test_stack`); only
 //!   stub mode's relaxations and the eval set it
 //! - `SESH_THEME_FILE`: the operator's stylesheet
+//! - `SESH_BAD_SITES_FILE`: the operator's list of bad sites (specs/090),
+//!   read once as the gateway starts
 //! - `gateway.toml`'s `[browser]`: the agents with a session container
 //!   (the egress port listens on the gateway's alias on each one's
 //!   network), how long an agent waits while its owner is in control,
@@ -136,6 +138,9 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         takeover_max: Duration::from_secs(s.browser.takeover_max_secs),
         live_secs: s.browser.live_ttl_secs as i64,
         test_stack: env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"),
+        bad_sites: sesh_gateway::core::links::BadSites::load(std::path::Path::new(
+            &env("SESH_BAD_SITES_FILE").unwrap_or_else(|| sesh_core::BAD_SITES_MOUNT.into()),
+        )),
         ..Settings::default()
     }
 }

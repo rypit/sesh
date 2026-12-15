@@ -328,6 +328,7 @@ services:
       SESH_GATEWAY_CONFIG: /etc/sesh/gateway.toml
       SESH_AGENTS_FILE: /etc/sesh/agents.toml
       SESH_THEME_FILE: /etc/sesh-theme/custom.css
+      SESH_BAD_SITES_FILE: /etc/sesh-sites/bad-sites.txt
       SESH_AUDIT_DATABASE_URL: postgresql://sesh_gateway:${GATEWAY_DB_PASSWORD:?run sesh init}@postgres:5432/gateway
       # The core's sweeps across every owner, on their own login (specs/086).
       SESH_SWEEP_DATABASE_URL: postgresql://sesh_sweeper:${SWEEPER_DB_PASSWORD:?run sesh init}@postgres:5432/gateway
@@ -361,6 +362,9 @@ services:
       - ${SESH_DATA_DIR:?}/gateway:/etc/sesh:ro
       # The operator's stylesheet, served to cards at /theme.css (specs/035).
       - ${SESH_DATA_DIR:?}/custom.css:/etc/sesh-theme/custom.css:ro
+      # The operator's list of bad sites, read as the gateway starts
+      # (specs/090).
+      - ${SESH_DATA_DIR:?}/bad-sites.txt:/etc/sesh-sites/bad-sites.txt:ro
     ports:
       - "127.0.0.1:${SESH_GATEWAY_PORT:-7000}:7000"
       # Approval pages, cards and one-time forms; reach them from a phone

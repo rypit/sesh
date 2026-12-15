@@ -560,6 +560,17 @@ Household: no shared agent, account, memory, document, feed or topic.
   Open WebUI's tools never reach a runtime. Events, tool calls, model
   switches, images and annotations are dropped and audited by kind, so
   only the gateway can put anything but text into a chat (ADR 0025).
+- **A link in a reply** opens straight away only if sesh saw its address
+  that turn, in a tool's result (none the agent wrote in the call) or in
+  the person's messages; trackers are taken out by ClearURLs' rules,
+  kept as data in the gateway. Any other address, and any on the
+  operator's `bad-sites.txt`, is written as a link to the gateway's own
+  outside link page (`/p/core/link/…`), which shows the whole address
+  and why, and opens it only on the person's press, audited without the
+  address. The relay checks a streamed reply as it goes, holding back
+  only a word that may still become an address; a background run's
+  result is checked before it is posted. No address leaves the machine
+  to be checked (specs/090, ADR 0086).
 - **Sharing** between people, if it ever comes, is an explicit grant
   from one person to another, never a shared owner.
 

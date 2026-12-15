@@ -15,7 +15,8 @@
 //!   id, never content, under the owner policy.
 //! - `card_grants` (contract §8) holds the grants that open cards: whose,
 //!   which card, what it is about, the hash of its secret only, whether
-//!   it is a live view's control grant and which grant opened it. The
+//!   it is a live view's control grant, which grant opened it and, for
+//!   an outside link's page, its address (specs/090). The
 //!   gateway can't delete one; `card_grants_prune()` removes those
 //!   expired a day ago.
 //! - `file_refs` (contract §9) holds file references: whose, which agent's,
@@ -283,7 +284,10 @@ CREATE TABLE card_grants (
   -- A live view's larger window: the one grant that takes over (ADR 0077).
   control       boolean NOT NULL DEFAULT false,
   -- The grant whose button opened this card, if one did.
-  opened_by     text CHECK (opened_by IS NULL OR opened_by ~ '^[0-9a-f]{32}$')
+  opened_by     text CHECK (opened_by IS NULL OR opened_by ~ '^[0-9a-f]{32}$'),
+  -- An outside link's address, on its page only (specs/090).
+  link          text CHECK (link IS NULL OR (feature = 'core' AND card = 'link'
+                  AND length(link) BETWEEN 1 AND 8192))
 );
 CREATE INDEX card_grants_expires ON card_grants (expires_at);
 CREATE INDEX card_grants_opened_by ON card_grants (opened_by) WHERE opened_by IS NOT NULL;

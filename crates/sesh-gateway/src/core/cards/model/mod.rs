@@ -522,6 +522,11 @@ pub enum Target {
     /// a new window (a consent page, which can't be framed). The card
     /// stays and is drawn again.
     Leave { to: &'static str },
+    /// Post to the card's own handler; the answer's `out` address, an
+    /// outside one, is opened only if it is `http` or `https`, with no
+    /// referrer: an outside link's "Open it" (specs/090 FR-008). The
+    /// card stays and is drawn again.
+    Out,
 }
 
 /// A card's shell (contracts/card-page.md): the shared style, the card
@@ -763,6 +768,11 @@ mod tests {
             "data-leave",
             "u.host !== location.host || !u.pathname.startsWith(prefix)",
             "window.open(u.pathname, \"_blank\", \"noopener\")",
+            // An outside link's address: a web one only, with no referrer
+            // (specs/090 FR-008).
+            "data-out",
+            "u.protocol !== \"https:\" && u.protocol !== \"http:\"",
+            "window.open(u.href, \"_blank\", \"noopener,noreferrer\")",
             // An ask's answer goes to the chat, which sends it signed in
             // (threat model F6).
             "parent.postMessage({type: \"input:prompt:submit\", text: t.chat}, \"*\")",

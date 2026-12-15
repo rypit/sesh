@@ -126,6 +126,9 @@ pub struct Settings {
     /// ends a chat for an agent, as the relay does, for the eval's
     /// harness, which plays both the chat app and the runtime.
     pub test_stack: bool,
+    /// The operator's list of bad sites (`bad-sites.txt`; specs/090):
+    /// a link to one is stopped even if sesh saw it.
+    pub bad_sites: super::links::BadSites,
 }
 
 impl Default for Settings {
@@ -156,6 +159,7 @@ impl Default for Settings {
             takeover_max: Duration::from_secs(900),
             live_secs: 1800,
             test_stack: false,
+            bad_sites: Default::default(),
         }
     }
 }
@@ -365,6 +369,8 @@ pub struct Kernel {
     pub(in crate::core) status_key: super::agents::status::StatusKey,
     /// Each agent's calls holding a connection now (`Slots`).
     pub(in crate::core) slots: Slots,
+    /// The addresses each run read, until it ends (`core/links`).
+    pub(in crate::core) reads: super::links::Reads,
 }
 
 /// The most calls one agent has holding a connection at once: well under
@@ -579,6 +585,7 @@ impl Kernel {
             answers: Default::default(),
             status_key: Default::default(),
             slots: Slots::default(),
+            reads: Default::default(),
         }
     }
 

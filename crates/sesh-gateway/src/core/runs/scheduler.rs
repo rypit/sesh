@@ -490,6 +490,15 @@ impl Scheduler {
                 }
             }
         };
+        // Its links checked as a chat's are, then what it read forgotten
+        // (specs/090 FR-001, FR-003).
+        let mut pages = crate::core::links::pages::Pages::new(
+            run.owner.clone(),
+            Some(run.agent.clone()),
+            run.id,
+        );
+        let text = k.checked_reply(&mut pages, &text).await;
+        k.reads.forget(run.id.0);
         self.finish(run, end, why, &text).await;
     }
 

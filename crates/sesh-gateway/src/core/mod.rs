@@ -30,6 +30,7 @@ pub mod index;
 pub mod input;
 pub mod kernel;
 pub mod known;
+pub mod links;
 pub mod mcp_out;
 pub mod notify;
 pub mod outside;

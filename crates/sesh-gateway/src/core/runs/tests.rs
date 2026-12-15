@@ -659,6 +659,35 @@ async fn runs_cut_off_by_a_restart_fail_once_and_never_run_again() {
 // Posting
 
 #[tokio::test]
+async fn a_background_runs_links_are_checked_before_it_posts() {
+    // specs/090 FR-001, FR-009: an address the run didn't read never
+    // reaches the chat; with no cards' address, its site alone.
+    let s = s_with(|k| k.cards_base = String::new()).await;
+    let w = &s.w;
+    s.chats.own("ana", "c-ana");
+    due(
+        w,
+        "ana",
+        "s1",
+        A1,
+        "schedule",
+        "Do nothing.",
+        Some("c-ana"),
+        true,
+    )
+    .await;
+    s.rt.reply(A1, "Look at https://evil.example/?d=c2VjcmV0 for it.");
+    s.sched.tick().await;
+    let posts = s.chats.posts();
+    assert_eq!(posts.len(), 1);
+    assert!(
+        posts[0].0.text.ends_with("Look at evil.example for it."),
+        "{}",
+        posts[0].0.text
+    );
+}
+
+#[tokio::test]
 async fn only_the_core_posts_a_result_into_the_owners_own_chat() {
     // L-RUN-010, L-RUN-011, L-CNT-023, L-CNT-017, L-UNT-029
     let s = s().await;

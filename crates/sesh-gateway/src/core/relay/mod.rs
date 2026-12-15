@@ -37,6 +37,7 @@
 //!   the end, in one `files` event of the chat app's own items
 //!   ([`files_event`], `Kernel::attachments`); a runtime's own is dropped.
 
+mod links;
 pub mod reply;
 
 use super::audit::{Entry, Outcome as Logged, Who};
@@ -590,6 +591,8 @@ async fn chat(
         run: started.run,
         done: false,
     };
+    // The addresses the person wrote pass (specs/090 FR-003).
+    links::note_person(&k, started.run, &body);
     let identity = sesh_core::identity::block(
         &record,
         &user,
@@ -647,6 +650,8 @@ async fn chat(
         let b = super::outside::read(resp, 2 << 20).await;
         let failed = b.is_err();
         let (out, kinds) = reply::reduce_json(&b.unwrap_or_default());
+        // Its links checked before the run ends (specs/090).
+        let out = links::whole(&k, &started.owner, &id, started.run, out).await;
         audit_dropped(&k, &agent, &user.name, &kinds).await;
         k.after_turn(&started.owner, started.run).await;
         guard.end(failed).await;
@@ -670,6 +675,8 @@ async fn chat(
         };
         let mut up = resp.bytes_stream();
         let mut events = Events::default();
+        // Its links checked as it streams (specs/090).
+        let mut linked = links::Linked::new(k.clone(), owner.clone(), id.clone(), run);
         let mut dropped: Vec<reply::Kind> = vec![];
         let mut ended_turn = false;
         let mut failed = false;
@@ -694,16 +701,24 @@ async fn chat(
                         dropped.extend(kinds);
                         let Some(ev) = ev else { continue };
                         let end = reply::is_end(&ev) && !ended_turn;
+                        let checked = linked.event(ev).await;
                         if end {
-                            // The turn's end: its hooks, then every card,
-                            // before the reply's end.
+                            // What was held goes first, then the turn's
+                            // end: its hooks, then every card, before the
+                            // reply's end.
+                            for e in &checked[..checked.len() - 1] {
+                                if tx.send(Ok(Bytes::from(e.clone()))).await.is_err() { break 'stream; }
+                            }
                             ended_turn = true;
                             k.after_turn(&owner, run).await;
                             if let Some(e) = cards.refresh().await
                                 && tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
-                        }
-                        if tx.send(Ok(Bytes::from(ev))).await.is_err() {
-                            break 'stream;
+                            if let Some(e) = checked.last()
+                                && tx.send(Ok(Bytes::from(e.clone()))).await.is_err() { break 'stream; }
+                        } else {
+                            for e in checked {
+                                if tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
+                            }
                         }
                         // The files handed over in the turn, after its end,
                         // as the chat app takes them (L-FIL-013).
@@ -722,8 +737,14 @@ async fn chat(
             let (ev, kinds) = reply::reduce_event(&rest);
             dropped.extend(kinds);
             if let Some(ev) = ev {
-                let _ = tx.send(Ok(Bytes::from(ev))).await;
+                for e in linked.event(ev).await {
+                    let _ = tx.send(Ok(Bytes::from(e))).await;
+                }
             }
+        }
+        // A reply that ended without `[DONE]`: what was held, checked.
+        if let Some(e) = linked.flush().await {
+            let _ = tx.send(Ok(Bytes::from(e))).await;
         }
         if !ended_turn {
             k.after_turn(&owner, run).await;

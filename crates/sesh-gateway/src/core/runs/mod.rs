@@ -568,6 +568,8 @@ impl Kernel {
     /// asks is still unanswered, failed if the reply failed. Its
     /// deliveries stay for the relay; nothing is posted.
     pub async fn end_chat(&self, owner: &Owner, run: RunId, failed: bool) -> Result<End, Error> {
+        // What the run read goes with it (specs/090 FR-003).
+        self.reads.forget(run.0);
         let now = self.now();
         self.in_tx(owner, |rows| {
             Box::pin(async move {

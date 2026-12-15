@@ -123,8 +123,13 @@ impl Surface {
             };
         }
         let who = Kernel::agent_in(grant.agent.clone(), grant.run);
+        let written = args.to_string();
         match k.act(&who, feature, action, args).await {
             Ok(o) => {
+                // What the script read this turn, but none it wrote in the
+                // call (specs/090 FR-003).
+                k.reads
+                    .note_except(grant.run.0, &o.result.to_string(), &written);
                 self.caps.say(
                     &grant.execution,
                     o.told.iter().map(|w| w.text()).collect(),

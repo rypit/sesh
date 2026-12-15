@@ -269,6 +269,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &[],
         cli: &["runtime.rs"],
     },
+    // specs/090 (ADR 0086): ClearURLs' rules are data, read only by the
+    // cleaner; nothing reaches ClearURLs itself.
+    Component {
+        name: "ClearURLs' rules",
+        markers: &["data.min.json", "rules.clearurls.xyz"],
+        gateway: &["core/links/clean.rs"],
+        cli: &[],
+    },
     // specs/025 (ADR 0032): the test-only inference stack is
     // configured only by `inference_stack.rs` (its image, its service, its ports).
     Component {

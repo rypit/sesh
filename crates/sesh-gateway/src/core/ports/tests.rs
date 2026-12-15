@@ -335,7 +335,19 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         .find(|c| c.contains("/c/core/ask/"))
         .expect("the ask's card")
         .clone();
-    assert!(sse.contains("I asked you."));
+    // The reply's text, joined: the relay may hold a word back to the
+    // next event while it checks for links (specs/090 FR-007).
+    let text: String = sse
+        .split("\n\n")
+        .filter_map(|e| e.trim().strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter_map(|v| {
+            v["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(String::from)
+        })
+        .collect();
+    assert!(text.contains("I asked you."), "{text}");
     assert!(
         st.lock().unwrap().thread("ana-chat").len() == 1,
         "nothing posted yet"
