@@ -90,8 +90,9 @@ mod tests {
             Some(&"host all all all reject"),
             "the last rule rejects"
         );
-        for (i, (role, db, _)) in DB_LOGINS.iter().enumerate() {
-            let want = format!("host {db} {role} 172.{}.0.0/16 scram-sha-256", 30 + i);
+        for (role, db, net) in DB_LOGINS {
+            let range = &ranges(net).unwrap()[0];
+            let want = format!("host {db} {role} {range} scram-sha-256");
             assert!(lines.contains(&want.as_str()), "{want}");
             let own: Vec<_> = lines
                 .iter()

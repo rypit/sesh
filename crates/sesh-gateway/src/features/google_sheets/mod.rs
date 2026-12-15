@@ -333,7 +333,7 @@ sees the change.",
     hooks: Hooks::NONE,
     knows: None,
     schema: Schema::NONE,
-    outside: &[client::SHEETS],
+    outside: &[client::SHEETS, crate::core::seams::google_drive::DRIVE],
     credentials: &[Credential {
         name: ACCOUNT,
         whose: Whose::Person,

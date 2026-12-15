@@ -455,7 +455,7 @@ impl Kernel {
         }
         let read_id = id.to_string();
         let found = async {
-            let mut conn = self.pool.conn().await?;
+            let mut conn = self.pool.sweep().await?;
             let tx = conn.begin(Scope::all_owners()).await?;
             tx.rows()
                 .query_opt(

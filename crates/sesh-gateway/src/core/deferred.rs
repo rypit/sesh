@@ -162,7 +162,7 @@ impl Kernel {
     /// kind as running, across owners: the core's read, never a feature's.
     async fn claim(&self, f: &Feature, k: &Kind) -> Result<Vec<Claimed>, Error> {
         let now = self.now();
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx.rows();
         let running: i64 = rows
@@ -285,7 +285,7 @@ impl Kernel {
     }
 
     async fn forget_item(&self, id: i64) -> Result<(), Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         tx.rows()
             .execute("DELETE FROM deferred WHERE id = $1", &[&id])
@@ -296,7 +296,7 @@ impl Kernel {
     /// At start: items a restart cut off are due again (a handler is run
     /// again from the start; it must be safe to). How many.
     pub async fn recover_deferred(&self) -> Result<u64, Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let n = tx
             .rows()
@@ -316,7 +316,7 @@ impl Kernel {
 
     /// Anything stuck: per feature and kind, how many items.
     pub async fn stuck(&self) -> Result<Vec<Stuck>, Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx
             .rows()

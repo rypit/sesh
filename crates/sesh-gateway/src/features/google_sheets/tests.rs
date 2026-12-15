@@ -9,6 +9,7 @@ use crate::core::cx::{Owner, RunId};
 use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
+use crate::core::seams::google_drive::DRIVE;
 use crate::core::testing::fakes::{Asked, FakeService};
 use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{ADMIN, Pressed, World, world};
@@ -144,6 +145,10 @@ fn sheets(mode: &Mutex<Mode>, a: &Asked) -> (u16, Vec<u8>) {
         "update_spreadsheet" => text(json!({"content": {"replies": [
             {"addSheet": {"properties": {"sheetId": 912, "title": "IGNORED"}}}]}})),
         "insert_dimension" => text(json!({"content": {"replies": [{}]}})),
+        // Drive's server, asked only who owns the spreadsheet.
+        "get_file_metadata" => text(json!({"id": p["arguments"]["fileId"],
+            "title": "Household budget", "ownerName": "<b>Mira</b> Holm",
+            "mimeType": "application/vnd.google-apps.spreadsheet"})),
         _ => (400, b"{}".to_vec()),
     }
 }
@@ -181,7 +186,8 @@ async fn served() -> Gs {
     .await;
     let (sv, au) = (server.url.clone(), authority.url.clone());
     let w = world(REG, move |s| {
-        s.outside.insert(SHEETS.component.into(), sv);
+        s.outside.insert(SHEETS.component.into(), sv.clone());
+        s.outside.insert(DRIVE.component.into(), sv);
         s.outside.insert("google-oauth".into(), au);
         s.cards_base = "https://sesh.example".into();
     })
@@ -242,7 +248,7 @@ impl Gs {
             .filter(|b| {
                 !matches!(
                     b["params"]["name"].as_str(),
-                    Some("get_spreadsheet" | "get_values")
+                    Some("get_spreadsheet" | "get_values" | "get_file_metadata")
                 )
             })
             .count()
@@ -299,7 +305,8 @@ fn the_declaration_is_what_it_should_be() {
     assert_eq!(f.id, "google_sheets");
     assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
     let outside: Vec<&str> = f.outside.iter().map(|o| o.component).collect();
-    assert_eq!(outside, ["google-sheets"]);
+    // Drive only to say who owns a spreadsheet (specs/087, ADR 0083).
+    assert_eq!(outside, ["google-sheets", "google-drive"]);
     let (c, g) = f.grant().expect("a grant");
     assert!(matches!(c.kind, CredentialKind::Grant(_)) && c.whose == Whose::Person);
     assert_eq!(g.authority.component, "google-oauth");
@@ -307,9 +314,12 @@ fn the_declaration_is_what_it_should_be() {
         (g.scopes, SCOPES),
         (
             SCOPES,
-            &["https://www.googleapis.com/auth/spreadsheets"][..]
+            &[
+                "https://www.googleapis.com/auth/spreadsheets",
+                "https://www.googleapis.com/auth/drive.metadata.readonly",
+            ][..]
         ),
-        "spreadsheets, and nothing else of Drive"
+        "spreadsheets, and of the rest of Drive only who owns a file"
     );
     for id in ["get", "read"] {
         let a = action(id);
@@ -640,6 +650,16 @@ async fn a_write_an_append_and_a_clear_ask_first_with_every_cell_on_the_card() {
     // The spreadsheet as Google names it, read as the person and drawn
     // as text; every cell to be written; what stands there now.
     assert!(html.contains("Household budget") && !html.contains("<b>budget</b>"));
+    // Whose it is, as Drive names them, drawn as text (specs/087).
+    assert!(
+        html.contains("Owner") && html.contains("Mira Holm"),
+        "{html}"
+    );
+    assert!(!html.contains("<b>Mira</b>"));
+    assert_eq!(
+        g.sent("get_file_metadata"),
+        json!({"fileId": BOOK, "excludeContentSnippets": true})
+    );
     assert!(html.contains("Power | 842") && html.contains("Water") && html.contains("| TRUE"));
     assert!(!html.contains("<i>Water</i>"), "a cell is drawn as text");
     assert!(html.contains("There now") && html.contains("Power | 790 | TRUE"));

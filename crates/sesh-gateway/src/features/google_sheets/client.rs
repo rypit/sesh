@@ -16,6 +16,7 @@ use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside};
 use crate::core::input::Cell;
 use crate::core::mcp_out::content;
+use crate::core::seams::google_drive;
 use crate::core::text::{cut, strip_tags};
 use serde_json::{Value, json};
 
@@ -28,9 +29,13 @@ pub const SHEETS: Outside = Outside {
     secs: 30,
 };
 
-/// The one scope the mapped tools need: the person's spreadsheets, and
-/// nothing else of their Drive.
-pub const SCOPES: &[&str] = &["https://www.googleapis.com/auth/spreadsheets"];
+/// The scopes the mapped tools need: the person's spreadsheets, and of
+/// the rest of their Drive only a file's name and owner, so a change card
+/// can say whose spreadsheet it is (specs/087, ADR 0083).
+pub const SCOPES: &[&str] = &[
+    "https://www.googleapis.com/auth/spreadsheets",
+    google_drive::METADATA,
+];
 
 pub const GET_SPREADSHEET: &str = "get_spreadsheet";
 pub const GET_VALUES: &str = "get_values";
