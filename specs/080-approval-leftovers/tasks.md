@@ -7,7 +7,7 @@
 - [x] T005 `LIVE_MAX_SECS`, control grants, the window's script
 - [x] T006 Tests first: one grant opens at most `OPENS_MAX` cards (cards tests)
 - [x] T007 `opened_by` and the cap
-- [ ] T008 Tests first: the signed header wants a bounded `iat`; the model list wants it (relay tests)
-- [ ] T009 `verify_user`'s bounds and the model list's check; the stack's header carries `iat`
+- [x] T008 Tests first: the signed header wants a bounded `iat`; the model list wants it (relay tests)
+- [x] T009 `verify_user`'s bounds and the model list's check; the stack's header carries `iat`
 - [ ] T010 Architecture notes; fmt, clippy and the gateway's tests
 - [ ] T011 Stack tests (CI; not run here)
