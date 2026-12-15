@@ -301,6 +301,8 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
         !html.contains("holds more than the summary shows"),
         "{html}"
     );
+    // A chat's ask names no goal or schedule (specs/091 FR-003).
+    assert!(!html.contains("outside any chat"), "{html}");
     assert_eq!(count(&w, "SELECT count(*) FROM schedules").await, 0);
     // No standing rule can allow it, and nobody makes one without the yes.
     let rule = w
@@ -1044,6 +1046,14 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
     // The person says yes: one follow-up, which resumes the schedule's
     // request and posts.
     let card = ask_card(w, &ask).await;
+    // Its card says a schedule asked, outside any chat, and which
+    // (specs/091 FR-001, FR-002).
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("outside any chat"), "{html}");
+    assert!(
+        html.contains("Your schedule") && html.contains("Ferry"),
+        "{html}"
+    );
     w.press(&card, "yes", json!({})).await.unwrap();
     s.rt.reply(A1, "Set up.");
     s.sched.tick().await;

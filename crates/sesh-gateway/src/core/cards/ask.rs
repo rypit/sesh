@@ -48,6 +48,11 @@ const RULE_NOTE: Words = Words::new(
     "A rule covers every call of this action within that scope, whatever else the call says, for 90 days.",
 );
 
+/// Under the question of an ask a goal's or schedule's run made: the
+/// person is answering away from the chat the work started in.
+const DURING: Words =
+    Words::new("Your agent asked this while working on its own, outside any chat.");
+
 /// The names an ask's choices go by on its card, in the prompt's order.
 const CHOICE_NAMES: [&str; CHOICES_MAX] = ["choice_0", "choice_1", "choice_2"];
 
@@ -138,6 +143,16 @@ pub(in crate::core) struct AskFile {
     pub size: i64,
 }
 
+/// The goal or schedule whose run made an ask, outside any chat
+/// (specs/091).
+#[derive(Clone, Debug)]
+pub(in crate::core) struct During {
+    pub kind: crate::core::runs::Background,
+    /// Its name, as its feature keeps it (outside text); `None` once it
+    /// is gone or couldn't be read.
+    pub name: Option<String>,
+}
+
 /// Everything an ask's card is drawn from.
 pub(in crate::core) struct AskView<'a> {
     pub prompt: &'a Prompt,
@@ -156,6 +171,8 @@ pub(in crate::core) struct AskView<'a> {
     /// reference a field holds (a field may hold a list of them); `None`
     /// for a reference that names none (gone, expired, another's).
     pub files: Vec<Option<AskFile>>,
+    /// The goal or schedule whose run asked; `None` for a chat's ask.
+    pub during: Option<During>,
 }
 
 /// How many references a `Shows::File` field's value holds: one for a
@@ -378,6 +395,19 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         let shown = shown_as(d.kind, &Value::String(d.value.clone()));
         facts.push(Fact::new(d.label.clone(), shown));
     }
+    // Which goal or schedule asked, before anything else (specs/091).
+    if let Some(d) = &v.during {
+        let label = match d.kind {
+            crate::core::runs::Background::Goal => Words::new("Your goal"),
+            crate::core::runs::Background::Schedule => Words::new("Your schedule"),
+        };
+        let value = match &d.name {
+            Some(n) => Shown::Lines(vec![Outside::whole(n, FieldKind::Other)]),
+            None => Shown::Words(Words::new("No longer there")),
+        };
+        facts.insert(0, Fact::new(label, value));
+        when_at = when_at.map(|i| i + 1);
+    }
     let mut files = v.files.iter();
     for k in prompt.fields {
         let Some(a) = obj.get(k.arg) else {
@@ -472,6 +502,9 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         .with(Block::Heading(Line::from(prompt.question.clone())));
     if let Some(note) = &prompt.note {
         card = card.with(Block::Note(Line::from(note.clone())));
+    }
+    if v.during.is_some() {
+        card = card.with(Block::Note(Line::from(DURING)));
     }
     if !facts.is_empty() {
         card = card.with(Block::Fields(facts));
@@ -646,8 +679,13 @@ impl Kernel {
             None => Who::Gone(ask.agent.clone()),
         };
         let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
+        let run = self.run_of_ask(&ask).await;
+        let during = match &run {
+            Some(r) if pending => self.during_of(o, r).await,
+            _ => None,
+        };
         let about = match (prompt.about, pending) {
-            (Some(about), true) => self.ask_about(o, &ask, about).await,
+            (Some(about), true) => self.ask_about(o, &ask, run.as_ref(), about).await,
             _ => Some(vec![]),
         };
         let args = ask.args.clone().unwrap_or(Value::Null);
@@ -667,7 +705,57 @@ impl Kernel {
             here,
             about,
             files,
+            during,
         }))
+    }
+
+    /// The run that made ask `ask`, if it is still kept.
+    async fn run_of_ask(&self, ask: &crate::core::asks::Ask) -> Option<crate::core::runs::Run> {
+        let (owner, run) = (crate::core::cx::Owner(ask.owner.clone()), ask.run);
+        self.in_tx(&owner, |rows| {
+            Box::pin(
+                async move { crate::core::runs::get(&rows, crate::core::cx::RunId(run)).await },
+            )
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// Which goal or schedule a run is one of, named by the feature whose
+    /// source made it due, read as the person in a transaction of theirs
+    /// that is always rolled back; `None` for a chat's run (specs/091).
+    async fn during_of(&self, o: &Opened, run: &crate::core::runs::Run) -> Option<During> {
+        let kind = run.source_kind.background()?;
+        let name = async {
+            let f = self
+                .registry
+                .iter()
+                .copied()
+                .find(|f| Some(f.id) == run.feature.as_deref())?;
+            let src = f.runs?;
+            let mut conn = self.pool.conn().await.ok()?;
+            let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
+            let tx = conn.begin(scope).await.ok()?;
+            let actor = Self::person_of(o);
+            let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let r = {
+                let mut cx = crate::core::cx::Cx::new(
+                    self,
+                    f,
+                    &o.owner,
+                    &actor,
+                    tx.rows(),
+                    self.now(),
+                    added,
+                );
+                src.named(&mut cx, kind, run.source.clone()).await
+            };
+            let _ = tx.rollback().await;
+            r.ok().flatten()
+        }
+        .await;
+        Some(During { kind, name })
     }
 
     /// The files an ask's `Shows::File` fields name, in order, one for
@@ -723,6 +811,7 @@ impl Kernel {
         &self,
         o: &Opened,
         ask: &crate::core::asks::Ask,
+        run: Option<&crate::core::runs::Run>,
         about: crate::core::declare::About,
     ) -> Option<Vec<crate::core::declare::Described>> {
         let f = self
@@ -739,6 +828,11 @@ impl Kernel {
             let mut cx =
                 crate::core::cx::Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added)
                     .for_agent(Some(&ask.agent));
+            // In the run that asked, so the feature can say what that run
+            // did before it (specs/091).
+            if let Some(r) = run {
+                cx = cx.in_run(r);
+            }
             about(&mut cx, ask.args.clone().unwrap_or(Value::Null)).await
         };
         let _ = tx.rollback().await;
@@ -748,16 +842,7 @@ impl Kernel {
     /// The stored chat ask `ask` was made in, if it was made in one: its
     /// run's, when that run is about a chat.
     async fn chat_of_ask(&self, ask: &crate::core::asks::Ask) -> Option<String> {
-        let (owner, run) = (crate::core::cx::Owner(ask.owner.clone()), ask.run);
-        let r = self
-            .in_tx(&owner, |rows| {
-                Box::pin(
-                    async move { crate::core::runs::get(&rows, crate::core::cx::RunId(run)).await },
-                )
-            })
-            .await
-            .ok()
-            .flatten()?;
+        let r = self.run_of_ask(ask).await?;
         (r.source_kind == crate::core::runs::SourceKind::Chat)
             .then_some(r.chat)
             .flatten()
