@@ -438,7 +438,7 @@ async fn one_agent_holds_no_more_than_its_share_of_connections() {
         .unwrap_err();
     assert_eq!(e.status, 429);
     assert!(items(&w).await.is_empty(), "nothing was done");
-    add(&w, &w.agent("a2", 1), "y").await;
+    add(&w, &w.agent("b1", 2), "y").await;
     drop(held);
     add(&w, &w.agent("a1", 1), "z").await;
     assert_eq!(items(&w).await.len(), 2);
