@@ -70,6 +70,7 @@ pub struct Feature {
     pub actions: &'static [Action],
     pub cards: &'static [CardDecl],
     pub hooks: Hooks,
+    pub knows: Option<&'static dyn Knows>, // it keeps the person's contacts and says which addresses are among them, for the core (ADR 0084)
     pub schema: Schema,                // its SQL steps and owner-scoped tables (§5)
     pub outside: &'static [Outside],   // each outside service it reaches: its hosts, its reply limit
     pub credentials: &'static [Credential], // name, whose (Person | Install), kind (Key | SiteLogin)

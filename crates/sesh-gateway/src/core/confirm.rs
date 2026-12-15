@@ -377,7 +377,7 @@ impl Kernel {
 
     /// Lapses confirmations past their time, across owners.
     pub async fn confirm_sweep(&self) -> Result<(), data::Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(data::Scope::all_owners()).await?;
         sweep(&tx.rows(), self.now()).await?;
         tx.commit().await

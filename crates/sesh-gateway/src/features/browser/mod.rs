@@ -591,6 +591,7 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
         }),
         ..Hooks::NONE
     },
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

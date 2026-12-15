@@ -437,6 +437,7 @@ recipients, whatever they say, without asking; one with a file attached is alway
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

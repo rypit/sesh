@@ -19,6 +19,8 @@
 //!   when they change
 //! - `SESH_AUDIT_DATABASE_URL`: the gateway database, as the gateway's
 //!   role (Postgres only): the actions' pool and the audit log's own
+//! - `SESH_SWEEP_DATABASE_URL`: the same database as the sweeper's login
+//!   (`sesh_sweeper`, specs/086), for the core's sweeps across every owner
 //! - `SESH_EXECUTOR_URL`: the executors, `{agent}` replaced (default
 //!   `http://executor-{agent}:8000`)
 //! - `SESH_ALLOWED_HOSTS`: extra Host names for the MCP endpoint
@@ -266,7 +268,11 @@ async fn main() -> anyhow::Result<()> {
         env("SESH_USERS_FILE").unwrap_or_else(|| "/etc/sesh/users.toml".into()),
     ));
     let clock = Clock::system();
-    let pool = Pool::new(url.clone(), 16);
+    let Some(sweep_url) = env("SESH_SWEEP_DATABASE_URL").filter(|u| u.starts_with("postgres"))
+    else {
+        anyhow::bail!("SESH_SWEEP_DATABASE_URL must name the gateway's Postgres database");
+    };
+    let pool = Pool::new(url.clone(), 16).with_sweeper(sweep_url, 4);
     let settings = kernel_settings(&s);
     let publish = Arc::new(match env("SESH_NTFY_URL") {
         Some(u) => Ntfy::new(

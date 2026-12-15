@@ -533,11 +533,13 @@ pub fn matrix(stub: bool) -> Vec<(&'static str, &'static str, u16, bool)> {
 }
 
 /// The database login rules' inputs (data-model.md `Database login
-/// rule`): (role, database, network).
+/// rule`): (role, database, network). The gateway has two logins on its
+/// one network: its own and its sweeper's (specs/086).
 pub const DB_LOGINS: &[(&str, &str, &str)] = &[
     ("litellm", "litellm", "litellm-db"),
     ("openwebui", "openwebui", "openwebui-db"),
     ("sesh_gateway", "gateway", "gateway-db"),
+    ("sesh_sweeper", "gateway", "gateway-db"),
     ("infisical", "infisical", "infisical-db"),
     ("paperless", "paperless", "paperless-db"),
     ("miniflux", "miniflux", "feeds-db"),
@@ -716,7 +718,8 @@ mod tests {
         on.sort();
         let mut want = db.clone();
         want.sort();
-        assert_eq!(on, want, "one database network per login");
+        want.dedup();
+        assert_eq!(on, want, "one database network per service's logins");
     }
 
     #[test]

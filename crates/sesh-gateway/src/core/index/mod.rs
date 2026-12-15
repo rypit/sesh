@@ -161,6 +161,7 @@ pub(in crate::core) static WORK: Feature = Feature {
     actions: &[],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[],
     credentials: &[],
@@ -713,7 +714,7 @@ impl Kernel {
     /// embedding work for every owner whose passages wait (after a start,
     /// a model that came back or a rebuild). How many items it deleted.
     pub async fn index_tick(&self) -> Result<u64, data::Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let n = tx
             .rows()
@@ -747,7 +748,7 @@ impl Kernel {
     /// Marks passages to be embedded again (one owner's, or all); how
     /// many. Their old vectors serve until the new ones arrive.
     pub async fn index_rebuild(&self, owner: Option<&str>) -> Result<u64, data::Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let n = tx
             .rows()
@@ -764,7 +765,7 @@ impl Kernel {
     /// reference.
     pub async fn index_status(&self) -> Result<Vec<Count>, data::Error> {
         let tag = self.settings.search.embed_tag().unwrap_or_default();
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx
             .rows()

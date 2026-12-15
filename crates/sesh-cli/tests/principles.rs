@@ -154,11 +154,12 @@ const COMPONENTS: &[Component] = &[
         cli: &[],
     },
     // specs/040 (ADR 0045 d5): Google's hosted MCP servers for Drive and
-    // for Docs, held by the one feature that maps their tools.
+    // for Docs. Drive's is the core's shared seam (specs/087, ADR 0083):
+    // google_docs maps its tools, Sheets and Slides ask it a file's owner.
     Component {
         name: "Google Drive's MCP server",
         markers: &["drivemcp.googleapis.com", "googleapis.com/auth/drive"],
-        gateway: &["features/google_docs/client.rs"],
+        gateway: &["core/seams/google_drive.rs"],
         cli: &[],
     },
     Component {

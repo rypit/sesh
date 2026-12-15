@@ -106,6 +106,7 @@ static KIT: Feature = Feature {
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[Outside {
         component: "kit-service",

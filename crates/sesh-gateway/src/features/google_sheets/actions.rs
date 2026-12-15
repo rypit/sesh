@@ -9,6 +9,7 @@ use super::client;
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
 use crate::core::input::{Cell, NoArgs};
+use crate::core::seams::google_drive;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -257,7 +258,9 @@ pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome
 
 /// The row every change's card starts with: the spreadsheet as Google
 /// names it, never as the call does. Read as the person.
-async fn titled(cx: &Cx<'_>, id: &str) -> Result<(client::Book, Described), Refusal> {
+/// The file's title and who owns it, the first two rows of every
+/// change card (specs/087).
+async fn titled(cx: &Cx<'_>, id: &str) -> Result<(client::Book, [Described; 2]), Refusal> {
     self::id(id)?;
     let book = client::book(cx, id).await?;
     let row = Described {
@@ -265,7 +268,7 @@ async fn titled(cx: &Cx<'_>, id: &str) -> Result<(client::Book, Described), Refu
         value: book.title.clone().unwrap_or_default(),
         kind: Shows::Line,
     };
-    Ok((book, row))
+    Ok((book, [row, google_drive::owner_row(cx, id).await?]))
 }
 
 /// What stands in `range` now, as the card shows it.
@@ -332,10 +335,10 @@ pub fn about_write<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         let (_, args) = writing(&a)?;
-        let (_, title) = titled(cx, &a.id).await?;
+        let (_, [title, owner]) = titled(cx, &a.id).await?;
         let range = args["range"].as_str().unwrap_or_default();
         let now = there_now(cx, &a.id, range).await?;
-        Ok(vec![title, cells_row(&a.rows), now])
+        Ok(vec![title, owner, cells_row(&a.rows), now])
     })
 }
 
@@ -370,8 +373,8 @@ pub fn about_append<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         appending(&a)?;
-        let (_, title) = titled(cx, &a.id).await?;
-        Ok(vec![title, cells_row(&a.rows)])
+        let (_, [title, owner]) = titled(cx, &a.id).await?;
+        Ok(vec![title, owner, cells_row(&a.rows)])
     })
 }
 
@@ -402,10 +405,10 @@ pub fn about_clear<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         let args = clearing(&a)?;
-        let (_, title) = titled(cx, &a.id).await?;
+        let (_, [title, owner]) = titled(cx, &a.id).await?;
         let range = args["ranges"][0].as_str().unwrap_or_default();
         let now = there_now(cx, &a.id, range).await?;
-        Ok(vec![title, now])
+        Ok(vec![title, owner, now])
     })
 }
 
@@ -441,7 +444,7 @@ pub fn about_add_tab<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         adding(&a)?;
-        Ok(vec![titled(cx, &a.id).await?.1])
+        Ok(Vec::from(titled(cx, &a.id).await?.1))
     })
 }
 
@@ -486,9 +489,9 @@ pub fn about_insert<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         inserting(&a)?;
-        let (book, title) = titled(cx, &a.id).await?;
+        let (book, [title, owner]) = titled(cx, &a.id).await?;
         book.tab(&a.tab).ok_or(Refusal::Invalid(NO_TAB))?;
-        Ok(vec![title])
+        Ok(vec![title, owner])
     })
 }
 

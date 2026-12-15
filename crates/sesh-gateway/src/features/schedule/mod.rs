@@ -421,6 +421,7 @@ result notifications a day, and whether results notify.",
         fixtures: cards::list_fixtures,
     }],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

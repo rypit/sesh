@@ -18,6 +18,7 @@ pub use super::cards::model::icon::Icon;
 pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Opens, Texts};
 pub use super::cx::Chosen;
 pub use super::index::Kind;
+pub use super::known::Knows;
 pub use super::refs::FileSource;
 pub use super::seams::model::Purpose;
 pub use super::sessions::{Screen, Session};
@@ -31,6 +32,9 @@ pub struct Feature {
     pub actions: &'static [Action],
     pub cards: &'static [CardDecl],
     pub hooks: Hooks,
+    /// It keeps the person's contacts and says, for the core, which
+    /// addresses are among them (`core/known.rs`; ADR 0084).
+    pub knows: Option<&'static dyn Knows>,
     /// Its tables: numbered SQL steps and the owner-scoped tables.
     pub schema: Schema,
     /// Each outside service it reaches, through its own seam: the only
@@ -403,7 +407,7 @@ pub struct Described {
 }
 
 /// The most rows [`About`] adds to an ask's card.
-pub const ABOUT_MAX: usize = 4;
+pub const ABOUT_MAX: usize = 5;
 
 /// The most choices one ask offers.
 pub const CHOICES_MAX: usize = 3;
@@ -982,6 +986,7 @@ mod tests {
         ],
         cards: &[],
         hooks: Hooks::NONE,
+        knows: None,
         schema: Schema {
             steps: &[
                 SchemaStep {

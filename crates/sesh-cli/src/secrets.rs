@@ -164,6 +164,11 @@ pub const SECRETS: &[Secret] = &[
         "the gateway's database login",
     ),
     rotate(
+        "SWEEPER_DB_PASSWORD",
+        &["gateway"],
+        "the gateway's login for sweeps across every owner",
+    ),
+    rotate(
         "OPENWEBUI_DB_PASSWORD",
         &["open-webui"],
         "Open WebUI's database login",

@@ -784,7 +784,7 @@ impl Kernel {
         background_only: bool,
     ) -> Result<Vec<Run>, Error> {
         let now = self.now();
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let cut: Vec<Run> = tx
             .rows()
@@ -806,7 +806,7 @@ impl Kernel {
     /// still waiting to be posted. How many.
     pub async fn prune_runs(&self) -> Result<u64, Error> {
         let before = self.now() - self.settings.runs_keep_days * 86_400;
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let n = tx
             .rows()

@@ -413,6 +413,7 @@ pub(crate) static PROBE: Feature = Feature {
             run: tick,
         }),
     },
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

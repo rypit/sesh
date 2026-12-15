@@ -17,7 +17,7 @@ const SAM: &AgentName = &AgentName("sam-agent");
 const BEN: &AgentName = &AgentName("ben-agent");
 
 /// (role, database, the service that uses it, its password's key).
-const DB_ROLES: [(&str, &str, &str, &str); 6] = [
+const DB_ROLES: [(&str, &str, &str, &str); 7] = [
     ("litellm", "litellm", "litellm", "LITELLM_DB_PASSWORD"),
     (
         "openwebui",
@@ -26,6 +26,7 @@ const DB_ROLES: [(&str, &str, &str, &str); 6] = [
         "OPENWEBUI_DB_PASSWORD",
     ),
     ("sesh_gateway", "gateway", "gateway", "GATEWAY_DB_PASSWORD"),
+    ("sesh_sweeper", "gateway", "gateway", "SWEEPER_DB_PASSWORD"),
     (
         "infisical",
         "infisical",
@@ -750,7 +751,7 @@ fn every_database_login_is_its_services(s: &Stack) {
             "f",
             "L-ISO-081: {role} has an administrative right"
         );
-        if role != "sesh_gateway" {
+        if db != "gateway" {
             assert_eq!(
                 s.sql_in(db, "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()"),
                 role,
@@ -759,6 +760,27 @@ fn every_database_login_is_its_services(s: &Stack) {
             let left = s.sql_in(db, NOT_OWNED_SQL);
             assert!(left.is_empty(), "L-ISO-081: in {db}, not {role}'s: {left}");
         }
+    }
+    // specs/086: every owner's rows are the sweeper's login's alone. The
+    // gateway's own login can't become it, and no policy turns on for a
+    // setting any statement could set.
+    assert_eq!(
+        s.sql_in(
+            "sesh",
+            "SELECT pg_has_role('sesh_gateway', 'sesh_sweeper', 'MEMBER')"
+        ),
+        "f",
+        "L-ISO-081: the gateway's login can become the sweeper"
+    );
+    let policies = s.sql(
+        "SELECT string_agg(tablename || ': ' || coalesce(qual, ''), E'\\n') FROM pg_policies WHERE policyname = 'sesh_owner'",
+    );
+    assert!(!policies.is_empty(), "L-ISO-081: no owner policy");
+    for p in policies.lines() {
+        assert!(
+            p.contains("'sesh_sweeper'") && !p.contains("all_owners"),
+            "L-ISO-081: an owner policy that isn't the sweeper's alone: {p}"
+        );
     }
     let public = s.sql_in(
         "sesh",
@@ -927,7 +949,7 @@ fn every_redis_is_its_clients(s: &Stack, env: &[(&str, &str)]) {
     let owners = || {
         DB_ROLES
             .iter()
-            .filter(|r| r.0 != "sesh_gateway")
+            .filter(|r| r.1 != "gateway")
             .map(|r| s.sql_in(r.1, NOT_OWNED_SQL))
             .collect::<Vec<_>>()
     };
@@ -1015,7 +1037,7 @@ fn ports_are_on_loopback(s: &Stack) {
 fn rotations(s: &Stack, env: &[(&str, &str)]) {
     s.step(
         "L-OPS-022",
-        "Postgres's, the gateway's database, Miniflux's, SearXNG's and the eval's secrets rotate; after each, the services that use them work",
+        "Postgres's, the gateway's two database logins', Miniflux's, SearXNG's and the eval's secrets rotate; after each, the services that use them work",
     );
     let admin = std::cell::RefCell::new(s.webui_admin());
     s.rotate_each(
@@ -1023,6 +1045,7 @@ fn rotations(s: &Stack, env: &[(&str, &str)]) {
         &[
             "POSTGRES_PASSWORD",
             "GATEWAY_DB_PASSWORD",
+            "SWEEPER_DB_PASSWORD",
             "MINIFLUX_DB_PASSWORD",
             "MINIFLUX_ADMIN_PASSWORD",
             "SEARXNG_SECRET",

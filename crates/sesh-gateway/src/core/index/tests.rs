@@ -39,6 +39,7 @@ static LIB: Feature = Feature {
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[],
     credentials: &[],
