@@ -31,7 +31,10 @@
 //!   Nothing is drawn in the page for them.
 //! - [`read_fresh`] reads a page in a fresh browser context, with none of
 //!   the agent's logins, through the egress port, and disposes of it; its
-//!   page, too, goes only to the sites it is given.
+//!   page, too, goes only to the sites it is given, and nothing it, its
+//!   frames or its workers send leaves (specs/079).
+//! - A request whose address is longer than [`REQUEST_URL_MAX`] is failed
+//!   unless the page may send there now (specs/079, threat model F2).
 //! - Downloads never land in the container: a document response that is
 //!   a download is taken here (its body read in pieces, refused past the
 //!   limit) and the request failed, so the page never gets it.
@@ -357,6 +360,24 @@ fn fetches(method: &str) -> bool {
     )
 }
 
+/// Whether a paused request sends: a method that doesn't only fetch, or
+/// one that carries a body whatever its method (specs/079 FR-003).
+fn sends(request: &Value) -> bool {
+    !fetches(request["method"].as_str().unwrap_or("GET")) || request["hasPostData"] == true
+}
+
+/// The longest address a page's own request may have, unless the page
+/// may send there now (specs/079 FR-002, threat model F2): twice what
+/// `browser.open` takes, room for any page's own and not for much of
+/// what the page read.
+pub const REQUEST_URL_MAX: usize = 2048;
+
+/// Whether `url` is a web address too long to leave the browser. A
+/// `data:` or `blob:` address never leaves it.
+fn too_long(url: &str) -> bool {
+    (url.starts_with("https:") || url.starts_with("http:")) && url.len() > REQUEST_URL_MAX
+}
+
 /// How a target is attached to: as it starts, waiting until the gateway
 /// has paused its requests (specs/074 FR-004, FR-007).
 fn auto_attach() -> Value {
@@ -378,12 +399,12 @@ const WINDOW_GRACE: Duration = Duration::from_millis(500);
 /// The most windows' targets remembered as taken; past it, all are let go.
 const WINDOWS_KEPT: usize = 256;
 
-/// Fetch's pause for every request of a frame or a worker.
+/// Fetch's pause for every request of a frame, a worker or a read's page.
 fn every_request() -> Value {
     json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
 }
 
-/// Fetch's pause for documents only: a window's first, a read's page's.
+/// Fetch's pause for documents only: a window's first.
 fn documents() -> Value {
     json!({"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}]})
 }
@@ -397,6 +418,9 @@ struct Guard {
     opened: Vec<String>,
     persons: Vec<String>,
     stopped: Vec<String>,
+    /// The hosts a request with too long an address went to, failed
+    /// (specs/079 FR-002).
+    long: Vec<String>,
 }
 
 /// The most addresses kept stopped; past it, the oldest go.
@@ -1237,6 +1261,24 @@ impl Page {
         std::mem::take(&mut self.guard.lock().unwrap_or_else(|p| p.into_inner()).stopped)
     }
 
+    /// A request to `host` was failed for too long an address.
+    fn note_long(&self, host: &str) {
+        let mut g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
+        if g.long.iter().any(|h| h == host) {
+            return;
+        }
+        if g.long.len() >= STOPPED_KEPT {
+            g.long.remove(0);
+        }
+        g.long.push(host.to_string());
+    }
+
+    /// The hosts of the requests failed for too long an address since
+    /// they were last taken: a reply names them once.
+    pub fn take_long(&self) -> Vec<String> {
+        std::mem::take(&mut self.guard.lock().unwrap_or_else(|p| p.into_inner()).long)
+    }
+
     fn refuse(&self, why: String) {
         self.taken
             .lock()
@@ -1249,8 +1291,10 @@ impl Page {
     /// port still checks where); one that sends goes on only while the
     /// page may send there, and is otherwise held until the person says.
     /// The page's own document going to a site it may not is failed
-    /// there, and its address kept (specs/074 FR-001). `session` is the
-    /// one it was paused on: the page's, a frame's or a worker's.
+    /// there, and its address kept (specs/074 FR-001); so is a request
+    /// whose address is too long, unless the page may send there now,
+    /// and its host kept (specs/079 FR-002). `session` is the one it was
+    /// paused on: the page's, a frame's or a worker's.
     async fn on_request(&self, session: &str, p: Value) {
         let id = p["requestId"].clone();
         let url = p["request"]["url"].as_str().unwrap_or("");
@@ -1273,7 +1317,24 @@ impl Page {
         }
         let method = p["request"]["method"].as_str().unwrap_or("GET").to_string();
         let to = host_of(url);
-        let go = fetches(&method) || {
+        let open = || {
+            self.sends
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .open_to(&to)
+        };
+        if too_long(url) && !open() {
+            self.note_long(&to);
+            let _ = self
+                .call_on(
+                    session,
+                    "Fetch.failRequest",
+                    json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                )
+                .await;
+            return;
+        }
+        let go = !sends(&p["request"]) || {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
             let open = s.open_to(&to);
             if !open {
@@ -1912,7 +1973,8 @@ pub enum Read {
 /// the page's main text as Markdown, at most `max_bytes` of it. Its main
 /// frame goes only to `sites` (or their subdomains): a document for any
 /// other is failed at Fetch's pause, and the read is `Read::Stopped`; the
-/// address it ends at is checked as one the agent names.
+/// address it ends at is checked as one the agent names. Nothing the page,
+/// its frames or its workers send leaves (specs/079 FR-001).
 pub async fn read_fresh(
     cdp: &Cdp,
     proxy: &str,
@@ -1963,8 +2025,11 @@ pub async fn read_fresh(
                     .await
             }
         };
-        // Each document of the read's page waits at Fetch's pause: one in
-        // its main frame for a site it wasn't given is failed (specs/074).
+        // Every request of the read's page waits at Fetch's pause, and its
+        // frames' and workers', each attached to as it starts. A document
+        // in its main frame for a site it wasn't given is stopped
+        // (specs/074); a send, a frame's document for such a site and an
+        // address too long are failed (specs/079 FR-001).
         let tree = call("Page.getFrameTree", json!({})).await?;
         let main = tree["frameTree"]["frame"]["id"]
             .as_str()
@@ -1974,36 +2039,78 @@ pub async fn read_fresh(
         let mut events = cdp.subscribe();
         let (c, on, given, kept) = (cdp.clone(), sess.clone(), sites.to_vec(), stopped.clone());
         let pauses = tokio::spawn(async move {
+            // The read's sessions: its page's, and its frames' and workers'.
+            let mut reads = HashSet::from([on.clone()]);
             loop {
                 let ev = match events.recv().await {
                     Ok(ev) => ev,
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
-                if ev.session.as_deref() != Some(on.as_str()) || ev.method != "Fetch.requestPaused"
-                {
+                let Some(at) = ev.session.clone().filter(|s| reads.contains(s)) else {
                     continue;
-                }
-                let to = ev.params["request"]["url"].as_str().unwrap_or("");
-                let in_main = ev.params["frameId"].as_str() == Some(main.as_str());
-                let id = ev.params["requestId"].clone();
-                let (m, p) = if in_main && !sites::covered(&host_of(to), &given) {
-                    kept.lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .get_or_insert_with(|| to.to_string());
-                    (
-                        "Fetch.failRequest",
-                        json!({"requestId": id, "errorReason": "BlockedByClient"}),
-                    )
-                } else {
-                    ("Fetch.continueRequest", json!({"requestId": id}))
                 };
-                let _ = c.call_in(Some(&on), m, p, Duration::from_secs(30)).await;
+                match ev.method.as_str() {
+                    "Target.attachedToTarget" => {
+                        let Some(child) = ev.params["sessionId"].as_str().map(String::from) else {
+                            continue;
+                        };
+                        reads.insert(child.clone());
+                        let c = c.clone();
+                        tokio::spawn(async move {
+                            for (m, p) in [
+                                ("Fetch.enable", every_request()),
+                                ("Target.setAutoAttach", auto_attach()),
+                                ("Runtime.runIfWaitingForDebugger", json!({})),
+                            ] {
+                                let _ =
+                                    c.call_in(Some(&child), m, p, Duration::from_secs(30)).await;
+                            }
+                        });
+                    }
+                    "Target.detachedFromTarget" => {
+                        if let Some(gone) = ev.params["sessionId"].as_str() {
+                            reads.remove(gone);
+                        }
+                    }
+                    "Fetch.requestPaused" => {
+                        let req = &ev.params["request"];
+                        let to = req["url"].as_str().unwrap_or("");
+                        let doc = ev.params["resourceType"] == "Document";
+                        let in_main =
+                            at == on && ev.params["frameId"].as_str() == Some(main.as_str());
+                        let elsewhere = !sites::covered(&host_of(to), &given);
+                        let fail = if doc && in_main && elsewhere {
+                            kept.lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .get_or_insert_with(|| to.to_string());
+                            true
+                        } else {
+                            sends(req) || too_long(to) || (doc && elsewhere)
+                        };
+                        let id = ev.params["requestId"].clone();
+                        let (m, p) = if fail {
+                            (
+                                "Fetch.failRequest",
+                                json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                            )
+                        } else {
+                            ("Fetch.continueRequest", json!({"requestId": id}))
+                        };
+                        // Answered apart, so the read's end can't cut it short.
+                        let c = c.clone();
+                        tokio::spawn(async move {
+                            let _ = c.call_in(Some(&at), m, p, Duration::from_secs(30)).await;
+                        });
+                    }
+                    _ => {}
+                }
             }
         });
         let stop = || stopped.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let r = async {
-            call("Fetch.enable", documents()).await?;
+            call("Fetch.enable", every_request()).await?;
+            call("Target.setAutoAttach", auto_attach()).await?;
             let nav = call("Page.navigate", json!({"url": url})).await?;
             if let Some(at) = stop() {
                 return Ok(Read::Stopped(at));
