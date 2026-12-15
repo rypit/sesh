@@ -936,8 +936,20 @@ fn ci_gate_breaks(ci: &str) -> Vec<String> {
     if !allowed.contains(&name) {
         found.push("ci-ok has the same name on every run".into());
     }
-    if !gate.contains("event=push") {
+    if !gate.contains(".event == \"push\"") {
         found.push("ci-ok doesn't read the push run".into());
+    }
+    // A VulnHunter fix branch has no push run, only the bot's manual
+    // run; waiting for a push run there fails the gate after its wait.
+    if !gate.contains("vulnhunter/*) bot='github-actions[bot]' ;;")
+        || !gate.contains(".event == \"workflow_dispatch\" and .actor.login == $bot")
+    {
+        found.push("ci-ok waits for a push run a VulnHunter branch never gets".into());
+    }
+    // Push and manual runs are made before the gate starts; one still
+    // missing after five minutes never comes, so it stops waiting.
+    if !gate.contains("\"$missing\" -ge 15 ]") {
+        found.push("ci-ok waits for a run that never comes".into());
     }
     found
 }
@@ -967,6 +979,25 @@ fn ci_ok_passes_only_when_every_job_did() {
     assert_eq!(
         ci_gate_breaks(&planted),
         vec!["ci-ok has the same name on every run"]
+    );
+    // On a VulnHunter branch it reads the bot's manual run.
+    let planted = ci.replace("vulnhunter/*) bot='github-actions[bot]' ;;", "");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok waits for a push run a VulnHunter branch never gets"]
+    );
+    // A person's re-run of the bot's run changes its triggering actor,
+    // not its actor, and must still count.
+    let planted = ci.replace(".actor.login == $bot", ".triggering_actor.login == $bot");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok waits for a push run a VulnHunter branch never gets"]
+    );
+    // A run that was never made isn't waited for.
+    let planted = ci.replace("\"$missing\" -ge 15", "\"$missing\" -ge 150");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok waits for a run that never comes"]
     );
 }
 
