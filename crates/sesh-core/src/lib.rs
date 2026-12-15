@@ -18,6 +18,13 @@ pub const AGENTS_FILE: &str = "agents.toml";
 pub const THEME_FILE: &str = "custom.css";
 pub const THEME_MOUNT: &str = "/etc/sesh-theme/custom.css";
 
+/// The operator's list of bad sites (specs/090, ADR 0086): a link in a
+/// reply to one is stopped even if sesh saw it. Its name in the data
+/// directory, and where Compose mounts it read-only into the gateway,
+/// which reads it as it starts. Nothing is ever fetched for it.
+pub const BAD_SITES_FILE: &str = "bad-sites.txt";
+pub const BAD_SITES_MOUNT: &str = "/etc/sesh-sites/bad-sites.txt";
+
 /// The gateway database's schema (sesh-gateway's `--version` says it, a
 /// backup records it): one fresh definition, taken from the core's and the
 /// features' declarations (ADR 0043 d25, d30). `sesh up` applies each

@@ -454,6 +454,8 @@ impl World {
                 Pressed::Opened(TestCard::of(&link).expect("a card's address"))
             }
             crate::core::cards::Acted::Leave(path) => Pressed::Left(path),
+            // An outside link the person chose to open (specs/090).
+            crate::core::cards::Acted::Out(address) => Pressed::Left(address),
             // A live view's larger window, by its own grant.
             crate::core::cards::Acted::Control(link) => {
                 Pressed::Left(format!("{}/control", link.path))

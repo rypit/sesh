@@ -449,6 +449,8 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     // The operator's stylesheet (specs/035): the default if there is
     // none, so Compose mounts a file; never overwritten.
     crate::init::ensure_theme(dir)?;
+    // The list of bad sites (specs/090), the same way.
+    crate::init::ensure_bad_sites(dir)?;
     let gdir = agent::gateway_dir(dir);
     std::fs::create_dir_all(&gdir)?;
     let agents = agent::load(dir)?;

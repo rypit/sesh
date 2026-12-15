@@ -287,6 +287,7 @@ impl Surface {
         let (feature, action) = (feature.to_string(), action.to_string());
         let who = Kernel::agent_in(agent.clone(), run.id);
         let kernel = k.clone();
+        let written = args.to_string();
         let act = tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
         let Some(done) = self.watching(&run, act, cancelled, courtesy).await else {
             return (true, "the request was cancelled".into());
@@ -309,13 +310,14 @@ impl Surface {
         if !outcome.notices.is_empty() {
             body["notices"] = json!(outcome.notices.iter().map(|w| w.text()).collect::<Vec<_>>());
         }
-        (
-            false,
-            cap_text(
-                format!("{UNTRUSTED_HEADER}\n{body}"),
-                self.settings.max_result_bytes,
-            ),
-        )
+        let text = cap_text(
+            format!("{UNTRUSTED_HEADER}\n{body}"),
+            self.settings.max_result_bytes,
+        );
+        // The addresses the agent read this turn, but none it wrote in the
+        // call: a link to one opens (specs/090 FR-003).
+        k.reads.note_except(run.id.0, &text, &written);
+        (false, text)
     }
 
     /// Runs `code` for `agent` in the run it names, or its run in
@@ -395,13 +397,13 @@ impl Surface {
         if !notices.is_empty() {
             body["notices"] = json!(notices);
         }
-        (
-            is_error,
-            cap_text(
-                format!("{UNTRUSTED_HEADER}\n{body}"),
-                self.settings.max_result_bytes,
-            ),
-        )
+        let text = cap_text(
+            format!("{UNTRUSTED_HEADER}\n{body}"),
+            self.settings.max_result_bytes,
+        );
+        // A script's output is the agent's own: what it read is noted as
+        // each call returns (`agents/call.rs`).
+        (is_error, text)
     }
 }
 

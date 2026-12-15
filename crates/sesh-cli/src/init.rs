@@ -96,8 +96,29 @@ pub const DEFAULT_THEME: &str = include_str!("../../../deploy/webui/custom.css")
 /// is the operator's file: never overwritten, even emptied (specs/035
 /// FR-014). Readable by the containers that mount it.
 pub fn ensure_theme(dir: &Path) -> Result<Option<PathBuf>> {
+    ensure_file(dir, sesh_core::THEME_FILE, DEFAULT_THEME)
+}
+
+/// The list of bad sites as `sesh init` writes it (specs/090): no site,
+/// only how to add one.
+pub const DEFAULT_BAD_SITES: &str = "\
+# Sites a link in your agent's reply never opens straight from, even if
+# sesh saw the address: one host (which covers its subdomains) or one
+# whole address a line. sesh fetches no list; restart the gateway
+# (`sesh up`) after a change.
+#
+# phishing.example
+";
+
+/// Writes [`DEFAULT_BAD_SITES`] as the theme is written: once, then the
+/// operator's.
+pub fn ensure_bad_sites(dir: &Path) -> Result<Option<PathBuf>> {
+    ensure_file(dir, sesh_core::BAD_SITES_FILE, DEFAULT_BAD_SITES)
+}
+
+fn ensure_file(dir: &Path, name: &str, default: &str) -> Result<Option<PathBuf>> {
     use std::io::Write;
-    let path = dir.join(sesh_core::THEME_FILE);
+    let path = dir.join(name);
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create_new(true);
     #[cfg(unix)]
@@ -110,7 +131,7 @@ pub fn ensure_theme(dir: &Path) -> Result<Option<PathBuf>> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    file.write_all(DEFAULT_THEME.as_bytes())?;
+    file.write_all(default.as_bytes())?;
     #[cfg(unix)]
     {
         // Whatever the umask took away.
@@ -264,6 +285,9 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
     }
 
     if let Some(path) = ensure_theme(dir)? {
+        report.push(format!("wrote {}", path.display()));
+    }
+    if let Some(path) = ensure_bad_sites(dir)? {
         report.push(format!("wrote {}", path.display()));
     }
 

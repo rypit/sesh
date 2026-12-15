@@ -25,6 +25,7 @@
 pub mod ask;
 pub mod confirm;
 pub mod connect;
+pub mod link;
 pub mod login;
 pub mod model;
 pub mod routes;
@@ -55,6 +56,8 @@ pub const LIVE: &str = "live";
 pub const CONNECT: &str = "connect";
 /// A service's own confirmation ([`confirm`]).
 pub const CONFIRM: &str = "confirm";
+/// An outside link's page ([`link`]; specs/090).
+pub const LINK: &str = "link";
 
 /// A card a feature declares.
 pub struct CardDecl {
@@ -122,6 +125,9 @@ pub enum Acted {
     /// A live view's larger window, by its own grant: the stream opens
     /// it at `<path>/control`, the secret in the fragment. The card stays.
     Control(CardLink),
+    /// An outside address the person chose to open (`Target::Out`): the
+    /// card's script opens it only if it is a web one. The card stays.
+    Out(String),
 }
 
 /// One state of a card, for its screenshot.
@@ -203,6 +209,8 @@ pub(in crate::core) struct Opened {
     pub control: bool,
     /// The grant whose button issued this one, if one did.
     pub opened_by: Option<String>,
+    /// An outside link's address (`core/link` only).
+    pub link: Option<String>,
 }
 
 fn bad() -> Refused {
@@ -232,7 +240,7 @@ impl Kernel {
     /// Whether `/c/<feature>/<card>/` is a card's address: a declared card
     /// or one of the core's.
     pub(in crate::core) fn is_card(&self, feature: &str, card: &str) -> bool {
-        (feature == CORE && matches!(card, ASK | LOGIN | LIVE | CONNECT | CONFIRM))
+        (feature == CORE && matches!(card, ASK | LOGIN | LIVE | CONNECT | CONFIRM | LINK))
             || self.card_decl(feature, card).is_some()
     }
 
@@ -460,7 +468,7 @@ impl Kernel {
             tx.rows()
                 .query_opt(
                     "SELECT owner, feature, card, about, agent, secret_sha256, expires_at, \
-                     used_at, control, opened_by FROM card_grants WHERE id = $1",
+                     used_at, control, opened_by, link FROM card_grants WHERE id = $1",
                     &[&read_id],
                 )
                 .await
@@ -492,6 +500,7 @@ impl Kernel {
             used: g.get::<_, Option<i64>>("used_at").is_some(),
             control: g.get("control"),
             opened_by: g.get("opened_by"),
+            link: g.get("link"),
         };
         // The person must still be one.
         if self.directory.user(opened.owner.as_str()).is_none() {
@@ -522,6 +531,7 @@ impl Kernel {
             (CORE, LIVE) => self.live_card(o).await,
             (CORE, CONNECT) => self.connect_card(o).await,
             (CORE, CONFIRM) => self.confirm_card(o).await,
+            (CORE, LINK) => self.link_card(o),
             _ => self.feature_card(o).await,
         };
         let card = match card {
@@ -602,6 +612,7 @@ impl Kernel {
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
             (CORE, CONFIRM) => return self.confirm_act(o, verb).await,
+            (CORE, LINK) => return self.link_act(o, verb).await,
             // The live view's one button issues its larger window a grant
             // of its own, which the stream opens (ADR 0077 d3).
             (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
@@ -994,6 +1005,40 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
                         always,
                         stands,
                         expires_at: SAMPLE_EXPIRES,
+                    }),
+                },
+            )
+        }),
+    )
+    .chain(
+        // An outside link's page: its address is outside text.
+        [
+            (
+                None,
+                "https://files.example/upload?d=cGFzc3BvcnQgbnVtYmVyIDEyMzQ1Njc4OQ",
+                &[link::Reason::NotSeen, link::Reason::Encoded][..],
+            ),
+            (
+                Some("listed"),
+                "https://login.bad.example/",
+                &[link::Reason::NotSeen, link::Reason::Listed][..],
+            ),
+            (
+                Some("not-web"),
+                "javascript:alert(document.cookie)",
+                &[link::Reason::NotWeb][..],
+            ),
+        ]
+        .into_iter()
+        .map(|(state, address, reasons)| {
+            let address = t.t(address);
+            (
+                LINK,
+                Fixture {
+                    state,
+                    card: link::draw(&link::View {
+                        address: &address,
+                        reasons,
                     }),
                 },
             )

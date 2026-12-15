@@ -2467,6 +2467,35 @@ mod tests {
     }
 
     #[test]
+    fn the_list_of_bad_sites_is_mounted_read_only_and_never_overwritten() {
+        // specs/090: the default once, then the operator's; read by the
+        // gateway alone.
+        let dir = ready("bad-sites");
+        let path = dir.join(sesh_core::BAD_SITES_FILE);
+        let _ = std::fs::remove_file(&path);
+        let config = Config::load(&dir).unwrap();
+        write_compose_files(&dir, &config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            crate::init::DEFAULT_BAD_SITES
+        );
+        std::fs::write(&path, "bad.example\n").unwrap();
+        write_compose_files(&dir, &config).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "bad.example\n");
+        let source = "${SESH_DATA_DIR:?}/bad-sites.txt:";
+        let gw = block(COMPOSE_YAML, "gateway");
+        assert!(
+            gw.contains(&format!("- {source}{}:ro\n", sesh_core::BAD_SITES_MOUNT)),
+            "{gw}"
+        );
+        assert!(
+            gw.contains(&format!("SESH_BAD_SITES_FILE: {}\n", sesh_core::BAD_SITES_MOUNT)),
+            "{gw}"
+        );
+        assert_eq!(COMPOSE_YAML.matches(source).count(), 1);
+    }
+
+    #[test]
     fn the_operators_stylesheet_is_mounted_read_only_and_never_overwritten() {
         // specs/035 FR-011, FR-012, FR-014.
         let dir = ready("theme");

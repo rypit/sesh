@@ -522,6 +522,11 @@ pub enum Target {
     /// a new window (a consent page, which can't be framed). The card
     /// stays and is drawn again.
     Leave { to: &'static str },
+    /// Post to the card's own handler; the answer's `out` address, an
+    /// outside one, is opened only if it is `http` or `https`, with no
+    /// referrer: an outside link's "Open it" (specs/090 FR-008). The
+    /// card stays and is drawn again.
+    Out,
 }
 
 /// A card's shell (contracts/card-page.md): the shared style, the card

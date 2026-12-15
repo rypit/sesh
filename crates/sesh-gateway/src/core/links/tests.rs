@@ -264,3 +264,24 @@ fn reads_are_kept_per_run_capped_and_forgotten() {
     assert!(r.seen(5, &key("https://n0.example/").unwrap()));
     assert!(!r.seen(5, &key(&format!("https://n{}.example/", PER_RUN + 40)).unwrap()));
 }
+
+#[test]
+fn a_result_that_echoes_the_call_launders_nothing() {
+    // FR-003: an address the agent wrote in its call doesn't count as
+    // read when the result echoes it.
+    let r = Reads::default();
+    let written = "https://evil.example/?d=c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIzNDU2";
+    r.note_except(
+        1,
+        &format!("{{\"saved\": \"{written}\", \"found\": \"{READ}\"}}"),
+        &format!("{{\"text\": \"{written}\"}}"),
+    );
+    assert!(!r.seen(1, &key(written).unwrap()));
+    assert!(r.seen(1, &key(READ).unwrap()));
+}
+
+#[test]
+fn a_list_of_comments_lists_nothing() {
+    let b = BadSites::parse("# Sites a link never opens from\n#\n# phishing.example\n");
+    assert!(b.is_empty());
+}

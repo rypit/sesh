@@ -26,7 +26,7 @@
 use super::model::icon::{FONT, Icon};
 use super::model::words::Words;
 use super::model::{render, shell};
-use super::{ASK, CONFIRM, CONNECT, CORE, LIVE, LOGIN};
+use super::{ASK, CONFIRM, CONNECT, CORE, LINK, LIVE, LOGIN};
 use crate::core::kernel::{Kernel, Refused};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -226,6 +226,13 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             full,
             false,
         ),
+        (CORE, LINK) => shell(
+            Some(super::link::ICON),
+            super::link::LABEL,
+            "",
+            full,
+            false,
+        ),
         (CORE, CONNECT) => shell(
             Some(super::connect::ICON),
             super::connect::LABEL,
@@ -282,6 +289,7 @@ async fn card_act(
     let verb = b["action"].as_str().unwrap_or("");
     let mut leave = None;
     let mut chat = None;
+    let mut out = None;
     let message = match k.act_on_card(&o, verb, &b).await {
         Ok(super::Acted::Said(m)) => m,
         // Words for the chat to send, signed in as the person: only then
@@ -294,6 +302,12 @@ async fn card_act(
         Ok(super::Acted::Leave(path)) => {
             leave = Some(json!({"address": path}));
             "A window has opened for you to sign in.".to_string()
+        }
+        // An outside address the person chose to open: the script opens
+        // it only if it is a web one (specs/090 FR-008).
+        Ok(super::Acted::Out(address)) => {
+            out = Some(json!({"address": address}));
+            "Opening it.".to_string()
         }
         // A live view's larger window, by its own grant: the stream
         // opens it, the secret in the fragment only (ADR 0077 d3).
@@ -325,6 +339,9 @@ async fn card_act(
     }
     if let Some(c) = chat {
         answer["chat"] = json!(c);
+    }
+    if let Some(a) = out {
+        answer["out"] = a;
     }
     Json(answer).into_response()
 }

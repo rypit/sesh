@@ -420,6 +420,12 @@ fn action(a: &Action) -> String {
             attrs.push_str(&format!(" data-leave={}", escape_value(to)));
             &"act"
         }
+        // The core answers with the outside address the person chose to
+        // open; the script opens nothing but a web one.
+        Target::Out => {
+            attrs.push_str(" data-out");
+            &"act"
+        }
     };
     if !path.is_empty() {
         attrs.push_str(&format!(" data-path={}", escape_value(path)));

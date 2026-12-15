@@ -13,6 +13,7 @@
 //! Nothing here sends an address anywhere (FR-010).
 
 pub(crate) mod clean;
+pub(in crate::core) mod pages;
 mod scan;
 
 use crate::core::cards::model::words::Words;
@@ -36,7 +37,7 @@ const BACK: usize = 512;
 
 /// Why an address was stopped, as its page says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Reason {
+pub enum Reason {
     /// Not in a tool's result this turn, nor in the person's messages.
     NotSeen,
     /// Carries a long encoded value.
@@ -64,7 +65,7 @@ const REASONS: &[(Reason, &str, &str)] = &[
     (
         Reason::NotSeen,
         "unseen",
-        "Sesh didn't see this address in what your agent read this turn, or in your messages.",
+        "sesh didn't see this address in what your agent read this turn, or in your messages.",
     ),
     (
         Reason::Listed,
@@ -213,10 +214,28 @@ struct ReadsIn {
 impl Reads {
     /// Adds the web addresses in `text` to `run`'s read set.
     pub fn note(&self, run: i64, text: &str) {
-        let keys: Vec<String> = scan::read(text)
-            .iter()
-            .filter(|a| a.len() <= ADDRESS_MAX)
-            .filter_map(|a| key(a))
+        self.note_except(run, text, "")
+    }
+
+    /// Adds the web addresses in a tool's result to `run`'s read set,
+    /// but none the agent wrote in the call (`args`): a result that
+    /// echoes its arguments launders nothing (FR-003).
+    pub fn note_except(&self, run: i64, text: &str, args: &str) {
+        let keys_of = |t: &str| -> Vec<String> {
+            scan::read(t)
+                .iter()
+                .filter(|a| a.len() <= ADDRESS_MAX)
+                .filter_map(|a| key(a))
+                .collect()
+        };
+        let written: HashSet<String> = if args.is_empty() {
+            HashSet::new()
+        } else {
+            keys_of(args).into_iter().collect()
+        };
+        let keys: Vec<String> = keys_of(text)
+            .into_iter()
+            .filter(|k| !written.contains(k))
             .collect();
         if keys.is_empty() {
             return;

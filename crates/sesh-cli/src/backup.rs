@@ -29,7 +29,7 @@ pub const DATABASES: [&str; 6] = [
 ];
 /// sesh's files in its data directory: everything else there is generated
 /// by `sesh up`, downloaded, or a backup itself.
-pub const FILES: [&str; 6] = [
+pub const FILES: [&str; 7] = [
     "sesh.toml",
     "secrets.env",
     "secrets-meta.toml",
@@ -37,6 +37,8 @@ pub const FILES: [&str; 6] = [
     "agents",
     // The operator's stylesheet (specs/035).
     sesh_core::THEME_FILE,
+    // The operator's list of bad sites (specs/090).
+    sesh_core::BAD_SITES_FILE,
 ];
 /// An archive's name ends so: a gzip-compressed tar, encrypted with age.
 pub const SUFFIX: &str = ".tar.gz.age";
