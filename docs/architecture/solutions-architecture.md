@@ -498,8 +498,10 @@ and the audit log.
   (ADR 0052, ADR 0071), and each way out is one small process that
   opens only what its service needs (ADR 0071):
   - LiteLLM reaches the household's inference server through
-    `router-out`, which forwards to that one address (plain http; the
-    router's config names `router-out` in its place);
+    `router-out`, which forwards to that one address (over http the
+    router's config names `router-out` in its place; an https server
+    keeps its name, which `router-out` carries, and is reached at the
+    address `sesh up` found for it, ADR 0080);
   - ntfy reaches its iOS upstream (ntfy.sh by default) through
     `ntfy-out`, which opens that one host, or nothing when none is set;
   - SearXNG and Miniflux reach the internet through `searxng-out` and
