@@ -325,7 +325,8 @@ agent does on a logged-in site is fetching or sending a file.
   private address as approval pages. Open WebUI is not modified.
 - **The browser is Chromium**, driven by the gateway.
 - **Download limits**: 25 MB per file, PDF, images, plain text, CSV and
-  Office documents only; references live 24 hours.
+  Office documents only; at most 20 captured, 100 MB in all, waiting
+  for the agent's next reply (issue #189); references live 24 hours.
 - **Files attached in the Open WebUI chat** aren't a file source yet
   (Open WebUI sends their extracted text, not the file); later work.
 - **Isolation is a hardened container per agent**; no microVM (the

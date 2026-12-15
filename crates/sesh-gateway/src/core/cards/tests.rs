@@ -1381,3 +1381,59 @@ fn a_file_field_that_holds_a_list_draws_each_file_and_never_a_reference() {
     assert_eq!(ask::file_refs(&json!(["a", 7])), vec![Some("a"), None]);
     assert!(ask::file_refs(&Value::Null).is_empty());
 }
+
+static WITH_OPENS: &[&Feature] = &[&crate::features::memory::MEMORY];
+
+#[tokio::test]
+async fn a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it() {
+    // specs/080 FR-004 (ADR 0077 d4); threat model F32
+    let w = world(WITH_OPENS, |_| {}).await;
+    let link = w
+        .kernel
+        .grant_card(&ana(), "memory", "note", None, None, 3600, false)
+        .await
+        .unwrap();
+    let id = link.path.rsplit('/').next().unwrap().to_string();
+    let note = w
+        .kernel
+        .open_card("memory", "note", &id, &link.secret)
+        .await
+        .unwrap();
+    for _ in 0..20 {
+        match w.kernel.act_on_card(&note, "open", &json!({})).await {
+            Ok(Acted::Open(l)) => assert!(l.path.starts_with("/c/memory/list/")),
+            other => panic!("{other:?}"),
+        }
+    }
+    let e = w
+        .kernel
+        .act_on_card(&note, "open", &json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 429);
+    let opened: Vec<Option<String>> =
+        w.db.admin_rows("SELECT opened_by FROM card_grants WHERE card = 'list'")
+            .await
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+    assert_eq!(opened.len(), 20, "none past the cap");
+    assert!(opened.iter().all(|o| o.as_deref() == Some(id.as_str())));
+    // Another grant of the same card opens its own.
+    let other = w
+        .kernel
+        .grant_card(&ana(), "memory", "note", None, None, 3600, false)
+        .await
+        .unwrap();
+    let oid = other.path.rsplit('/').next().unwrap().to_string();
+    let o = w
+        .kernel
+        .open_card("memory", "note", &oid, &other.secret)
+        .await
+        .unwrap();
+    assert!(matches!(
+        w.kernel.act_on_card(&o, "open", &json!({})).await,
+        Ok(Acted::Open(_))
+    ));
+    assert_eq!(OPENS_MAX, 20);
+}

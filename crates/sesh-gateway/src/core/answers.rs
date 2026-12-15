@@ -1,20 +1,22 @@
-//! An ask is answered in the person's signed-in chat (threat model F6;
-//! ADR 0068): a press on its card decides nothing by itself.
+//! An ask, or a service's confirmation, is answered in the person's
+//! signed-in chat (threat model F6; ADR 0068, ADR 0077): a press on its
+//! card decides nothing by itself.
 //!
-//! - A press on an ask's card ([`Kernel::offer_answer`]) keeps what was
-//!   pressed (yes, no, a standing rule and the person's choices) under a
-//!   fresh one-use code, in memory only, and gives the card the words to
-//!   send: a fixed line of the core's and the code. The card hands them
-//!   to Open WebUI, which asks the person to confirm and sends them in
-//!   their chat.
+//! - A press on an ask's card ([`Kernel::offer_answer`]) or a
+//!   confirmation's ([`Kernel::offer_confirm`]) keeps what was pressed
+//!   (yes, no, a standing rule and the person's choices; allow or don't)
+//!   under a fresh one-use code, in memory only, and gives the card the
+//!   words to send: a fixed line of the core's and the code. The card
+//!   hands them to Open WebUI, which asks the person to confirm and sends
+//!   them in their chat.
 //! - The answer counts only when those words arrive through the chat
 //!   relay, under Open WebUI's signed user header for the account linked
-//!   to the ask's owner ([`Kernel::answer_in_chat`]). A card's link, an
-//!   ntfy alert or a leaked chat history decides nothing: whoever holds
-//!   them has no signed session of the person's.
-//! - A code is good once, for its ask only, until the ask expires or ten
-//!   minutes pass; a newer press on the same ask replaces it. A restart
-//!   forgets every code: the person presses again.
+//!   to the owner ([`Kernel::answer_in_chat`]). A card's link, an ntfy
+//!   alert or a leaked chat history decides nothing: whoever holds them
+//!   has no signed session of the person's.
+//! - A code is good once, for its ask or confirmation only, until that
+//!   expires or ten minutes pass; a newer press on the same one replaces
+//!   it. A restart forgets every code: the person presses again.
 //! - Only the core's words and the code are sent: nothing of the call.
 
 use super::audit::{Entry, Outcome as Logged, Who};
@@ -38,14 +40,43 @@ pub struct Offered(Mutex<HashMap<String, Offer>>);
 
 struct Offer {
     owner: Owner,
-    ask: String,
-    answer: Answer,
-    sent: Value,
+    what: Pressed,
     expires: i64,
 }
 
+/// What was pressed, and on what.
+enum Pressed {
+    /// An ask's answer, with what the card sent (the person's choices).
+    Ask {
+        ask: String,
+        answer: Answer,
+        sent: Value,
+    },
+    /// A service's confirmation: allow it, or don't.
+    Confirm { id: String, allow: bool },
+}
+
+impl Pressed {
+    /// What it is about: a newer press on the same one replaces it.
+    fn about(&self) -> (&'static str, &str) {
+        match self {
+            Pressed::Ask { ask, .. } => ("ask", ask),
+            Pressed::Confirm { id, .. } => ("confirm", id),
+        }
+    }
+}
+
 /// The core's line for each answer.
-fn line(a: &Answer) -> &'static str {
+fn line(p: &Pressed) -> &'static str {
+    let a = match p {
+        Pressed::Confirm { allow: true, .. } => {
+            return "My answer to the confirmation card: allow it.";
+        }
+        Pressed::Confirm { allow: false, .. } => {
+            return "My answer to the confirmation card: don't allow it.";
+        }
+        Pressed::Ask { answer, .. } => answer,
+    };
     match a {
         Answer::Yes => "My answer to the approval card: yes, do it.",
         Answer::No => "My answer to the approval card: no, don't.",
@@ -104,14 +135,45 @@ impl Kernel {
         answer: Answer,
         sent: &Value,
     ) -> Result<String, Refused> {
+        let what = Pressed::Ask {
+            ask: id.to_string(),
+            answer,
+            sent: sent.clone(),
+        };
+        self.offer(owner, expires_at, what, "Approvals are unavailable.")
+    }
+
+    /// The person pressed allow (or don't) on confirmation `id`'s card:
+    /// kept as an ask's answer is. The words for the chat.
+    pub(in crate::core) fn offer_confirm(
+        &self,
+        owner: &Owner,
+        id: &str,
+        expires_at: i64,
+        allow: bool,
+    ) -> Result<String, Refused> {
+        let what = Pressed::Confirm {
+            id: id.to_string(),
+            allow,
+        };
+        self.offer(owner, expires_at, what, "Confirmations are unavailable.")
+    }
+
+    fn offer(
+        &self,
+        owner: &Owner,
+        expires_at: i64,
+        what: Pressed,
+        down: &str,
+    ) -> Result<String, Refused> {
         let code = sesh_core::util::random_hex(16).map_err(|_| Refused {
             status: 503,
-            message: "Approvals are unavailable.".into(),
+            message: down.into(),
         })?;
         let now = self.now();
-        let words = format!("{} {MARK}{code}]", line(&answer));
+        let words = format!("{} {MARK}{code}]", line(&what));
         let mut m = lock(&self.answers.0);
-        m.retain(|_, o| o.expires > now && o.ask != id);
+        m.retain(|_, o| o.expires > now && o.what.about() != what.about());
         if m.len() >= MOST {
             return Err(Refused {
                 status: 429,
@@ -122,9 +184,7 @@ impl Kernel {
             super::asks::sha256_hex(&code),
             Offer {
                 owner: owner.clone(),
-                ask: id.to_string(),
-                answer,
-                sent: sent.clone(),
+                what,
                 expires: expires_at.min(now + OFFER_SECS),
             },
         );
@@ -151,7 +211,17 @@ impl Kernel {
                 message: LAPSED.into(),
             }));
         };
-        let r = self.answer_choosing(&o.ask, by, o.answer, &o.sent).await;
+        let (ask, answer, sent) = match o.what {
+            Pressed::Ask { ask, answer, sent } => (ask, answer, sent),
+            Pressed::Confirm { id, allow } => {
+                return Some(
+                    self.confirm_answer(by, &id, allow)
+                        .await
+                        .map(|said| InChat { said, card: None }),
+                );
+            }
+        };
+        let r = self.answer_choosing(&ask, by, answer, &sent).await;
         Some(match r {
             Ok(Answered::Ran("done")) => Ok(InChat {
                 said: "Approved, and done.",
@@ -167,7 +237,7 @@ impl Kernel {
             }),
             Ok(Answered::Waits(w)) => Ok(InChat {
                 said: "Approved. It isn't done yet: there is one more thing to answer.",
-                card: self.waits_link(by, &o.ask, &w).await,
+                card: self.waits_link(by, &ask, &w).await,
             }),
             Err(e) => Err(e),
         })

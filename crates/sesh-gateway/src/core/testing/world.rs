@@ -425,6 +425,16 @@ impl World {
         Ok(crate::core::cards::model::render::card(&card))
     }
 
+    /// The card's grant, checked, as its routes open it.
+    pub(in crate::core) async fn opened(
+        &self,
+        c: &TestCard,
+    ) -> Result<crate::core::cards::Opened, crate::core::kernel::Refused> {
+        self.kernel
+            .open_card(&c.feature, &c.card, &c.grant, &c.secret)
+            .await
+    }
+
     /// Presses `verb` on the card, sending `sent` as its `/act` would; an
     /// ask's answer is then sent from the owner's chat, as the person
     /// confirming it there would.
@@ -444,6 +454,10 @@ impl World {
                 Pressed::Opened(TestCard::of(&link).expect("a card's address"))
             }
             crate::core::cards::Acted::Leave(path) => Pressed::Left(path),
+            // A live view's larger window, by its own grant.
+            crate::core::cards::Acted::Control(link) => {
+                Pressed::Left(format!("{}/control", link.path))
+            }
             // An ask's answer: the person confirms the words in Open WebUI,
             // which sends them in their signed-in chat (threat model F6).
             crate::core::cards::Acted::Chat(words) => {

@@ -18,9 +18,12 @@
 //! - The live view is the core's own card (`/c/core/live/<grant>`), the
 //!   one card with a script of its own (its stream, before the card
 //!   script), opened by a grant bound to the person, the agent and the
-//!   feature, expiring `Settings::live_secs` after its last use. Its larger
-//!   window (`…/control`, never framed) is where the person takes over;
-//!   both reach `…/ws`, which wants the grant's secret first.
+//!   feature, expiring `Settings::live_secs` after its last use but never
+//!   [`LIVE_MAX_SECS`] after it was issued. Its larger window
+//!   (`…/control`, never framed) is where the person takes over, by a
+//!   control grant of its own that the card's "Open" issues, good for one
+//!   window (ADR 0077); both reach `…/ws`, which wants the grant's secret
+//!   first and takes control from the grant, never from the window.
 //! - While the person is in control, the agent's calls wait (up to
 //!   `Settings::session_wait`) and then fail in the core's words; the
 //!   person's input is taken only from the larger window and only while
@@ -40,7 +43,7 @@ use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::model::icon::Icon;
 use super::cards::model::words::{Line, Outside, Words};
 use super::cards::model::{Action, Block, Card, Style, Target};
-use super::cards::{CORE, CardLink, LIVE, Opened};
+use super::cards::{CORE, CardLink, LIVE, OPENED_ENOUGH, Opened};
 use super::cx::{AgentId, Cx, Effect, Owner, Refusal, SessionRef};
 use super::declare::Feature;
 use super::kernel::{Kernel, Refused};
@@ -346,6 +349,10 @@ pub fn input_of(v: &Value) -> Option<Input> {
 }
 
 /// The words of a session's notice: its feature's own noun for it.
+/// How long a live view's grant lasts at most, however often it is used:
+/// from when it was issued (or `Settings::live_secs`, if that is longer).
+pub const LIVE_MAX_SECS: i64 = 12 * 3600;
+
 const IN_CONTROL: Words =
     Words::new("Your owner is in control of this session right now; try again later.");
 const NOT_A_SESSION: Words = Words::new("This feature opens no session.");
@@ -354,8 +361,13 @@ const NOT_AN_AGENT: Words = Words::new("A session is an agent's.");
 /// Who drives a session now.
 #[derive(Clone, Debug, PartialEq)]
 enum Control {
-    /// The person, through the window opened by this grant, since then.
-    Person { grant: String, since: Instant },
+    /// The person, through the window opened by this grant, since then;
+    /// `from` is the small view's grant that issued it.
+    Person {
+        grant: String,
+        from: Option<String>,
+        since: Instant,
+    },
 }
 
 /// The live sessions' control, by feature and agent: in memory (a
@@ -375,7 +387,7 @@ impl Live {
             .cloned()
     }
 
-    fn take(&self, f: &str, agent: &str, grant: &str) {
+    fn take(&self, f: &str, agent: &str, grant: &str, from: Option<&str>) {
         self.control
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -383,6 +395,7 @@ impl Live {
                 (f.to_string(), agent.to_string()),
                 Control::Person {
                     grant: grant.to_string(),
+                    from: from.map(str::to_string),
                     since: Instant::now(),
                 },
             );
@@ -575,7 +588,8 @@ impl Kernel {
     }
 
     /// The session a live grant opens: its feature, declaration and agent,
-    /// if the agent is still the person's. Each use moves its expiry on.
+    /// if the agent is still the person's. Each use moves its expiry on,
+    /// never past its cap ([`LIVE_MAX_SECS`] from when it was issued).
     async fn live_of(&self, o: &Opened) -> Option<(&'static Feature, &'static Session, String)> {
         let f = self
             .registry
@@ -591,12 +605,14 @@ impl Kernel {
         {
             let id = o.grant.clone();
             let until = self.now() + self.settings.live_secs;
+            let most = LIVE_MAX_SECS.max(self.settings.live_secs);
             let _ = self
                 .in_tx(&o.owner, |rows| {
                     Box::pin(async move {
                         rows.execute(
-                            "UPDATE card_grants SET expires_at = $2 WHERE id = $1",
-                            &[&id, &until],
+                            "UPDATE card_grants SET expires_at = LEAST($2, created_at + $3) \
+                             WHERE id = $1",
+                            &[&id, &until, &most],
                         )
                         .await
                     })
@@ -604,6 +620,48 @@ impl Kernel {
                 .await;
         }
         Some((f, s, agent))
+    }
+
+    /// The small view's "Open": a control grant for its larger window,
+    /// bound to the same person, agent and session, good for one window
+    /// (ADR 0077 d3), at most [`super::cards::OPENS_MAX`] of them. Audited
+    /// first, as the person's. A control grant issues none.
+    pub(in crate::core) async fn live_open(&self, o: &Opened) -> Result<CardLink, Refused> {
+        if o.control {
+            return Err(Refused {
+                status: 400,
+                message: "This card has no such button.".into(),
+            });
+        }
+        let (f, _, agent) = self.live_of(o).await.ok_or_else(|| Refused {
+            status: 404,
+            message: "This live view has ended.".into(),
+        })?;
+        let unavailable = || Refused {
+            status: 503,
+            message: "This live view is unavailable.".into(),
+        };
+        let mut e = Entry::new(Who::Person, Logged::Allowed);
+        e.owner = Some(o.owner.0.clone());
+        e.feature = Some(f.id.into());
+        e.action = Some("live.open".into());
+        e.reason = Some("the larger window's grant issued".into());
+        self.audit.write(&e).await.map_err(|_| unavailable())?;
+        self.grant_from(
+            o,
+            CORE,
+            LIVE,
+            Some(f.id),
+            Some(&AgentId(agent)),
+            self.settings.live_secs,
+            true,
+        )
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(|| Refused {
+            status: 429,
+            message: OPENED_ENOUGH.into(),
+        })
     }
 
     /// The live view's card.
@@ -659,7 +717,8 @@ pub(in crate::core) fn draw(s: &Session, shown: Option<&str>) -> Card {
                 verb: "open",
                 label: Words::new("Open"),
                 style: Style::Main,
-                // The stream opens the window; nothing is posted.
+                // The stream posts it, for the window's own grant, and
+                // opens the window (ADR 0077 d3).
                 target: Target::Post {
                     path: "",
                     collect: &[],
@@ -913,8 +972,9 @@ impl Inputs {
 
 impl Kernel {
     /// Serves one live window on `socket`: the first message carries the
-    /// grant's secret (from the window's own fragment), and whether it is
-    /// the larger window.
+    /// grant's secret (from the window's own fragment). The larger window
+    /// is the one opened with a control grant, once; nothing the window
+    /// says makes it one (ADR 0077 d3).
     pub async fn live_socket(self: Arc<Self>, grant: String, mut socket: WebSocket) {
         let first = tokio::time::timeout(Duration::from_secs(10), socket.recv()).await;
         let hello: Value = match first {
@@ -922,9 +982,10 @@ impl Kernel {
             _ => return,
         };
         let secret = hello["secret"].as_str().unwrap_or("").to_string();
-        let control = hello["control"] == true;
         let opened = self.open_card(CORE, LIVE, &grant, &secret).await;
         let Some((o, (f, s, agent))) = (match opened {
+            // A control grant opens one window.
+            Ok(o) if o.control && !self.use_grant(&o).await.unwrap_or(false) => None,
             Ok(o) => self.live_of(&o).await.map(|l| (o, l)),
             Err(_) => None,
         }) else {
@@ -939,6 +1000,7 @@ impl Kernel {
             let _ = self.audit.write(&e).await;
             return;
         };
+        let control = o.control;
         let owner = o.owner.clone();
         let gid = o.grant.clone();
         if let Some(a) = self.agent_of(&owner, &agent) {
@@ -968,7 +1030,10 @@ impl Kernel {
         let status = |k: &Kernel| -> Value {
             match k.live.now(f.id, &agent) {
                 None => json!({"type": "status", "state": "agent"}),
-                Some(Control::Person { grant: g, .. }) if g == gid => {
+                // The person's own window, or one their small view opened.
+                Some(Control::Person { grant: g, from, .. })
+                    if g == gid || from.as_deref() == Some(gid.as_str()) =>
+                {
                     json!({"type": "status", "state": "you"})
                 }
                 Some(_) => json!({"type": "status", "state": "person"}),
@@ -1008,7 +1073,7 @@ impl Kernel {
                     match v["type"].as_str() {
                         Some("take") => {
                             self.live_audit(Some(&owner), f.id, "live.take_over", "the person took over", json!({})).await;
-                            self.live.take(f.id, &agent, &gid);
+                            self.live.take(f.id, &agent, &gid, o.opened_by.as_deref());
                         }
                         Some("give") => {
                             self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "handed back").await;
@@ -1088,7 +1153,7 @@ impl Kernel {
     /// through window `grant`, as the larger window's "Take over" does.
     #[cfg(test)]
     pub(crate) fn take_over_for_test(&self, feature: &str, agent: &str, grant: &str) {
-        self.live.take(feature, agent, grant);
+        self.live.take(feature, agent, grant, None);
     }
 }
 

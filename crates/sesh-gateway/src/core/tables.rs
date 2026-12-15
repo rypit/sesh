@@ -14,7 +14,8 @@
 //! - `deferred` (contract §10) holds a feature's deferred work by kind and
 //!   id, never content, under the owner policy.
 //! - `card_grants` (contract §8) holds the grants that open cards: whose,
-//!   which card, what it is about, and the hash of its secret only. The
+//!   which card, what it is about, the hash of its secret only, whether
+//!   it is a live view's control grant and which grant opened it. The
 //!   gateway can't delete one; `card_grants_prune()` removes those
 //!   expired a day ago.
 //! - `file_refs` (contract §9) holds file references: whose, which agent's,
@@ -278,9 +279,14 @@ CREATE TABLE card_grants (
   created_at    bigint NOT NULL,
   expires_at    bigint NOT NULL,
   one_use       boolean NOT NULL DEFAULT false,
-  used_at       bigint
+  used_at       bigint,
+  -- A live view's larger window: the one grant that takes over (ADR 0077).
+  control       boolean NOT NULL DEFAULT false,
+  -- The grant whose button opened this card, if one did.
+  opened_by     text CHECK (opened_by IS NULL OR opened_by ~ '^[0-9a-f]{32}$')
 );
 CREATE INDEX card_grants_expires ON card_grants (expires_at);
+CREATE INDEX card_grants_opened_by ON card_grants (opened_by) WHERE opened_by IS NOT NULL;
 REVOKE ALL ON card_grants FROM PUBLIC;
 
 -- The gateway may not delete a grant (L-AUD-014: forms keep no DELETE);
