@@ -10,8 +10,8 @@
 //!   keeps (`CredentialKind::Grant`); the feature never sees a token. Its
 //!   grant is its own: connecting a calendar gives it nothing.
 //! - A read asks nobody, and neither does a plain draft: it stays in
-//!   the person's account; one with a file, or answering a message,
-//!   asks. A send asks every time, with every recipient, the whole text
+//!   the person's account, at most `drafts_per_hour` of them an hour
+//!   (specs/082); one with a file, or answering a message, asks. A send asks every time, with every recipient, the whole text
 //!   and each attached file on the card; the person may make a standing
 //!   rule for the call's recipients, and a send to anyone else, or with
 //!   a file attached, asks (specs/071). Archiving, labelling and trashing a thread ask every
@@ -20,8 +20,9 @@
 //! - Every message was written by someone else: it reaches the agent as
 //!   content under the core's untrusted header, never as an instruction
 //!   (constitution VI).
-//! - Nothing is stored and nothing is indexed: it has no table and no
-//!   card of its own. It makes no filter, forwards nothing by itself and
+//! - Nothing of a message is stored and nothing is indexed: its one
+//!   table holds when each plain draft was left, for the bound, and it
+//!   has no card of its own. It makes no filter, forwards nothing by itself and
 //!   deletes nothing for good.
 
 mod actions;
@@ -31,8 +32,8 @@ mod tests;
 
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
-    Prompt, Sample, SampleAbout, SampleFile, Schema, Searches, Shows, Surfaces, ToolIn, Whose,
-    Words,
+    Prompt, Rights, Sample, SampleAbout, SampleFile, Schema, SchemaStep, Searches, Setting, Shows,
+    Surfaces, ToolIn, Whose, Words,
 };
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::seams::oauth::GOOGLE;
@@ -130,10 +131,14 @@ fn no_file(args: &serde_json::Value) -> bool {
 }
 
 /// A draft asks when it carries a file or answers a message (specs/071
-/// FR-008): a plain one stays in the person's account unasked.
+/// FR-008): a plain one stays in the person's account unasked, within
+/// the bound of an hour (specs/082).
 fn draft_asks(args: &serde_json::Value) -> bool {
     !no_file(args) || !args["reply_to"].is_null()
 }
+
+/// The most plain drafts left for one person in an hour (specs/082).
+const DRAFTS_PER_HOUR: &str = "drafts_per_hour";
 
 /// The thread a sample's change is about, as Gmail would name it.
 const NEWSLETTER: &[SampleAbout] = &[
@@ -432,7 +437,17 @@ recipients, whatever they say, without asking; one with a file attached is alway
     ],
     cards: &[],
     hooks: Hooks::NONE,
-    schema: Schema::NONE,
+    schema: Schema {
+        steps: &[SchemaStep {
+            n: 1,
+            sql: include_str!("schema.sql"),
+        }],
+        owner_tables: &["google_mail_drafts"],
+        grants: &[Rights {
+            on: "TABLE google_mail_drafts",
+            rights: "SELECT, INSERT, DELETE",
+        }],
+    },
     outside: &[client::MAIL],
     credentials: &[Credential {
         name: ACCOUNT,
@@ -451,7 +466,15 @@ recipients, whatever they say, without asking; one with a file attached is alway
     shelf: false,
     deferred: &[],
     runs: None,
-    settings: &[],
+    settings: &[Setting {
+        key: DRAFTS_PER_HOUR,
+        about: Words::new(
+            "The most drafts google_mail.draft leaves for one person in an hour without asking.",
+        ),
+        default: 20.0,
+        min: 1.0,
+        max: 500.0,
+    }],
     session: None,
     test_only: false,
     #[cfg(test)]

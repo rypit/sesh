@@ -3,6 +3,7 @@
 use super::compose::{Compose, Engine, NetworkRemoval, Published, ServiceState};
 use super::http::{Http, Reply};
 use super::tailscale::Tailscale;
+use super::time_machine::TimeMachine;
 use anyhow::Result;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -347,6 +348,15 @@ pub struct FakeTailscale(pub Option<bool>);
 impl Tailscale for FakeTailscale {
     fn serves_port(&self, _port: u16) -> Result<Option<bool>> {
         Ok(self.0)
+    }
+}
+
+/// Time Machine's answer for any path: `None` as off macOS.
+pub struct FakeTimeMachine(pub Option<bool>);
+
+impl TimeMachine for FakeTimeMachine {
+    fn excluded(&self, _path: &std::path::Path) -> Option<bool> {
+        self.0
     }
 }
 

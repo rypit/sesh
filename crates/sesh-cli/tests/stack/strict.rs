@@ -571,6 +571,32 @@ fn every_network_path_is_the_layouts(s: &Stack) {
     );
 
     s.step(
+        "L-EGR-034",
+        "a container with no edge network resolves no outside name (threat model F26, specs/082 FR-007)",
+    );
+    let mut resolved = vec![];
+    for from in &sources {
+        let edge = layout::networks_of_with(from, true, &i).iter().any(|n| {
+            layout::nets(true, &i)
+                .iter()
+                .any(|x| &x.name == n && !x.internal)
+        });
+        if edge {
+            continue;
+        }
+        match s.resolves_from(from, "example.com") {
+            Some(false) => {}
+            Some(true) => resolved.push(format!("{from} resolved example.com")),
+            None => resolved.push(format!("{from}: the lookup couldn't resolve localhost")),
+        }
+    }
+    assert!(
+        resolved.is_empty(),
+        "L-EGR-034: an internal-only container resolves outside names:\n{}",
+        resolved.join("\n")
+    );
+
+    s.step(
         "L-EGR-035",
         "with CI's internet block on, a proxy on an egress network reaches no internet",
     );

@@ -260,3 +260,35 @@ mod handles;
 pub(crate) mod linked;
 pub(crate) mod probe;
 pub(crate) mod world;
+
+#[cfg(test)]
+mod tests {
+    /// `sesh up` records each schema step under its part's name: `core`
+    /// or a feature's id, which may hold underscores. The record's table,
+    /// as `gateway.sql` makes it, takes every part the registry declares.
+    #[tokio::test]
+    async fn every_schema_part_can_be_recorded() {
+        let sql = include_str!("../../../../../deploy/postgres/gateway.sql");
+        let start = sql
+            .find("CREATE TABLE IF NOT EXISTS schema_steps")
+            .expect("gateway.sql makes schema_steps");
+        let end = start + sql[start..].find(");").expect("its end") + 2;
+        let (db, _) = super::fresh().await;
+        db.batch_execute(&sql[start..end]).await.unwrap();
+        let parts = std::iter::once("core").chain(
+            crate::features::REGISTRY
+                .iter()
+                .chain(crate::features::TESTS)
+                .filter(|f| !f.schema.steps.is_empty())
+                .map(|f| f.id),
+        );
+        for part in parts {
+            db.execute(
+                "INSERT INTO schema_steps (part, n, sesh) VALUES ($1, 1, 'test')",
+                &[&part],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("recording a step of {part}: {e:?}"));
+        }
+    }
+}

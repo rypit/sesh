@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex};
 /// The probe hands out file references, as a chat's file would be.
 static REG: &[&Feature] = &[&GOOGLE_MAIL, &PROBE];
 
-/// The conformance walk's seed: nothing is stored, so nothing is
-/// written; a thread id for the calls that take one (the walk has no
+/// The conformance walk's seed: nothing of a message is stored, so
+/// nothing is written; a thread id for the calls that take one (the walk has no
 /// Gmail server: a call with it fails as the service does).
 pub(super) struct NoRows;
 
@@ -189,6 +189,11 @@ fn keys(owner: &str) -> (String, String) {
 /// A world serving the feature, ana connected: her client and a refresh
 /// token stored, the authority answering a refresh with `at-mail`.
 async fn served() -> Gm {
+    served_with(Value::Null).await
+}
+
+/// [`served`], with the feature's own settings.
+async fn served_with(settings: Value) -> Gm {
     let mode = Arc::new(Mutex::new(Mode::default()));
     let m = mode.clone();
     let server = FakeService::start(move |a| gmail(&m, a)).await;
@@ -207,6 +212,9 @@ async fn served() -> Gm {
         s.outside.insert(MAIL.component.into(), su);
         s.outside.insert("google-oauth".into(), au);
         s.cards_base = "https://sesh.example".into();
+        if !settings.is_null() {
+            s.features.insert("google_mail".into(), settings);
+        }
     })
     .await;
     let (c, t) = keys("ana");
@@ -318,7 +326,13 @@ fn the_declaration_is_what_it_should_be() {
     // FR-004, FR-005, FR-007 to FR-009, FR-012, FR-013
     let f = &GOOGLE_MAIL;
     assert_eq!(f.id, "google_mail");
-    assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
+    assert!(f.cards.is_empty() && f.searchable.is_empty());
+    // Its one table counts plain drafts, and holds nothing of one
+    // (specs/082 FR-001).
+    assert_eq!(f.schema.owner_tables, ["google_mail_drafts"]);
+    assert_eq!(f.settings.len(), 1);
+    assert_eq!(f.settings[0].key, "drafts_per_hour");
+    assert_eq!(f.settings[0].default, 20.0);
     assert!(f.files.is_none(), "an attachment's bytes are never read");
     assert_eq!(f.outside.len(), 1);
     assert_eq!(f.outside[0].component, "google-mail");
@@ -689,6 +703,47 @@ async fn a_draft_asks_nobody_and_sends_only_its_contracts_arguments() {
     // It is a change all the same: audited, with no word of it.
     let audit = json!(g.w.db.audit_rows().await).to_string();
     assert!(audit.contains("draft") && !audit.contains("first go") && !audit.contains("mira@"));
+}
+
+#[tokio::test]
+async fn plain_drafts_stop_at_the_hourly_bound() {
+    // specs/082 FR-001 to FR-004 (threat model F16)
+    let g = served_with(json!({"drafts_per_hour": 2})).await;
+    let plain = json!({"subject": "s", "text": "t"});
+    for _ in 0..2 {
+        g.act(A1, "draft", plain.clone()).await.unwrap();
+    }
+    let e = g.act(A1, "draft", plain.clone()).await.unwrap_err();
+    assert_eq!(e.status, 409, "{}", e.message);
+    assert!(e.message.contains("an hour"), "{}", e.message);
+    assert_eq!(g.count("create_draft"), 2, "nothing more reached Gmail");
+    // A draft that asks is the person's yes: neither refused nor counted.
+    assert_eq!(
+        ran(g.answered("draft", letter(), Answer::Yes).await),
+        "done"
+    );
+    assert_eq!(g.count("create_draft"), 3);
+    let kept =
+        g.w.db
+            .admin_rows("SELECT owner FROM google_mail_drafts")
+            .await;
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    // Another person's drafts are counted apart.
+    let (c, t) = keys("ben");
+    g.w.store.set(
+        &c,
+        &json!({"id": "cid", "secret": "cs-mail-secret"}).to_string(),
+    );
+    g.w.store.set(&t, "rt-mail");
+    g.act(B1, "draft", plain.clone()).await.unwrap();
+    // An hour on, there is room again, and the old rows are gone.
+    g.w.clock.set(crate::core::testing::world::START + 3601);
+    g.act(A1, "draft", plain).await.unwrap();
+    let kept =
+        g.w.db
+            .admin_rows("SELECT owner FROM google_mail_drafts WHERE owner = 'ana'")
+            .await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
 }
 
 #[tokio::test]
