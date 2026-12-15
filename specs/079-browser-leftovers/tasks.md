@@ -8,4 +8,5 @@
 - [x] T006 Core: `Until` from `Gate::socket` and `Screen::send`; the port selects on it. Browser: sockets kept by what opened them, closed by `close_sends`, `close_person_sends` and `drop_told_sends`
 - [x] T007 Tests first (fake Chromium): a tab whose page is never told is closed, not let go
 - [x] T008 Browser: `on_target` closes such a tab after `WINDOW_WAIT`
-- [x] T009 Real-Chromium checks in `browser_chrome` for FR-001 and FR-005 (not written here: left to CI's stack matrix with the real image)
+- [x] T009 Real-Chromium check in `browser_chrome` for FR-001 (written; run by CI). FR-005 has none: a real Chromium can't be made to leave a tab's page untold
+- [ ] T010 `make stack-test` with the real browser image (CI; not run here: Docker is shared)
