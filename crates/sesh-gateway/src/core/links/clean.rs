@@ -135,7 +135,9 @@ fn clean_in(providers: &[Provider], u: Url, depth: u8) -> Cleaned {
         };
         let drop = |key: &str| {
             let k = percent_decode(&key.replace('+', " "));
-            p.keys.iter().any(|r| r.is_match(k.as_str()) || r.is_match(key))
+            p.keys
+                .iter()
+                .any(|r| r.is_match(k.as_str()) || r.is_match(key))
         };
         if let Some(q) = n.query().map(str::to_string) {
             let (kept, removed) = without(&q, &drop);
@@ -231,7 +233,8 @@ mod tests {
 
     #[test]
     fn a_known_wrapper_is_unwrapped() {
-        let x = c("https://www.google.com/url?q=https%3A%2F%2Fdest.example%2Fp%3Futm_source%3Dg&sa=U");
+        let x =
+            c("https://www.google.com/url?q=https%3A%2F%2Fdest.example%2Fp%3Futm_source%3Dg&sa=U");
         assert_eq!(x.url.as_str(), "https://dest.example/p");
         assert!(x.changed);
     }

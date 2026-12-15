@@ -9,10 +9,10 @@ use super::model::words::{Line, Words};
 use super::model::{Action, Block, Card, Fact, SiteView, Style, Target, Value};
 use super::{Acted, CORE, LINK, Opened, bad};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
+use crate::core::cx::{AgentId, Owner};
 use crate::core::kernel::{Kernel, Refused};
 pub(in crate::core) use crate::core::links::Reason;
 use crate::core::links::{ADDRESS_MAX, Stopped};
-use crate::core::cx::{AgentId, Owner};
 
 pub(in crate::core) const LABEL: Words = Words::new("Outside link");
 pub(in crate::core) const ICON: Icon = Icon::LinkOff;
@@ -168,7 +168,10 @@ mod tests {
         assert!(html.contains("evil.example"), "{html}");
         assert!(!html.contains("href=\"https://evil"), "{html}");
         assert!(html.contains("data-out"), "{html}");
-        assert!(html.contains("didn&#39;t see") || html.contains("didn't see"), "{html}");
+        assert!(
+            html.contains("didn&#39;t see") || html.contains("didn't see"),
+            "{html}"
+        );
         let html = render::card(&draw(&View {
             address: "javascript:alert(1)",
             reasons: &[Reason::NotWeb],

@@ -226,13 +226,7 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             full,
             false,
         ),
-        (CORE, LINK) => shell(
-            Some(super::link::ICON),
-            super::link::LABEL,
-            "",
-            full,
-            false,
-        ),
+        (CORE, LINK) => shell(Some(super::link::ICON), super::link::LABEL, "", full, false),
         (CORE, CONNECT) => shell(
             Some(super::connect::ICON),
             super::connect::LABEL,

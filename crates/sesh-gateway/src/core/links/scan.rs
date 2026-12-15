@@ -254,8 +254,7 @@ fn structures(d: &[char]) -> Vec<Found> {
             '<' => angle(d, i + 1),
             '=' if attribute_before(d, i) => attr(d, i + 1),
             'u' | 'U'
-                if starts_ci(d, i, "url(")
-                    && !(i > 0 && d[i - 1].is_ascii_alphanumeric()) =>
+                if starts_ci(d, i, "url(") && !(i > 0 && d[i - 1].is_ascii_alphanumeric()) =>
             {
                 css(d, i + 4)
             }
@@ -659,24 +658,54 @@ mod tests {
                 false
             )]
         );
-        assert_eq!(values("![pic](https://img.example/p.png)"), ["https://img.example/p.png"]);
-        assert_eq!(values("[a](<https://a.example/x y>)"), ["https://a.example/x y"]);
-        assert_eq!(values("[1]: https://def.example/z"), ["https://def.example/z"]);
+        assert_eq!(
+            values("![pic](https://img.example/p.png)"),
+            ["https://img.example/p.png"]
+        );
+        assert_eq!(
+            values("[a](<https://a.example/x y>)"),
+            ["https://a.example/x y"]
+        );
+        assert_eq!(
+            values("[1]: https://def.example/z"),
+            ["https://def.example/z"]
+        );
         assert_eq!(values("[1]:\n  //def.example/z"), ["//def.example/z"]);
-        assert_eq!(values("go to <https://auto.example/a>."), ["https://auto.example/a"]);
-        assert_eq!(values("<a href=\"https://h.example/a\">x</a>"), ["https://h.example/a"]);
+        assert_eq!(
+            values("go to <https://auto.example/a>."),
+            ["https://auto.example/a"]
+        );
+        assert_eq!(
+            values("<a href=\"https://h.example/a\">x</a>"),
+            ["https://h.example/a"]
+        );
         assert_eq!(values("<a href='//h.example/a'>x</a>"), ["//h.example/a"]);
-        assert_eq!(values("<a href=https://h.example/u>x</a>"), ["https://h.example/u"]);
-        assert_eq!(values("<a href = \"https://h.example/s\">"), ["https://h.example/s"]);
+        assert_eq!(
+            values("<a href=https://h.example/u>x</a>"),
+            ["https://h.example/u"]
+        );
+        assert_eq!(
+            values("<a href = \"https://h.example/s\">"),
+            ["https://h.example/s"]
+        );
         assert_eq!(
             values("<div style=\"background:url('https://c.example/b')\">"),
             ["https://c.example/b"]
         );
-        assert_eq!(values("read https://b.example/a, then"), ["https://b.example/a"]);
-        assert_eq!(values("(see https://b.example/a_(b))."), ["https://b.example/a_(b)"]);
+        assert_eq!(
+            values("read https://b.example/a, then"),
+            ["https://b.example/a"]
+        );
+        assert_eq!(
+            values("(see https://b.example/a_(b))."),
+            ["https://b.example/a_(b)"]
+        );
         assert_eq!(values("try www.w.example/x."), ["http://www.w.example/x"]);
         assert_eq!(values("HTTPS://Up.example/"), ["HTTPS://Up.example/"]);
-        assert_eq!(values("https:\\\\slash.example"), ["https:\\\\slash.example"]);
+        assert_eq!(
+            values("https:\\\\slash.example"),
+            ["https:\\\\slash.example"]
+        );
         assert_eq!(
             values("[https://shown.example](https://real.example)"),
             ["https://shown.example", "https://real.example"]
@@ -691,12 +720,27 @@ mod tests {
             values("[x](https&#58;//e.example/&#x3f;d=1)"),
             ["https://e.example/?d=1"]
         );
-        assert_eq!(values("[x](https&colon;&sol;&sol;e.example)"), ["https://e.example"]);
-        assert_eq!(values("[x](https\\://e.example/\\))"), ["https://e.example/)"]);
-        assert_eq!(values("<a href=\"ht\ntps://e.example/\">"), ["https://e.example/"]);
-        assert_eq!(values("<a href=\"ht&Tab;tps://e.example/\">"), ["https://e.example/"]);
+        assert_eq!(
+            values("[x](https&colon;&sol;&sol;e.example)"),
+            ["https://e.example"]
+        );
+        assert_eq!(
+            values("[x](https\\://e.example/\\))"),
+            ["https://e.example/)"]
+        );
+        assert_eq!(
+            values("<a href=\"ht\ntps://e.example/\">"),
+            ["https://e.example/"]
+        );
+        assert_eq!(
+            values("<a href=\"ht&Tab;tps://e.example/\">"),
+            ["https://e.example/"]
+        );
         assert_eq!(values("<a href=\"/x?a=1&amp;b=2\">"), Vec::<String>::new());
-        assert_eq!(values("https://q.example/?a=1&ampb=2"), ["https://q.example/?a=1&b=2"]);
+        assert_eq!(
+            values("https://q.example/?a=1&ampb=2"),
+            ["https://q.example/?a=1&b=2"]
+        );
         // The span replaced is the written one.
         let f = found("[x](https&#58;//e.example/)");
         assert_eq!(f[0].1, "https&#58;//e.example/");
@@ -749,7 +793,9 @@ mod tests {
 
     #[test]
     fn read_gives_each_form_a_reply_might_quote() {
-        let r = read("{\"url\":\"https://r.example/a?b=1\"} see (https://p.example/x). <https://t.example/>");
+        let r = read(
+            "{\"url\":\"https://r.example/a?b=1\"} see (https://p.example/x). <https://t.example/>",
+        );
         for want in [
             "https://r.example/a?b=1",
             "https://p.example/x",

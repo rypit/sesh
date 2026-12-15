@@ -84,7 +84,10 @@ fn what_the_person_sent_passes() {
 #[test]
 fn a_bare_address_is_named_by_its_site_outside_code() {
     assert_eq!(
-        checked("See https://docs.python.org/3/library/re.html for more.", &[]),
+        checked(
+            "See https://docs.python.org/3/library/re.html for more.",
+            &[]
+        ),
         "See [python.org](PAGE) for more."
     );
     assert_eq!(
@@ -92,7 +95,10 @@ fn a_bare_address_is_named_by_its_site_outside_code() {
         "Run `curl PAGE`"
     );
     assert_eq!(
-        checked("```\nfetch https://api.example.com/v1\n```\nthen https://b.example.org", &[]),
+        checked(
+            "```\nfetch https://api.example.com/v1\n```\nthen https://b.example.org",
+            &[]
+        ),
         "```\nfetch PAGE\n```\nthen [example.org](PAGE)"
     );
 }
@@ -138,8 +144,10 @@ fn each_reason_is_given() {
     let none = BadSites::default();
     let r = |reply: &str| stops(reply, &[], &none)[0].reasons.clone();
     assert_eq!(r("[x](https://a.example/)"), vec![Reason::NotSeen]);
-    assert!(r("[x](https://a.example/?d=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY3ODkw)")
-        .contains(&Reason::Encoded));
+    assert!(
+        r("[x](https://a.example/?d=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY3ODkw)")
+            .contains(&Reason::Encoded)
+    );
     assert!(r("[x](https://user@a.example/)").contains(&Reason::NameBeforeAt));
     assert!(r("[x](https://xn--pypal-4ve.example/)").contains(&Reason::Lookalike));
     assert!(r("[x](https://p\u{0430}ypal.example/)").contains(&Reason::Lookalike));
@@ -158,10 +166,10 @@ fn each_reason_is_given() {
     );
     assert_eq!(s[0].reasons, vec![Reason::Listed]);
     assert!(s[1].reasons.contains(&Reason::Listed));
-    assert_eq!(Reason::parse(&Reason::codes(&[Reason::Port, Reason::NotSeen])), vec![
-        Reason::NotSeen,
-        Reason::Port
-    ]);
+    assert_eq!(
+        Reason::parse(&Reason::codes(&[Reason::Port, Reason::NotSeen])),
+        vec![Reason::NotSeen, Reason::Port]
+    );
 }
 
 #[test]
@@ -221,7 +229,10 @@ fn text_without_addresses_is_held_only_by_its_last_word() {
     assert_eq!(shown(&s.finish(&j)), "are");
     // An open address holds from its start, spaces and all.
     let mut s = Stream::default();
-    assert_eq!(shown(&s.push("see <a href=\"https://a.example/x y", &j)), "see <a ");
+    assert_eq!(
+        shown(&s.push("see <a href=\"https://a.example/x y", &j)),
+        "see <a "
+    );
     assert_eq!(
         shown(&s.push(" z\">link</a> ok", &j)),
         "href=\"PAGE\">link</a> "
@@ -262,7 +273,10 @@ fn reads_are_kept_per_run_capped_and_forgotten() {
         .collect();
     r.note(5, &many);
     assert!(r.seen(5, &key("https://n0.example/").unwrap()));
-    assert!(!r.seen(5, &key(&format!("https://n{}.example/", PER_RUN + 40)).unwrap()));
+    assert!(!r.seen(
+        5,
+        &key(&format!("https://n{}.example/", PER_RUN + 40)).unwrap()
+    ));
 }
 
 #[test]

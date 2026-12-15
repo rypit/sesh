@@ -665,12 +665,26 @@ async fn a_background_runs_links_are_checked_before_it_posts() {
     let s = s_with(|k| k.cards_base = String::new()).await;
     let w = &s.w;
     s.chats.own("ana", "c-ana");
-    due(w, "ana", "s1", A1, "schedule", "Do nothing.", Some("c-ana"), true).await;
+    due(
+        w,
+        "ana",
+        "s1",
+        A1,
+        "schedule",
+        "Do nothing.",
+        Some("c-ana"),
+        true,
+    )
+    .await;
     s.rt.reply(A1, "Look at https://evil.example/?d=c2VjcmV0 for it.");
     s.sched.tick().await;
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
-    assert!(posts[0].0.text.ends_with("Look at evil.example for it."), "{}", posts[0].0.text);
+    assert!(
+        posts[0].0.text.ends_with("Look at evil.example for it."),
+        "{}",
+        posts[0].0.text
+    );
 }
 
 #[tokio::test]

@@ -97,16 +97,28 @@ const REASONS: &[(Reason, &str, &str)] = &[
         "lookalike",
         "Its site's name has letters from another script, which can look like a site you know.",
     ),
-    (Reason::IpAddress, "ip", "It names a computer by number, not a site."),
+    (
+        Reason::IpAddress,
+        "ip",
+        "It names a computer by number, not a site.",
+    ),
     (Reason::Port, "port", "It uses an unusual port."),
     (Reason::NotEncrypted, "http", "It isn't encrypted."),
-    (Reason::NotWeb, "notweb", "It isn't a web address, so it can't be opened here."),
+    (
+        Reason::NotWeb,
+        "notweb",
+        "It isn't a web address, so it can't be opened here.",
+    ),
     (Reason::TooLong, "long", "It is too long to open here."),
 ];
 
 impl Reason {
     pub(crate) fn code(self) -> &'static str {
-        REASONS.iter().find(|r| r.0 == self).map(|r| r.1).unwrap_or("")
+        REASONS
+            .iter()
+            .find(|r| r.0 == self)
+            .map(|r| r.1)
+            .unwrap_or("")
     }
 
     pub(crate) fn of(code: &str) -> Option<Reason> {
@@ -114,7 +126,13 @@ impl Reason {
     }
 
     pub(crate) fn words(self) -> Words {
-        Words::new(REASONS.iter().find(|r| r.0 == self).map(|r| r.2).unwrap_or(""))
+        Words::new(
+            REASONS
+                .iter()
+                .find(|r| r.0 == self)
+                .map(|r| r.2)
+                .unwrap_or(""),
+        )
     }
 
     /// The reasons as a grant's `about`: codes in the page's order.
@@ -388,9 +406,9 @@ fn encoded(u: &Url) -> bool {
         .any(|part| {
             let n = part.chars().count();
             n >= 32
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '%' | '.' | '~'))
+                && part.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '%' | '.' | '~')
+                })
                 && part.chars().any(|c| c.is_ascii_digit())
                 && part.chars().any(|c| c.is_ascii_alphabetic())
         })

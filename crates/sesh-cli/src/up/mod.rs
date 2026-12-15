@@ -2489,7 +2489,10 @@ mod tests {
             "{gw}"
         );
         assert!(
-            gw.contains(&format!("SESH_BAD_SITES_FILE: {}\n", sesh_core::BAD_SITES_MOUNT)),
+            gw.contains(&format!(
+                "SESH_BAD_SITES_FILE: {}\n",
+                sesh_core::BAD_SITES_MOUNT
+            )),
             "{gw}"
         );
         assert_eq!(COMPOSE_YAML.matches(source).count(), 1);

@@ -682,7 +682,10 @@ fn links_body(stream: bool) -> Value {
 /// The reply's text, from its events or its whole message.
 fn reply_text(out: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(out) {
-        return v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+        return v["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
     }
     let mut text = String::new();
     for e in out.split("\n\n").filter(|e| !e.trim().is_empty()) {
@@ -706,27 +709,50 @@ async fn a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_pa
         assert_eq!(status, 200, "{out}");
         let text = reply_text(&out);
         // Read: it opens, without its trackers. The person's own: as written.
-        assert!(text.starts_with("Read [it](https://read.example/a) and "), "{text}");
-        assert!(text.ends_with(" now. You said https://person.example/p"), "{text}");
+        assert!(
+            text.starts_with("Read [it](https://read.example/a) and "),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(" now. You said https://person.example/p"),
+            "{text}"
+        );
         // Neither seen nor the person's: its page, named by its site.
-        assert!(!out.contains("c2VjcmV0") && !out.contains("evil.example/"), "{out}");
+        assert!(
+            !out.contains("c2VjcmV0") && !out.contains("evil.example/"),
+            "{out}"
+        );
         let page = text
             .split("[evil.example](")
             .nth(1)
             .and_then(|r| r.split(')').next())
             .unwrap_or_else(|| panic!("{text}"));
-        let rest = page.strip_prefix("http://people.test/p/core/link/").unwrap();
+        let rest = page
+            .strip_prefix("http://people.test/p/core/link/")
+            .unwrap();
         let (id, secret) = rest.split_once('#').unwrap();
         // The page shows it and opens it only on a press, audited with
         // no address.
-        assert!(w.kernel.open_card(CORE, crate::core::cards::LINK, id, "not-it").await.is_err());
-        let o = w.kernel.open_card(CORE, crate::core::cards::LINK, id, secret).await.unwrap();
+        assert!(
+            w.kernel
+                .open_card(CORE, crate::core::cards::LINK, id, "not-it")
+                .await
+                .is_err()
+        );
+        let o = w
+            .kernel
+            .open_card(CORE, crate::core::cards::LINK, id, secret)
+            .await
+            .unwrap();
         assert_eq!(
             o.link.as_deref(),
             Some("https://evil.example/?d=c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIzNDU2")
         );
         let card = render::card(&w.kernel.draw_card(&o).await.unwrap());
-        assert!(card.contains("evil.example") && card.contains("data-out"), "{card}");
+        assert!(
+            card.contains("evil.example") && card.contains("data-out"),
+            "{card}"
+        );
         match w.kernel.act_on_card(&o, "open", &json!({})).await.unwrap() {
             crate::core::cards::Acted::Out(a) => assert_eq!(Some(a.as_str()), o.link.as_deref()),
             other => panic!("{other:?}"),

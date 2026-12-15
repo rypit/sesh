@@ -47,13 +47,20 @@ impl Kernel {
 
     /// The pieces of a checked reply, written: each stopped address as
     /// its page's address (FR-006), or its site alone without one (FR-009).
-    pub(in crate::core) async fn write_pieces(&self, pages: &mut Pages, pieces: Vec<Piece>) -> String {
+    pub(in crate::core) async fn write_pieces(
+        &self,
+        pages: &mut Pages,
+        pieces: Vec<Piece>,
+    ) -> String {
         let mut out = String::new();
         for p in pieces {
             match p {
                 Piece::Text(t) => out.push_str(&t),
                 Piece::Stop { stopped, label } => {
-                    let k = (stopped.address.clone(), super::Reason::codes(&stopped.reasons));
+                    let k = (
+                        stopped.address.clone(),
+                        super::Reason::codes(&stopped.reasons),
+                    );
                     let page = match pages.made.get(&k) {
                         Some(p) => p.clone(),
                         None => {
