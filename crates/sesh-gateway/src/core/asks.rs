@@ -198,6 +198,29 @@ pub(in crate::core) async fn counts(
     Ok((data::col(&r, "pending")?, data::col(&r, "hour")?))
 }
 
+/// Inserts `a` only if its owner is still under both limits, counting
+/// and inserting under a lock on the owner's asks for this transaction:
+/// calls made at once can't all pass the count (threat model F29).
+/// False, and nothing inserted, when a limit is reached.
+pub(in crate::core) async fn insert_within(
+    rows: &Rows<'_>,
+    a: &Ask,
+    pending_max: i64,
+    per_hour: i64,
+) -> Result<bool, Error> {
+    rows.execute(
+        "SELECT pg_advisory_xact_lock(hashtext('asks:' || $1::text)::bigint)",
+        &[&a.owner],
+    )
+    .await?;
+    let (pending, hour) = counts(rows, &a.owner, a.created_at).await?;
+    if pending >= pending_max || hour >= per_hour {
+        return Ok(false);
+    }
+    insert(rows, a).await?;
+    Ok(true)
+}
+
 /// The one yes: `pending → running`, as a compare-and-set, keeping what
 /// the person chose. True only for the decision that wins.
 pub(in crate::core) async fn start(

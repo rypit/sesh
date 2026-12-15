@@ -1186,6 +1186,31 @@ async fn a_person_is_asked_only_so_many_times_whichever_agent_asks() {
 }
 
 #[tokio::test]
+async fn calls_made_at_once_are_asked_no_more_than_the_limit() {
+    // The count and the insert are one step: parallel calls with
+    // different arguments can't all pass the count (threat model F29).
+    let w = world(REG, |s| s.pending_max = 2).await;
+    let a1 = w.agent("a1", 1);
+    let calls = (0..8).map(|i| {
+        w.kernel.act(
+            &a1,
+            "probe",
+            "send",
+            json!({"url": "https://x.example/", "text": format!("t{i}")}),
+        )
+    });
+    let done = futures_util::future::join_all(calls).await;
+    let asked = done.iter().filter(|r| r.is_ok()).count();
+    assert!(asked <= 2, "{asked} calls asked");
+    for e in done.iter().filter_map(|r| r.as_ref().err()) {
+        assert_eq!(e.status, 429, "{}", e.message);
+    }
+    let rows = w.db.admin_rows("SELECT id FROM asks").await;
+    assert!(rows.len() <= 2, "{} asks stored", rows.len());
+    assert!(w.channel.all().len() <= 2, "the person was told too often");
+}
+
+#[tokio::test]
 async fn a_run_grants_nothing() {
     // L-APR-042, L-ISO-008: what started a run is no input to the gate;
     // every run's call takes the one path with the same scope and audit.
