@@ -2,7 +2,8 @@
 //! to `compose/ways-out.yaml`: what ntfy's proxy opens (its upstream push
 //! relay, or nothing), the home's own addresses each proxy refuses, and,
 //! in a household, `router-out`, the router's one way to the inference
-//! server. Pure: no I/O.
+//! server. Pure but for one lookup: an https server on another machine's
+//! name, once, when `sesh up` writes the file (specs/084).
 //!
 //! The router itself is on internal networks only. Its config names
 //! `router-out` in place of the inference server, on the server's own
@@ -11,9 +12,13 @@
 //! it as an alias on the router's side and looks it up in its own hosts
 //! file (Docker's DNS would give its own alias back), so a server that
 //! checks the `Host` header, as Ollama does on loopback, sees what it saw
-//! before.
+//! before. An https server on another machine keeps its name the same
+//! way, so the router checks its certificate, but `router-out` forwards
+//! to the address `sesh up` found for it (specs/084, #197).
 
-use anyhow::{Result, bail};
+use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
+
+use anyhow::{Context, Result, bail};
 
 use crate::config::Config;
 use sesh_core::layout::{PROXY_PORT, ROUTER_EGRESS_NETWORK, ROUTER_OUT, ROUTER_OUT_NETWORK};
@@ -71,12 +76,17 @@ pub struct RouterOut {
     pub api_base: String,
     /// The name `router-out` carries on the router's side, if it keeps one.
     pub alias: Option<String>,
+    /// `router-out` forwards to the address `host` had when `sesh up` ran,
+    /// not to its name (an https server on another machine, specs/084).
+    pub pin: bool,
 }
 
 /// Where `base_url` is reached from the router: through `router-out`, on
-/// the same port. The host keeps its name; any other server is named
-/// `router-out`, so only over plain http (an https server's certificate
-/// names it, not `router-out`). An IPv6 address has no route here.
+/// the same port. The host keeps its name, and so does an https server
+/// on another machine (its certificate names it), which `router-out`
+/// reaches at its address as `sesh up` found it; an http server is named
+/// `router-out`. An https server by its address, or an IPv6 address, is
+/// refused.
 pub fn router_out(base_url: &str) -> Result<RouterOut> {
     let Some(a) = split(base_url.trim()) else {
         bail!(
@@ -90,19 +100,28 @@ pub fn router_out(base_url: &str) -> Result<RouterOut> {
             port: a.port,
             api_base: base_url.trim().to_string(),
             alias: Some(HOST.to_string()),
+            pin: false,
         });
     }
-    if a.scheme != "http" {
-        bail!(
-            "inference.base_url {base_url:?}: the router reaches an inference server on another machine only over plain http, through its forwarder (specs/073, ADR 0071); give its http address"
-        );
+    match a.scheme {
+        "http" => Ok(RouterOut {
+            host,
+            port: a.port,
+            api_base: format!("http://{ROUTER_OUT}:{}{}", a.port, a.path),
+            alias: None,
+            pin: false,
+        }),
+        "https" if host.parse::<Ipv4Addr>().is_err() => Ok(RouterOut {
+            alias: Some(host.clone()),
+            host,
+            port: a.port,
+            api_base: base_url.trim().to_string(),
+            pin: true,
+        }),
+        _ => bail!(
+            "inference.base_url {base_url:?}: the router reaches an https inference server on another machine by the name its certificate gives, not by its address (specs/084); give its name, or its http address"
+        ),
     }
-    Ok(RouterOut {
-        host,
-        port: a.port,
-        api_base: format!("http://{ROUTER_OUT}:{}{}", a.port, a.path),
-        alias: None,
-    })
 }
 
 /// The household's forwarder, or none in stub mode (the stub, or the
@@ -167,8 +186,50 @@ fn searxng_out(config: &Config) -> Vec<String> {
         .collect()
 }
 
+/// A name's addresses, as the machine `sesh up` runs on finds them.
+fn look_up(name: &str, port: u16) -> Result<Vec<IpAddr>> {
+    Ok((name, port).to_socket_addrs()?.map(|a| a.ip()).collect())
+}
+
+/// The address `router-out` forwards to for `name`: its first IPv4
+/// address (sesh's networks have none of IPv6), and never one that is
+/// `router-out` itself, nobody's, or the cloud's metadata service.
+fn pinned(
+    name: &str,
+    port: u16,
+    resolve: &dyn Fn(&str, u16) -> Result<Vec<IpAddr>>,
+) -> Result<Ipv4Addr> {
+    let found = resolve(name, port)
+        .with_context(|| format!("looking up the inference server {name} (specs/084)"))?;
+    let Some(ip) = found.into_iter().find_map(|ip| match ip {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(_) => None,
+    }) else {
+        bail!("the inference server {name} has no IPv4 address (specs/084)");
+    };
+    if ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+    {
+        bail!(
+            "the inference server {name} is at {ip}, which the router can't reach as another machine (specs/084)"
+        );
+    }
+    Ok(ip)
+}
+
 /// `compose/ways-out.yaml`.
 pub fn overlay(config: &Config) -> Result<String> {
+    overlay_with(config, &look_up)
+}
+
+/// `compose/ways-out.yaml`, an https server's name looked up by `resolve`.
+fn overlay_with(
+    config: &Config,
+    resolve: &dyn Fn(&str, u16) -> Result<Vec<IpAddr>>,
+) -> Result<String> {
     let mut out = format!(
         "# Generated by `sesh up` from sesh.toml (specs/073). Do not edit.\nservices:\n  ntfy-out:\n{}",
         proxy_command(config, &[ntfy_out(config)?])
@@ -187,10 +248,23 @@ pub fn overlay(config: &Config) -> Result<String> {
         proxy_command(config, &["public".into()])
     ));
     let port = r.port;
+    let target = if r.pin {
+        pinned(&r.host, port, resolve)?.to_string()
+    } else {
+        r.host.clone()
+    };
     // The host by the stack's name for it: Docker gives `router-out` the
     // host's address for that name, as it gave the router before, and
     // the router finds `router-out` by that name.
     let (extra_hosts, networks) = match &r.alias {
+        // An https server's name: `router-out` carries it, and forwards to
+        // its address, so it needs no hosts entry.
+        Some(alias) if r.pin => (
+            String::new(),
+            format!(
+                "    networks:\n      {ROUTER_OUT_NETWORK}:\n        aliases: [{alias}]\n      {ROUTER_EGRESS_NETWORK}: {{}}\n"
+            ),
+        ),
         Some(alias) => (
             format!("    extra_hosts:\n      - \"{alias}:host-gateway\"\n"),
             format!(
@@ -204,7 +278,7 @@ pub fn overlay(config: &Config) -> Result<String> {
     };
     out.push_str(&format!(
         "  {ROUTER_OUT}:\n    image: ${{SESH_GATEWAY_IMAGE:-sesh-gateway:dev}}\n    command: [\"forward\", \"{port}\", \"{}:{port}\"]\n{extra_hosts}{networks}    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 64m\n    pids_limit: 64\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 20\n      start_period: 30s\n      start_interval: 1s\n    restart: unless-stopped\n",
-        r.host
+        target
     ));
     out.push_str(&format!(
         "  litellm:\n    networks: [{ROUTER_OUT_NETWORK}]\n    depends_on:\n      {ROUTER_OUT}:\n        condition: service_started\n"
@@ -255,8 +329,19 @@ mod tests {
             (r.host.as_str(), r.api_base.as_str()),
             ("gpu.lan", "http://router-out:8000")
         );
+        // An https server on another machine keeps its name, which
+        // `router-out` carries, and is pinned to its address (specs/084,
+        // #197): its certificate names it, and the router checks it.
+        let r = router_out("https://GPU.example.org/v1").unwrap();
+        assert_eq!((r.host.as_str(), r.port), ("gpu.example.org", 443));
+        assert_eq!(r.api_base, "https://GPU.example.org/v1");
+        assert_eq!(r.alias.as_deref(), Some("gpu.example.org"));
+        assert!(r.pin);
+        assert!(!router_out("http://gpu.lan:8000").unwrap().pin);
+        assert!(!router_out("https://host.docker.internal/v1").unwrap().pin);
         for bad in [
-            "https://gpu.example.org/v1",
+            // A certificate names a host, not an address.
+            "https://192.168.1.20/v1",
             "http://[fd00::1]:8000/v1",
             "http://user@gpu.lan/v1",
             "gpu.lan:8000",
@@ -386,8 +471,9 @@ mod tests {
             "{y}"
         );
         assert!(!y.contains("host-gateway") && !y.contains("aliases"), "{y}");
-        // An https server is refused, not reached around the forwarder.
-        c.inference.base_url = "https://gpu.example.org/v1".into();
+        // An https server by its address is refused, not reached around
+        // the forwarder.
+        c.inference.base_url = "https://192.168.1.20/v1".into();
         assert!(overlay(&c).is_err());
         c.inference.base_url = "http://gpu.lan:8000/v1".into();
         c.ntfy.upstream_base_url = "http://ntfy.example.org".into();
@@ -397,5 +483,53 @@ mod tests {
         let y = overlay(&stub).unwrap();
         assert!(!y.contains("router-out"), "{y}");
         assert!(y.contains("\"proxy\", \"3128\", \"none\"]"), "{y}");
+    }
+
+    /// A lookup that answers from a fixed list, as `sesh up`'s would.
+    fn answers(name: &str, _port: u16) -> Result<Vec<std::net::IpAddr>> {
+        Ok(match name {
+            "gpu.example.org" => vec!["2001:db8::9".parse()?, "203.0.113.9".parse()?],
+            "loop.example.org" => vec!["127.0.0.1".parse()?],
+            "meta.example.org" => vec!["169.254.169.254".parse()?],
+            "six.example.org" => vec!["2001:db8::9".parse()?],
+            _ => bail!("no such host"),
+        })
+    }
+
+    #[test]
+    fn an_https_server_elsewhere_is_reached_at_the_address_sesh_up_found() {
+        // specs/084 (#197): `router-out` forwards to the server's address,
+        // looked up once, and carries its name on the router's side; the
+        // router's config keeps the name, so the certificate is checked.
+        let c = Config::new("https://gpu.example.org:8443/v1", "m");
+        let routed = routed(&c).unwrap();
+        assert_eq!(routed.inference.base_url, "https://gpu.example.org:8443/v1");
+        let y = overlay_with(&c, &answers).unwrap();
+        assert!(
+            y.contains("    command: [\"forward\", \"8443\", \"203.0.113.9:8443\"]\n"),
+            "{y}"
+        );
+        assert!(
+            y.contains("    networks:\n      router-out:\n        aliases: [gpu.example.org]\n      router-egress: {}\n"),
+            "{y}"
+        );
+        assert!(!y.contains("extra_hosts"), "it needs no hosts entry: {y}");
+        // No usable address: refused, saying why.
+        for (name, why) in [
+            ("nowhere.example.org", "no such host"),
+            ("loop.example.org", "127.0.0.1"),
+            ("meta.example.org", "169.254.169.254"),
+            ("six.example.org", "no IPv4 address"),
+        ] {
+            let c = Config::new(&format!("https://{name}/v1"), "m");
+            let e = format!("{:#}", overlay_with(&c, &answers).unwrap_err());
+            assert!(e.contains(why), "{name}: {e}");
+        }
+        // Nothing else is looked up.
+        let none = |_: &str, _: u16| -> Result<Vec<std::net::IpAddr>> { bail!("looked up") };
+        for url in ["http://gpu.lan:8000/v1", "https://host.docker.internal/v1"] {
+            overlay_with(&Config::new(url, "m"), &none).unwrap();
+        }
+        overlay_with(&Config::new(crate::init::STUB_URL, "stub-model"), &none).unwrap();
     }
 }
