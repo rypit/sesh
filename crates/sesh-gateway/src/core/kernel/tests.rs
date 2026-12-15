@@ -424,6 +424,27 @@ async fn a_handlers_refusal_rolls_back_what_it_wrote() {
 }
 
 #[tokio::test]
+async fn one_agent_holds_no_more_than_its_share_of_connections() {
+    // An agent's slow calls hold connections: past `CALLS_AT_ONCE` it is
+    // refused, not queued for the pool, and another agent still acts.
+    let w = w().await;
+    let held: Vec<_> = (0..CALLS_AT_ONCE)
+        .map(|_| w.kernel.slots.take(A1).expect("a place"))
+        .collect();
+    let e = w
+        .kernel
+        .act(&w.agent("a1", 1), "probe", "add", json!({"text": "x"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 429);
+    assert!(items(&w).await.is_empty(), "nothing was done");
+    add(&w, &w.agent("b1", 2), "y").await;
+    drop(held);
+    add(&w, &w.agent("a1", 1), "z").await;
+    assert_eq!(items(&w).await.len(), 2);
+}
+
+#[tokio::test]
 async fn the_audit_log_names_the_agent_by_its_id() {
     // L-AUD-037 (the gateway's half)
     let w = w().await;
