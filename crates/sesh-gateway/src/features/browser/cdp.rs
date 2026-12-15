@@ -49,7 +49,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::downloads::{self, Captured};
+use super::downloads::{self, Captured, TOO_LARGE, TOO_MANY};
 use super::sites;
 use crate::core::sessions::{Button, Edit, Mark, Mods};
 
@@ -298,13 +298,6 @@ pub async fn ws_url(at: &str) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 // One agent's browser
 
-/// Captured downloads and refusals since the last call took them.
-#[derive(Default)]
-struct Taken {
-    fresh: Vec<Captured>,
-    refused: Vec<String>,
-}
-
 /// A request that sends (not GET, HEAD or OPTIONS) the page made with no
 /// yes behind it, paused until the person says (threat model F1).
 #[derive(Clone)]
@@ -429,7 +422,7 @@ pub struct Page {
     pub marks: broadcast::Sender<Mark>,
     last_frame: StdMutex<Option<Arc<Vec<u8>>>>,
     viewers: AtomicUsize,
-    taken: StdMutex<Taken>,
+    taken: StdMutex<downloads::Waiting>,
     /// The main frame's id and the page's address, as Chromium last said.
     main_frame: StdMutex<String>,
     place: StdMutex<String>,
@@ -1241,8 +1234,7 @@ impl Page {
         self.taken
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .refused
-            .push(why);
+            .refuse(why);
     }
 
     /// A request at its start: one that only fetches goes on (the egress
@@ -1450,25 +1442,35 @@ impl Page {
         };
         let declared: u64 = header(headers, "content-length").parse().unwrap_or(0);
         if declared > downloads::MAX_BYTES {
-            self.refuse(format!("{name}: that download is too large (limit 25 MB)"));
+            self.refuse(format!("{name}: {TOO_LARGE}"));
             return fail().await;
         }
-        // Read as a stream, 1 MB at a time, stopping past the limit: a
+        // The captures waiting for the agent's next reply are limited
+        // (issue #189): with no room left, nothing of the body is read.
+        let room = self.taken.lock().unwrap_or_else(|p| p.into_inner()).room();
+        let Some(room) = room.filter(|r| declared <= *r) else {
+            self.refuse(format!("{name}: {TOO_MANY}"));
+            return fail().await;
+        };
+        // Read as a stream, 1 MB at a time, stopping past the room left: a
         // server may not say the size (research.md R9).
-        match self.read_body(&id).await {
-            Ok(bytes) if bytes.len() as u64 <= downloads::MAX_BYTES => {
-                self.taken
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .fresh
-                    .push(Captured {
-                        name,
-                        mime: mime.to_string(),
-                        bytes,
-                    });
+        match self.read_body(&id, room).await {
+            Ok(bytes) => {
+                let mut t = self.taken.lock().unwrap_or_else(|p| p.into_inner());
+                let c = Captured {
+                    name,
+                    mime: mime.to_string(),
+                    bytes,
+                };
+                if let Err(c) = t.hold(c) {
+                    t.refuse(format!("{}: {TOO_MANY}", c.name));
+                }
             }
-            Ok(_) | Err(BodyError::TooLarge) => {
-                self.refuse(format!("{name}: that download is too large (limit 25 MB)"));
+            Err(BodyError::TooLarge) if room < downloads::MAX_BYTES => {
+                self.refuse(format!("{name}: {TOO_MANY}"));
+            }
+            Err(BodyError::TooLarge) => {
+                self.refuse(format!("{name}: {TOO_LARGE}"));
             }
             Err(BodyError::Failed) => {
                 self.refuse(format!("{name}: the download didn't arrive"));
@@ -1478,8 +1480,8 @@ impl Page {
     }
 
     /// A paused response's body through a stream, in pieces small enough
-    /// for one CDP message each.
-    async fn read_body(&self, id: &Value) -> Result<Vec<u8>, BodyError> {
+    /// for one CDP message each, refused past `limit` bytes.
+    async fn read_body(&self, id: &Value, limit: u64) -> Result<Vec<u8>, BodyError> {
         let handle = self
             .page_call("Fetch.takeResponseBodyAsStream", json!({"requestId": id}))
             .await
@@ -1503,7 +1505,7 @@ impl Page {
             } else {
                 out.extend_from_slice(data.as_bytes());
             }
-            if out.len() as u64 > downloads::MAX_BYTES {
+            if out.len() as u64 > limit {
                 break Err(BodyError::TooLarge);
             }
             if chunk["eof"] == true {
@@ -1516,8 +1518,7 @@ impl Page {
 
     /// The downloads taken, and the refusals, since the last call.
     pub fn take_downloads(&self) -> (Vec<Captured>, Vec<String>) {
-        let mut t = self.taken.lock().unwrap_or_else(|p| p.into_inner());
-        (std::mem::take(&mut t.fresh), std::mem::take(&mut t.refused))
+        self.taken.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 
     /// The gateway's isolated world in the current document.
