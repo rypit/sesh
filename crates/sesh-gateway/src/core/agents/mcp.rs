@@ -3,15 +3,22 @@
 //! can change which agent, owner or run.
 //!
 //! **A tool** is one offered action, `<feature>_<action>`, and a call of
-//! it is one `Kernel::act` as the agent in its run in progress. The reply
+//! it is one `Kernel::act` as the agent in its run. The reply
 //! is the action's result under the untrusted header, with the core's
 //! words about what it did with the call's effects (`told`) and the
 //! agent's notices.
 //!
 //! **`execute`**, only for an agent granted scripts, runs one script in
-//! the agent's run in progress: its execution gets a capability bound to
-//! that run, the executor runs it with stubs for the same tools, and
-//! every call comes back through `/call` and the kernel.
+//! the agent's run: its execution gets a capability bound to that run,
+//! the executor runs it with stubs for the same tools, and every call
+//! comes back through `/call` and the kernel.
+//!
+//! **Which run** (ADR 0078): the runtime names the run of its turn in the
+//! call's `_meta` ([`RUN_META`]), as the gateway gave it the run's id
+//! (`seams::runtime::RUN_HEADER`). A call that names a run runs in it only
+//! while it is this agent's and running, so a timed-out run's late calls
+//! are refused, never counted in the next run. A call that names none
+//! runs in the agent's run in progress.
 //!
 //! Either way a gated call holds in the kernel (`Settings::hold`);
 //! answered meanwhile it returns the outcome, otherwise the call's result
@@ -23,9 +30,10 @@
 use super::caps::new_execution_id;
 use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, resolve, tools};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
-use crate::core::cx::AgentId;
+use crate::core::cx::{AgentId, RunId};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::Kernel;
+use crate::core::runs::Run;
 use crate::core::seams::executor::{GRACE, Ran, Script};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -36,6 +44,26 @@ use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The `_meta` key a tool call names its run by (ADR 0078).
+pub const RUN_META: &str = "sesh/run";
+
+/// The reply to a call for a run that is not this agent's and running.
+pub const RUN_ENDED: &str = "that run has ended; nothing was run";
+
+const NO_RUN: &str = "no run in progress for this agent; nothing was run";
+
+/// The run a request's `_meta` names: its id, as a number or digits; a
+/// value that is neither names no run of anyone's (`RunId(-1)`), which
+/// is refused.
+pub fn named_run(meta: &JsonObject) -> Option<RunId> {
+    let v = meta.get(RUN_META)?;
+    Some(RunId(
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            .unwrap_or(-1),
+    ))
+}
 
 /// The MCP server: one per session, all sharing the surface.
 #[derive(Clone)]
@@ -215,13 +243,24 @@ impl Surface {
         out
     }
 
-    /// Calls the tool `name` for `agent` in its run in progress: whether
-    /// the reply is an error, and the reply. The kernel refuses and
-    /// audits whatever the agent may not do; a call already under way
-    /// when the request is cancelled is finished, unwatched.
+    /// The run a call of `agent`'s runs in: the one it names, while that
+    /// is the agent's and running; with none named, its run in progress.
+    async fn run_for(&self, agent: &AgentId, named: Option<RunId>) -> Result<Run, &'static str> {
+        match named {
+            Some(id) => self.kernel.running_run(agent, id).await.ok_or(RUN_ENDED),
+            None => self.kernel.run_in_progress(agent).await.ok_or(NO_RUN),
+        }
+    }
+
+    /// Calls the tool `name` for `agent` in the run it names, or its run
+    /// in progress: whether the reply is an error, and the reply. The
+    /// kernel refuses and audits whatever the agent may not do; a call
+    /// already under way when the request is cancelled is finished,
+    /// unwatched.
     pub async fn direct(
         &self,
         agent: &AgentId,
+        named: Option<RunId>,
         name: &str,
         args: Value,
         cancelled: impl std::future::Future<Output = ()>,
@@ -231,11 +270,9 @@ impl Surface {
         if k.directory.agent(&agent.0).is_none() {
             return (true, "this agent no longer exists".into());
         }
-        let Some(run) = k.run_in_progress(agent).await else {
-            return (
-                true,
-                "no run in progress for this agent; nothing was run".into(),
-            );
+        let run = match self.run_for(agent, named).await {
+            Ok(r) => r,
+            Err(why) => return (true, why.into()),
         };
         // A name that is no action's tool is still the kernel's to
         // refuse and audit: under the feature whose id it starts with,
@@ -281,11 +318,12 @@ impl Surface {
         )
     }
 
-    /// Runs `code` for `agent` in its run in progress: whether the reply
-    /// is an error, and the reply.
+    /// Runs `code` for `agent` in the run it names, or its run in
+    /// progress: whether the reply is an error, and the reply.
     pub async fn execute(
         &self,
         agent: &AgentId,
+        named: Option<RunId>,
         code: &str,
         cancelled: impl std::future::Future<Output = ()>,
         courtesy: &dyn Courtesy,
@@ -303,11 +341,9 @@ impl Surface {
                 Err(_) => (true, "audit log unavailable; nothing was run".into()),
             };
         }
-        let Some(run) = k.run_in_progress(agent).await else {
-            return (
-                true,
-                "no run in progress for this agent; nothing was run".into(),
-            );
+        let run = match self.run_for(agent, named).await {
+            Ok(r) => r,
+            Err(why) => return (true, why.into()),
         };
         let features = self.offered(&record, Some(&run));
         let execution = new_execution_id();
@@ -436,6 +472,10 @@ impl ServerHandler for Tools {
             open: Default::default(),
         };
         let cancelled = context.ct.cancelled();
+        // The run the runtime's turn named (ADR 0078), wherever the
+        // request's `_meta` was kept.
+        let named =
+            named_run(&context.meta).or_else(|| request.meta.as_ref().and_then(|m| named_run(m)));
         let (is_error, out) = if request.name == EXECUTE {
             let code = request
                 .arguments
@@ -444,11 +484,18 @@ impl ServerHandler for Tools {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            s.execute(&agent, &code, cancelled, &courtesy).await
+            s.execute(&agent, named, &code, cancelled, &courtesy).await
         } else {
             let args = Value::Object(request.arguments.unwrap_or_default());
-            s.direct(&agent, request.name.as_ref(), args, cancelled, &courtesy)
-                .await
+            s.direct(
+                &agent,
+                named,
+                request.name.as_ref(),
+                args,
+                cancelled,
+                &courtesy,
+            )
+            .await
         };
         Ok(text(out, is_error))
     }

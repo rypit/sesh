@@ -20,7 +20,7 @@ import {
   toPrompt,
 } from "./chat.js";
 import { TOO_LONG, fitContext, limitFrom, plan, toolRoom } from "./budget.js";
-import { gatewayTools } from "./tools.js";
+import { gatewayTools, runOf } from "./tools.js";
 import { splitContext } from "./context.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
@@ -43,9 +43,11 @@ export class Runtime extends Agent {
 
   /**
    * The gateway's tools, connecting first if needed. `room`, when the
-   * model's limit is known, is what the turn's tool results share.
+   * model's limit is known, is what the turn's tool results share; `run`,
+   * the turn's run as the gateway named it, goes back on each call (ADR
+   * 0078), so a call is counted in this turn's run and no later one.
    */
-  async tools(room) {
+  async tools(room, run) {
     if (!this.getMcpServers().servers?.sesh) await this.connect();
     await this.mcp.waitForConnections?.();
     return gatewayTools(
@@ -56,6 +58,7 @@ export class Runtime extends Agent {
         await this.mcp.waitForConnections?.();
       },
       room,
+      run,
     );
   }
 
@@ -110,6 +113,7 @@ export class Runtime extends Agent {
       return Response.json({ error: { message: "not a JSON chat request" } }, { status: 400 });
     }
     const id = `chatcmpl-${crypto.randomUUID()}`;
+    const run = runOf(request.headers);
     // The chat model's context limit, as the operator said it (specs/030).
     const limit = limitFrom(this.env.SESH_CONTEXT_LIMIT);
     let tools;
@@ -119,7 +123,7 @@ export class Runtime extends Agent {
         // Plan the turn against the window: the tools' descriptions count,
         // and the tool results share what the conversation leaves.
         const room = toolRoom(0);
-        tools = await this.tools(room);
+        tools = await this.tools(room, run);
         const { rest, extra } = this.context(body.messages, limit);
         const whole = parts(rest, extra);
         const toolsText = JSON.stringify(
@@ -130,7 +134,7 @@ export class Runtime extends Agent {
         room.give(p.toolRoom);
         prompt = { instructions: whole.instructions, messages: p.messages };
       } else {
-        tools = await this.tools();
+        tools = await this.tools(undefined, run);
         const { rest, extra } = this.context(body.messages);
         prompt = toPrompt(rest, extra);
       }

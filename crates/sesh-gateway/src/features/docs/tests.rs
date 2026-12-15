@@ -634,6 +634,60 @@ async fn a_nameless_finished_upload_is_found_among_unassigned_only() {
 }
 
 #[tokio::test]
+async fn same_named_uploads_are_not_given_away() {
+    // specs/081 FR-006 (F28): two uploads with the same title and file
+    // name, both read and neither named: neither is given to anyone
+    // while both are the admin's; once the other has its owner, ana's
+    // is hers.
+    let s = served().await;
+    let w = &s.w;
+    // Another person's upload of the same name, read and not yet given.
+    s.paperless.lock().unwrap().docs.push(doc(
+        30,
+        99,
+        "Same scan",
+        "nameless.pdf",
+        "application/pdf",
+        6,
+    ));
+    let r = reference(w, 22).await;
+    let o = act(
+        w,
+        &w.agent("a1", 1),
+        "upload",
+        json!({"ref": r, "title": "Same scan"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o["status"], "processing", "{o}");
+    let mine = {
+        let p = s.paperless.lock().unwrap();
+        p.tasks.last().unwrap().1
+    };
+    {
+        let p = s.paperless.lock().unwrap();
+        assert_eq!(p.owner_of(30), Some(99), "the other upload isn't ana's");
+        assert_eq!(p.owner_of(mine), Some(99), "nor is hers given yet");
+    }
+    // Still two: tried again later, nothing given.
+    let ran = w.kernel.run_deferred().await;
+    assert_eq!((ran.done, ran.retried), (0, 1));
+    assert_eq!(s.paperless.lock().unwrap().owner_of(30), Some(99));
+    // The other is given to its owner: ana's is the only one left.
+    s.paperless.lock().unwrap().docs.iter_mut().for_each(|d| {
+        if d["id"] == 30 {
+            d["owner"] = json!(3);
+        }
+    });
+    w.clock.set(crate::core::testing::world::START + 3600);
+    let ran = w.kernel.run_deferred().await;
+    assert_eq!(ran.done, 1);
+    let p = s.paperless.lock().unwrap();
+    assert_eq!(p.owner_of(mine), Some(2));
+    assert_eq!(p.owner_of(30), Some(3));
+}
+
+#[tokio::test]
 async fn a_file_not_read_in_time_is_given_its_owner_later() {
     // contract §10 (docs' deferred work: an item names its upload by id,
     // never content); L-FIL-026
