@@ -483,7 +483,7 @@ pub(in crate::core) struct NewRule<'a> {
 /// How a run's source names a bound rule: `goal:<id>` or
 /// `schedule:<id>`, the id as the source keeps it.
 pub fn run_source(kind: &str, id: &str) -> Option<String> {
-    let ok = matches!(kind, "goal" | "schedule")
+    let ok = crate::core::runs::Background::parse(kind).is_some()
         && id.len() == 32
         && id
             .chars()

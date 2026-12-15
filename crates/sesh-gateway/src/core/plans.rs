@@ -147,11 +147,7 @@ impl Plan {
     }
 
     pub fn kind(&self) -> Option<Background> {
-        match self.source_kind.as_str() {
-            "goal" => Some(Background::Goal),
-            "schedule" => Some(Background::Schedule),
-            _ => None,
-        }
+        Background::parse(&self.source_kind)
     }
 }
 
@@ -431,7 +427,7 @@ impl Kernel {
         let id = id.to_string();
         self.in_tx(owner, |rows| {
             Box::pin(async move {
-                Ok(of_source(&rows, "goal", &id)
+                Ok(of_source(&rows, Background::Goal.as_str(), &id)
                     .await?
                     .is_some_and(|p| p.open(now)))
             })

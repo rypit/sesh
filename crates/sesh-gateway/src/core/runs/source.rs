@@ -24,6 +24,13 @@ impl Background {
             Background::Goal => "goal",
         }
     }
+
+    /// The kind [`Background::as_str`] wrote, or `None`.
+    pub fn parse(s: &str) -> Option<Background> {
+        [Background::Schedule, Background::Goal]
+            .into_iter()
+            .find(|k| k.as_str() == s)
+    }
 }
 
 /// One run a source wants started.

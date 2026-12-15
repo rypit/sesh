@@ -1065,7 +1065,7 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
         // outside text.
         [
             (None, Background::Goal, plan::Stands::Pending),
-            (Some("schedule"), Background::Schedule, plan::Stands::Pending),
+            (Some(Background::Schedule.as_str()), Background::Schedule, plan::Stands::Pending),
             (Some("answered"), Background::Goal, plan::Stands::Answered),
             (Some("expired"), Background::Goal, plan::Stands::Expired),
         ]
