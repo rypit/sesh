@@ -1,0 +1,93 @@
+//! `own-addresses` (specs/082 FR-006; threat model F25): the home's own
+//! address on the internet (its router's WAN address) is refused only
+//! when the operator names it in `[gateway] own_addresses` (specs/072
+//! FR-006). An agent that opens public sites needs it named.
+
+use super::*;
+
+/// The features that reach public addresses an agent names.
+const PUBLIC: [&str; 3] = ["browser", "web", "news"];
+
+pub(super) fn own_addresses_check(
+    gateway: &sesh_core::GatewaySettings,
+    agents: &[sesh_core::Agent],
+) -> Check {
+    let n = gateway.own_addresses.len();
+    if n > 0 {
+        return Check::pass(
+            ID,
+            format!(
+                "{n} address{} named as the home's own, refused like the home network",
+                if n == 1 { "" } else { "es" }
+            ),
+        );
+    }
+    let reaching: Vec<&str> = PUBLIC
+        .into_iter()
+        .filter(|f| agents.iter().any(|a| a.features.iter().any(|x| x == f)))
+        .collect();
+    if reaching.is_empty() {
+        return Check::pass(
+            ID,
+            "no agent has the browser, web or news: the home's own address isn't needed",
+        );
+    }
+    Check::warn(
+        ID,
+        format!(
+            "[gateway] own_addresses is empty, and agents have {}: a page or a feed could reach the router's outside face",
+            reaching.join(", ")
+        ),
+        "set gateway.own_addresses in sesh.toml to the router's public (WAN) address, e.g. own_addresses = [\"203.0.113.7\"], then `sesh up`",
+    )
+}
+
+const ID: &str = "own-addresses";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(features: &[&str]) -> sesh_core::Agent {
+        sesh_core::Agent {
+            id: "0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b".into(),
+            name: "sesh".into(),
+            token_sha256: "0".repeat(64),
+            features: features.iter().map(|f| f.to_string()).collect(),
+            owner: "ana".into(),
+            runtime: None,
+            scripts: false,
+            persona: None,
+        }
+    }
+
+    #[test]
+    fn warns_when_empty_and_an_agent_reaches_public_sites() {
+        let unset = sesh_core::GatewaySettings::default();
+        for f in PUBLIC {
+            let c = own_addresses_check(&unset, &[agent(&["memory"]), agent(&[f])]);
+            assert_eq!(c.status, Status::Warn, "{f}");
+            assert_eq!(c.id, "own-addresses");
+            assert!(c.detail.contains(f), "{}", c.detail);
+            assert!(
+                c.fix.as_deref().unwrap().contains("own_addresses"),
+                "{:?}",
+                c.fix
+            );
+        }
+    }
+
+    #[test]
+    fn passes_when_set_or_when_no_agent_reaches_public_sites() {
+        let unset = sesh_core::GatewaySettings::default();
+        let c = own_addresses_check(&unset, &[agent(&["memory", "google_mail"])]);
+        assert_eq!(c.status, Status::Pass);
+        let set = sesh_core::GatewaySettings {
+            own_addresses: vec!["192.0.2.7".parse().unwrap()],
+            ..Default::default()
+        };
+        let c = own_addresses_check(&set, &[agent(&["browser"])]);
+        assert_eq!(c.status, Status::Pass);
+        assert!(c.detail.contains("1 address"), "{}", c.detail);
+    }
+}

@@ -13,21 +13,26 @@ use serde_json::{Value, json};
 
 mod agents;
 mod connectors;
+mod folder;
 mod identity;
 pub(crate) mod images;
 mod isolation;
 mod links;
 mod minimum;
 mod network;
+mod own_addresses;
 mod webui;
 
 use agents::*;
 use connectors::*;
+pub use folder::Folder;
+use folder::time_machine_check;
 use identity::*;
 use isolation::*;
 use links::*;
 use minimum::minimum_versions_check;
 use network::*;
+use own_addresses::own_addresses_check;
 use webui::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -121,6 +126,7 @@ pub fn run(
         compose,
         http,
         tailscale,
+        None,
     )
 }
 
@@ -148,6 +154,7 @@ pub fn run_with(
     compose: &dyn Compose,
     http: &dyn Http,
     tailscale: &dyn Tailscale,
+    folder: Option<Folder<'_>>,
 ) -> Vec<Check> {
     let Agents {
         scripts,
@@ -207,6 +214,11 @@ pub fn run_with(
     }
     // specs/024: how each agent is shown is within its rules.
     checks.push(identity_check(&config.gateway.identity, records));
+    // specs/082: the router's address, and the data folder in Time Machine.
+    checks.push(own_addresses_check(&config.gateway, records));
+    if let Some(folder) = folder {
+        checks.push(time_machine_check(folder));
+    }
     checks.push(phone_check(config, tailscale));
     checks.push(match tailscale.serves_port(config.ports.webui) {
         Ok(Some(true)) => Check::pass("tailscale-serve", "Open WebUI is served on the tailnet"),
