@@ -534,6 +534,8 @@ pub(crate) mod tests {
         assert_eq!(css, DEFAULT_THEME);
         assert!(crate::webui::holds_colour_scheme_rule(&css));
         assert!(css.contains(crate::webui::COLOUR_SCHEME_RULE));
+        // specs/089: outside links show where they go.
+        assert!(crate::webui::holds_outside_link_rule(&css));
         // Readable by the containers that mount it.
         #[cfg(unix)]
         {

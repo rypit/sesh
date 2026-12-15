@@ -14,3 +14,11 @@
   setting. `sesh doctor`'s webui-features fails without it.
 */
 html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}
+
+/*
+  Keep the rule below too: after every outside link in a chat message it
+  writes the whole address the link goes to, so a link can't hide where it
+  sends what it carries (specs/089). `sesh doctor`'s webui-features fails
+  without it.
+*/
+.markdown-prose a[href^="http"]::after,.markdown-prose-xs a[href^="http"]::after{content:" (" attr(href) ")";word-break:break-all;opacity:.7}

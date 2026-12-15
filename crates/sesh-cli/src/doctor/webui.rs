@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::webui::{
-    CHAT_KEY_SETTINGS, COLOUR_SCHEME_RULE, CUSTOM_CSS, KeySource, PINS, Source, THEME_VARS,
+    CHAT_KEY_SETTINGS, COLOUR_SCHEME_RULE, CUSTOM_CSS, KeySource, OUTSIDE_LINK_RULE, PINS, Source,
+    THEME_VARS,
 };
 
 const ID: &str = "webui-features";
@@ -182,6 +183,13 @@ fn theme_problems(t: &crate::webui::Theme) -> Vec<String> {
         }
         None => out.push("can't read Open WebUI's stylesheets (an Open WebUI upgrade?)".into()),
     }
+    if let Some(css) = &t.custom_css
+        && !crate::webui::holds_outside_link_rule(css)
+    {
+        out.push(format!(
+            "Open WebUI's {CUSTOM_CSS} lacks the rule \"{OUTSIDE_LINK_RULE}\" (a link in a reply won't show where it goes; restore it in custom.css in the data directory)"
+        ));
+    }
     match &t.custom_css {
         Some(css) if crate::webui::holds_colour_scheme_rule(css) => {}
         Some(_) => out.push(format!(
@@ -254,7 +262,7 @@ pub(crate) mod tests {
             policy: Some(POLICY.into()),
             theme: crate::webui::Theme {
                 sheets: Some(crate::webui::tests::theme_sheet()),
-                custom_css: Some(COLOUR_SCHEME_RULE.into()),
+                custom_css: Some(format!("{COLOUR_SCHEME_RULE}\n{OUTSIDE_LINK_RULE}")),
             },
         }
     }
@@ -287,10 +295,25 @@ pub(crate) mod tests {
             ":root{--app-bg:#123}",
         ] {
             let mut s = pinned();
-            s.theme.custom_css = Some(css.into());
+            s.theme.custom_css = Some(format!("{OUTSIDE_LINK_RULE}\n{css}"));
             let got = problems(&s, POLICY);
             assert_eq!(got.len(), 1, "{got:?}");
             assert!(got[0].contains("lacks the rule"), "{got:?}");
+        }
+        // specs/089: the outside-link rule gone or commented out.
+        for css in [
+            String::new(),
+            format!("/* {OUTSIDE_LINK_RULE} */"),
+            OUTSIDE_LINK_RULE.replace("::after", "::before"),
+        ] {
+            let mut s = pinned();
+            s.theme.custom_css = Some(format!("{COLOUR_SCHEME_RULE}\n{css}"));
+            let got = problems(&s, POLICY);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert!(
+                got[0].contains("lacks the rule") && got[0].contains("where it goes"),
+                "{got:?}"
+            );
         }
         let mut s = pinned();
         s.theme.custom_css = None;

@@ -823,6 +823,13 @@ pub const CUSTOM_CSS: &str = "/static/custom.css";
 pub const COLOUR_SCHEME_RULE: &str =
     "html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}";
 
+/// The rule in `custom.css` that writes, after every outside link in a
+/// chat message, the whole address it goes to (specs/089, threat model
+/// F24): a link carries data out on one click, and its words can say
+/// anything. CSS draws it in the browser, so it holds for every model's
+/// replies, Markdown or raw HTML, however they were streamed.
+pub const OUTSIDE_LINK_RULE: &str = ".markdown-prose a[href^=\"http\"]::after,.markdown-prose-xs a[href^=\"http\"]::after{content:\" (\" attr(href) \")\";word-break:break-all;opacity:.7}";
+
 /// What Open WebUI's page loads for its look: the text of its own
 /// stylesheets (never `custom.css`), and `custom.css`. `None` for what
 /// couldn't be read.
@@ -984,6 +991,18 @@ pub fn mentions(css: &str, name: &str) -> bool {
 /// Whether `css` carries [`COLOUR_SCHEME_RULE`] outside comments,
 /// however it is spaced.
 pub fn holds_colour_scheme_rule(css: &str) -> bool {
+    holds_rule(css, COLOUR_SCHEME_RULE)
+}
+
+/// Whether `css` carries [`OUTSIDE_LINK_RULE`] outside comments, however
+/// it is spaced.
+pub fn holds_outside_link_rule(css: &str) -> bool {
+    holds_rule(css, OUTSIDE_LINK_RULE)
+}
+
+/// Whether `css` carries each of `rules`' rules outside comments, however
+/// they are spaced.
+fn holds_rule(css: &str, rules: &str) -> bool {
     let mut plain = String::new();
     let mut rest = css;
     while let Some(i) = rest.find("/*") {
@@ -997,7 +1016,7 @@ pub fn holds_colour_scheme_rule(css: &str) -> bool {
             .collect()
     };
     let plain = squeeze(&plain);
-    COLOUR_SCHEME_RULE
+    rules
         .split_inclusive('}')
         .all(|rule| plain.contains(&squeeze(rule)))
 }
@@ -1525,7 +1544,7 @@ pub(crate) mod tests {
                 r#"const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["../nodes/0.js","../assets/0.Bx1.css"])))=>i.map(i=>d[i]);"#.into()
             }
             "/_app/immutable/assets/0.Bx1.css" => theme_sheet(),
-            CUSTOM_CSS => format!("/* the operator's */\n{COLOUR_SCHEME_RULE}\n"),
+            CUSTOM_CSS => format!("/* the operator's */\n{COLOUR_SCHEME_RULE}\n{OUTSIDE_LINK_RULE}\n"),
             _ => return None,
         }))
     }
