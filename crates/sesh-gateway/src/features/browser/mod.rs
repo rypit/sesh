@@ -64,7 +64,7 @@ use crate::core::declare::{
 };
 use crate::core::declare::{SampleAbout, Shows};
 use crate::core::policy::{Kind, ScopeField, Source};
-use crate::core::sessions::{Input, Watching};
+use crate::core::sessions::{Input, Until, Watching};
 use futures_util::future::BoxFuture;
 use serde_json::json;
 
@@ -721,12 +721,13 @@ impl Screen for Live {
         })
     }
 
-    /// A WebSocket the page opens, held with the page's sends (F1).
-    fn send<'a>(&'a self, at: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+    /// A WebSocket the page opens, held with the page's sends (F1), and
+    /// open only while what let it open lasts (specs/079 FR-004).
+    fn send<'a>(&'a self, at: &'a str, host: &'a str) -> BoxFuture<'a, Option<Until>> {
         Box::pin(async move {
             match cdp::HUB.existing(at).await {
                 Some(p) => p.hold_socket(host).await,
-                None => false,
+                None => None,
             }
         })
     }

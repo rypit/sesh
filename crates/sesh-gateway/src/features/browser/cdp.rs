@@ -49,12 +49,12 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::downloads::{self, Captured};
 use super::sites;
-use crate::core::sessions::{Button, Edit, Mark, Mods};
+use crate::core::sessions::{Button, Edit, Mark, Mods, Until};
 
 /// The page's size in CSS pixels: what the window is sized around.
 pub const WIDTH: f64 = 1280.0;
@@ -331,12 +331,45 @@ struct Sends {
     /// Until when, and to which host (`None`: any host).
     open: Option<(Instant, Option<String>)>,
     /// The WebSockets held, by the number in their `Held`'s id: each
-    /// waits at the egress port for the answer (ADR 0070 d1).
-    sockets: HashMap<u64, oneshot::Sender<bool>>,
+    /// waits at the egress port for the answer (ADR 0070 d1), and is told
+    /// with a yes until when it stays open.
+    sockets: HashMap<u64, oneshot::Sender<Option<Until>>>,
     next_socket: u64,
+    /// The WebSockets open now, by what let them open: each closes with
+    /// it (specs/079 FR-004).
+    live: Vec<(Under, watch::Sender<bool>)>,
+}
+
+/// What let a WebSocket open, and so what closes it.
+#[derive(Clone, Copy, PartialEq)]
+enum Under {
+    /// The person's input in a takeover: closed when they hand back.
+    Person,
+    /// An approved submit or login: closed when it ends.
+    Agent,
+    /// The person's yes to `browser.send`: closed when the agent moves on.
+    Released,
 }
 
 impl Sends {
+    /// A WebSocket opens under `under`: until when it stays open.
+    fn live(&mut self, under: Under) -> Until {
+        self.live.retain(|(_, tx)| !tx.is_closed());
+        let (tx, rx) = watch::channel(false);
+        self.live.push((under, tx));
+        Until::closed_by(rx)
+    }
+
+    /// Closes the WebSockets open under what `which` names.
+    fn close_live(&mut self, which: impl Fn(Under) -> bool) {
+        self.live.retain(|(u, tx)| {
+            if which(*u) {
+                let _ = tx.send(true);
+            }
+            !which(*u)
+        });
+    }
+
     /// Whether the page may send to `to` now.
     fn open_to(&self, to: &str) -> bool {
         match &self.open {
@@ -1369,13 +1402,18 @@ impl Page {
     /// A WebSocket the page opens to `host`, which Fetch never sees and
     /// the egress port hands here (threat model F1, ADR 0070 d1): it opens
     /// as a send does, at once while the page may send there, and is
-    /// otherwise held with the sends until the person says.
-    pub async fn hold_socket(&self, host: &str) -> bool {
+    /// otherwise held with the sends until the person says. Open, it stays
+    /// open until what let it closes (specs/079 FR-004).
+    pub async fn hold_socket(&self, host: &str) -> Option<Until> {
         let to = host.trim_end_matches('.').to_ascii_lowercase();
         let rx = {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
             if s.open_to(&to) {
-                return true;
+                let under = match s.open {
+                    Some((_, None)) => Under::Person,
+                    _ => Under::Agent,
+                };
+                return Some(s.live(under));
             }
             let n = s.next_socket;
             s.next_socket += 1;
@@ -1390,7 +1428,7 @@ impl Page {
             });
             rx
         };
-        rx.await.unwrap_or(false)
+        rx.await.ok().flatten()
     }
 
     /// Answers held requests: a WebSocket at the egress port, any other
@@ -1398,14 +1436,9 @@ impl Page {
     async fn answer_held(&self, held: Vec<Held>, go: bool) {
         for h in held {
             if let Some(n) = h.id["socket"].as_u64() {
-                let tx = self
-                    .sends
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .sockets
-                    .remove(&n);
-                if let Some(tx) = tx {
-                    let _ = tx.send(go);
+                let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(tx) = s.sockets.remove(&n) {
+                    let _ = tx.send(go.then(|| s.live(Under::Released)));
                 }
             } else if go {
                 let _ = self
@@ -1433,19 +1466,24 @@ impl Page {
             Some((Instant::now() + ttl, host.map(str::to_ascii_lowercase)));
     }
 
-    /// The page may send nowhere without asking again.
+    /// The page may send nowhere without asking again: the WebSockets
+    /// opened while it could close (specs/079 FR-004).
     pub fn close_sends(&self) {
-        self.sends.lock().unwrap_or_else(|p| p.into_inner()).open = None;
+        let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+        s.open = None;
+        s.close_live(|u| u != Under::Released);
     }
 
     /// The person handed the browser back: what their input let the page
-    /// send ends now (specs/074 FR-006). An approved submit's or login's
-    /// window, to its one host, is the agent's and stays.
+    /// send ends now (specs/074 FR-006), and the WebSockets it let open
+    /// close (specs/079 FR-004). An approved submit's or login's window,
+    /// to its one host, is the agent's and stays.
     pub fn close_person_sends(&self) {
         let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
         if matches!(s.open, Some((_, None))) {
             s.open = None;
         }
+        s.close_live(|u| u == Under::Person);
     }
 
     /// The sends held now, each marked as told to the agent.
@@ -1472,10 +1510,12 @@ impl Page {
     }
 
     /// The held sends the agent was told of and moved on from fail: the
-    /// page sees a network error, and nothing was sent.
+    /// page sees a network error, and nothing was sent. The WebSockets the
+    /// person let go with `browser.send` close (specs/079 FR-004).
     pub async fn drop_told_sends(&self) {
         let gone: Vec<Held> = {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+            s.close_live(|u| u == Under::Released);
             let (gone, keep) = s.held.drain(..).partition(|h| h.reported);
             s.held = keep;
             gone

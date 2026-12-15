@@ -1461,10 +1461,54 @@ async fn a_websocket_the_page_opens_waits_with_its_sends() {
         matches!(a, crate::core::kernel::Answered::Ran("done")),
         "{a:?}"
     );
-    assert!(chat.await.unwrap(), "opened on the person's yes");
-    // The agent moved on from the other: it never opens.
+    let mut chat = chat.await.unwrap().expect("opened on the person's yes");
+    assert!(!chat.is_closed());
+    // The agent moved on from the other: it never opens; and the one the
+    // person let go closes (specs/079 FR-004).
     call(&w, "snapshot", json!({})).await.unwrap();
-    assert!(!other.await.unwrap());
+    assert!(other.await.unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(1), chat.closed())
+        .await
+        .expect("closed once the agent moved on");
+}
+
+#[tokio::test]
+async fn a_websocket_closes_when_the_window_it_opened_under_does() {
+    // specs/079 FR-004 (threat model F1, #162): a socket opened while the
+    // person drives closes when they hand back; one opened while an
+    // approved submit or login sends to its host closes when that ends.
+    use crate::core::egress::Gate;
+    use crate::core::sessions::Input;
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/settings"}))
+        .await
+        .unwrap();
+    let screen = BROWSER.session.unwrap().screen;
+    screen
+        .input(&chrome.at, Input::Text("x".into()))
+        .await
+        .unwrap();
+    let mut persons = w
+        .kernel
+        .socket(A1, "chat.example")
+        .await
+        .expect("open while the person drives");
+    let p = super::cdp::HUB.existing(&chrome.at).await.unwrap();
+    p.open_sends(Some("bank.example"), Duration::from_secs(10));
+    let mut agents = w
+        .kernel
+        .socket(A1, "bank.example")
+        .await
+        .expect("open while a login sends there");
+    screen.handed_back(&chrome.at).await;
+    tokio::time::timeout(Duration::from_secs(1), persons.closed())
+        .await
+        .expect("closed when handed back");
+    assert!(!agents.is_closed(), "the login's goes on");
+    p.close_sends();
+    tokio::time::timeout(Duration::from_secs(1), agents.closed())
+        .await
+        .expect("closed when the login ends");
 }
 
 #[tokio::test]

@@ -43,6 +43,7 @@ use super::cards::model::{Action, Block, Card, Style, Target};
 use super::cards::{CORE, CardLink, LIVE, Opened};
 use super::cx::{AgentId, Cx, Effect, Owner, Refusal, SessionRef};
 use super::declare::Feature;
+pub use super::egress::Until;
 use super::kernel::{Kernel, Refused};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -79,10 +80,11 @@ pub trait Screen: Sync {
     /// A connection the session's container opens beside its page's own
     /// requests (a WebSocket, which reaches the egress port as SOCKS5):
     /// whether it may go to `host`, once the feature has decided (it may
-    /// hold it until the person says; ADR 0070 d1). A session that holds
-    /// none says no.
-    fn send<'a>(&'a self, _at: &'a str, _host: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async { false })
+    /// hold it until the person says; ADR 0070 d1), and until when: the
+    /// port closes it when the window it opened under closes (specs/079
+    /// FR-004). A session that holds none says no.
+    fn send<'a>(&'a self, _at: &'a str, _host: &'a str) -> BoxFuture<'a, Option<Until>> {
+        Box::pin(async { None })
     }
     /// The person handed the session at `at` back (their button, their
     /// window closing, or the takeover's time): told before the agent's
@@ -484,7 +486,7 @@ impl SessionHandle<'_> {
 /// to allow; each host reached is kept for the run's audit row, by name
 /// only while the agent drives (the person's way is counted, never named).
 impl super::egress::Gate for Kernel {
-    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, Option<Until>> {
         Box::pin(async move {
             for f in self.registry.iter().copied() {
                 let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) else {
@@ -492,7 +494,7 @@ impl super::egress::Gate for Kernel {
                 };
                 return s.screen.send(&at, host).await;
             }
-            false
+            None
         })
     }
 
