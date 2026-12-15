@@ -17,7 +17,9 @@
 //!   proxy rules send `ws` and `wss` to their fallback, `socks=`; threat
 //!   model F1). It is a send: the port asks the core's [`Gate`], which
 //!   asks the session's feature, and holds the connection until it says
-//!   (ADR 0070 d1). With no gate, a socket is refused.
+//!   (ADR 0070 d1). With no gate, a socket is refused. A socket let open
+//!   closes when the window it opened under closes ([`Until`]; specs/079
+//!   FR-004), not only when either end does.
 //! - Only ports 80 and 443 are reached, but for a test stack's allowed
 //!   hosts (threat model F25).
 //! - Each refused host is noted for its agent, and handed to the feature
@@ -40,6 +42,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 
 /// What a refused request is answered with: the container's browser
 /// shows it, and the feature says it in its own words.
@@ -58,11 +61,33 @@ const REACHED_KEPT: usize = 500;
 /// How long a socket waits for the session's feature to say.
 const SOCKET_WAIT: Duration = Duration::from_secs(600);
 
+/// How long a socket the gate let open stays open: until the session's
+/// feature says the window it opened under has closed, or drops its end
+/// (specs/079 FR-004).
+pub struct Until(watch::Receiver<bool>);
+
+impl Until {
+    /// Open until `closed` says true, or its sender is gone.
+    pub fn closed_by(closed: watch::Receiver<bool>) -> Until {
+        Until(closed)
+    }
+
+    /// Whether the window has closed already.
+    pub fn is_closed(&self) -> bool {
+        *self.0.borrow() || self.0.has_changed().is_err()
+    }
+
+    /// Resolves once the window has closed.
+    pub async fn closed(&mut self) {
+        let _ = self.0.wait_for(|c| *c).await;
+    }
+}
+
 /// What the egress port asks and tells the core.
 pub trait Gate: Send + Sync {
-    /// Whether `agent`'s socket to `host` may open (a WebSocket): the
-    /// session's feature says, once it has decided.
-    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool>;
+    /// Whether `agent`'s socket to `host` may open (a WebSocket), and
+    /// until when: the session's feature says, once it has decided.
+    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, Option<Until>>;
     /// The port connected `agent` to `host`.
     fn reached(&self, agent: &str, host: &str);
 }
@@ -411,25 +436,33 @@ impl Proxy {
             Err(Refused::Unknown) => return socks_reply(&mut client, 4).await,
         };
         // A send: the session's feature says (and may hold it until the
-        // person does).
-        let may = match &self.gate {
+        // person does), and says until when.
+        let until = match &self.gate {
             Some(g) => tokio::time::timeout(SOCKET_WAIT, g.socket(&self.agent, &host))
                 .await
-                .unwrap_or(false),
-            None => false,
+                .ok()
+                .flatten(),
+            None => None,
         };
-        if !may {
+        let Some(mut until) = until else {
             return socks_reply(&mut client, 2).await;
-        }
+        };
         let Some(mut upstream) = connect_any(&addrs).await else {
             return socks_reply(&mut client, 5).await;
         };
+        if until.is_closed() {
+            return socks_reply(&mut client, 2).await;
+        }
         self.reached(&host);
         socks_reply(&mut client, 0).await?;
         if !rest.is_empty() {
             upstream.write_all(&rest).await?;
         }
-        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        // Until either end closes, or the window it opened under does.
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+            _ = until.closed() => {}
+        }
         Ok(())
     }
 }
@@ -677,19 +710,25 @@ mod tests {
     }
 
     /// A gate that lets sockets to one host open, and keeps what it was
-    /// told.
+    /// told, and the end that closes each socket it let open.
     #[derive(Default)]
     struct TestGate {
         open_to: String,
         asked: Mutex<Vec<String>>,
         contacts: Contacts,
+        closers: Mutex<Vec<watch::Sender<bool>>>,
     }
 
     impl Gate for TestGate {
-        fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+        fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, Option<Until>> {
             Box::pin(async move {
                 self.asked.lock().unwrap().push(format!("{agent} {host}"));
-                host == self.open_to
+                if host != self.open_to {
+                    return None;
+                }
+                let (tx, rx) = watch::channel(false);
+                self.closers.lock().unwrap().push(tx);
+                Some(Until::closed_by(rx))
             })
         }
         fn reached(&self, agent: &str, host: &str) {
@@ -797,6 +836,60 @@ mod tests {
         // No gate: no socket.
         let ungated = proxy(vec!["localhost".into()], Refusals::default(), None).await;
         assert_eq!(socks(ungated, "localhost", port).await.0, 2);
+    }
+
+    #[tokio::test]
+    async fn a_socket_closes_when_the_window_it_opened_under_does() {
+        // specs/079 FR-004 (threat model F1, #162): a socket the gate let
+        // open stays open while the site does, and closes when the gate's
+        // end says its window closed, though the site never closes it.
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = site.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = site.accept().await.unwrap();
+            let _ = s.write_all(b"hi").await;
+            // Held open: read until the other end goes.
+            let mut buf = [0u8; 64];
+            while s.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+        });
+        let gate = Arc::new(TestGate {
+            open_to: "localhost".into(),
+            ..TestGate::default()
+        });
+        let addr = proxy(
+            vec!["localhost".into()],
+            Refusals::default(),
+            Some(gate.clone()),
+        )
+        .await;
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(&[5, 1, 0]).await.unwrap();
+        let mut two = [0u8; 2];
+        s.read_exact(&mut two).await.unwrap();
+        let mut req = vec![5, 1, 0, 3, 9];
+        req.extend_from_slice(b"localhost");
+        req.extend_from_slice(&port.to_be_bytes());
+        s.write_all(&req).await.unwrap();
+        let mut rep = [0u8; 10];
+        s.read_exact(&mut rep).await.unwrap();
+        assert_eq!(rep[1], 0, "opened");
+        let mut hi = [0u8; 2];
+        s.read_exact(&mut hi).await.unwrap();
+        assert_eq!(&hi, b"hi");
+        let mut more = [0u8; 8];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), s.read(&mut more))
+                .await
+                .is_err(),
+            "still open while its window is"
+        );
+        let closer = gate.closers.lock().unwrap().pop().unwrap();
+        closer.send(true).unwrap();
+        let n = tokio::time::timeout(Duration::from_secs(2), s.read(&mut more))
+            .await
+            .expect("closed with its window")
+            .unwrap_or(0);
+        assert_eq!(n, 0, "closed, nothing more");
     }
 
     #[tokio::test]

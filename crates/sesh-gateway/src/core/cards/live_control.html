@@ -101,7 +101,7 @@
     if (on) stage.focus(); else { held = null; say(''); addr.value = shown; }
   };
 
-  ws.onopen = () => send({ secret, control: true });
+  ws.onopen = () => send({ secret });
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);

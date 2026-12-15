@@ -26,6 +26,7 @@ Errors (as text, like other connectors):
 - `the person is in control of the browser; try again later`
 - `only http and https addresses can be opened`
 - `that download is too large (limit 25 MB)` / `that kind of file isn't allowed`
+- `too many downloads at once (limit 20, 100 MB in all, until the next reply)`
 - `element <n> isn't a file field`
 - `that file reference isn't yours or has expired`
 

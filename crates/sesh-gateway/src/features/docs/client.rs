@@ -434,9 +434,11 @@ pub fn task_state(list: &Value, task: &str) -> TaskState {
     }
 }
 
-/// The newest document still the admin's (so not yet given to anyone)
-/// with this upload's exact title and file name. Only an unassigned
-/// upload can match, never someone's document.
+/// The one document still the admin's (so not yet given to anyone) with
+/// this upload's exact title and file name. Only an unassigned upload can
+/// match, never someone's document; and with more than one match none is
+/// taken (specs/081 FR-006): another person's upload of the same name may
+/// be among them, so this one waits until it can be told apart.
 pub async fn find_unassigned(cx: &Cx<'_>, a: &Admin, up: &Pending) -> Result<Option<u64>, Refusal> {
     let Some(me) = find_user(cx, a, ADMIN).await? else {
         return Ok(None);
@@ -454,15 +456,26 @@ pub async fn find_unassigned(cx: &Cx<'_>, a: &Admin, up: &Pending) -> Result<Opt
         ],
     )
     .await?;
-    Ok(results(&v)
-        .find(|d| {
+    let matches: Vec<u64> = results(&v)
+        .filter(|d| {
             d["owner"].as_u64() == Some(me)
                 && d["title"].as_str() == Some(up.title.as_str())
                 && d["original_file_name"]
                     .as_str()
                     .is_none_or(|f| f == up.filename)
         })
-        .and_then(|d| d["id"].as_u64()))
+        .filter_map(|d| d["id"].as_u64())
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(Some(*one)),
+        [] => Ok(None),
+        _ => {
+            tracing::warn!(
+                "an upload's document can't be told from another's of the same name; it waits unassigned"
+            );
+            Ok(None)
+        }
+    }
 }
 
 /// Where an upload is.

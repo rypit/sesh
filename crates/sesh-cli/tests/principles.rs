@@ -755,13 +755,25 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // An agent granted the browser gets its session container (the
     // browser's image, network and profile volume), and stub mode relaxes
     // one of its settings.
+    // The doctor's own-addresses (specs/082): the features that refuse
+    // the home's own address where an agent names a public one.
     (
         "browser",
-        &["up/compose.rs", "up/mod.rs", "main.rs", "agent.rs"],
+        &[
+            "up/compose.rs",
+            "up/mod.rs",
+            "main.rs",
+            "agent.rs",
+            "doctor/own_addresses.rs",
+        ],
     ),
     // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`),
     // and the eval's same one, for its fake feeds' private address.
-    ("news", &["up/compose.rs", "eval/mod.rs"]),
+    (
+        "news",
+        &["up/compose.rs", "eval/mod.rs", "doctor/own_addresses.rs"],
+    ),
+    ("schedule", &["doctor/own_addresses.rs"]),
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
     // Other things by the same word: Open WebUI's own switches, the
@@ -936,8 +948,20 @@ fn ci_gate_breaks(ci: &str) -> Vec<String> {
     if !allowed.contains(&name) {
         found.push("ci-ok has the same name on every run".into());
     }
-    if !gate.contains("event=push") {
+    if !gate.contains(".event == \"push\"") {
         found.push("ci-ok doesn't read the push run".into());
+    }
+    // A VulnHunter fix branch has no push run, only the bot's manual
+    // run; waiting for a push run there fails the gate after its wait.
+    if !gate.contains("vulnhunter/*) bot='github-actions[bot]' ;;")
+        || !gate.contains(".event == \"workflow_dispatch\" and .actor.login == $bot")
+    {
+        found.push("ci-ok waits for a push run a VulnHunter branch never gets".into());
+    }
+    // Push and manual runs are made before the gate starts; one still
+    // missing after five minutes never comes, so it stops waiting.
+    if !gate.contains("\"$missing\" -ge 15 ]") {
+        found.push("ci-ok waits for a run that never comes".into());
     }
     found
 }
@@ -967,6 +991,25 @@ fn ci_ok_passes_only_when_every_job_did() {
     assert_eq!(
         ci_gate_breaks(&planted),
         vec!["ci-ok has the same name on every run"]
+    );
+    // On a VulnHunter branch it reads the bot's manual run.
+    let planted = ci.replace("vulnhunter/*) bot='github-actions[bot]' ;;", "");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok waits for a push run a VulnHunter branch never gets"]
+    );
+    // A person's re-run of the bot's run changes its triggering actor,
+    // not its actor, and must still count.
+    let planted = ci.replace(".actor.login == $bot", ".triggering_actor.login == $bot");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok waits for a push run a VulnHunter branch never gets"]
+    );
+    // A run that was never made isn't waited for.
+    let planted = ci.replace("\"$missing\" -ge 15", "\"$missing\" -ge 150");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok waits for a run that never comes"]
     );
 }
 
@@ -1535,6 +1578,123 @@ fn a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested() {
     assert_eq!(
         workflow_text_breaks_signal(&planted),
         vec!["reaches a secret, a token or an Action"]
+    );
+}
+
+/// Where the VulnHunter badge's workflow breaks its rules (ADR 0075 d12):
+/// it runs when a `vulnhunter` run ends or by hand, never on a pull
+/// request; it runs no Action and no code of the repository's, names no
+/// secret, gives its token only `contents: write` and `actions: read`,
+/// reads the date from the newest passing `vulnhunter` run on main, and
+/// pushes only to the `badges` branch.
+fn vulnhunter_badge_breaks(workflow: &str) -> Vec<&'static str> {
+    let mut found = vec![];
+    if started_by_a_pull_request(workflow) || !workflow.contains("    workflows: [vulnhunter]\n") {
+        found.push("isn't started by a vulnhunter run");
+    }
+    if workflow.contains("uses:") {
+        found.push("runs an Action");
+    }
+    if workflow.contains("secrets.")
+        || workflow.contains("ANTHROPIC_")
+        || workflow.contains("CLAUDE_CODE_")
+    {
+        found.push("names a secret");
+    }
+    let granted: Vec<&str> = workflow
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            [
+                "contents:",
+                "actions:",
+                "issues:",
+                "pull-requests:",
+                "id-token:",
+                "checks:",
+                "statuses:",
+                "packages:",
+                "deployments:",
+                "pages:",
+                "security-events:",
+                "attestations:",
+                "discussions:",
+            ]
+            .iter()
+            .any(|k| l.starts_with(k))
+        })
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .collect();
+    let mut sorted = granted.clone();
+    sorted.sort_unstable();
+    if !workflow.contains("\npermissions: {}\n")
+        || workflow.contains("write-all")
+        || workflow.contains("read-all")
+        || sorted != ["actions: read", "contents: write"]
+    {
+        found.push("gives its token more than it needs");
+    }
+    if !workflow.contains("actions/workflows/vulnhunter.yml/runs?branch=main&status=success") {
+        found.push("doesn't read the newest passing scan on main");
+    }
+    let pushes: Vec<&str> = workflow
+        .lines()
+        .filter(|l| l.contains("git ") && l.contains(" push"))
+        .collect();
+    if pushes.is_empty()
+        || pushes
+            .iter()
+            .any(|l| !l.trim_end().ends_with(" HEAD:refs/heads/badges"))
+    {
+        found.push("pushes somewhere other than the badges branch");
+    }
+    found
+}
+
+#[test]
+fn the_vulnhunter_badge_runs_no_code_and_writes_only_its_branch() {
+    let workflow = workflow("vulnhunter-badge.yml");
+    assert!(
+        vulnhunter_badge_breaks(&workflow).is_empty(),
+        "{:#?}",
+        vulnhunter_badge_breaks(&workflow)
+    );
+    // It fails on each one planted.
+    let planted = workflow.replace(
+        "  workflow_dispatch:\n",
+        "  workflow_dispatch:\n  pull_request:\n",
+    );
+    assert_eq!(
+        vulnhunter_badge_breaks(&planted),
+        vec!["isn't started by a vulnhunter run"]
+    );
+    let planted = workflow.replace(
+        "    steps:\n",
+        "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+    );
+    assert_eq!(vulnhunter_badge_breaks(&planted), vec!["runs an Action"]);
+    let planted = workflow.replace(
+        "GH_TOKEN: ${{ github.token }}",
+        "GH_TOKEN: ${{ secrets.PAT }}",
+    );
+    assert_eq!(vulnhunter_badge_breaks(&planted), vec!["names a secret"]);
+    let planted = workflow.replace(
+        "      actions: read",
+        "      actions: read\n      pull-requests: write",
+    );
+    assert_eq!(
+        vulnhunter_badge_breaks(&planted),
+        vec!["gives its token more than it needs"]
+    );
+    let planted = workflow.replace("&status=success", "");
+    assert_eq!(
+        vulnhunter_badge_breaks(&planted),
+        vec!["doesn't read the newest passing scan on main"]
+    );
+    let planted = workflow.replace("HEAD:refs/heads/badges", "HEAD:refs/heads/main");
+    assert_eq!(
+        vulnhunter_badge_breaks(&planted),
+        vec!["pushes somewhere other than the badges branch"]
     );
 }
 

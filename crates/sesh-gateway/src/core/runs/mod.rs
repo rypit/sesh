@@ -650,6 +650,18 @@ impl Kernel {
         .flatten()
     }
 
+    /// `run`, while it is `agent`'s and running: the run a call that
+    /// names it belongs to (ADR 0078). An ended run, or another agent's,
+    /// is none.
+    pub async fn running_run(&self, agent: &AgentId, run: RunId) -> Option<Run> {
+        let owner = Owner(self.directory.agent(&agent.0)?.owner);
+        self.run_by_id(&owner, run)
+            .await
+            .ok()
+            .flatten()
+            .filter(|r| r.agent == *agent && r.running())
+    }
+
     /// One of `owner`'s runs.
     pub async fn run_by_id(&self, owner: &Owner, run: RunId) -> Result<Option<Run>, Error> {
         self.in_tx(owner, |rows| Box::pin(async move { get(&rows, run).await }))

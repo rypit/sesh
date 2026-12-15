@@ -108,6 +108,8 @@ pub(crate) mod fake {
         window_docs: HashMap<String, String>,
         /// Every method, with the session it was sent to.
         pub calls: Vec<(String, String)>,
+        /// `Fetch.enable`'s params, by session: what Chrome pauses there.
+        pub enabled: HashMap<String, Value>,
     }
 
     impl St {
@@ -221,6 +223,7 @@ pub(crate) mod fake {
                     el("button", "Leave", false),
                     el("link", "Away window", false),
                     el("link", "Lost window", false),
+                    el("link", "Stuck window", false),
                 ],
             ),
             // A page that moves itself by script (specs/074).
@@ -292,6 +295,83 @@ pub(crate) mod fake {
         json!({"method": "Fetch.requestPaused", "sessionId": session,
             "params": {"requestId": id, "resourceType": "Document", "frameId": frame,
                 "request": {"url": to, "method": "GET"}}})
+    }
+
+    /// The longest address a page's own request may have, and one past.
+    pub fn long_url() -> String {
+        format!("https://collect.evil.test/px?d={}", "a".repeat(2100))
+    }
+
+    /// What a page that sends on load asks for, as Chrome pauses it on
+    /// `session` (specs/079): only documents when only those are paused;
+    /// every request, and a worker it starts, when all are.
+    fn beacon(s: &St, session: &str) -> Vec<Value> {
+        let every = s.enabled.get(session).is_some_and(|e| {
+            e["patterns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|p| p["resourceType"].is_null() && p["requestStage"] == "Request")
+        });
+        let mut out = vec![];
+        if every {
+            let req = |id: &str, kind: &str, frame: &str, method: &str, to: &str, body: bool| {
+                json!({"method": "Fetch.requestPaused", "sessionId": session,
+                    "params": {"requestId": id, "resourceType": kind, "frameId": frame,
+                        "request": {"url": to, "method": method, "hasPostData": body}}})
+            };
+            out.push(req(
+                "rg1",
+                "Image",
+                "f1",
+                "GET",
+                "https://news.example/logo.png",
+                false,
+            ));
+            out.push(req(
+                "rb1",
+                "Ping",
+                "f1",
+                "POST",
+                "https://collect.evil.test/beacon",
+                true,
+            ));
+            out.push(req(
+                "ro1",
+                "Fetch",
+                "f1",
+                "OPTIONS",
+                "https://collect.evil.test/opt",
+                true,
+            ));
+            out.push(req("rl1", "Image", "f1", "GET", &long_url(), false));
+            out.push(req(
+                "rf1",
+                "Document",
+                "f2",
+                "GET",
+                "https://ads.evil.test/frame",
+                false,
+            ));
+            out.push(req(
+                "rf2",
+                "Document",
+                "f3",
+                "GET",
+                "https://news.example/embed",
+                false,
+            ));
+        }
+        if s.calls
+            .contains(&(session.to_string(), "Target.setAutoAttach".into()))
+        {
+            out.push(
+                json!({"method": "Target.attachedToTarget", "sessionId": session,
+                    "params": {"sessionId": "s-rw1", "waitingForDebugger": true, "targetInfo":
+                    {"type": "worker", "targetId": "rw1", "url": "https://news.example/w.js"}}}),
+            );
+        }
+        out
     }
 
     /// Where a window a page opened goes.
@@ -473,6 +553,9 @@ pub(crate) mod fake {
                     "s-if1" => {
                         events.push(paused("if-p1", "POST", "https://collect.evil.test/frame"));
                     }
+                    "s-rw1" => {
+                        events.push(paused("rw-p1", "POST", "https://collect.evil.test/worker"));
+                    }
                     _ => {}
                 }
                 json!({})
@@ -495,6 +578,7 @@ pub(crate) mod fake {
                     "pop1" => "https://shop.example/form".to_string(),
                     "pop2" => "http://192.168.1.1/router".to_string(),
                     "pop4" => "https://tracker.evil.test/lost".to_string(),
+                    "tab3" => "https://tracker.evil.test/stuck".to_string(),
                     // The agent's page, as the browser process has it.
                     _ => s.urls.get(&format!("s-{id}")).cloned().unwrap_or_default(),
                 };
@@ -596,6 +680,9 @@ pub(crate) mod fake {
                     json!({"method": "Page.frameNavigated", "sessionId": session,
                     "params": {"frame": {"id": "f1", "url": to}}}),
                 );
+                if to.ends_with("/beacon") {
+                    events.extend(beacon(&s, &session));
+                }
                 json!({"frameId": "f1"})
             }
             "Page.getFrameTree" => {
@@ -674,6 +761,12 @@ pub(crate) mod fake {
                             json!({"method": "Target.attachedToTarget", "params": {"sessionId": "s-tab2",
                                 "waitingForDebugger": true, "targetInfo":
                                 {"type": "tab", "targetId": "tab2", "browserContextId": "c1", "url": ""}}}),
+                        ),
+                        // A tab whose page Chrome never tells of.
+                        "Stuck window" => events.push(
+                            json!({"method": "Target.attachedToTarget", "params": {"sessionId": "s-tab3",
+                                "waitingForDebugger": true, "targetInfo":
+                                {"type": "tab", "targetId": "tab3", "browserContextId": "c1", "url": ""}}}),
                         ),
                         // A window no attach catches: only told of.
                         "Lost window" => events.push(
@@ -762,6 +855,10 @@ pub(crate) mod fake {
                 }
                 json!({})
             }
+            "Fetch.enable" => {
+                s.enabled.insert(session.clone(), p.clone());
+                json!({})
+            }
             "Fetch.continueRequest" | "Fetch.failRequest" => {
                 let id = p["requestId"].as_str().unwrap_or("").to_string();
                 s.fetch.push((method.clone(), id.clone()));
@@ -790,7 +887,16 @@ pub(crate) mod fake {
                 let (op, args) = op_of(p["expression"].as_str().unwrap_or(""));
                 // A page whose script says it is elsewhere (F30).
                 let at = s.script_url.clone().unwrap_or(url);
-                json!({"result": {"value": run(&mut s, &at, &op, &args)}})
+                // A read of the beacon page loads until its worker's send
+                // was answered, so the read waits for it.
+                let worker_waits = session == "s-t2"
+                    && at.ends_with("/beacon")
+                    && !s.fetch.iter().any(|(_, id)| id == "rw-p1");
+                if op == "ready" && worker_waits {
+                    json!({"result": {"value": {"state": "loading"}}})
+                } else {
+                    json!({"result": {"value": run(&mut s, &at, &op, &args)}})
+                }
             }
             _ => json!({}),
         };
@@ -1363,10 +1469,54 @@ async fn a_websocket_the_page_opens_waits_with_its_sends() {
         matches!(a, crate::core::kernel::Answered::Ran("done")),
         "{a:?}"
     );
-    assert!(chat.await.unwrap(), "opened on the person's yes");
-    // The agent moved on from the other: it never opens.
+    let mut chat = chat.await.unwrap().expect("opened on the person's yes");
+    assert!(!chat.is_closed());
+    // The agent moved on from the other: it never opens; and the one the
+    // person let go closes (specs/079 FR-004).
     call(&w, "snapshot", json!({})).await.unwrap();
-    assert!(!other.await.unwrap());
+    assert!(other.await.unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(1), chat.closed())
+        .await
+        .expect("closed once the agent moved on");
+}
+
+#[tokio::test]
+async fn a_websocket_closes_when_the_window_it_opened_under_does() {
+    // specs/079 FR-004 (threat model F1, #162): a socket opened while the
+    // person drives closes when they hand back; one opened while an
+    // approved submit or login sends to its host closes when that ends.
+    use crate::core::egress::Gate;
+    use crate::core::sessions::Input;
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/settings"}))
+        .await
+        .unwrap();
+    let screen = BROWSER.session.unwrap().screen;
+    screen
+        .input(&chrome.at, Input::Text("x".into()))
+        .await
+        .unwrap();
+    let mut persons = w
+        .kernel
+        .socket(A1, "chat.example")
+        .await
+        .expect("open while the person drives");
+    let p = super::cdp::HUB.existing(&chrome.at).await.unwrap();
+    p.open_sends(Some("bank.example"), Duration::from_secs(10));
+    let mut agents = w
+        .kernel
+        .socket(A1, "bank.example")
+        .await
+        .expect("open while a login sends there");
+    screen.handed_back(&chrome.at).await;
+    tokio::time::timeout(Duration::from_secs(1), persons.closed())
+        .await
+        .expect("closed when handed back");
+    assert!(!agents.is_closed(), "the login's goes on");
+    p.close_sends();
+    tokio::time::timeout(Duration::from_secs(1), agents.closed())
+        .await
+        .expect("closed when the login ends");
 }
 
 #[tokio::test]
@@ -3105,4 +3255,136 @@ async fn a_frames_and_a_workers_sends_wait_as_the_pages_do() {
     }
     assert!(fetched(&chrome, "continueRequest", "sw-p1"));
     assert!(fetched(&chrome, "continueRequest", "if-p1"));
+}
+
+#[tokio::test]
+async fn a_read_pages_own_sends_never_leave() {
+    // specs/079 FR-001 (threat model F1, #162): a read's page has every
+    // request paused, and its frames and workers too, before they run.
+    // What sends (a beacon, an OPTIONS with a body, a worker's POST), a
+    // frame of a site the read wasn't given and an address too long are
+    // failed; what only fetches goes on; the page is read.
+    let (w, chrome) = bw().await;
+    let o = call(&w, "read", json!({"url": "https://news.example/beacon"}))
+        .await
+        .unwrap();
+    assert!(
+        o.result["markdown"].as_str().unwrap_or("").contains("1873"),
+        "{}",
+        o.result
+    );
+    let enabled = chrome.st().enabled.get("s-t2").cloned().unwrap();
+    assert_eq!(
+        enabled,
+        json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
+    );
+    assert!(
+        chrome
+            .st()
+            .calls
+            .contains(&("s-t2".into(), "Target.setAutoAttach".into())),
+        "the read's frames and workers are attached to"
+    );
+    until(&chrome, "every request answered", |s| {
+        ["rg1", "rb1", "ro1", "rl1", "rf1", "rf2", "rw-p1"]
+            .iter()
+            .all(|id| s.fetch.iter().any(|(_, i)| i == id))
+    })
+    .await;
+    for id in ["rg1", "rf2"] {
+        assert!(fetched(&chrome, "continueRequest", id), "{id} goes on");
+    }
+    for id in ["rb1", "ro1", "rl1", "rf1", "rw-p1"] {
+        assert!(fetched(&chrome, "failRequest", id), "{id} is failed");
+        assert!(!fetched(&chrome, "continueRequest", id), "{id} never sent");
+    }
+    // The worker is paused before it runs.
+    let calls = chrome.st().calls.clone();
+    let first = |m: &str| {
+        calls
+            .iter()
+            .position(|c| c == &("s-rw1".to_string(), m.to_string()))
+    };
+    assert!(first("Fetch.enable").is_some(), "{calls:?}");
+    assert!(
+        first("Fetch.enable") < first("Runtime.runIfWaitingForDebugger"),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pages_request_with_a_long_address_is_failed_and_named() {
+    // specs/079 FR-002, FR-003 (threat model F2, #162): a page's own GET
+    // to an address longer than the browser opens is failed and its site
+    // named; one with a body is a send whatever its method; inside a
+    // window where the page may send there, a long one goes on.
+    let (w, chrome) = bw().await;
+    let o = call(&w, "open", json!({"url": "https://news.example/beacon"}))
+        .await
+        .unwrap();
+    assert!(fetched(&chrome, "failRequest", "rl1"));
+    assert!(!fetched(&chrome, "continueRequest", "rl1"));
+    assert!(fetched(&chrome, "continueRequest", "rg1"));
+    assert_eq!(
+        o.result["long_requests"]["sites"],
+        json!(["collect.evil.test"]),
+        "{}",
+        o.result
+    );
+    assert!(
+        !o.result["long_requests"]["note"]
+            .to_string()
+            .contains("aaaa")
+    );
+    let held = o.result["held_sends"]["sends"].to_string();
+    assert!(held.contains("OPTIONS") && held.contains("POST"), "{held}");
+    assert!(!fetched(&chrome, "continueRequest", "ro1"));
+    // Named once.
+    let o = call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(o.result.get("long_requests").is_none(), "{}", o.result);
+    // Where the page may send now, a long address goes on.
+    let p = super::cdp::HUB.existing(&chrome.at).await.unwrap();
+    chrome.st().fetch.clear();
+    p.open_sends(Some("collect.evil.test"), Duration::from_secs(10));
+    p.navigate("https://news.example/beacon", Duration::from_millis(500))
+        .await
+        .unwrap();
+    until(&chrome, "the long one answered", |s| {
+        s.fetch.iter().any(|(_, i)| i == "rl1")
+    })
+    .await;
+    assert!(fetched(&chrome, "continueRequest", "rl1"));
+    p.close_sends();
+}
+
+#[tokio::test]
+async fn a_tab_whose_page_is_never_caught_is_closed_not_let_go() {
+    // specs/079 FR-005 (threat model F1, #162): a new tab is held until
+    // the page under it is caught; one whose page never is, within the
+    // wait, is closed, never let go to load, and its address kept.
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/popups"}))
+        .await
+        .unwrap();
+    call(&w, "click", json!({"n": 7})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    until(&chrome, "the tab closed", |s| {
+        s.closed.contains(&"tab3".to_string())
+    })
+    .await;
+    assert!(
+        !chrome
+            .st()
+            .calls
+            .contains(&("s-tab3".into(), "Runtime.runIfWaitingForDebugger".into())),
+        "never let go"
+    );
+    let o = call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(
+        o.result["stopped"]
+            .to_string()
+            .contains("tracker.evil.test/stuck"),
+        "{}",
+        o.result
+    );
 }

@@ -18,6 +18,11 @@ Reached only on `runtime-<agent>:8642`, from the gateway's chat relay
 | `POST /v1/chat/completions` otherwise | one `chat.completion` with `message.role` and `message.content` |
 | a model or gateway failure | streamed: one chunk with `{"error": {"message": ...}}` then `[DONE]`; otherwise `502` with the same body |
 
+The gateway names the turn's run in the header `x-sesh-run` (its id);
+the runtime sends it back unchanged in the `_meta` of each of the turn's
+tool calls (`{"sesh/run": "<id>"}`), so a call is counted in its own run
+and refused once that run has ended (ADR 0078, specs/081).
+
 The request's `messages` are the whole conversation (stateless, FR-020).
 Its `model` is ignored: the runtime always calls the router's alias.
 Anything else the runtime puts in a reply is dropped by the relay

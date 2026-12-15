@@ -1401,7 +1401,7 @@ fn a_calendar_through_a_grant(h: &H) {
         done,
         "removed before the confirmation"
     );
-    let (st, v) = Card::from_link(confirm).act("allow", json!({}));
+    let (st, v) = s.in_chat("sam", confirm).act("allow", json!({}));
     assert_eq!(st, 200, "sam's answer to the service: {v}");
     wait_until(30, "the confirmed removal runs", || {
         s.audit_count(removed) == done + 1
@@ -1539,7 +1539,7 @@ fn drive_files_through_a_grant(h: &H) {
         done,
         "edited before the confirmation"
     );
-    let (st, v) = Card::from_link(confirm).act("allow", json!({}));
+    let (st, v) = s.in_chat("sam", confirm).act("allow", json!({}));
     assert_eq!(st, 200, "sam's answer to the service: {v}");
     wait_until(30, "the confirmed edit is made", || {
         s.audit_count(appended) == done + 1
@@ -1692,7 +1692,7 @@ fn mail_through_a_grant(h: &H) {
         done + 2,
         "sent before the confirmation"
     );
-    let (st, v) = Card::from_link(confirm).act("allow", json!({}));
+    let (st, v) = s.in_chat("sam", confirm).act("allow", json!({}));
     assert_eq!(st, 200, "sam's answer to the service: {v}");
     wait_until(30, "the confirmed message is sent", || {
         s.audit_count(&sent) == done + 3

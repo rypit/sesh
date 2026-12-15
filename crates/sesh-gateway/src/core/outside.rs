@@ -103,6 +103,7 @@ fn outside_home(ip: IpAddr) -> bool {
                 || (s[0] & 0xffc0) == 0xfec0 // site-local (deprecated)
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
                 || (s[0] == 0x0064 && s[1] == 0xff9b) // NAT64
+                || (s[0] == 0x2001 && s[1] == 0x0000) // Teredo
                 || s[0] == 0x2002) // 6to4
         }
     }
@@ -558,6 +559,9 @@ mod tests {
             "2001:db8::1",
             "64:ff9b::a00:1",
             "2002:a00:1::1",
+            // Teredo (2001:0000::/32), its server and client in it (F25)
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001::1",
             "ff02::1",
             "::127.0.0.1",
             "::10.0.0.1",
@@ -569,6 +573,8 @@ mod tests {
             "1.1.1.1",
             "100.128.0.1",
             "2606:4700::1111",
+            "2001:4860:4860::8888",
+            "2001:1::1",
             "::ffff:8.8.8.8",
         ] {
             assert!(public(s.parse().unwrap()), "{s}");

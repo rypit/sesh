@@ -13,11 +13,26 @@ export const TOOL_TIMEOUT_MS = 300_000;
 const SERVER = "sesh";
 const PREFIX = `tool_${SERVER}_`;
 
+/** The header the gateway names a turn's run in (ADR 0078). */
+export const RUN_HEADER = "x-sesh-run";
+/** The `_meta` key each tool call names it by, back to the gateway. */
+const RUN_META = "sesh/run";
+
+/**
+ * The run a turn's request names: the header's digits, or none. The
+ * runtime only passes it back; the gateway checks it.
+ */
+export function runOf(headers) {
+  const v = headers.get(RUN_HEADER);
+  return v && /^[0-9]{1,18}$/.test(v) ? v : undefined;
+}
+
 /**
  * The SDK's tools for the gateway, each calling `mcp.callTool` with
- * `TOOL_TIMEOUT_MS`. Only the gateway's tools are kept.
+ * `TOOL_TIMEOUT_MS`, and naming `run`, the turn's run, when the gateway
+ * named one. Only the gateway's tools are kept.
  */
-export function withTimeout(tools, mcp, room) {
+export function withTimeout(tools, mcp, room, run) {
   const out = {};
   for (const [key, tool] of Object.entries(tools)) {
     if (!key.startsWith(PREFIX)) continue;
@@ -25,10 +40,9 @@ export function withTimeout(tools, mcp, room) {
     out[key] = {
       ...tool,
       execute: async (args) => {
-        const result = await mcp.callTool(
-          { serverId: SERVER, name, arguments: args },
-          { timeout: TOOL_TIMEOUT_MS },
-        );
+        const params = { serverId: SERVER, name, arguments: args };
+        if (run) params._meta = { [RUN_META]: run };
+        const result = await mcp.callTool(params, { timeout: TOOL_TIMEOUT_MS });
         if (result.isError) {
           const first = result.content?.[0];
           throw new Error(first?.type === "text" && first.text ? first.text : "Tool call failed");
@@ -61,14 +75,14 @@ export function fitted(result, room) {
  * tools; a turn must not run like that. Discover again, then connect
  * again (`reconnect`), and fail the turn if there are still none.
  */
-export async function gatewayTools(mcp, reconnect, room) {
-  let tools = withTimeout(mcp.getAITools(), mcp, room);
+export async function gatewayTools(mcp, reconnect, room, run) {
+  let tools = withTimeout(mcp.getAITools(), mcp, room, run);
   if (Object.keys(tools).length) return tools;
   await mcp.discoverIfConnected?.(SERVER);
-  tools = withTimeout(mcp.getAITools(), mcp, room);
+  tools = withTimeout(mcp.getAITools(), mcp, room, run);
   if (Object.keys(tools).length) return tools;
   await reconnect();
-  tools = withTimeout(mcp.getAITools(), mcp, room);
+  tools = withTimeout(mcp.getAITools(), mcp, room, run);
   if (Object.keys(tools).length) return tools;
   throw new Error("The gateway's tools could not be loaded");
 }

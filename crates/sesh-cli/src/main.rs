@@ -36,6 +36,7 @@ use clap::{Parser, Subcommand};
 use host::compose::{Compose, DockerCompose};
 use host::http::UreqHttp;
 use host::tailscale::TailscaleCli;
+use host::time_machine::Tmutil;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -859,6 +860,10 @@ fn doctor_checks(dir: &Path) -> Result<Vec<doctor::Check>> {
         &compose_for(dir)?,
         &http,
         &TailscaleCli,
+        Some(doctor::Folder {
+            dir,
+            time_machine: &Tmutil,
+        }),
     ))
 }
 

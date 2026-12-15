@@ -3,10 +3,15 @@
 //! agent's runtime through the gateway. A chat is a run.
 //!
 //! - **Who may chat.** Only the agent's owner, as Open WebUI's signed user
-//!   header says ([`verify_user`]: HS256 with the shared secret, not
-//!   expired) and the owner's linked account confirms ([`chat_access`]).
-//!   Anything else is refused 403 before anything else happens, audited
-//!   once with no content, and reaches nothing.
+//!   header says ([`verify_user`]: HS256 with the shared secret, signed
+//!   lately and short-lived, not expired) and the owner's linked account
+//!   confirms ([`chat_access`]). Anything else is refused 403 before
+//!   anything else happens, audited once with no content, and reaches
+//!   nothing.
+//! - **The model list** wants the same signed header, for any account:
+//!   Open WebUI keeps one model list for all its accounts, replaced by
+//!   each account's listing, so it answers every one the same (ADR 0077
+//!   d5). Without a header that verifies it is 404 and reaches nothing.
 //! - **A chat is a run.** The relay starts it ([`Kernel::start_chat`])
 //!   once the person is checked and ends it ([`Kernel::end_chat`]) when the
 //!   reply ends, however it ends (a guard ends it failed if the relay
@@ -74,7 +79,18 @@ pub const NOT_YOURS: &str = "this agent belongs to someone else";
 /// The audit's reason for content dropped from a reply.
 pub const DROPPED: &str = "dropped runtime content";
 
-/// The Open WebUI account from its signed header (HS256, `sub`, `exp`).
+/// How long Open WebUI's signed header may be signed to last, and how
+/// long ago it may have been signed: Open WebUI v0.14 signs `iat` = now
+/// and `exp` = now + 300 (`FORWARD_USER_INFO_HEADER_JWT_EXPIRES_SECONDS`,
+/// by default), so this leaves it twice that (ADR 0077 d6).
+pub const USER_JWT_MAX_SECS: i64 = 600;
+/// How far ahead of the gateway's clock a header may say it was signed.
+pub const USER_JWT_SKEW_SECS: i64 = 60;
+
+/// The Open WebUI account from its signed header: HS256 with `secret`,
+/// `sub`, `exp` not passed, and `iat` at most [`USER_JWT_MAX_SECS`] ago,
+/// at most [`USER_JWT_SKEW_SECS`] ahead, and no more than
+/// [`USER_JWT_MAX_SECS`] before `exp`.
 pub fn verify_user(token: &str, secret: &str, now: i64) -> Option<String> {
     if secret.is_empty() {
         return None;
@@ -93,7 +109,12 @@ pub fn verify_user(token: &str, secret: &str, now: i64) -> Option<String> {
     mac.update(format!("{h}.{p}").as_bytes());
     mac.verify_slice(&b64.decode(sig).ok()?).ok()?;
     let claims: Value = serde_json::from_slice(&b64.decode(p).ok()?).ok()?;
-    if claims["exp"].as_i64().is_none_or(|e| e < now) {
+    let (iat, exp) = (claims["iat"].as_i64()?, claims["exp"].as_i64()?);
+    if exp < now
+        || exp - iat > USER_JWT_MAX_SECS
+        || now - iat > USER_JWT_MAX_SECS
+        || iat - now > USER_JWT_SKEW_SECS
+    {
         return None;
     }
     claims["sub"]
@@ -427,10 +448,19 @@ async fn models(
     Path(agent): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if r.kernel
-        .directory
-        .agent(&agent)
-        .is_none_or(|a| a.runtime.is_none())
+    // Only Open WebUI, for an account it signed in (ADR 0077 d5): 404,
+    // as for no such agent, otherwise. Not audited: the chat app asks on
+    // every page.
+    let signed = headers
+        .get(USER_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|t| verify_user(t, &r.jwt_secret, r.kernel.now()))
+        .is_some();
+    if !signed
+        || r.kernel
+            .directory
+            .agent(&agent)
+            .is_none_or(|a| a.runtime.is_none())
     {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -587,7 +617,11 @@ async fn chat(
         guard.end(true).await;
         return refused(StatusCode::BAD_REQUEST, "not a JSON chat request");
     };
-    let resp = match r.runtimes.chat(&agent, passed_on(&headers), forward).await {
+    let resp = match r
+        .runtimes
+        .chat(&agent, started.run, passed_on(&headers), forward)
+        .await
+    {
         Ok(resp) => resp,
         Err(_) => {
             guard.end(true).await;
