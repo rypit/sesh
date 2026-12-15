@@ -449,6 +449,38 @@ impl Stack {
         ok
     }
 
+    /// Whether `name` resolves from `service`'s network namespace, through
+    /// its own resolver (Docker's, with the container's resolv.conf),
+    /// with getent from the gateway image. `None` when the lookup can't
+    /// even resolve `localhost`: no answer from a broken tool passes.
+    pub(crate) fn resolves_from(&self, service: &str, name: &str) -> Option<bool> {
+        let id = self.container(service);
+        assert!(!id.is_empty(), "{service} isn't running");
+        let script = format!(
+            "getent hosts localhost >/dev/null || {{ echo notool; exit 0; }}\n\
+             if timeout 5 getent hosts {name} >/dev/null; then echo resolved; else echo unresolved; fi\n"
+        );
+        let out = Command::new("docker")
+            .args([
+                "run",
+                "--rm",
+                "--network",
+                &format!("container:{id}"),
+                "--entrypoint",
+                "bash",
+                "sesh-gateway:dev",
+                "-c",
+                &script,
+            ])
+            .output()
+            .expect("docker run");
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "resolved" => Some(true),
+            "unresolved" => Some(false),
+            _ => None,
+        }
+    }
+
     /// Whether `service` can open a TCP connection to `host:port`.
     pub(crate) fn probe_from(&self, service: &str, target: &str) -> bool {
         let (host, port) = target.rsplit_once(':').unwrap();
