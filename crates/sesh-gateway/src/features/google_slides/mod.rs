@@ -327,6 +327,7 @@ shared with sees the change.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[client::SLIDES, crate::core::seams::google_drive::DRIVE],
     credentials: &[Credential {

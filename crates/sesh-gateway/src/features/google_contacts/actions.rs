@@ -9,7 +9,7 @@
 
 use super::client::{self, Fields};
 use crate::core::cx::{Cx, Outcome, Refusal};
-use crate::core::declare::{Described, Shows, Words};
+use crate::core::declare::{Described, Knows, Shows, Words};
 use crate::core::input::NoArgs;
 use crate::core::policy::address;
 use futures_util::future::BoxFuture;
@@ -346,4 +346,40 @@ pub fn about_remove<'a>(
     a: ById,
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move { about(cx, &a.id).await })
+}
+
+/// What the core asks this feature (`core/known.rs`; specs/088): which
+/// addresses are the person's contacts. Each is searched for by itself,
+/// with the person's own grant, and is known only where a contact's own
+/// address is it exactly, case aside. Nothing else of a contact leaves.
+pub struct Known;
+
+pub static KNOWN: Known = Known;
+
+impl Knows for Known {
+    fn known<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        addresses: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<bool>, Refusal>> {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(addresses.len());
+            for a in addresses {
+                let Some(a) = address(a.trim()).map(|a| a.to_ascii_lowercase()) else {
+                    out.push(false);
+                    continue;
+                };
+                let found = client::search(cx, &a, 10).await?;
+                out.push(found.iter().any(|c| {
+                    c["emails"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| e.as_str())
+                        .any(|e| e.eq_ignore_ascii_case(&a))
+                }));
+            }
+            Ok(out)
+        })
+    }
 }

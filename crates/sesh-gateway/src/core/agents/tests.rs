@@ -912,6 +912,7 @@ static TWO_WORDS: Feature = Feature {
     }],
     cards: &[],
     hooks: crate::core::declare::Hooks::NONE,
+    knows: None,
     schema: crate::core::declare::Schema::NONE,
     outside: &[],
     credentials: &[],

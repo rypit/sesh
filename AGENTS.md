@@ -123,7 +123,9 @@ effects and notices
 the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
-(`core/commands.rs`), standing rules (`core/policy.rs`), asks
+(`core/commands.rs`), standing rules (`core/policy.rs`), who the
+person knows (`core/known.rs`: a feature asks `cx.known`, a feature
+keeping contacts answers; ADR 0084), asks
 (`core/asks.rs`), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP

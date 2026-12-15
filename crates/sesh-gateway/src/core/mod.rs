@@ -29,6 +29,7 @@ pub mod hooks;
 pub mod index;
 pub mod input;
 pub mod kernel;
+pub mod known;
 pub mod mcp_out;
 pub mod notify;
 pub mod outside;

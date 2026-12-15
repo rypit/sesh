@@ -149,6 +149,7 @@ summary.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[client::MINIFLUX],
     credentials: &[Credential {

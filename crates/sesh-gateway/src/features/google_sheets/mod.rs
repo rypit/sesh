@@ -331,6 +331,7 @@ sees the change.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[client::SHEETS, crate::core::seams::google_drive::DRIVE],
     credentials: &[Credential {

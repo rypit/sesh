@@ -9,6 +9,7 @@ use super::client::{self, arguments};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
 use crate::core::input::NoArgs;
+use crate::core::known::KNOWN_MAX;
 use crate::core::policy;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -337,11 +338,47 @@ async fn about_event(
     .collect())
 }
 
+/// The row naming who is being invited and isn't among the person's
+/// contacts (specs/088, threat model F17), when a feature the agent is
+/// granted keeps them; none when it can't say or everyone is one. The
+/// card shows every invitee anyway.
+async fn strangers(cx: &Cx<'_>, invited: Option<&[String]>) -> Option<Described> {
+    let invited = invited.filter(|p| !p.is_empty())?;
+    let mut not = vec![];
+    for some in invited.chunks(KNOWN_MAX) {
+        let known = cx.known(some).await?;
+        not.extend(
+            some.iter()
+                .zip(known)
+                .filter(|(_, k)| !k)
+                .map(|(a, _)| a.as_str()),
+        );
+    }
+    (!not.is_empty()).then(|| Described {
+        label: Words::new("Not in your contacts"),
+        value: not.join(", "),
+        kind: Shows::Line,
+    })
+}
+
+pub fn about_add<'a>(cx: &'a mut Cx<'_>, a: Add) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        Ok(strangers(cx, a.people.as_deref())
+            .await
+            .into_iter()
+            .collect())
+    })
+}
+
 pub fn about_change<'a>(
     cx: &'a mut Cx<'_>,
     a: Change,
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
-    Box::pin(async move { about_event(cx, &a.id, a.calendar.as_deref()).await })
+    Box::pin(async move {
+        let mut rows = about_event(cx, &a.id, a.calendar.as_deref()).await?;
+        rows.extend(strangers(cx, a.invite.as_deref()).await);
+        Ok(rows)
+    })
 }
 
 pub fn about_by_id<'a>(

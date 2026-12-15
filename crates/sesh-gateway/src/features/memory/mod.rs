@@ -307,6 +307,7 @@ refreshes what is stale, removes what no memory stands behind.",
         after_turn: Some(actions::after_turn as AfterTurnFn),
         ..Hooks::NONE
     },
+    knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,

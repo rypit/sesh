@@ -66,6 +66,7 @@ pub static TESTCRED: Feature = Feature {
     }],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[UPSTREAM],
     credentials: &[Credential {

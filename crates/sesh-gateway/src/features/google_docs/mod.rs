@@ -300,6 +300,7 @@ shared with sees the change.",
     ],
     cards: &[],
     hooks: Hooks::NONE,
+    knows: None,
     schema: Schema::NONE,
     outside: &[client::DRIVE, client::DOCS],
     credentials: &[Credential {
