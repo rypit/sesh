@@ -6,8 +6,13 @@
 //!   unless the connection has closed.
 //! - Every transaction is begun for someone ([`Scope`]): one owner, whose
 //!   name is set transaction-locally as `sesh.owner`, or all owners,
-//!   which only the core may ask for. Nothing set in one transaction
-//!   reaches the next use of the pooled connection.
+//!   which only the core may ask for, on a connection from
+//!   [`Pool::sweep`]. Nothing set in one transaction reaches the next use
+//!   of the pooled connection.
+//! - Every owner's rows are the sweeper's login's alone
+//!   ([`sesh_core::SWEEPER_DB_ROLE`], specs/086): the policy admits them
+//!   to that role, not to a setting, so no statement on the gateway's own
+//!   login can turn them on.
 //! - The owner is enforced by Postgres: each owner-scoped table has
 //!   forced row-level security and the one policy [`owner_policy_sql`]
 //!   writes. A statement that forgets `WHERE owner =` still sees one
@@ -145,47 +150,80 @@ struct Inner {
     url: String,
     permits: Arc<Semaphore>,
     idle: Mutex<Vec<Client>>,
+    /// The sweeper's login: its connections begin only for every owner.
+    sweeper: bool,
 }
 
-/// At most `max` connections to one database, reused.
+impl Inner {
+    fn new(url: String, max: usize, sweeper: bool) -> Arc<Inner> {
+        Arc::new(Inner {
+            url,
+            permits: Arc::new(Semaphore::new(max.max(1))),
+            idle: Mutex::new(Vec::new()),
+            sweeper,
+        })
+    }
+}
+
+/// At most `max` connections to one database, reused; and, when given,
+/// the sweeper's own few.
 #[derive(Clone)]
 pub struct Pool {
     inner: Arc<Inner>,
+    sweeper: Option<Arc<Inner>>,
 }
 
 impl Pool {
     /// A pool for `url`; it connects only when a connection is asked for.
     pub fn new(url: impl Into<String>, max: usize) -> Pool {
         Pool {
-            inner: Arc::new(Inner {
-                url: url.into(),
-                permits: Arc::new(Semaphore::new(max.max(1))),
-                idle: Mutex::new(Vec::new()),
-            }),
+            inner: Inner::new(url.into(), max, false),
+            sweeper: None,
+        }
+    }
+
+    /// The same pool with the sweeper's login at `url`, at most `max`
+    /// connections (specs/086).
+    pub fn with_sweeper(self, url: impl Into<String>, max: usize) -> Pool {
+        Pool {
+            sweeper: Some(Inner::new(url.into(), max, true)),
+            ..self
         }
     }
 
     /// A connection: an idle one, or a new one; waits while `max` are out.
     pub async fn conn(&self) -> Result<Conn, Error> {
-        let permit = self
-            .inner
+        Self::take(&self.inner).await
+    }
+
+    /// A connection on the sweeper's login, for a transaction for every
+    /// owner. Only the core asks; a pool without that login refuses.
+    pub(in crate::core) async fn sweep(&self) -> Result<Conn, Error> {
+        match &self.sweeper {
+            Some(s) => Self::take(s).await,
+            None => Err(Error::of(ErrorKind::Connect)),
+        }
+    }
+
+    async fn take(inner: &Arc<Inner>) -> Result<Conn, Error> {
+        let permit = inner
             .permits
             .clone()
             .acquire_owned()
             .await
             .map_err(|_| Error::of(ErrorKind::Connect))?;
         let reused = {
-            let mut idle = self.inner.idle.lock().unwrap_or_else(|p| p.into_inner());
+            let mut idle = inner.idle.lock().unwrap_or_else(|p| p.into_inner());
             idle.retain(|c| !c.is_closed());
             idle.pop()
         };
         let client = match reused {
             Some(c) => c,
-            None => connect(&self.inner.url).await?,
+            None => connect(&inner.url).await?,
         };
         Ok(Conn {
             client: Some(client),
-            pool: self.inner.clone(),
+            pool: inner.clone(),
             _permit: permit,
         })
     }
@@ -239,23 +277,22 @@ impl Conn {
     }
 
     /// Begins a transaction for `scope`. Dropped without `commit`, it
-    /// rolls back; either way its settings end with it.
+    /// rolls back; either way its settings end with it. One owner's on
+    /// the gateway's login, every owner's on the sweeper's: the other
+    /// pairs are refused before anything runs.
     pub async fn begin(&mut self, scope: Scope) -> Result<Tx<'_>, Error> {
-        let tx = self.client().transaction().await.map_err(Error::from_pg)?;
-        let owner = match scope.0 {
-            For::Owner(owner) => {
-                tx.execute("SELECT set_config('sesh.owner', $1, true)", &[&owner])
-                    .await
-                    .map_err(Error::from_pg)?;
-                Some(owner)
-            }
-            For::AllOwners => {
-                tx.execute("SELECT set_config('sesh.all_owners', 'on', true)", &[])
-                    .await
-                    .map_err(Error::from_pg)?;
-                None
-            }
+        let sweeper = self.pool.sweeper;
+        let owner = match (scope.0, sweeper) {
+            (For::Owner(owner), false) => Some(owner),
+            (For::AllOwners, true) => None,
+            _ => return Err(Error::of(ErrorKind::Name)),
         };
+        let tx = self.client().transaction().await.map_err(Error::from_pg)?;
+        if let Some(owner) = &owner {
+            tx.execute("SELECT set_config('sesh.owner', $1, true)", &[owner])
+                .await
+                .map_err(Error::from_pg)?;
+        }
         Ok(Tx {
             tx,
             owner,
@@ -585,9 +622,16 @@ impl<'a> FromSql<'a> for AgentId {
 /// `sesh.owner`, even transaction-locally, Postgres reads it back as ''
 /// (not NULL) after the transaction ends, so without it a later
 /// transaction with no owner would see rows whose owner is ''. With it,
-/// no owner set means NULL, and NULL admits nothing.
-const OWNER_CONDITION: &str = "owner = NULLIF(current_setting('sesh.owner', true), '') \
-     OR current_setting('sesh.all_owners', true) = 'on'";
+/// no owner set means NULL, and NULL admits nothing. Every owner's rows
+/// are the sweeper's login's (specs/086): a role, which no statement on
+/// the gateway's login can become, not a setting, which any could set.
+fn owner_condition() -> String {
+    format!(
+        "owner = NULLIF(current_setting('sesh.owner', true), '') \
+         OR current_user = '{}'",
+        sesh_core::SWEEPER_DB_ROLE
+    )
+}
 
 /// A plain identifier: lowercase letters, digits and underscores, not
 /// starting with a digit, at most 63 bytes.
@@ -611,8 +655,9 @@ pub fn owner_policy_sql(table: &str) -> Result<String, Error> {
          ALTER TABLE {table} FORCE ROW LEVEL SECURITY;\n\
          DROP POLICY IF EXISTS sesh_owner ON {table};\n\
          CREATE POLICY sesh_owner ON {table} FOR ALL\n  \
-         USING ({OWNER_CONDITION})\n  \
-         WITH CHECK ({OWNER_CONDITION});\n"
+         USING ({c})\n  \
+         WITH CHECK ({c});\n",
+        c = owner_condition()
     ))
 }
 
@@ -770,27 +815,76 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_all_owners_transaction_sees_every_owner() {
+    async fn a_sweep_sees_every_owner() {
         let pool = seeded().await;
-        let mut c = pool.conn().await.unwrap();
+        let mut c = pool.sweep().await.unwrap();
         let tx = c.begin(Scope::all_owners()).await.unwrap();
         assert_eq!(tx.rows().owner(), None);
         assert_eq!(count(&tx.rows()).await, 3);
     }
 
     #[tokio::test]
+    async fn the_gateway_login_cannot_see_every_owner() {
+        // specs/086: every owner's rows are the sweeper login's alone, so
+        // a statement on the gateway's own login that sets any setting
+        // still sees one owner's rows, or none.
+        let pool = seeded().await;
+        let mut c = pool.conn().await.unwrap();
+        assert!(c.begin(Scope::all_owners()).await.is_err());
+        let client = c.client();
+        let tx = client.transaction().await.unwrap();
+        tx.batch_execute("SELECT set_config('sesh.all_owners', 'on', true)")
+            .await
+            .unwrap();
+        let n: i64 = tx
+            .query_one("SELECT count(*) FROM notes", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(n, 0, "no owner set, and no switch for every owner");
+        tx.batch_execute("SELECT set_config('sesh.owner', 'ana', true)")
+            .await
+            .unwrap();
+        let n: i64 = tx
+            .query_one("SELECT count(*) FROM notes", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(n, 1, "only ana's");
+        let became = tx
+            .batch_execute(&format!("SET LOCAL ROLE {}", sesh_core::SWEEPER_DB_ROLE))
+            .await;
+        assert!(
+            became.is_err(),
+            "the gateway's login can't become the sweeper"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sweep_connection_is_for_every_owner_only() {
+        let pool = seeded().await;
+        let mut c = pool.sweep().await.unwrap();
+        assert!(c.begin(Scope::owner("ana").unwrap()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pool_without_the_sweeper_login_refuses_a_sweep() {
+        let pool = seeded().await;
+        let plain = Pool::new(pool.inner.url.clone(), 1);
+        assert!(plain.sweep().await.is_err());
+    }
+
+    #[tokio::test]
     async fn the_owner_does_not_reach_the_next_transaction() {
         let pool = seeded().await;
         let small = pool.clone();
-        // Committed, rolled back and dropped: none leaves its owner or
-        // the all-owners mark on the connection.
+        // Committed and dropped: neither leaves its owner on the
+        // connection.
         {
             let mut c = small.conn().await.unwrap();
             let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
             assert_eq!(count(&tx.rows()).await, 1);
             tx.commit().await.unwrap();
-            let tx = c.begin(Scope::all_owners()).await.unwrap();
-            tx.rollback().await.unwrap();
             let tx = c.begin(Scope::owner("ben").unwrap()).await.unwrap();
             drop(tx);
         }
@@ -800,17 +894,14 @@ mod tests {
         let row = tx
             .query_one(
                 "SELECT current_setting('sesh.owner', true) AS o,
-                        current_setting('sesh.all_owners', true) AS a,
                         (SELECT count(*) FROM notes) AS n",
                 &[],
             )
             .await
             .unwrap();
         let o: Option<String> = row.get("o");
-        let a: Option<String> = row.get("a");
         let n: i64 = row.get("n");
         assert!(o.unwrap_or_default().is_empty());
-        assert_ne!(a.as_deref(), Some("on"));
         assert_eq!(n, 0);
     }
 

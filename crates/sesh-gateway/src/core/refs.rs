@@ -480,7 +480,7 @@ impl Kernel {
 impl Kernel {
     /// Deletes references past their time, across owners: housekeeping.
     pub async fn files_sweep(&self) -> Result<u64, data::Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(data::Scope::all_owners()).await?;
         let n = tx
             .rows()

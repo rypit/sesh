@@ -163,6 +163,9 @@ pub fn databases_for(secrets: &Secrets) -> Result<String> {
     let gateway_pw = secrets
         .get("GATEWAY_DB_PASSWORD")
         .context("GATEWAY_DB_PASSWORD missing; run `sesh init`")?;
+    let sweeper_pw = secrets
+        .get("SWEEPER_DB_PASSWORD")
+        .context("SWEEPER_DB_PASSWORD missing; run `sesh init`")?;
     let service_pws = SERVICE_DATABASES
         .iter()
         .map(|(role, key)| {
@@ -172,12 +175,19 @@ pub fn databases_for(secrets: &Secrets) -> Result<String> {
                 .with_context(|| format!("{key} missing; run `sesh init`"))
         })
         .collect::<Result<Vec<_>>>()?;
-    databases_sql(gateway_pw, &service_pws)
+    databases_sql(gateway_pw, sweeper_pw, &service_pws)
 }
 
-pub fn databases_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<String> {
+/// The gateway's two logins' passwords (its own and the sweeper's,
+/// specs/086) and each service's, then the SQL.
+pub fn databases_sql(
+    gateway_pw: &str,
+    sweeper_pw: &str,
+    services: &[(&str, &str)],
+) -> Result<String> {
     let mut out = String::new();
-    for (name, pw) in std::iter::once(("gateway", gateway_pw)).chain(services.iter().copied()) {
+    let gateway = [("gateway", gateway_pw), ("sweeper", sweeper_pw)];
+    for (name, pw) in gateway.into_iter().chain(services.iter().copied()) {
         // A value that could end the psql literal or line is refused, so
         // a hand-edited secrets.env can't inject SQL.
         if pw.is_empty() || pw.contains(['\'', '\\', '\n', '\r']) {
@@ -1508,11 +1518,12 @@ mod tests {
     fn the_databases_give_every_service_its_own_role_and_passes_passwords_as_variables() {
         let pws = passwords();
         let refs: Vec<(&str, &str)> = pws.iter().map(|(r, p)| (*r, p.as_str())).collect();
-        let sql = databases_sql("gw-pw-1", &refs).unwrap();
+        let sql = databases_sql("gw-pw-1", "sw-pw-1", &refs).unwrap();
         let (head, rest) = sql
             .split_once(GATEWAY_SQL)
             .expect("the SQL follows the variables");
         assert!(head.contains("\\set gateway_pw 'gw-pw-1'\n"), "{head}");
+        assert!(head.contains("\\set sweeper_pw 'sw-pw-1'\n"), "{head}");
         assert_eq!(sql.matches("gw-pw-1").count(), 1);
         for (role, pw) in &refs {
             assert!(
@@ -1605,10 +1616,11 @@ mod tests {
     fn unsafe_passwords_are_refused() {
         for bad in ["a'b", "a\\b", "a\nb", ""] {
             assert!(
-                databases_sql("ok", &[("openwebui", bad)]).is_err(),
+                databases_sql("ok", "ok", &[("openwebui", bad)]).is_err(),
                 "{bad:?}"
             );
-            assert!(databases_sql(bad, &[]).is_err(), "{bad:?}");
+            assert!(databases_sql(bad, "ok", &[]).is_err(), "{bad:?}");
+            assert!(databases_sql("ok", bad, &[]).is_err(), "{bad:?}");
         }
     }
 

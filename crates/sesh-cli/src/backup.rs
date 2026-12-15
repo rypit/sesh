@@ -768,6 +768,7 @@ mod tests {
         secrets::ensure_private_dir(&d).unwrap();
         let mut s = Secrets::default();
         s.set("GATEWAY_DB_PASSWORD", "gw-pw-1");
+        s.set("SWEEPER_DB_PASSWORD", "sw-pw-1");
         for (_, k) in crate::up::SERVICE_DATABASES {
             s.set(k, "svc-pw-1");
         }
