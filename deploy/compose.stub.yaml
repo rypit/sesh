@@ -33,7 +33,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
   litellm:
-    networks: [litellm-db, models, gateway-model, router-front, stub]
+    networks: [litellm-db, router-gate, gateway-model, router-front, stub]
   # Fetch errors are logged only at debug level. (Its proxy's opening the
   # fake publisher's private address is a relaxation: compose.relax.yaml.)
   miniflux:

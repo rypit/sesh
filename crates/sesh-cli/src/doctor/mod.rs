@@ -79,7 +79,7 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 18] = [
+const SERVICES: [&str; 19] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
@@ -101,6 +101,8 @@ const SERVICES: [&str; 18] = [
     // SearXNG's and Miniflux's only ways out (specs/073). A household's
     // `router-out` is added when it has one.
     "router-port",
+    // Open WebUI's door to the router (specs/085).
+    "router-gate",
     "ntfy-port",
     "ntfy-out",
     "searxng-out",
@@ -522,6 +524,7 @@ mod tests {
             ("redis-paperless", None),
             ("webui-port", Some(("127.0.0.1", 3000))),
             ("router-port", Some(("127.0.0.1", 4000))),
+            ("router-gate", None),
             ("ntfy-port", Some(("127.0.0.1", 8090))),
             ("ntfy-out", None),
             ("searxng-out", None),

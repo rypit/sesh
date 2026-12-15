@@ -626,6 +626,27 @@ fn every_network_path_is_the_layouts(s: &Stack) {
     );
 
     s.step(
+        "L-EGR-034",
+        "Open WebUI reaches the router only through its gate, which refuses a picture named by its address (specs/085, #199)",
+    );
+    assert!(
+        !s.probe_from("open-webui", "litellm:4000"),
+        "#199: Open WebUI reaches the router around its gate"
+    );
+    let body = r#"{"model":"agent-main","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/x.png"}}]}]}"#;
+    let script = format!(
+        "exec 3<>/dev/tcp/router-gate/8080 || exit 1\n\
+         printf 'POST /v1/chat/completions HTTP/1.1\\r\\nHost: router-gate\\r\\nContent-Type: application/json\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n%s' '{body}' >&3\n\
+         timeout 20 head -c 512 <&3\n",
+        body.len()
+    );
+    let (_, answer) = s.bash_in("open-webui", &script);
+    assert!(
+        answer.starts_with("HTTP/1.1 400") && answer.contains("not by its address"),
+        "#199: the gate passed a picture by its address: {answer:?}"
+    );
+
+    s.step(
         "L-OPS-045",
         "`sesh doctor`'s network-layout fails naming the service and the network when a container is on an extra network, and passes when put right",
     );

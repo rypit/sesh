@@ -319,6 +319,9 @@ const CLIENT_MODULES: &[&str] = &[
     // specs/039: the authority a person's grant is made at.
     "core/seams/oauth.rs",
     "core/outside.rs",
+    // specs/085 (ADR 0081): Open WebUI's door to the alias router, a
+    // process of its own whose one upstream is the router.
+    "gate.rs",
 ];
 
 fn stray_clients(srcs: &Sources) -> Vec<String> {

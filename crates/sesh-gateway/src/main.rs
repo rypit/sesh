@@ -240,6 +240,14 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::forward::run(route).await?;
         return Ok(());
     }
+    // The router's door for Open WebUI (specs/085, ADR 0081): no setting,
+    // secret or database, only the router it was started with.
+    if std::env::args().nth(1).as_deref() == Some("gate") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let route = sesh_gateway::gate::parse(&args).map_err(anyhow::Error::msg)?;
+        sesh_gateway::gate::run(route).await?;
+        return Ok(());
+    }
     // The way out of a service that fetches from the internet (specs/073,
     // ADR 0071): no setting, secret or database, only what it opens.
     if std::env::args().nth(1).as_deref() == Some("proxy") {

@@ -37,7 +37,9 @@ pub const NETWORKS: &[Net] = &[
     net("paperless-db", true, &["postgres", "paperless"]),
     net("feeds-db", true, &["postgres", "miniflux"]),
     // Pair networks: one named link each.
-    net("models", true, &["open-webui", "litellm"]),
+    // Open WebUI to the router only through its gate (specs/085).
+    net("models", true, &["open-webui", "router-gate"]),
+    net("router-gate", true, &["router-gate", "litellm"]),
     net("secrets", true, &["gateway", "infisical"]),
     net("notify", true, &["gateway", "ntfy"]),
     // Open WebUI to the gateway's chat listener (specs/010, ADR 0014).
@@ -102,6 +104,7 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("webui-port", 8080),
     ("infisical-port", 8080),
     ("router-port", 8080),
+    ("router-gate", 8080),
     ("ntfy-port", 8080),
     ("ntfy-out", PROXY_PORT),
     ("searxng-out", PROXY_PORT),
@@ -141,7 +144,8 @@ pub const ADMIN_PORT: u16 = 7005;
 pub const USED: &[(&str, &str, u16)] = &[
     ("litellm", "postgres", 5432),
     ("open-webui", "postgres", 5432),
-    ("open-webui", "litellm", 4000),
+    ("open-webui", "router-gate", 8080),
+    ("router-gate", "litellm", 4000),
     ("open-webui", "redis-openwebui", 6379),
     ("gateway", "postgres", 5432),
     ("gateway", "infisical", 8080),
@@ -224,6 +228,7 @@ pub const NO_WAY_OUT: &[&str] = &[
     "open-webui",
     "infisical",
     "litellm",
+    "router-gate",
     "ntfy",
     "searxng",
     "miniflux",
@@ -759,9 +764,18 @@ mod tests {
     fn reverse_paths_are_the_shared_network_ones() {
         // A two-way network makes these reachable though unused; listing
         // them keeps a change visible.
-        assert!(reachable("litellm", "open-webui", 8080, false));
+        assert!(reachable("router-gate", "open-webui", 8080, false));
         assert!(!reachable("infisical", "gateway", 7001, false), "#25");
-        assert!(!USED.contains(&("litellm", "open-webui", 8080)));
+        assert!(!USED.contains(&("router-gate", "open-webui", 8080)));
+    }
+
+    #[test]
+    fn open_webui_reaches_the_router_only_through_its_gate() {
+        // specs/085 (#199): the router and Open WebUI share no network.
+        assert!(!reachable("open-webui", "litellm", 4000, false));
+        assert!(!reachable("litellm", "open-webui", 8080, false));
+        assert!(reachable("open-webui", "router-gate", 8080, false));
+        assert!(reachable("router-gate", "litellm", 4000, false));
     }
 
     const AGENTS: &[&str] = &["sam-agent", "ana-agent"];

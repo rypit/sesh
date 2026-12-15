@@ -562,6 +562,7 @@ impl<'a> Up<'a> {
             // Their ports and ways out (specs/073): Compose would start
             // each with its service; named, so each is waited for too.
             "router-port",
+            "router-gate",
             "ntfy-port",
             "ntfy-out",
             "searxng-out",
@@ -2680,10 +2681,10 @@ mod tests {
                 // Everything is set going without being waited for. Open
                 // WebUI joins as soon as the router answers and its key
                 // exists, and starts while the rest come up.
-                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port router-gate ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 "up litellm",
                 "start open-webui",
-                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port router-gate ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 // Infisical's loopback port, open only while sesh sets the
                 // store up (specs/067).
                 "up infisical-port",

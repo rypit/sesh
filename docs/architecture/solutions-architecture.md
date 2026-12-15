@@ -507,6 +507,10 @@ and the audit log.
     each checked as it connects, so the home network, the host and the
     tailnet are refused; `searxng-out` opens only the configured
     engines' domains (ADR 0079).
+- Open WebUI reaches the router only through `router-gate`, which
+  refuses a message that names a picture, sound, video or file by an
+  address rather than inline, since an inference server could fetch it
+  (ADR 0081).
 - `sesh doctor` (`network-layout`) fails when a container is on a
   network outside its row, when the old shared network exists, or when
   the database login rules don't match the networks' ranges.
@@ -829,7 +833,7 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 | Kind | Internal | Members | Examples |
 | --- | --- | --- | --- |
 | Database | yes | Postgres and one storing service | `litellm-db`, `openwebui-db`, `gateway-db`, `infisical-db`, `paperless-db`, `feeds-db` |
-| Pair | yes | the two ends of one link | `models` (Open WebUI, LiteLLM), `secrets` (gateway, Infisical), `notify` (gateway, ntfy) |
+| Pair | yes | the two ends of one link | `models` (Open WebUI, `router-gate`), `router-gate` (`router-gate`, LiteLLM), `secrets` (gateway, Infisical), `notify` (gateway, ntfy) |
 | Edge | no | one service only, for its published port and outbound access | `webui-edge`, `router-edge`, `gateway-edge`, `infisical-edge`, `ntfy-edge`, and each proxy's egress network: `ntfy-egress`, `searxng-egress`, `feeds-egress`, `router-egress` |
 
 - Every edge network but the gateway's belongs to a forwarder or a

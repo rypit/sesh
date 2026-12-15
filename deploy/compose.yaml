@@ -169,11 +169,12 @@ services:
       MAX_IMAGE_URL_DOWNLOAD_SIZE_MB: "0"
     volumes:
       - ${SESH_DATA_DIR:?}/litellm.yaml:/app/config.yaml:ro
-    # Its database; `models` for Open WebUI; `gateway-model` for the
-    # gateway's model channel (specs/026); `router-front` for its port.
+    # Its database; `router-gate` for Open WebUI, through its gate
+    # (specs/085); `gateway-model` for the gateway's model channel
+    # (specs/026); `router-front` for its port.
     # No way out (specs/073): a household's inference server is reached
     # through `router-out` (compose/ways-out.yaml).
-    networks: [litellm-db, models, gateway-model, router-front]
+    networks: [litellm-db, router-gate, gateway-model, router-front]
     read_only: true
     tmpfs: [/tmp, /root/.cache]
     cap_drop: [ALL]
@@ -194,6 +195,17 @@ services:
       router-port:
         condition: service_started
     restart: unless-stopped
+
+  # Open WebUI's door to the router (specs/085, ADR 0081): it refuses a
+  # message that names a picture, sound, video or file by its address,
+  # which an inference server could fetch, and sends the rest on.
+  router-gate:
+    <<: *forwarder
+    command: ["gate", "8080", "litellm:4000"]
+    networks: [models, router-gate]
+    depends_on:
+      litellm:
+        condition: service_healthy
 
   # The router's port on the host's loopback (specs/073, ADR 0071).
   router-port:
@@ -263,7 +275,7 @@ services:
       # Model sources: the alias router (it lists only aliases) and, added
       # by the generated overlay, each agent runtime (specs/009).
       ENABLE_OLLAMA_API: "False"
-      OPENAI_API_BASE_URLS: http://litellm:4000/v1
+      OPENAI_API_BASE_URLS: http://router-gate:8080/v1
       OPENAI_API_KEYS: ${WEBUI_ROUTER_KEY:-pending}
       # specs/016: each agent is shown only to its owner (`sesh up` sets
       # the grants; the admin, who makes the entries, sees them all). The
@@ -307,7 +319,7 @@ services:
         condition: service_healthy
       redis-openwebui:
         condition: service_healthy
-      litellm:
+      router-gate:
         condition: service_healthy
       # Started with it, so `compose up open-webui` brings its port.
       webui-port:
@@ -669,6 +681,9 @@ networks:
     driver_opts: *isolated
   # One link each.
   models:
+    internal: true
+    driver_opts: *isolated
+  router-gate:
     internal: true
     driver_opts: *isolated
   gateway-model:

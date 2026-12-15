@@ -1,6 +1,6 @@
 # 0071. One way out per service, encrypted backups, and the images sesh names
 
-- **Status**: Proposed; amended by 0079
+- **Status**: Proposed; amended by 0079, 0081
 - **Date**: 2026-12-13
 - **Feature**: specs/073-stack-backups
 - **Supersedes / Amends**: amends ADR 0024 (backups are encrypted and leave the secret store's key out), ADR 0026 (its host egress follow-up), ADR 0052 (no way out for four more services) and ADR 0063 (the operator's shell reaches Compose only through an allowlist)
