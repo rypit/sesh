@@ -459,7 +459,9 @@ struct Guard {
 /// The most addresses kept stopped; past it, the oldest go.
 const STOPPED_KEPT: usize = 16;
 
-/// How long a window the page opened is waited on for its first request.
+/// How long a window the page opened is waited on for its first request,
+/// and a new tab for the page under it (past it, the agent's tab is
+/// closed; specs/079 FR-005).
 const WINDOW_WAIT: Duration = Duration::from_secs(2);
 
 /// A request's host, as the held list keeps it.
@@ -858,6 +860,7 @@ impl Page {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(session.clone(), ready.clone());
+            let windows = ours || info["openerId"].is_string();
             tokio::spawn(async move {
                 // Not waited for: Chrome may answer only once the tab goes
                 // on, and the page under it is told before that.
@@ -865,12 +868,38 @@ impl Page {
                     .cdp
                     .send_in(Some(&session), "Target.setAutoAttach", auto_attach())
                     .await;
-                // The tab goes on once the page under it is taken, or
-                // after a while if Chrome tells of none.
-                let _ = tokio::time::timeout(WINDOW_WAIT, ready.notified()).await;
+                // The tab goes on once the page under it is taken. If
+                // Chrome tells of none within the wait, the agent's tab
+                // (a window) is closed, never let go to load (specs/079
+                // FR-005); another (a read's page) goes on.
+                let caught = tokio::time::timeout(WINDOW_WAIT, ready.notified())
+                    .await
+                    .is_ok();
+                if caught || !windows {
+                    let _ = p
+                        .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                        .await;
+                    return;
+                }
+                p.tabs
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&session);
+                let url = p
+                    .cdp
+                    .call("Target.getTargetInfo", json!({"targetId": id}))
+                    .await
+                    .ok()
+                    .and_then(|v| v["targetInfo"]["url"].as_str().map(String::from))
+                    .unwrap_or_default();
                 let _ = p
-                    .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                    .cdp
+                    .call("Target.closeTarget", json!({"targetId": id}))
                     .await;
+                let _ = p.page_call("Page.bringToFront", json!({})).await;
+                if ours && !url.is_empty() && url != "about:blank" {
+                    p.stop(&url);
+                }
             });
         } else if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
             if self.take_window(&id) {

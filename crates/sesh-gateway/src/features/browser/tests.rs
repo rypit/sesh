@@ -223,6 +223,7 @@ pub(crate) mod fake {
                     el("button", "Leave", false),
                     el("link", "Away window", false),
                     el("link", "Lost window", false),
+                    el("link", "Stuck window", false),
                 ],
             ),
             // A page that moves itself by script (specs/074).
@@ -577,6 +578,7 @@ pub(crate) mod fake {
                     "pop1" => "https://shop.example/form".to_string(),
                     "pop2" => "http://192.168.1.1/router".to_string(),
                     "pop4" => "https://tracker.evil.test/lost".to_string(),
+                    "tab3" => "https://tracker.evil.test/stuck".to_string(),
                     // The agent's page, as the browser process has it.
                     _ => s.urls.get(&format!("s-{id}")).cloned().unwrap_or_default(),
                 };
@@ -759,6 +761,12 @@ pub(crate) mod fake {
                             json!({"method": "Target.attachedToTarget", "params": {"sessionId": "s-tab2",
                                 "waitingForDebugger": true, "targetInfo":
                                 {"type": "tab", "targetId": "tab2", "browserContextId": "c1", "url": ""}}}),
+                        ),
+                        // A tab whose page Chrome never tells of.
+                        "Stuck window" => events.push(
+                            json!({"method": "Target.attachedToTarget", "params": {"sessionId": "s-tab3",
+                                "waitingForDebugger": true, "targetInfo":
+                                {"type": "tab", "targetId": "tab3", "browserContextId": "c1", "url": ""}}}),
                         ),
                         // A window no attach catches: only told of.
                         "Lost window" => events.push(
@@ -3347,4 +3355,36 @@ async fn a_pages_request_with_a_long_address_is_failed_and_named() {
     .await;
     assert!(fetched(&chrome, "continueRequest", "rl1"));
     p.close_sends();
+}
+
+#[tokio::test]
+async fn a_tab_whose_page_is_never_caught_is_closed_not_let_go() {
+    // specs/079 FR-005 (threat model F1, #162): a new tab is held until
+    // the page under it is caught; one whose page never is, within the
+    // wait, is closed, never let go to load, and its address kept.
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/popups"}))
+        .await
+        .unwrap();
+    call(&w, "click", json!({"n": 7})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    until(&chrome, "the tab closed", |s| {
+        s.closed.contains(&"tab3".to_string())
+    })
+    .await;
+    assert!(
+        !chrome
+            .st()
+            .calls
+            .contains(&("s-tab3".into(), "Runtime.runIfWaitingForDebugger".into())),
+        "never let go"
+    );
+    let o = call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(
+        o.result["stopped"]
+            .to_string()
+            .contains("tracker.evil.test/stuck"),
+        "{}",
+        o.result
+    );
 }
