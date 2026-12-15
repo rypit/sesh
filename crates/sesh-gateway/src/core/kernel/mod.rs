@@ -1079,13 +1079,19 @@ impl Kernel {
             delivered_at: None,
             chosen: None,
         };
+        // Counted again where it is inserted, under the owner's lock: calls
+        // made at once all passed the count above.
+        let (pending_max, per_hour) = (self.settings.pending_max, self.settings.per_hour);
         let inserted = self
             .in_tx(owner, |rows| {
-                Box::pin(async move { asks::insert(&rows, &ask).await })
+                Box::pin(
+                    async move { asks::insert_within(&rows, &ask, pending_max, per_hour).await },
+                )
             })
             .await;
         match inserted {
-            Ok(()) => {}
+            Ok(true) => {}
+            Ok(false) => return Err(stop_same(429, "too many approval requests")),
             // An identical call asked at the same moment: one ask a call
             // (threat model F29); this call holds on that one.
             Err(e) if e.is_unique_violation() => {
