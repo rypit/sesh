@@ -1740,7 +1740,7 @@ impl Kernel {
         // Which owner's ask this is: the core's read across owners.
         let read_id = id.to_string();
         let found = async {
-            let mut conn = self.pool.conn().await?;
+            let mut conn = self.pool.sweep().await?;
             let tx = conn.begin(Scope::all_owners()).await?;
             asks::get(&tx.rows(), &read_id).await
         }
@@ -2360,7 +2360,7 @@ impl Kernel {
 
     /// Expires asks past their time and erases outcomes nobody collected.
     pub async fn sweep(&self) -> Result<(), data::Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         asks::sweep(&tx.rows(), self.now()).await?;
         super::confirm::sweep(&tx.rows(), self.now()).await?;
@@ -2372,7 +2372,7 @@ impl Kernel {
     /// At start: an approved call cut off by a restart is recorded as done
     /// with an unknown outcome, and never started again.
     pub async fn recover(&self) -> Result<u64, data::Error> {
-        let mut conn = self.pool.conn().await?;
+        let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let n = asks::recover(&tx.rows(), self.now()).await?;
         tx.commit().await?;

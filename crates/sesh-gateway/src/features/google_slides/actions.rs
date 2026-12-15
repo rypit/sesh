@@ -10,6 +10,7 @@ use super::client::{self, Layout};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
 use crate::core::input::NoArgs;
+use crate::core::seams::google_drive;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -194,7 +195,9 @@ pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome
 
 /// The row every change's card starts with: the presentation as Google
 /// names it, never as the call does. Read as the person.
-async fn titled(cx: &Cx<'_>, id: &str) -> Result<(client::Deck, Described), Refusal> {
+/// The file's title and who owns it, the first two rows of every
+/// change card (specs/087).
+async fn titled(cx: &Cx<'_>, id: &str) -> Result<(client::Deck, [Described; 2]), Refusal> {
     self::id(id)?;
     let deck = client::deck(cx, id).await?;
     let row = Described {
@@ -202,7 +205,7 @@ async fn titled(cx: &Cx<'_>, id: &str) -> Result<(client::Deck, Described), Refu
         value: deck.title.clone().unwrap_or_default(),
         kind: Shows::Line,
     };
-    Ok((deck, row))
+    Ok((deck, [row, google_drive::owner_row(cx, id).await?]))
 }
 
 fn or_empty(text: String) -> String {
@@ -259,7 +262,7 @@ pub fn about_add_slide<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         adding(&a)?;
-        Ok(vec![titled(cx, &a.id).await?.1])
+        Ok(Vec::from(titled(cx, &a.id).await?.1))
     })
 }
 
@@ -303,11 +306,12 @@ pub fn about_set_text<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         setting(&a)?;
-        let (_, title) = titled(cx, &a.id).await?;
+        let (_, [title, owner]) = titled(cx, &a.id).await?;
         let page = client::page(cx, &a.id, &a.slide).await?;
         let now = page.writable(&a.shape).ok_or(Refusal::Invalid(NO_BOX))?;
         Ok(vec![
             title,
+            owner,
             Described {
                 label: Words::new("There now"),
                 value: or_empty(now.text().0),
@@ -362,7 +366,7 @@ pub fn about_replace_text<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         replacing(&a)?;
-        Ok(vec![titled(cx, &a.id).await?.1])
+        Ok(Vec::from(titled(cx, &a.id).await?.1))
     })
 }
 
@@ -384,10 +388,11 @@ fn on_slide(id: &str, slide: &str) -> Result<(), Refusal> {
 /// The rows a move's and a removal's card show: the presentation, and
 /// the slide by its number and heading. Only for a slide that is there.
 async fn slide_rows(cx: &Cx<'_>, id: &str, slide: &str) -> Result<Vec<Described>, Refusal> {
-    let (deck, title) = titled(cx, id).await?;
+    let (deck, [title, owner]) = titled(cx, id).await?;
     let at = deck.place(slide).ok_or(Refusal::Invalid(NO_SLIDE))?;
     Ok(vec![
         title,
+        owner,
         Described {
             label: Words::new("Slide"),
             value: deck.named(at),

@@ -29,6 +29,11 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// grants its rights to, and `sesh up` makes.
 pub const GATEWAY_DB_ROLE: &str = "sesh_gateway";
 
+/// The gateway's second login, for the core's sweeps across every owner
+/// (specs/086, ADR 0082): the only role the owner policy lets see every
+/// owner's rows. It holds the gateway's rights through membership.
+pub const SWEEPER_DB_ROLE: &str = "sesh_sweeper";
+
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

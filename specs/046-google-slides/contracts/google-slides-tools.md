@@ -9,7 +9,7 @@ confirmation and errors are specs/039's
 | --- | --- |
 | Address | `https://slidesmcp.googleapis.com`, path `/mcp/v1` |
 | Component | `google-slides` |
-| Scope | `https://www.googleapis.com/auth/presentations` |
+| Scope | `https://www.googleapis.com/auth/presentations`, and `https://www.googleapis.com/auth/drive.metadata.readonly` for Drive's `get_file_metadata` (specs/087) |
 
 ## Tools and arguments
 
@@ -24,6 +24,7 @@ confirmation and errors are specs/039's
 | `remove_slide` | `update_presentation` | `presentationId`, `requests`: one `deleteObject` | `content.replies` |
 | (a change's card; `move_slide`'s and `remove_slide`'s slide) | `read_presentation` | as `get` | as `get` |
 | (`set_text`'s box and its card) | `read_slide_page` | as `read` | as `read` |
+| (every change's card; Drive's server, through the core's seam, specs/087) | `get_file_metadata` | `fileId`, `excludeContentSnippets` (`true`) | `ownerName`, else `owner` |
 
 The deck mask: `title`,
 `slides(objectId,pageElements(objectId,shape(placeholder.type,text.textElements.textRun.content)))`.

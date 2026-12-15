@@ -35,10 +35,13 @@ sesh is developed spec-first. Before changing anything:
 - The gateway derives every scope from the calling agent's owner, never
   from arguments.
 - Google is reached only through its hosted MCP servers, each by one
-  feature's `client.rs`, and its OAuth endpoints only by
-  `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
-  Drive and Docs by `google_docs`, Gmail by `google_mail`, Sheets by
-  `google_sheets`, Slides by `google_slides` (ADR 0047). The one
+  feature's `client.rs` or one core seam, and its OAuth endpoints only
+  by `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
+  Docs by `google_docs`, Gmail by `google_mail`, Sheets by
+  `google_sheets`, Slides by `google_slides` (ADR 0047), and Drive by
+  the core's seam `core/seams/google_drive.rs`, which `google_docs`
+  maps and `google_sheets` and `google_slides` ask only a file's owner,
+  each with its own grant (ADR 0083). The one
   exception is the People REST API, by `google_contacts`' `client.rs`,
   because Google's server for contacts cannot write; it ends when
   that server can (ADR 0046). No other REST API of Google's is
@@ -50,12 +53,14 @@ sesh is developed spec-first. Before changing anything:
 - `google_sheets` changes a spreadsheet only on the person's yes,
   every time, with no standing rule and every cell on the card. No
   action takes a batch-update request: each builds its own (ADR 0047
-  d3). It finds, creates, shares and deletes no file.
+  d3). It finds, creates, shares and deletes no file. Every change
+  card shows the owner Drive names (ADR 0083).
 - `google_slides` changes a presentation only on the person's yes,
   every time, with no standing rule and every word on the card. A
   change is one batch update of requests its `client.rs` builds; no
   action takes one (ADR 0047 d3). It moves or removes only an id that
-  is a slide, and finds, creates, shares and deletes no file.
+  is a slide, and finds, creates, shares and deletes no file. Every
+  change card shows the owner Drive names (ADR 0083).
 - `google_mail` sends as the person: a send is asked every time, or
   covered by the person's standing rule for exactly its recipients
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
@@ -118,7 +123,9 @@ effects and notices
 the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
-(`core/commands.rs`), standing rules (`core/policy.rs`), asks
+(`core/commands.rs`), standing rules (`core/policy.rs`), who the
+person knows (`core/known.rs`: a feature asks `cx.known`, a feature
+keeping contacts answers; ADR 0084), asks
 (`core/asks.rs`), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP

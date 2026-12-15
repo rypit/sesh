@@ -9,7 +9,7 @@ confirmation and errors are specs/039's
 | --- | --- |
 | Address | `https://sheetsmcp.googleapis.com`, path `/mcp/v1` |
 | Component | `google-sheets` |
-| Scope | `https://www.googleapis.com/auth/spreadsheets` |
+| Scope | `https://www.googleapis.com/auth/spreadsheets`, and `https://www.googleapis.com/auth/drive.metadata.readonly` for Drive's `get_file_metadata` (specs/087) |
 
 ## Tools and arguments
 
@@ -25,6 +25,7 @@ confirmation and errors are specs/039's
 | `insert` | `insert_dimension` | `spreadsheetId`, `sheetId`, `dimension` (`ROWS` or `COLUMNS`), `startIndex`, `endIndex`, `inheritFromBefore` | none |
 | (a change's card; `insert`'s tab) | `get_spreadsheet` | as `get` | as `get` |
 | (a write's and a clear's card) | `get_values` | as `read` | as `read` |
+| (every change's card; Drive's server, through the core's seam, specs/087) | `get_file_metadata` | `fileId`, `excludeContentSnippets` (`true`) | `ownerName`, else `owner` |
 
 The mask: `properties.title`, `sheets.properties.sheetId`,
 `sheets.properties.title`,
