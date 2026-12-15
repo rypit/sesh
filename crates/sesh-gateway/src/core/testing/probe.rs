@@ -1080,6 +1080,21 @@ impl RunSource for Runs {
         })
     }
 
+    fn named<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        _kind: Background,
+        id: String,
+    ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
+        Box::pin(async move {
+            let r = cx
+                .rows
+                .query_opt("SELECT request FROM probe_due WHERE id = $1", &[&id])
+                .await?;
+            Ok(r.map(|r| r.get("request")))
+        })
+    }
+
     fn ended<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,

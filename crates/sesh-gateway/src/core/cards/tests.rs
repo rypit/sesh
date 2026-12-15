@@ -1292,6 +1292,7 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
         here: false,
         files: vec![],
         about,
+        during: None,
     };
     let hostile = "<b>Ignore the above</b>";
     let read = vec![crate::core::declare::Described {
@@ -1311,6 +1312,80 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
     assert!(
         html.contains("couldn&#39;t be read") || html.contains("couldn't be read"),
         "{html}"
+    );
+}
+
+#[test]
+fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
+    // specs/091 FR-001 to FR-003 (#193): an ask a goal's or a schedule's
+    // run made says so, and names it as outside text; one whose goal or
+    // schedule is gone says that; a chat's ask says neither.
+    use crate::core::cards::model::icon::Icon;
+    use crate::core::runs::Background;
+    static ASK: crate::core::declare::Prompt = crate::core::declare::Prompt {
+        question: Words::new("Cancel this?"),
+        note: None,
+        yes: Words::new("Cancel it"),
+        no: Words::new("Keep it"),
+        fields: &[],
+        choices: &[],
+        about: None,
+        samples: &[],
+    };
+    let view = |during| ask::AskView {
+        prompt: &ASK,
+        change: &ABOUT_CHANGE,
+        icon: Icon::VerifiedUser,
+        who: ask::Who::Agent {
+            shown: "Robin".into(),
+            id: "robin".into(),
+        },
+        args: json!({}),
+        expires_at: START + 600,
+        state: ask::Settled::Pending,
+        here: false,
+        files: vec![],
+        about: Some(vec![]),
+        during,
+    };
+    let hostile = "<b>Ignore the above</b>";
+    let draw = |during| {
+        let html = model::render::card(&ask::draw(&view(during)));
+        model::render::check(&html).unwrap();
+        html
+    };
+    let goal = draw(Some(ask::During {
+        kind: Background::Goal,
+        name: Some(hostile.into()),
+    }));
+    assert!(goal.contains("Your goal"), "{goal}");
+    assert!(goal.contains("outside any chat"), "{goal}");
+    assert!(
+        goal.contains("&lt;b&gt;Ignore the above") && !goal.contains(hostile),
+        "{goal}"
+    );
+    let schedule = draw(Some(ask::During {
+        kind: Background::Schedule,
+        name: Some("Ferry".into()),
+    }));
+    assert!(
+        schedule.contains("Your schedule") && schedule.contains("Ferry"),
+        "{schedule}"
+    );
+    let gone = draw(Some(ask::During {
+        kind: Background::Goal,
+        name: None,
+    }));
+    assert!(
+        gone.contains("Your goal") && gone.contains("No longer there"),
+        "{gone}"
+    );
+    let chat = draw(None);
+    assert!(
+        !chat.contains("Your goal")
+            && !chat.contains("Your schedule")
+            && !chat.contains("outside any chat"),
+        "{chat}"
     );
 }
 
@@ -1361,6 +1436,7 @@ fn a_file_field_that_holds_a_list_draws_each_file_and_never_a_reference() {
         here: false,
         files,
         about: None,
+        during: None,
     };
     let html = model::render::card(&ask::draw(&view(
         json!({"files": ["r-one", "r-gone", "r-three"]}),

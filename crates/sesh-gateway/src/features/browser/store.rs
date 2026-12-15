@@ -133,11 +133,24 @@ pub async fn opened_in(rows: &Rows<'_>, chat: &str) -> Result<Vec<String>, data:
     .collect()
 }
 
-/// `host` was opened in `chat`: another page there asks nobody.
+/// The host last opened in `chat`, if any (specs/091): the newest `at`,
+/// a tie going by name.
+pub async fn last_opened(rows: &Rows<'_>, chat: &str) -> Result<Option<String>, data::Error> {
+    rows.query_opt(
+        "SELECT host FROM browser_chat_sites WHERE chat = $1 ORDER BY at DESC, host LIMIT 1",
+        &[&chat],
+    )
+    .await?
+    .map(|r| data::col::<String>(&r, "host"))
+    .transpose()
+}
+
+/// `host` was opened in `chat` at `at`: another page there asks nobody,
+/// and it is the chat's last site opened until another is.
 pub async fn opened(rows: &Rows<'_>, chat: &str, host: &str, at: i64) -> Result<(), data::Error> {
     rows.execute(
         "INSERT INTO browser_chat_sites (chat, host, at) VALUES ($1, $2, $3) \
-         ON CONFLICT (owner, chat, host) DO NOTHING",
+         ON CONFLICT (owner, chat, host) DO UPDATE SET at = GREATEST(browser_chat_sites.at, EXCLUDED.at)",
         &[&chat, &host, &at],
     )
     .await

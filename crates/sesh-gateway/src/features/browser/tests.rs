@@ -1629,6 +1629,8 @@ async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
             && html.contains("secret"),
         "{html}"
     );
+    // Nothing was opened before it: no last site.
+    assert!(!html.contains("Last site opened"), "{html}");
     assert!(matches!(
         approve(&w).await,
         crate::core::kernel::Answered::Ran("done")
@@ -1656,6 +1658,17 @@ async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
         .await
         .unwrap();
     assert_eq!(o.result["asked"], true, "{}", o.result);
+    // Its card names the last site opened before it (specs/091 FR-004).
+    let ask = o.result["ask"].as_str().unwrap().to_string();
+    let html = w
+        .draw(&w.card("ana", "core", "ask", Some(&ask), None).await)
+        .await
+        .unwrap();
+    let main = &html[..html.find("Exactly what").unwrap()];
+    assert!(
+        main.contains("Last site opened") && main.contains("shop.example"),
+        "{main}"
+    );
     // In another chat, the shop asks again.
     let o = w
         .kernel

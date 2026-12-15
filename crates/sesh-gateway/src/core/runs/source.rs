@@ -123,6 +123,16 @@ pub trait RunSource: Sync {
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>>;
 
+    /// The name the person knows `id` by (a schedule's name, a goal's
+    /// title), for an ask's card when one of its runs asked (specs/091):
+    /// outside text, never read by the core; `None` once it is gone.
+    fn named<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        kind: Background,
+        id: String,
+    ) -> BoxFuture<'a, Result<Option<String>, Refusal>>;
+
     /// A run of `id` ended: the source moves on, and says whether the
     /// result is posted.
     fn ended<'a>(

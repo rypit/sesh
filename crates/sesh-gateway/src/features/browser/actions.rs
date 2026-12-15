@@ -420,6 +420,30 @@ pub fn new_site<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool
     })
 }
 
+/// What an ask to open or read a site is about (specs/091): the site the
+/// agent last opened in this chat or run before it, so the person sees
+/// where it was when it wanted somewhere new. Nothing opened yet, or no
+/// run, is no row.
+pub fn about_new_site<'a>(
+    cx: &'a mut Cx<'_>,
+    _: Address,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let Some(chat) = chat_key(cx) else {
+            return Ok(vec![]);
+        };
+        Ok(store::last_opened(&cx.rows, &chat)
+            .await?
+            .map(|host| Described {
+                label: Words::new("Last site opened"),
+                value: host,
+                kind: Shows::Site,
+            })
+            .into_iter()
+            .collect())
+    })
+}
+
 /// The site is opened in this chat: another page there asks nobody.
 /// Whether `browser.open` asks: a site not yet opened in this chat (F2),
 /// or one the person was on while they drove, whatever this chat opened

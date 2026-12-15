@@ -98,7 +98,7 @@ const URL_SITE: &[ScopeField] = &[ScopeField {
 const NEW_SITE: Prompt = Prompt {
     question: Words::new("Open a new site?"),
     note: Some(Words::new(
-        "Your agent hasn't opened this site in this chat. Opening it sends the whole address to the site.",
+        "Your agent hasn't opened this site in this chat or run. Opening it sends the whole address to the site.",
     )),
     yes: Words::new("Open"),
     no: Words::new("Don't open"),
@@ -108,11 +108,15 @@ const NEW_SITE: Prompt = Prompt {
         kind: Shows::Site,
     }],
     choices: &[],
-    about: None,
+    about: Some(crate::about!(actions::about_new_site)),
     samples: &[Sample {
         name: "site",
         args: || json!({"url": "https://library.example/opening-hours"}),
-        about: &[],
+        about: &[SampleAbout {
+            label: Words::new("Last site opened"),
+            value: "town.example",
+            kind: Shows::Site,
+        }],
         here: false,
         files: &[],
     }],
@@ -125,7 +129,7 @@ const NEW_SITE: Prompt = Prompt {
 const OPEN_SITE: Prompt = Prompt {
     question: Words::new("Open this site?"),
     note: Some(Words::new(
-        "Your agent hasn't opened this site in this chat, or you were in control on it. Opening it sends the whole address to the site, and your agent can use whatever you're signed in to there.",
+        "Your agent hasn't opened this site in this chat or run, or you were in control on it. Opening it sends the whole address to the site, and your agent can use whatever you're signed in to there.",
     )),
     yes: Words::new("Open"),
     no: Words::new("Don't open"),
@@ -135,11 +139,15 @@ const OPEN_SITE: Prompt = Prompt {
         kind: Shows::Site,
     }],
     choices: &[],
-    about: None,
+    about: Some(crate::about!(actions::about_new_site)),
     samples: &[Sample {
         name: "site",
         args: || json!({"url": "https://library.example/opening-hours"}),
-        about: &[],
+        about: &[SampleAbout {
+            label: Words::new("Last site opened"),
+            value: "town.example",
+            kind: Shows::Site,
+        }],
         here: false,
         files: &[],
     }],
@@ -610,7 +618,8 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
             },
             Rights {
                 on: "TABLE browser_chat_sites",
-                rights: "SELECT, INSERT, DELETE",
+                // `at` moves to the newest open (specs/091).
+                rights: "SELECT, INSERT, UPDATE (at), DELETE",
             },
             Rights {
                 on: "TABLE browser_person_sites",
