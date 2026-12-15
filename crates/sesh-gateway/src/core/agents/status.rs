@@ -119,7 +119,7 @@ pub async fn status(
         && k.status_key.opens(&id, &token);
     let found = if plain {
         async {
-            let mut conn = k.pool.conn().await?;
+            let mut conn = k.pool.sweep().await?;
             let tx = conn.begin(Scope::all_owners()).await?;
             let a = asks::get(&tx.rows(), &id).await?;
             tx.commit().await?;

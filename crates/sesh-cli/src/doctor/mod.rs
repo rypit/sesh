@@ -548,7 +548,12 @@ mod tests {
             })
             .collect();
         let mut rules = String::from("local|all|||trust\n");
-        for (i, (role, _, net)) in crate::layout::DB_LOGINS.iter().enumerate() {
+        for (role, _, net) in crate::layout::DB_LOGINS {
+            // One range per network, shared by the logins on it.
+            let i = crate::layout::DB_LOGINS
+                .iter()
+                .position(|(_, _, n)| n == net)
+                .unwrap_or_default();
             f.subnets
                 .borrow_mut()
                 .insert(net.to_string(), vec![format!("172.{}.0.0/16", 40 + i)]);

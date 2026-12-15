@@ -264,7 +264,8 @@ terms below are used as defined there.
     `owner` column and forced row-level security with one policy the
     core writes; the kernel sets the owner when it opens an action's
     transaction. A statement that forgets its owner still sees one
-    owner's rows. Only the core may open a transaction across owners.
+    owner's rows. Only the core may open a transaction across owners,
+    on a database login of its own (ADR 0082).
 25. **A feature's declaration carries its schema.** `sesh up` still
     applies it, as the database's superuser, but takes the steps from
     the gateway image (`sesh-gateway schema`); the CLI holds no

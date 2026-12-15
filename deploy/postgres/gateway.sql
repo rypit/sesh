@@ -1,6 +1,6 @@
 -- The logins and databases, idempotent. Run by `sesh up` and `sesh restore`
 -- as the superuser through psql on stdin, before any service starts, after
--- `\set gateway_pw '...'` and one `\set <role>_pw '...'` line per service
+-- `\set gateway_pw '...'`, `\set sweeper_pw '...'` and one `\set <role>_pw '...'` line per service
 -- role; never logged. Then, for each service database, `\c <database>` and
 -- deploy/postgres/owners.sql, which gives everything in it to the
 -- database's owner (what `sesh restore` put back as the superuser).
@@ -50,6 +50,18 @@ DO $$ BEGIN
 END $$;
 ALTER ROLE sesh_gateway PASSWORD :'gateway_pw';
 
+-- The gateway's second login, for the core's sweeps across every owner
+-- (specs/086, ADR 0082): the only role the owner policy lets see every
+-- owner's rows. It holds the gateway's rights by membership; the
+-- gateway's own login can't become it.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'sesh_sweeper') THEN
+    CREATE ROLE sesh_sweeper LOGIN;
+  END IF;
+END $$;
+ALTER ROLE sesh_sweeper LOGIN PASSWORD :'sweeper_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT sesh_gateway TO sesh_sweeper;
+
 -- Only a database's own login may connect to it (and the superuser).
 REVOKE CONNECT ON DATABASE gateway FROM PUBLIC;
 REVOKE CONNECT ON DATABASE openwebui FROM PUBLIC;
@@ -58,6 +70,7 @@ REVOKE CONNECT ON DATABASE infisical FROM PUBLIC;
 REVOKE CONNECT ON DATABASE paperless FROM PUBLIC;
 REVOKE CONNECT ON DATABASE miniflux FROM PUBLIC;
 GRANT CONNECT ON DATABASE gateway TO sesh_gateway;
+GRANT CONNECT ON DATABASE gateway TO sesh_sweeper;
 GRANT CONNECT ON DATABASE openwebui TO openwebui;
 GRANT CONNECT ON DATABASE litellm TO litellm;
 GRANT CONNECT ON DATABASE infisical TO infisical;

@@ -7,7 +7,9 @@
 //! owner-scoped table under the owner policy ([`data::owner_policy_sql`]),
 //! grants the table to `sesh_test_gateway` (a login that is not a
 //! superuser and cannot bypass row-level security, as the gateway's own
-//! role), and returns a [`Pool`] connected as that role.
+//! role), and returns a [`Pool`] connected as that role, with the
+//! sweeper's login (`sesh_sweeper`, a member of the test role, as in the
+//! stack: specs/086) for the core's sweeps across every owner.
 //!
 //! [`with_schemas`] applies declared schemas (the core's, a feature's)
 //! the way `sesh up` does, grants included, and keeps the admin for the
@@ -25,6 +27,7 @@ use tokio::sync::OnceCell;
 const DEFAULT_ADMIN: &str = "postgres://postgres:sesh-test@127.0.0.1:55432/postgres";
 pub(crate) const ROLE: &str = "sesh_test_gateway";
 const ROLE_PASSWORD: &str = "sesh-test";
+const SWEEPER: &str = sesh_core::SWEEPER_DB_ROLE;
 
 fn admin_url() -> String {
     std::env::var("SESH_TEST_PG")
@@ -63,10 +66,19 @@ async fn ensure_role(admin: &str) {
                CREATE ROLE {ROLE} LOGIN PASSWORD '{ROLE_PASSWORD}'
                  NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
              EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+             END $$;
+             DO $$ BEGIN
+               CREATE ROLE {SWEEPER} LOGIN PASSWORD '{ROLE_PASSWORD}'
+                 NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+             EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+             END $$;
+             DO $$ BEGIN
+               GRANT {ROLE} TO {SWEEPER};
+             EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
              END $$;"
         ))
         .await
-        .unwrap_or_else(|e| panic!("creating {ROLE}: {e:?}"));
+        .unwrap_or_else(|e| panic!("creating {ROLE} and {SWEEPER}: {e:?}"));
         // Earlier test processes' databases: dropped, so the test
         // database's disk doesn't fill. One still in use is left alone.
         let mine = format!("sesh_t_{}_%", std::process::id());
@@ -113,7 +125,14 @@ pub(crate) async fn database_max(sql: &str, owner_tables: &[&str], max: usize) -
         .await;
     }
     drop(db);
-    Pool::new(url, max)
+    Pool::new(&url, max).with_sweeper(sweeper_url(&url), 2)
+}
+
+/// The test role's URL with the sweeper's login in its place.
+fn sweeper_url(url: &str) -> String {
+    let mut u = url::Url::parse(url).unwrap_or_else(|_| panic!("a test URL"));
+    u.set_username(SWEEPER).expect("a postgres URL has a user");
+    u.to_string()
 }
 
 /// A fresh database with each schema applied as `sesh up` applies it:
@@ -135,7 +154,7 @@ pub(crate) async fn with_schemas(schemas: &[&Schema]) -> TestDb {
             .unwrap_or_else(|e| panic!("applying the schema's rights: {e:?}"));
     }
     TestDb {
-        pool: Pool::new(url.clone(), 4),
+        pool: Pool::new(url.clone(), 4).with_sweeper(sweeper_url(&url), 2),
         // The audit's own connections, as in the gateway.
         audit: Pool::new(url, 2),
         admin: db,
