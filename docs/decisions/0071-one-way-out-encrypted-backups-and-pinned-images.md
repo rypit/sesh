@@ -1,6 +1,6 @@
 # 0071. One way out per service, encrypted backups, and the images sesh names
 
-- **Status**: Proposed; amended by 0079
+- **Status**: Proposed; amended by 0079, 0080
 - **Date**: 2026-12-13
 - **Feature**: specs/073-stack-backups
 - **Supersedes / Amends**: amends ADR 0024 (backups are encrypted and leave the secret store's key out), ADR 0026 (its host egress follow-up), ADR 0052 (no way out for four more services) and ADR 0063 (the operator's shell reaches Compose only through an allowlist)
@@ -66,7 +66,7 @@ aged the browser image (F27).
 ## Consequences
 
 - An inference server on another machine reached over https is refused
-  until a way to keep its name is chosen.
+  until a way to keep its name is chosen (ADR 0080 chose one).
 - A lost backup passphrase loses the backups. A restore onto a new
   machine needs the old `INFISICAL_ENCRYPTION_KEY` from the operator's
   own copy, or a fresh secret store.
