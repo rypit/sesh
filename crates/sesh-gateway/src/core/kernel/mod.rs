@@ -1084,9 +1084,9 @@ impl Kernel {
         let (pending_max, per_hour) = (self.settings.pending_max, self.settings.per_hour);
         let inserted = self
             .in_tx(owner, |rows| {
-                Box::pin(async move {
-                    asks::insert_within(&rows, &ask, pending_max, per_hour).await
-                })
+                Box::pin(
+                    async move { asks::insert_within(&rows, &ask, pending_max, per_hour).await },
+                )
             })
             .await;
         match inserted {
