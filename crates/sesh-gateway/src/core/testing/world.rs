@@ -425,6 +425,16 @@ impl World {
         Ok(crate::core::cards::model::render::card(&card))
     }
 
+    /// The card's grant, checked, as its routes open it.
+    pub(in crate::core) async fn opened(
+        &self,
+        c: &TestCard,
+    ) -> Result<crate::core::cards::Opened, crate::core::kernel::Refused> {
+        self.kernel
+            .open_card(&c.feature, &c.card, &c.grant, &c.secret)
+            .await
+    }
+
     /// Presses `verb` on the card, sending `sent` as its `/act` would; an
     /// ask's answer is then sent from the owner's chat, as the person
     /// confirming it there would.

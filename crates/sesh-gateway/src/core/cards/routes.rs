@@ -10,8 +10,9 @@
 //! - `POST …/state` with `{secret}`: the card, drawn for the grant's owner
 //!   (under either address);
 //! - `POST …/act` with `{secret, action, …}`: the button pressed; for an
-//!   ask's answer, the words the chat sends for it (`chat`), which count
-//!   only once sent there signed in (threat model F6);
+//!   ask's or a confirmation's answer, the words the chat sends for it
+//!   (`chat`), which count only once sent there signed in (threat model
+//!   F6);
 //! - `/theme.css` (the operator's stylesheet, read fresh, never written)
 //!   and `/card-icons.woff2` (compiled in).
 //!

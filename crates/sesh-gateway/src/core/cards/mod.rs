@@ -116,8 +116,8 @@ pub enum Acted {
     Leave(String),
     /// Words the person sends in their chat to make what they pressed
     /// count: the card hands them to the chat app, which asks the person
-    /// to confirm and sends them signed in as that person (an ask's
-    /// answer, threat model F6). The card stays.
+    /// to confirm and sends them signed in as that person (an ask's or a
+    /// confirmation's answer, threat model F6). The card stays.
     Chat(String),
 }
 
@@ -521,7 +521,7 @@ impl Kernel {
             (CORE, ASK) => return self.ask_act(o, verb, sent).await,
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
-            (CORE, CONFIRM) => return self.confirm_act(o, verb).await.map(Acted::Said),
+            (CORE, CONFIRM) => return self.confirm_act(o, verb).await,
             // The live view's one button opens its window in the browser:
             // nothing is posted for it.
             (CORE, LIVE) => {

@@ -1,8 +1,8 @@
 # Tasks: What is left of the approvals' threat model
 
 - [x] T001 Spec, plan and ADR 0077 with its README row
-- [ ] T002 Tests first: a confirmation's press decides nothing; the owner's signed-in chat does (confirm tests)
-- [ ] T003 Confirmations answered in the chat; the stack tests answer them there
+- [x] T002 Tests first: a confirmation's press decides nothing; the owner's signed-in chat does (confirm tests)
+- [x] T003 Confirmations answered in the chat; the stack tests answer them there
 - [ ] T004 Tests first: the live grant's slide stops at its cap; only a control grant takes over, once (sessions tests)
 - [ ] T005 `LIVE_MAX_SECS`, control grants, the window's script
 - [ ] T006 Tests first: one grant opens at most `OPENS_MAX` cards (cards tests)
