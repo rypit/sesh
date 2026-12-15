@@ -535,19 +535,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          # ci's latest push run for this commit; wait while it runs.
+          # ci's latest push run for this commit; wait while it runs. A
+          # VulnHunter fix branch gets no push run: its token's push starts
+          # none, so the workflow starts ci by hand on it (ADR 0075 d9), and
+          # there that manual run counts too. `actor` is who started the
+          # run, which a person's re-run of it keeps.
+          bot=
+          case "$HEAD_REF" in
+            vulnhunter/*) bot='github-actions[bot]' ;;
+          esac
+          # Both are made before this job starts, so one still missing
+          # after five minutes never comes: stop holding the runner.
+          missing=0
           for _ in $(seq 1 150); do
-            run=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" | jq -c '
-              [.workflow_runs[] | select(.path == ".github/workflows/ci.yml")]
+            run=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | jq -c --arg bot "$bot" '
+              [.workflow_runs[] | select(.path == ".github/workflows/ci.yml")
+                | select(.event == "push"
+                  or ($bot != "" and .event == "workflow_dispatch" and .actor.login == $bot))]
               | max_by(.created_at) // {}')
             status=$(jq -r '.status // "none"' <<<"$run")
             if [ "$status" = completed ]; then
               conclusion=$(jq -r .conclusion <<<"$run")
-              echo "push run $(jq -r .html_url <<<"$run"): $conclusion"
+              echo "$(jq -r .event <<<"$run") run $(jq -r .html_url <<<"$run"): $conclusion"
               [ "$conclusion" = success ] && exit 0
               echo "::error::ci on the push of $SHA is $conclusion"; exit 1
+            fi
+            if [ "$status" = none ]; then
+              missing=$((missing + 1))
+              if [ "$missing" -ge 15 ]; then
+                echo "::error::no push run of ci on $SHA"; exit 1
+              fi
+            else
+              missing=0
             fi
             echo "push run: $status; waiting"
             sleep 20
