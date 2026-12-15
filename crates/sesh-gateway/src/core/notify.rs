@@ -346,7 +346,7 @@ impl Limited {
     /// what. How many people were told.
     pub async fn release(&self) -> usize {
         let waiting: Vec<String> = async {
-            let mut conn = self.pool.conn().await?;
+            let mut conn = self.pool.sweep().await?;
             let tx = conn.begin(Scope::all_owners()).await?;
             let rows = tx
                 .rows()

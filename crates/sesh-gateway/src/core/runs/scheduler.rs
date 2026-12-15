@@ -175,7 +175,7 @@ impl Scheduler {
 
     /// The follow-up runs waiting for their agent, oldest first.
     async fn queued(&self) -> Result<Vec<Run>, data::Error> {
-        let mut conn = self.kernel.pool.conn().await?;
+        let mut conn = self.kernel.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         tx.rows()
             .all(

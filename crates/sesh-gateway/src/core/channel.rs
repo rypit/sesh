@@ -106,7 +106,7 @@ impl Kernel {
     async fn chats_quiet(&self) {
         loop {
             let busy = async {
-                let mut c = self.pool.conn().await.ok()?;
+                let mut c = self.pool.sweep().await.ok()?;
                 let tx = c.begin(Scope::all_owners()).await.ok()?;
                 let r = tx
                     .rows()

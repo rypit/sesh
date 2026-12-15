@@ -52,6 +52,7 @@ pub const EVAL_USER: &str = "sam";
 const FAKES: &str = "http://fakes:8000";
 /// The gateway's database role, as `sesh up` makes it.
 const GATEWAY_ROLE: &str = sesh_core::GATEWAY_DB_ROLE;
+const SWEEPER_ROLE: &str = sesh_core::SWEEPER_DB_ROLE;
 
 /// The eval project's own router (test-only, ADR 0043 d34): LiteLLM
 /// between the harness and the eval gateway on one side and the stub on
@@ -262,6 +263,8 @@ pub struct Prepared {
     pub admin_token: String,
     /// The gateway's database role's, in the eval's own Postgres.
     pub gateway_db_pw: String,
+    /// The gateway's sweeper login's (specs/086).
+    pub sweeper_db_pw: String,
     /// The eval Postgres's superuser's.
     pub db_pw: String,
     /// With the eval's own router: its secrets.
@@ -276,6 +279,7 @@ impl Prepared {
             self.ntfy_person_pw.clone(),
             self.admin_token.clone(),
             self.gateway_db_pw.clone(),
+            self.sweeper_db_pw.clone(),
             self.db_pw.clone(),
         ];
         if let Some(r) = &self.router {
@@ -383,6 +387,7 @@ pub fn prepare(
         ntfy_person_pw: person_pw,
         admin_token: secrets::random_token()?,
         gateway_db_pw: secrets::random_token()?,
+        sweeper_db_pw: secrets::random_token()?,
         db_pw: secrets::random_token()?,
         router,
     })
@@ -426,27 +431,33 @@ fn start_own_router(
     Ok((url, keys.eval))
 }
 
-/// The gateway's role and database in the eval's own Postgres, as the
-/// superuser; the role's password goes as a psql variable on stdin.
-pub fn database_sql(gateway_pw: &str) -> Result<String> {
-    if gateway_pw.is_empty() || gateway_pw.contains(['\'', '\\', '\n', '\r']) {
-        bail!("the eval gateway's database password isn't plain");
+/// The gateway's two logins (its own and its sweeper's, specs/086) and
+/// its database in the eval's own Postgres, as the superuser; the
+/// passwords go as psql variables on stdin.
+pub fn database_sql(gateway_pw: &str, sweeper_pw: &str) -> Result<String> {
+    for pw in [gateway_pw, sweeper_pw] {
+        if pw.is_empty() || pw.contains(['\'', '\\', '\n', '\r']) {
+            bail!("the eval gateway's database password isn't plain");
+        }
     }
     Ok(format!(
-        "\\set ON_ERROR_STOP on\n\\set gateway_pw '{gateway_pw}'\n\
+        "\\set ON_ERROR_STOP on\n\\set gateway_pw '{gateway_pw}'\n\\set sweeper_pw '{sweeper_pw}'\n\
          CREATE ROLE {GATEWAY_ROLE} LOGIN PASSWORD :'gateway_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\n\
+         CREATE ROLE {SWEEPER_ROLE} LOGIN PASSWORD :'sweeper_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\n\
+         GRANT {GATEWAY_ROLE} TO {SWEEPER_ROLE};\n\
          CREATE DATABASE gateway;\n\
          REVOKE CONNECT ON DATABASE gateway FROM PUBLIC;\n\
-         GRANT CONNECT ON DATABASE gateway TO {GATEWAY_ROLE};\n"
+         GRANT CONNECT ON DATABASE gateway TO {GATEWAY_ROLE};\n\
+         GRANT CONNECT ON DATABASE gateway TO {SWEEPER_ROLE};\n"
     ))
 }
 
 /// Makes the gateway's database fresh from the gateway image's schema:
 /// the role and the database, every step in order, every part's rights.
-pub fn make_database(compose: &dyn Compose, gateway_pw: &str) -> Result<()> {
+pub fn make_database(compose: &dyn Compose, gateway_pw: &str, sweeper_pw: &str) -> Result<()> {
     let schema = crate::gateway_image::schema(compose)?;
     compose
-        .exec_sql("sesh", &database_sql(gateway_pw)?)
+        .exec_sql("sesh", &database_sql(gateway_pw, sweeper_pw)?)
         .context("making the eval gateway's database")?;
     let mut sql =
         String::from("\\set ON_ERROR_STOP on\nREVOKE CREATE ON SCHEMA public FROM PUBLIC;\n");
@@ -968,6 +979,10 @@ pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
             "SESH_EVAL_GATEWAY_DB_PASSWORD".to_string(),
             get(|p| &p.gateway_db_pw),
         ),
+        (
+            "SESH_EVAL_SWEEPER_DB_PASSWORD".to_string(),
+            get(|p| &p.sweeper_db_pw),
+        ),
         ("SESH_EVAL_DIR".to_string(), rdir.display().to_string()),
         ("SESH_EVAL_PORT".to_string(), EVAL_PORT.to_string()),
         (
@@ -1276,7 +1291,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     compose
         .up(&["postgres"])
         .context("can't start the eval's database (are the sesh images built?)")?;
-    make_database(&compose, &prepared.gateway_db_pw)?;
+    make_database(&compose, &prepared.gateway_db_pw, &prepared.sweeper_db_pw)?;
     // The router the harness talks to, and its key: the household's, or
     // the eval's own, started first so the gateway starts with its key.
     let (router, key) = match prepared.router.as_mut() {
@@ -1543,10 +1558,11 @@ mod tests {
         .iter()
         .map(|f| std::fs::read_to_string(rdir.join(f)).unwrap())
         .collect();
-        for pw in [&p.gateway_db_pw, &p.db_pw, &p.admin_token] {
+        for pw in [&p.gateway_db_pw, &p.sweeper_db_pw, &p.db_pw, &p.admin_token] {
             assert!(pw.len() > 20 && !all_files.contains(pw.as_str()));
         }
         assert_ne!(p.gateway_db_pw, p.db_pw);
+        assert_ne!(p.gateway_db_pw, p.sweeper_db_pw);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1649,7 +1665,7 @@ mod tests {
     #[test]
     fn the_gateways_database_is_made_from_the_gateway_images_schema() {
         let compose = crate::host::fake::FakeCompose::default();
-        make_database(&compose, "pw-123").unwrap();
+        make_database(&compose, "pw-123", "pw-789").unwrap();
         let calls = compose.calls.borrow().clone();
         assert_eq!(
             calls,
@@ -1659,11 +1675,15 @@ mod tests {
                 "sql gateway".to_string(),
             ]
         );
-        let sql = database_sql("pw-123").unwrap();
+        let sql = database_sql("pw-123", "pw-789").unwrap();
         assert!(sql.contains("\\set gateway_pw 'pw-123'") && sql.contains(":'gateway_pw'"));
+        assert!(sql.contains("\\set sweeper_pw 'pw-789'") && sql.contains(":'sweeper_pw'"));
         assert!(sql.contains("CREATE ROLE sesh_gateway LOGIN") && sql.contains("NOBYPASSRLS"));
+        assert!(sql.contains("CREATE ROLE sesh_sweeper LOGIN"));
+        assert!(sql.contains("GRANT sesh_gateway TO sesh_sweeper;"));
         for bad in ["", "a'b", "a\\b", "a\nb"] {
-            assert!(database_sql(bad).is_err(), "{bad:?}");
+            assert!(database_sql(bad, "ok").is_err(), "{bad:?}");
+            assert!(database_sql("ok", bad).is_err(), "{bad:?}");
         }
     }
 

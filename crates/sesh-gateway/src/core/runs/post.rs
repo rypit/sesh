@@ -273,7 +273,7 @@ impl Scheduler {
     /// Every note waiting to be posted, oldest first: the core's read
     /// across owners.
     async fn notes(&self) -> Result<Vec<Note>, data::Error> {
-        let mut conn = self.kernel.pool.conn().await?;
+        let mut conn = self.kernel.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx
             .rows()
@@ -339,7 +339,7 @@ impl Scheduler {
     /// Every result waiting to be posted, oldest first: the core's read
     /// across owners.
     async fn waiting(&self) -> Result<Vec<Waiting>, data::Error> {
-        let mut conn = self.kernel.pool.conn().await?;
+        let mut conn = self.kernel.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx
             .rows()
