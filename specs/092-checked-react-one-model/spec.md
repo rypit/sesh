@@ -2,7 +2,7 @@
 
 - **Feature**: 092-checked-react-one-model
 - **Date**: 2026-12-17
-- **Status**: Draft, for review before any build
+- **Status**: Reviewed; building (the person's go-ahead, 2026-12-17)
 - **Decision**: ADR 0088 (jobs: one core model for every request; the
   gateway gates every observation and keeps every job's plan; the goal
   feature goes)
@@ -137,7 +137,10 @@ feature is removed.
   schedule they set up. No agent action starts, sizes or resizes a job.
 - FR-004 One background run per agent stays (ADR 0029), and never
   during a chat's. A long job's runs are the scheduler's background
-  runs; a quick or working job's one run is the chat turn.
+  runs; a quick or working job's one run is the chat turn. The core is
+  a source of the scheduler's work for long jobs, beside the features'
+  run sources: a running long job is due when it has no run, and an
+  answer's or a login's follow-up run is its next run.
 - FR-005 Every run belongs to one job. An ask made in a run names its
   job and, for a schedule's job, the schedule (ADR 0087's run source,
   now a job).
@@ -155,10 +158,11 @@ feature is removed.
   feature and action the agent is offered, whether it changes
   something, whether it needs an earlier step's result, whether it
   waits on someone or something outside, a title in at most 60
-  characters, a one-line description in at most 120, and a check in at
-  most 120 characters. The gateway's parser keeps only steps whose action the
-  agent is offered and whose scope a rule can hold (carried from #221),
-  and drops the rest with a count.
+  characters, a one-line description (`about`) in at most 120, and a check in at
+  most 120 characters. The gateway's parser keeps only steps whose
+  action the agent is offered (carried from #221), and drops the rest
+  with a count. A step whose action offers no standing rule is kept; it
+  can only ask each time (FR-050).
 - FR-012 Code reads the size from the plan's shape only (steps, distinct
   features, changes that ask, dependent steps, outside waits). The
   limits are settings (`jobs.quick_max`, `jobs.working_max`) whose
@@ -167,8 +171,8 @@ feature is removed.
   takes longer than its budget, makes the job quick with no plan. Its
   turn runs as today; a chat turn never waits on planning past the
   budget.
-- FR-014 A schedule's template is planned once, when it is set up, and
-  again only when its request changes.
+- FR-014 A schedule's template is planned once, when it is set up. A
+  schedule's request never changes; a new request is a new schedule.
 
 ### Runs
 
@@ -190,8 +194,10 @@ feature is removed.
 ### The observation gate (every action)
 
 - FR-030 Every result the agent receives passes the gate in
-  `core/agents`, which writes a short envelope in the gateway's words
-  before the content, which stays under the untrusted header.
+  `core/agents`, by a tool call or through `execute`'s `/call`, which
+  writes a short envelope in the gateway's words before the content,
+  which stays under the untrusted header. The envelope carries the
+  result's record entry id, which `job_report` cites (FR-040).
 - FR-031 **Failed**: a refusal, time-out, rate limit or bad arguments
   becomes a closed reason with fixed words saying what failed and what
   to try next. It is sent as a tool error, not thrown text.
@@ -204,17 +210,22 @@ feature is removed.
   ask for a narrower part.
 - FR-035 **Repeat**: the gate keeps a hash of action, arguments and
   result per job, across its runs. A repeat names the earlier step it
-  matches; the third repeat in a run ends the run as stalled.
+  matches; from the third repeat in a run, the gateway refuses every
+  further call in that run with fixed words, and the run's end is
+  recorded as stalled (the action limit itself stays the runtime's).
 - FR-036 **Outside text**: a result that carries words its feature
   didn't write (as the feature declares) and shows signs of
-  instructions, tool names or addresses sesh hasn't seen (the
-  `core/links` check) is flagged. The flag names the sign, never the
+  instructions, tool names, or addresses that appear first in this
+  result and not in the person's request (the `core/links` parser) is
+  flagged. The flag names the sign, never the
   words.
 - FR-037 **Shape**: a feature may declare its result's fields; the gate
   passes only those, with their ids.
 - FR-038 **Taint**: once a run receives a flagged result, standing
-  rules and approvals stop deciding for the rest of that run; every
-  change in it asks. The ask says the run read outside text.
+  rules and a job's approvals stop deciding for the rest of that run:
+  every change that a rule could have let through asks. A change
+  declared never to ask is unchanged. The ask says the run read outside
+  text.
 - FR-039 After each result in a working or long run, the model writes a
   short observation note (what the result showed for the current step,
   whether its check is met, what comes next) as a typed field on its
@@ -232,8 +243,9 @@ feature is removed.
   cannot reopen or rewrite a done step.
 - FR-042 A job ends `done` only when every step is done, or skipped
   with a reason. A long job whose run replies without that, or a
-  working job whose turn ends without it, ends `unchecked`, naming the
-  open steps in the gateway's status line.
+  working job whose turn ends without it, ends `unchecked`; the
+  gateway's status line counts the open steps in its own words and
+  names none (their titles are on the plan card).
 - FR-043 A long job's run that changes no step's state, or ends on
   repeats, adds one to the job's stall counter; a step done resets it.
 - FR-044 At two stalls, the next run is a replan run: it is offered
@@ -249,7 +261,8 @@ feature is removed.
   start card for the same job made long, its plan and facts kept.
 - FR-048 **The plan card.** Working and long jobs show it; a quick
   job shows none. It is drawn from a new closed block in the card
-  model, `Tracker`: one row per step with its state (`open`, `doing`,
+  model, `Tracker` (the existing `Steps` block stays a plain numbered
+  list): one row per step with its state (`open`, `doing`,
   `done`, `skipped`, `stuck`), its title and its description, then
   the done check's row in fixed words ("Final review"). Titles and
   descriptions are the planning call's words: `Outside`, shown only
@@ -262,9 +275,13 @@ feature is removed.
 ### Approvals (on the start card)
 
 - FR-050 For each change step of a long job, the start card offers let
-  it, ask each time, or never. "Let it" and "never" become standing
-  rules bound to that job, or that schedule, through its run source
-  (carried from #221). A rule bound to a job ends with it.
+  it, ask each time, or never. Each row shows the action's declared
+  prompt and the rule's scope in the gateway's words; the step's title
+  appears only as quoted outside text. A step whose action offers no
+  standing rule offers only "ask each time". "Let it" and "never" become
+  standing rules bound to that job, or that schedule, through its run
+  source (carried from #221, branch claude/project-thread-58sd8z-dry-run).
+  A rule bound to a job ends with it.
 - FR-051 The card asks nothing for read steps.
 - FR-052 Taint (FR-038) overrides a bound rule.
 - FR-053 A schedule's approvals apply to the jobs its firings make,
@@ -276,9 +293,11 @@ feature is removed.
 
 - FR-060 A schedule stores a when (its trigger, as today) and the id of
   its template in the core.
-- FR-061 Setting up a schedule plans its request (FR-014). A quick or
-  working template is shown in the schedule's card as today; a long one
-  is shown on the start card, with the timing.
+- FR-061 Setting up a schedule plans its request (FR-014):
+  `schedule.propose` hands the request to the core's planning seam
+  before it asks. A quick or working template is shown in the schedule's
+  ask as today; for a long one, the core's start card, with the timing,
+  is the ask, and its yes saves the schedule.
 - FR-062 The schedule feature declares a source of jobs: when its
   trigger is due it hands the core the template id and the firing, and
   the core makes the job. A long schedule's job starts `running` with
@@ -300,8 +319,8 @@ feature is removed.
   without that press. A job that started from a playbook and finished
   after a replan may update it, on the same press.
 - FR-072 The planning call is shown the person's playbooks that best
-  match a request, found by the shared index (a declared searchable
-  kind). If the call picks one, code checks its slots fill and its
+  match a request, found by the shared index (a searchable kind the
+  core declares for templates, beside `core::index::WORK`). If the call picks one, code checks its slots fill and its
   actions are still offered; the start card says "Same as last time".
 - FR-073 A playbook that stalls twice in a row is marked; its next use
   plans fresh.

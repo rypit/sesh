@@ -42,7 +42,8 @@ deleted with it.
   (where it was learned). At most 40 per job.
 
 **observations**: per run, for the gate.
-- `job`, `run`, `n`, `action`, `hash` (action, arguments and result),
+- `run`, `n`, `action`, `hash`; `job` from T020 on (the gate works
+  per run until jobs exist) (action, arguments and result),
   `verdict` (`ok` | `failed:<reason>` | `waiting` | `empty` | `cut` |
   `repeat:<n>` | `outside`), `note` (the model's note, at most 300
   characters, untrusted)
@@ -55,18 +56,22 @@ deleted with it.
   and kinds), `approvals`, `size`
 - `uses`, `finished`, `stalls_in_a_row`, `marked` (bool), `saved_at`,
   `from_job`
-- Playbooks are a declared searchable kind in the shared index, by name
-  and request.
+- Playbooks are a searchable kind the core declares in the shared
+  index (beside `core::index::WORK`), by name and request.
 
-**runs** (the run record, `core/runs/`): each run gains `job`;
-`SourceKind` and `Background` lose `Goal`.
+**runs** (the run record, `core/runs/`): each run gains `job`. Each
+record entry (`run_entries`) keeps its `id`, which the gate's envelope
+shows to the agent and `job_report` cites; the gateway checks a cited
+id's run belongs to the job (FR-041). (`Goal` already left
+`SourceKind` and `Background` in T000.)
 
 ## Schedule (`features/schedule`)
 
 - `schedules` keeps its trigger, chat and state; its stored request
-  moves into its template, and it gains `template` (the core template's
+  (never changed: a new request is a new schedule) moves into its
+  template, and it gains `template` (the core template's
   id). Each firing records the job it made.
 
-## Removed
+## Removed (T000, done)
 
 - `features/goal`: `goals`, `goal_checkpoints` and the `next` note.
