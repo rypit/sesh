@@ -1,74 +1,83 @@
-# Tasks: Checked ReAct and one model
+# Tasks: Jobs
 
 Each numbered part is one PR, its tests written first and seen failing.
 No part starts until the person has reviewed this spec. Phase 0 comes
 first; each later part must move its success criterion on the eval's
-goal tasks, or it is dropped.
+long tasks, or it is dropped.
 
-## Phase 0: measure (no change to how goals run)
+## Phase 0: measure (nothing changes)
 
-- [ ] T001 Eval goal tasks (FR-090, FR-091): 8 to 12 goal tasks in
+- [ ] T001 Eval long tasks (FR-090, FR-091): 8 to 12 long tasks in
   `eval/suite.rs`, fakes that fail, return nothing, repeat, inject and
   need an approval part way; 3 or more quick lookups that must not
-  become goals; each labelled with its smallest finishing tier; scores
+  become long; each labelled with its smallest finishing size; scores
   for finished correctly, finished falsely, loops, runs, actions and
-  tier.
-- [ ] T002 Baseline (FR-092): run on main, on the stub and on the
-  reference Mac's model; sort failures into the spec's three causes;
-  record the numbers in research.md and set SC-001's target. Needs the
-  reference Mac.
+  size.
+- [ ] T002 Baseline (FR-092): run on main, with today's goal feature, on
+  the stub and on the reference Mac's model; sort failures into the
+  spec's three causes; record the numbers in research.md and set
+  SC-001's target. Needs the reference Mac.
 - [ ] T003 Update this spec and ADR 0088 from the baseline; reorder
   phases 1 and 2 if the numbers say so.
 
 ## Phase 1: the observation gate
 
-- [ ] T010 Envelope for failed, waiting and empty (FR-010 to FR-013):
+- [ ] T010 Envelope for failed, waiting and empty (FR-030 to FR-033):
   tests first that each closed reason reaches the agent as a tool error
   in fixed words; features declare "empty"; the conformance walk draws
   every envelope with hostile content after it.
-- [ ] T011 Repeats and early stop (FR-015): tests first that a repeat
-  names its earlier step and the third ends the run stalled; the
-  `observations` table.
-- [ ] T012 Cut and shape (FR-014, FR-017).
-- [ ] T013 Outside text and taint (FR-016, FR-018): tests first that an
+- [ ] T011 Repeats and early stop (FR-035), per run until jobs exist:
+  tests first that a repeat names its earlier step and the third ends
+  the run stalled; the `observations` table.
+- [ ] T012 Cut and shape (FR-034, FR-037).
+- [ ] T013 Outside text and taint (FR-036, FR-038): tests first that an
   inject task's change asks under a standing rule after a flagged
   result, and that the flag never repeats the words.
 
-## Phase 2: the ledger
+## Phase 2: jobs
 
-- [ ] T020 A schedule starts work (FR-050 to FR-053): the goal feature
-  declares it starts goals; a schedule names no feature; tests that a
-  goal-sized occurrence starts a goal from the approved plan.
-- [ ] T021 Plan and facts, recited (FR-030, FR-032): tables and typed
-  actions; another owner's plan and facts refused (negative test).
-- [ ] T022 Structured checkpoint and evidence ticks (FR-033, FR-034):
-  tests that a tick citing another goal's, a failed, or another
-  action's entry is refused.
-- [ ] T023 Done check and status line (FR-036): "finished without
-  checking" names open steps.
-- [ ] T024 Stalls, replan and the stuck card (FR-035, FR-037).
+- [ ] T020 Every chat turn is a quick job (FR-001, FR-002, FR-004 to
+  FR-006, FR-020): `core/jobs/`, the `jobs` table, a run's source is a
+  job; another owner's job refused (negative test); nothing the person
+  sees changes.
+- [ ] T021 Planning and size (FR-010 to FR-013): the planning call, the
+  parser carried from #221, the size read in code; quick on any failure
+  or past the budget; size defaults from T001's labels; SC-005, SC-006.
+  Working jobs follow their recited plan and report steps (FR-021,
+  FR-040, FR-041).
+- [ ] T022 The start card and approvals (FR-003, FR-050 to FR-052,
+  FR-054): carry #221's bound rules, choices and card from its kept
+  branch; tests that a bound rule ends with its job, that taint
+  overrides it, and that no agent tool starts or resizes a job.
+- [ ] T023 Long jobs (FR-022 to FR-024, FR-040 to FR-042, FR-045,
+  FR-046, FR-080, FR-081): one step per run, recited; `job_report`;
+  evidence ticks; the done check and "finished without checking"; tests
+  that a tick citing another job's, a failed, or another action's entry
+  is refused. Removes the `goal` feature, its fake and eval task, and
+  `Goal` from runs, in the same PR.
+- [ ] T024 Stalls, replan and the stuck card (FR-043, FR-044).
+- [ ] T025 The backstop (FR-047): a quick or working job that runs out
+  offers the start card with its plan and facts.
 
 ## Phase 3: extend
 
-- [ ] T030 The observation note as a typed field (FR-019), with
+- [ ] T030 Schedules make jobs (FR-014, FR-053, FR-060 to FR-063): the
+  schedule feature declares a source of jobs and holds a template id; a
+  long schedule's jobs start with its approvals and no start card.
+- [ ] T031 The observation note as a typed field (FR-039), with
   structured output where the inference server offers it.
-- [ ] T031 Plan at intake, approvals on the start card (FR-031,
-  FR-040 to FR-043): carry #221's `run_source` rules, parser, choices
-  and card from its kept branch; tests that a bound rule ends with its
-  goal and that taint overrides it.
-- [ ] T032 Optional done judge, only if T002 or later evals show
+- [ ] T032 Playbooks (FR-064, FR-070 to FR-074): templates of kind
+  playbook, searchable kind, done card's offer, "Same as last time",
+  marking; another owner's playbook refused (negative test).
+- [ ] T033 Optional done judge, only if T002 or later evals show
   proof-by-record misses claims code can't test.
-- [ ] T033 Size and route (FR-001 to FR-006): the sizing call, the score
-  and tiers, the backstop; tier defaults from T001's labels; SC-005,
-  SC-006.
-- [ ] T034 Playbooks (FR-060 to FR-065): table, searchable kind, done
-  card's offer, "Same as last time", marking; another owner's playbook
-  refused (negative test).
 
 ## With the parts that need them
 
-- [ ] T090 `specs/037-features-and-core/vocabulary.md`: the one model's
-  terms (with T020).
-- [ ] T091 `contracts/core.md`, `docs/architecture/solutions-architecture.md`
-  and the diagram (with T010, T031 and T034).
+- [ ] T090 `specs/037-features-and-core/vocabulary.md`: job, size, step,
+  template and playbook; goal as the person's word (with T020 and
+  T023).
+- [ ] T091 `contracts/core.md`, `AGENTS.md`'s feature list,
+  `docs/architecture/solutions-architecture.md` and the diagram (with
+  T010, T020, T023 and T032).
 - [ ] T092 `make screenshots` for each new card.
