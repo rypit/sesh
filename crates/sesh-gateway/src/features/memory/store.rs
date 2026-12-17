@@ -44,7 +44,7 @@ pub struct Change {
     pub kind: String,
     /// The agent's id; none for the person or the operator.
     pub agent: Option<String>,
-    /// `chat`, `schedule`, `goal`, `card` or `operator`.
+    /// `chat`, `schedule`, `card` or `operator`.
     pub place: String,
     pub at: i64,
 }
@@ -246,7 +246,6 @@ fn source(cx: &Cx<'_>) -> (Option<String>, &'static str) {
             Some(agent.0.clone()),
             match cx.run.as_ref().map(|r| r.kind) {
                 Some(SourceKind::Schedule) => "schedule",
-                Some(SourceKind::Goal) => "goal",
                 _ => "chat",
             },
         ),

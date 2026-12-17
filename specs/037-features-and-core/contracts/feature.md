@@ -61,7 +61,7 @@ One `Action` per read or change, whatever surface reaches it:
   has no comment; each thing is said once; never write that the
   person is asked (the core's "May ask the person." does).
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
-  repeat_safe, confirms, done })`: none has a default. Memory's changes
+  confirms, done, check, counts })`: none has a default. Memory's changes
   never ask (`Ask::Never`): one owner's notes, nothing shared.
   `news.add` asks every time (`Ask::Always`), offers standing rules
   matched on the feed's site, and declares `check:

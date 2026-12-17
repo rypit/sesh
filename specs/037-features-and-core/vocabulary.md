@@ -89,17 +89,19 @@ For the owner's activity, never for the audit log.
 *Today*: `task_steps`, written by `task::record_step` from `calls.rs`,
 for background work only; a chat turn leaves none.
 
-**What starts a run.** Exactly three things.
+**What starts a run.** Exactly two things, and a person's answer to an
+ask a run ended waiting on starts the run that follows it (ADR 0043
+d19).
 
 - A **chat**: the person sends a message. *Today*: `gw/relay.rs`.
 - A **schedule**: the clock says so. *Today*: the `schedule` connector
   and `gw/schedule/`.
-- A **goal**: an errand that takes several runs; it holds what remains
-  and starts the next run until it is done. *Today*: a long task
-  (`long_tasks`, the `task` connector, `gw/task/`), worked in "pieces".
+
+A third, the **goal** (an errand that took several runs), was removed
+by ADR 0088.
 
 **Scheduler.** The part of the core that starts the runs no message
-starts (a schedule's, a goal's): one at a time, never during a chat's
+starts (a schedule's, an answer's): one at a time, never during a chat's
 run. A peer of the chat relay.
 *Today*: `schedule::scheduler`, started in `gw/main.rs`.
 

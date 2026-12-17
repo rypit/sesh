@@ -15,9 +15,6 @@ pub enum Kind {
     Chat,
     /// The gateway started the turn for a schedule (specs/022).
     ScheduledRun,
-    /// The gateway started the turn as a run toward a goal (specs/023,
-    /// specs/037).
-    Goal,
 }
 
 /// Whether the memory paragraph tells the agent to mark profile facts:
@@ -53,9 +50,6 @@ pub fn block_with(
     let turn = match kind {
         Kind::Chat => format!("This is a live chat with {who}."),
         Kind::ScheduledRun => "This is a scheduled run. Nobody is in the chat.".to_string(),
-        Kind::Goal => {
-            "This is a run toward a goal your owner gave you. Nobody is in the chat.".to_string()
-        }
     };
     let mut settings = String::new();
     settings.push_str(&match &owner.language {
@@ -245,12 +239,6 @@ Reply in plain text or Markdown.";
         let b = block(&agent(&["search"]), &ana(), WHEN, None, Kind::ScheduledRun);
         assert!(b.contains("\nThis is a scheduled run. Nobody is in the chat.\n"));
         assert!(!b.contains("live chat"));
-        // A run toward a goal is told the same of the chat.
-        let t = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Goal);
-        assert!(t.contains(
-            "\nThis is a run toward a goal your owner gave you. Nobody is in the chat.\n"
-        ));
-        assert!(!t.contains("live chat") && !t.contains("scheduled run"));
     }
 
     #[test]
@@ -292,7 +280,7 @@ Reply in plain text or Markdown.";
 
     #[test]
     fn the_data_line_is_always_there() {
-        for kind in [Kind::Chat, Kind::ScheduledRun, Kind::Goal] {
+        for kind in [Kind::Chat, Kind::ScheduledRun] {
             for features in [&["search"][..], &["memory", "browser"][..]] {
                 let b = block(&agent(features), &ana(), WHEN, None, kind);
                 assert!(b.contains(DATA_LINE));
@@ -329,7 +317,7 @@ Reply in plain text or Markdown.";
         // research R9: the largest block, at every limit.
         let mut a = agent(&[
             "memory", "library", "web", "wiki", "weather", "places", "news", "docs", "files",
-            "browser", "schedule", "goal",
+            "browser", "schedule",
         ]);
         a.name = "m".repeat(32);
         a.persona = Some("p".repeat(500));

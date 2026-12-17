@@ -160,8 +160,7 @@ pub const RECORD_HEADER: &str = "--- What you have done so far (the gateway's re
 const SHOWN_ENTRIES: usize = 40;
 const SHOWN_CHARS: usize = 200;
 
-/// "What you have done so far", for a goal's next run or a follow-up
-/// run: the record, bounded, under the core's untrusted header. Empty
+/// "What you have done so far", for a follow-up run: the record, bounded, under the core's untrusted header. Empty
 /// when there is nothing to tell.
 pub fn so_far(entries: &[Entry]) -> String {
     if entries.is_empty() {

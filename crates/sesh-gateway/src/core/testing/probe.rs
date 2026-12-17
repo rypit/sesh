@@ -8,7 +8,8 @@
 //! - `remove`: a change that always asks, with no standing rule.
 //! - `send`: a change that asks per call (unless `quiet`), with a
 //!   standing rule scoped to the URL's host.
-//! - `touch`: a change that never asks and is safe to repeat.
+//! - `touch`: a change that never asks (a hook answers it as already
+//!   done while an item reads `skip`).
 //! - `later`: a change that adds an item and deferred work (`mark`) for
 //!   it; `fail` makes it refuse after it did, so both must roll back.
 //! - `show`: a read whose outcome carries informing effects: a card
@@ -51,7 +52,7 @@ use crate::core::input::NoArgs;
 use crate::core::outside::Req;
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::refs::NewFile;
-use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource};
+use crate::core::runs::{Background, Due, Ended, Posting, RunSource};
 use crate::core::seams::model::{Content, Kind as ModelKind, RERANK, Reply};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -89,7 +90,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: false,
                 confirms: true,
                 done: Words::new("added"),
                 check: None,
@@ -124,7 +124,6 @@ pub(crate) static PROBE: Feature = Feature {
                     }],
                 }),
                 standing: false,
-                repeat_safe: false,
                 confirms: true,
                 done: Words::new("removed"),
                 check: None,
@@ -169,7 +168,6 @@ pub(crate) static PROBE: Feature = Feature {
                     asks_unless_quiet,
                 ),
                 standing: true,
-                repeat_safe: false,
                 confirms: false,
                 done: Words::new("sent"),
                 check: Some(crate::checked!(send_check)),
@@ -185,7 +183,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: true,
                 confirms: true,
                 done: Words::new("marked"),
                 check: None,
@@ -201,7 +198,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: false,
                 confirms: true,
                 done: Words::new("added"),
                 check: None,
@@ -224,7 +220,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: false,
                 confirms: true,
                 done: Words::new("pinned"),
                 check: None,
@@ -262,7 +257,6 @@ pub(crate) static PROBE: Feature = Feature {
                     }],
                 }),
                 standing: false,
-                repeat_safe: false,
                 confirms: true,
                 done: Words::new("forgotten"),
                 check: None,
@@ -278,7 +272,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: true,
                 confirms: true,
                 done: Words::new("marked"),
                 check: None,
@@ -315,7 +308,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: true,
                 confirms: true,
                 done: Words::new("kept"),
                 check: None,
@@ -331,7 +323,6 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: true,
                 confirms: true,
                 done: Words::new("removed"),
                 check: None,
@@ -435,7 +426,6 @@ pub(crate) static PROBE: Feature = Feature {
                 owner    text NOT NULL,
                 id       text NOT NULL,
                 agent    text NOT NULL,
-                kind     text NOT NULL,
                 request  text NOT NULL,
                 chat     text,
                 post     boolean NOT NULL DEFAULT true,
@@ -1030,11 +1020,7 @@ const RUN_WORDS: Words = Words::new("This is a probe run. Do what the request sa
 
 fn due_of(r: &crate::core::data::Row) -> Due {
     Due {
-        kind: if r.get::<_, String>("kind") == "goal" {
-            Background::Goal
-        } else {
-            Background::Schedule
-        },
+        kind: Background::Schedule,
         id: r.get("id"),
         agent: AgentId(r.get("agent")),
         words: RUN_WORDS,
@@ -1053,7 +1039,7 @@ impl RunSource for Runs {
             let rows = cx
                 .rows
                 .query(
-                    "SELECT id, agent, kind, request, chat FROM probe_due WHERE state = 'due' ORDER BY id",
+                    "SELECT id, agent, request, chat FROM probe_due WHERE state = 'due' ORDER BY id",
                     &[],
                 )
                 .await?;
@@ -1071,7 +1057,7 @@ impl RunSource for Runs {
             let r = cx
                 .rows
                 .query_opt(
-                    "SELECT id, agent, kind, request, chat FROM probe_due \
+                    "SELECT id, agent, request, chat FROM probe_due \
                      WHERE id = $1 AND state <> 'cancelled'",
                     &[&id],
                 )
@@ -1101,21 +1087,16 @@ impl RunSource for Runs {
         e: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>> {
         Box::pin(async move {
-            // A goal waits on its ask, and is due again after a failure;
-            // anything else has run.
-            let state = match (&e.kind, &e.end) {
-                (Background::Goal, End::Waiting(_)) => "waiting",
-                (Background::Goal, End::Failed) => "due",
-                _ => "ran",
-            };
+            // As a schedule's run does, every end, a wait on an ask or a
+            // failure too, records the run and leaves the row until it is
+            // made due again; an answer's follow-up resumes it.
             let r = cx
                 .rows
                 .query_one(
-                    "UPDATE probe_due SET state = $2, runs = runs + 1, last_end = $3, last_why = $4, \
-                     changed = $5 WHERE id = $1 RETURNING post",
+                    "UPDATE probe_due SET state = 'ran', runs = runs + 1, last_end = $2, \
+                     last_why = $3, changed = $4 WHERE id = $1 RETURNING post",
                     &[
                         &e.id,
-                        &state,
                         &e.end.as_str(),
                         &e.why.map(|w| w.as_str()),
                         &e.changed,

@@ -55,7 +55,7 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-APR-033 | `kernel/tests.rs::an_unanswered_ask_is_no_error_and_a_channel_down_refuses`; `agents/tests.rs::execute_runs_in_the_run_in_progress_and_says_what_the_core_did` |
 | L-APR-034 | `kernel/tests.rs::an_asks_secret_reaches_only_the_approval_channel`; `runs/tests.rs::no_notification_names_anything_of_the_call`; `notify.rs::tests::every_word_is_the_cores_and_the_link_is_the_ask_cards_with_its_secret_in_the_fragment`; `seams/ntfy.rs::tests::a_message_goes_to_its_topic_with_one_view_action_or_none` |
 | L-APR-037 | `kernel/tests.rs::an_agent_may_hold_only_so_many_asks` |
-| L-APR-042 | `kernel/tests.rs::a_run_grants_nothing`; `runs/tests.rs::a_goal_that_asks_waits_and_its_follow_up_is_its_next_run` |
+| L-APR-042 | `kernel/tests.rs::a_run_grants_nothing`; `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted` |
 | L-APR-043 | `kernel/tests.rs::standing_rules_decide_only_calls_that_would_ask` |
 | L-APR-044 | `kernel/tests.rs::when_the_rules_cant_be_read_the_call_asks` |
 | L-APR-045 | `kernel/tests.rs::a_rule_covers_a_call_only_when_every_value_matches`; `crates/sesh-gateway/src/core/policy.rs::tests::hosts_match_exactly_or_with_their_subdomains` (no address kind: d29) |
@@ -95,12 +95,12 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-ISO-025 | `runs/tests.rs::no_notification_names_anything_of_the_call` (only that owner answers: `kernel/tests.rs::a_wrong_secret_decides_nothing_and_an_unknown_ask_is_not_found`; another person's grant on the ask decides nothing: `cards/tests.rs::an_asks_card_shows_the_question_and_the_call_and_answers_it`) |
 | L-ISO-076 | `runs/tests.rs::a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat`; `seams/webui/tests.rs::a_post_goes_into_the_owners_own_chat_linked_to_its_parent_with_its_cards_beside_the_text` |
 | L-UNT-012 | `runs/tests.rs::the_scheduler_runs_one_background_run_per_agent_and_never_beside_another`; `runs/tests.rs::a_run_is_never_started_for_an_agent_gone_or_without_the_feature`; `relay/tests.rs::a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far` (a chat's) |
-| L-UNT-028 | `runs/tests.rs::a_goals_next_run_is_told_what_it_did_so_far_as_untrusted` |
+| L-UNT-028 | `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted` |
 | L-UNT-029 | `runs/tests.rs::the_status_line_comes_from_the_record_alone`; `runs/tests.rs::only_the_core_posts_a_result_into_the_owners_own_chat` |
 | L-UNT-045 | `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit`; `cards/tests.rs::an_asks_card_shows_the_question_and_the_call_and_answers_it` (the agent is given no card address); `agents/tests.rs::execute_runs_in_the_run_in_progress_and_says_what_the_core_did`; `hooks.rs::tests::each_hook_is_called_at_its_moment_and_held_to_its_contract` |
-| L-OTH-013 | `runs/tests.rs::the_scheduler_runs_one_background_run_per_agent_and_never_beside_another`; `runs/tests.rs::a_goals_next_run_is_told_what_it_did_so_far_as_untrusted`; `relay/tests.rs::a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far` (a chat's) |
+| L-OTH-013 | `runs/tests.rs::the_scheduler_runs_one_background_run_per_agent_and_never_beside_another`; `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted`; `relay/tests.rs::a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far` (a chat's) |
 | L-OPS-050 | `runs/tests.rs::while_open_webui_cant_be_reached_results_wait_in_order` (the core's half; the doctor's: cli) |
-| L-APR-041 | `runs/tests.rs::a_goal_that_asks_waits_and_its_follow_up_is_its_next_run` (the goal's own state: T025) |
+| L-APR-041 | `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted` |
 | L-CRD-024 | `runs/tests.rs::a_show_is_never_refused_where_it_is_made_and_rides_on_the_result`; `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit` (the order beside a schedule's focused card: T024); `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` |
 | L-RUN-001 | `runs/tests.rs::the_scheduler_runs_one_background_run_per_agent_and_never_beside_another`; `seams/runtime.rs::tests::a_background_run_asks_with_the_runtimes_own_key_and_keeps_the_plain_reply`; `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` |
 | L-RUN-002 | `runs/tests.rs::the_scheduler_runs_one_background_run_per_agent_and_never_beside_another` (a skipped time is the schedule's: T024); `relay/tests.rs::a_chat_waits_for_the_agents_background_run` (a chat's side) |
@@ -111,10 +111,10 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-RUN-019 | `runs/tests.rs::no_notification_names_anything_of_the_call` |
 | L-RUN-022 | `runs/tests.rs::a_run_past_its_time_is_cut_short_not_failed` |
 | L-RUN-025 | `runs/tests.rs::an_agent_acts_only_in_a_run_of_its_own_in_progress` (the core's half; a goal's states: T025); `agents/tests.rs::without_a_run_in_progress_nothing_runs` |
-| L-RUN-026 | `runs/tests.rs::a_goals_next_run_is_told_what_it_did_so_far_as_untrusted` (the core's half; posting at the goal's end: T025) |
-| L-RUN-027 | `runs/tests.rs::a_change_an_earlier_run_of_the_goal_made_is_not_made_again` |
-| L-RUN-030 | `runs/tests.rs::a_goal_that_asks_waits_and_its_follow_up_is_its_next_run` (an approval; a site login: T023) |
-| L-RUN-031 | `runs/tests.rs::runs_cut_off_by_a_restart_fail_once_and_never_run_again`; `runs/tests.rs::a_goal_that_asks_waits_and_its_follow_up_is_its_next_run` |
+| L-RUN-026 | `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted` |
+| L-RUN-027 | Removed with the `goal` feature (ADR 0088). |
+| L-RUN-030 | `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted` (an approval); `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided` (a site login) |
+| L-RUN-031 | `runs/tests.rs::runs_cut_off_by_a_restart_fail_once_and_never_run_again`; `runs/tests.rs::a_schedules_run_that_asks_waits_and_its_follow_up_gets_the_record_as_untrusted` |
 | L-RUN-032 | `runs/tests.rs::a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat`; `runs/tests.rs::a_declined_or_expired_ask_starts_nothing_and_its_notice_waits`; `runs/tests.rs::an_ask_answered_while_its_run_goes_on_starts_no_other`; `runs/tests.rs::a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started` (a login provided: T023); `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` (end to end, through the ports) |
 | L-RUN-033 | `runs/tests.rs::a_show_is_never_refused_where_it_is_made_and_rides_on_the_result`; `memory/tests.rs::show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called` (`memory.show` in a schedule's run) |
 | L-RUN-034 | `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit` |

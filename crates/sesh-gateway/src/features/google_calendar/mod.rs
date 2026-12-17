@@ -93,7 +93,6 @@ macro_rules! asked {
             scope: &[],
             ask: Ask::Always($prompt),
             standing: false,
-            repeat_safe: false,
             confirms: true,
             done: Words::new($done),
             check: Some($check),

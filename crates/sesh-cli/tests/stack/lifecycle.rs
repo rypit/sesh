@@ -50,7 +50,7 @@ fn setup(s: &Stack, ben: bool) -> Vec<String> {
     s.agent(
         SAM,
         "sam",
-        "news,docs,memory,browser,schedule,goal,files,testgate",
+        "news,docs,memory,browser,schedule,files,testgate",
         true,
     );
     if ben {
@@ -325,7 +325,10 @@ pub(crate) fn restore_stack() {
     let people = s.people(&["sam"], &ENV);
     let sam_session = &people[0];
 
-    s.step("seed", "sam's things: a memory, a rule, a feed, a document, a login, a schedule, a goal, quiet hours");
+    s.step(
+        "seed",
+        "sam's things: a memory, a rule, a feed, a document, a login, a schedule and its run, quiet hours",
+    );
     let fact = "The spare key is under the blue flowerpot";
     let out = s.call(SAM, "memory_remember", json!({"fact": fact}));
     assert!(out.contains("\"result\""), "{out}");
@@ -356,22 +359,36 @@ pub(crate) fn restore_stack() {
         .newest_ask("sam", before)
         .act("yes", json!({"choice_0": "main"}));
     assert_eq!(st, 200, "{v}");
-    // A goal starts on its owner's yes, its request on the card (specs/071).
-    let before = s.notifications("sam").len();
-    let a = webui_chat(sam_session, SAM, "[agent:goal] compare them");
-    assert!(a.contains("keep working"), "{a}");
-    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
-    assert_eq!(st, 200, "{v}");
-    // The goal has run, and its runs have settled: one that ended between
-    // the archive and the reads after it would make them differ for no
-    // fault of the restore.
-    wait_until(240, "the goal has run and its runs have settled", || {
+    // The schedule runs now, and every run settles: one that ended
+    // between the archive and the reads after it would make them differ
+    // for no fault of the restore. Settled is nothing queued, running or
+    // waiting to be posted, as in the household's stack.
+    let settled = || {
         s.sql(
-            "SELECT (SELECT count(*) FROM runs WHERE source_kind = 'goal') > 0 \
-               AND (SELECT count(*) FROM goals WHERE state IN ('due', 'waiting')) = 0 \
-               AND (SELECT count(*) FROM runs WHERE state <> 'ended') = 0",
-        ) == "t"
-    });
+            "SELECT (SELECT count(*) FROM runs WHERE state <> 'ended' \
+             OR (post AND posted_at IS NULL)) \
+             + (SELECT count(*) FROM notes WHERE posted_at IS NULL)",
+        ) == "0"
+    };
+    wait_until(60, "the schedule's approval has settled", settled);
+    let listed: Value = serde_json::from_str(&s.sesh_ok(&["schedule", "list", "sam"])).unwrap();
+    let id = listed
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["name"] == "Ferry sailings"))
+        .and_then(|x| x["id"].as_str().map(str::to_string))
+        .unwrap_or_else(|| panic!("no schedule: {listed}"));
+    let ran = || {
+        s.sql(&format!(
+            "SELECT count(*) FROM runs WHERE source_kind = 'schedule' AND source = '{id}'"
+        ))
+    };
+    let ran_before = ran();
+    s.sesh_ok(&["schedule", "run", "sam", "--id", &id]);
+    wait_until(
+        240,
+        "the schedule has run and its runs have settled",
+        || ran() != ran_before && settled(),
+    );
     s.sesh_ok(&[
         "schedule",
         "set_notifications",
@@ -467,7 +484,6 @@ fn backup_and_restore(
         .find(|l| l.starts_with("INFISICAL_ENCRYPTION_KEY="))
         .expect("the store key")
         .to_string();
-    let goals_before = s.sesh_ok(&["goal", "list", "sam"]);
     let schedules_before = s.sesh_ok(&["schedule", "list", "sam"]);
     let runs_before = s.sql("SELECT count(*) FROM run_entries");
 
@@ -605,12 +621,8 @@ fn backup_and_restore(
         schedules_before,
         "L-OPS-021: the schedule"
     );
-    assert_eq!(
-        s.sesh_ok(&["goal", "list", "sam"]),
-        goals_before,
-        "L-OPS-021: the goal"
-    );
-    // Every record is back; a goal's next run may have added more since.
+    // Every record is back; the schedule's next run may have added more
+    // since.
     let (now, then): (u64, u64) = (
         s.sql("SELECT count(*) FROM run_entries").parse().unwrap(),
         runs_before.parse().unwrap(),

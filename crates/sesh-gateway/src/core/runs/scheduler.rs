@@ -21,7 +21,7 @@
 use super::post::Chats;
 use super::source::{Background, Due, Ended, Posting, RunSource, Why};
 use super::status::{Status, so_far};
-use super::{End, NewRun, Run, SourceKind, entries, entries_of, get, insert};
+use super::{End, NewRun, Run, SourceKind, entries, get, insert};
 use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
 use crate::core::cx::{Actor, AgentId, Cx, Owner, RunId};
 use crate::core::data::{self, Scope};
@@ -243,7 +243,6 @@ impl Scheduler {
         let now = k.now();
         let kind = match due.kind {
             Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
         };
         let allowed = self.may_run(&owner, &due.agent, Some(f.id));
         let (o, a, id, chat) = (
@@ -293,12 +292,7 @@ impl Scheduler {
                 .finish(&run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         }
-        let so_far = if kind == SourceKind::Goal {
-            self.so_far(&owner, kind, &due.id, Some(run.id)).await
-        } else {
-            String::new()
-        };
-        self.go(&run, due.words, due.request, so_far).await;
+        self.go(&run, due.words, due.request, String::new()).await;
     }
 
     async fn start_queued(&self, run: Run) {
@@ -381,7 +375,7 @@ impl Scheduler {
                     .await
                 {
                     Some(Some(due)) => (due.words, due.request),
-                    // Nothing to resume: a goal cancelled meanwhile.
+                    // Nothing to resume: its source ended meanwhile.
                     _ => return self.cancel(&run).await,
                 }
             }
@@ -394,24 +388,6 @@ impl Scheduler {
     /// posted, no source told.
     async fn cancel(&self, run: &Run) {
         let _ = self.kernel.cancel_run(&run.owner, run.id).await;
-    }
-
-    /// The record so far of a schedule or a goal, before `run`.
-    async fn so_far(
-        &self,
-        owner: &Owner,
-        kind: SourceKind,
-        id: &str,
-        before: Option<RunId>,
-    ) -> String {
-        let id = id.to_string();
-        self.kernel
-            .in_tx(owner, |rows| {
-                Box::pin(async move { entries_of(&rows, kind, &id, before).await })
-            })
-            .await
-            .map(|e| so_far(&e))
-            .unwrap_or_default()
     }
 
     /// Does a run that is in progress: audited first, the runtime asked
@@ -433,10 +409,7 @@ impl Scheduler {
                 .finish(run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         };
-        let kind = match run.source_kind {
-            SourceKind::Goal => sesh_core::identity::Kind::Goal,
-            _ => sesh_core::identity::Kind::ScheduledRun,
-        };
+        let kind = sesh_core::identity::Kind::ScheduledRun;
         let req = RunRequest {
             run: run.id,
             owner: run.owner.clone(),
@@ -509,16 +482,11 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let (id, e) = (run.id, end.clone());
-        // A goal's status covers every run of it; any other run's, its own.
-        let goal = (run.source_kind == SourceKind::Goal).then(|| run.source.clone());
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
                     let moved = super::end(&rows, id, &e, why, now).await?;
-                    let record = match goal {
-                        Some(g) => entries_of(&rows, SourceKind::Goal, &g, None).await?,
-                        None => entries(&rows, id).await?,
-                    };
+                    let record = entries(&rows, id).await?;
                     Ok((moved, record))
                 })
             })

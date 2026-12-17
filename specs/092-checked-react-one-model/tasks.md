@@ -5,16 +5,22 @@ No part starts until the person has reviewed this spec. Phase 0 comes
 first; each later part must move its success criterion on the eval's
 long tasks, or it is dropped.
 
-## Phase 0: measure (nothing changes)
+## Phase 0: clear the ground, then measure
 
+- [x] T000 Remove the `goal` feature (ADR 0088 d9), its fake, eval task,
+  stack seeding and screenshots, `Goal` from runs, the identity block
+  and memory's places, and the dead code only it read (`repeat_safe`,
+  the kernel's cross-run "already made" check, `cx.waiting`,
+  `cx.record_status`). ADR 0030 is marked superseded. Done first, so
+  nothing after it is built beside the old model.
 - [ ] T001 Eval long tasks (FR-090, FR-091): 8 to 12 long tasks in
   `eval/suite.rs`, fakes that fail, return nothing, repeat, inject and
   need an approval part way; 3 or more quick lookups that must not
   become long; each labelled with its smallest finishing size; scores
   for finished correctly, finished falsely, loops, runs, actions and
   size.
-- [ ] T002 Baseline (FR-092): run on main, with today's goal feature, on
-  the stub and on the reference Mac's model; sort failures into the
+- [ ] T002 Baseline (FR-092): run on main after T000, before any job
+  part, on the stub and on the reference Mac's model; sort failures into the
   spec's three causes; record the numbers in research.md and set
   SC-001's target. Needs the reference Mac.
 - [ ] T003 Update this spec and ADR 0088 from the baseline; reorder
@@ -53,8 +59,7 @@ long tasks, or it is dropped.
   FR-046, FR-080, FR-081): one step per run, recited; `job_report`;
   evidence ticks; the done check and "finished without checking"; tests
   that a tick citing another job's, a failed, or another action's entry
-  is refused. Removes the `goal` feature, its fake and eval task, and
-  `Goal` from runs, in the same PR.
+  is refused.
 - [ ] T024 Stalls, replan and the stuck card (FR-043, FR-044).
 - [ ] T025 The backstop (FR-047): a quick or working job that runs out
   offers the start card with its plan and facts.

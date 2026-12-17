@@ -628,10 +628,10 @@ fn samples(f: &Feature) -> Vec<String> {
             let texts =
                 std::iter::once(Texts::Plain).chain(hostile.iter().map(|h| Texts::Hostile(h)));
             for t in texts {
-                // As a chat's ask, and as a goal's run made it (specs/091).
+                // As a chat's ask, and as a schedule's run made it (specs/091).
                 let cards = [
                     sample_ask(f, a, s, &t, Settled::Pending),
-                    crate::core::cards::sample_ask_in_goal(f, a, s, &t),
+                    crate::core::cards::sample_ask_in_schedule(f, a, s, &t),
                 ];
                 for card in cards.into_iter().flatten() {
                     let html = render::card(&card);
@@ -1498,7 +1498,6 @@ mod tests {
                     scope: &[],
                     ask: Ask::Never,
                     standing: false,
-                    repeat_safe: false,
                     confirms: true,
                     done: Words::new("kept"),
                     check: None,
@@ -1546,7 +1545,6 @@ mod tests {
                         }],
                     }),
                     standing: true,
-                    repeat_safe: false,
                     confirms: true,
                     done: Words::new("kept"),
                     check: None,
@@ -1574,7 +1572,6 @@ mod tests {
                         samples: &[],
                     }),
                     standing: false,
-                    repeat_safe: false,
                     confirms: true,
                     done: Words::new("kept"),
                     check: None,
@@ -1790,7 +1787,6 @@ mod tests {
                     scope: &[],
                     ask: Ask::Never,
                     standing: false,
-                    repeat_safe: false,
                     confirms: true,
                     done: Words::new("dropped"),
                     check: None,

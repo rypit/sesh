@@ -69,7 +69,7 @@ One `Action` per read or change, whatever surface reaches it
   the feature's tools share explained once. The core adds "May ask
   the person."
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
-  repeat_safe, confirms, done, check, counts })`, nothing defaulted.
+  confirms, done, check, counts })`, nothing defaulted.
   `ask` is `Ask::Never`, `Always(Prompt)`, `PerCall`, `RuleIf` (asks
   always; a standing rule allows only the calls its gate passes) or
   `Reading`. A

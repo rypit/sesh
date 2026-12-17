@@ -327,8 +327,10 @@ feature is removed.
 - FR-091 The eval scores: finished correctly, finished falsely ("done"
   without the work), loops, runs and actions used, and size against the
   label.
-- FR-092 A baseline is taken on main, with today's goal feature, before
-  any other part is built, on the stub and on the reference Mac's model.
+- FR-092 A baseline is taken on main after the `goal` feature is
+  removed (T000) and before any job part is built, on the stub and on
+  the reference Mac's model: plain runs, with no job model, are what
+  jobs are measured against.
 
 ## Success criteria
 

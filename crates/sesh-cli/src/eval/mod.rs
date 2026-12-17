@@ -541,8 +541,8 @@ impl Marks<'_> {
 
 /// A test stack's chat for the eval agent, as the relay starts one:
 /// its run, and the context the relay would add before the turn.
-/// A chat waits for the agent's background run to end (a goal a failing
-/// script started), as the relay's does.
+/// A chat waits for the agent's background run to end, as the relay's
+/// does.
 pub fn start_chat(
     http: &dyn Http,
     admin_token: &str,

@@ -126,7 +126,6 @@ pub(crate) static LINKED: Feature = Feature {
                 scope: &[],
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: false,
                 confirms: true,
                 done: Words::new("poked"),
                 check: None,

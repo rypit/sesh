@@ -83,7 +83,6 @@ are cut, and say so).",
                 // Filing into the person's own documents never asks.
                 ask: Ask::Never,
                 standing: false,
-                repeat_safe: false,
                 // Paperless takes the file and files it later.
                 confirms: false,
                 done: Words::new("filed"),

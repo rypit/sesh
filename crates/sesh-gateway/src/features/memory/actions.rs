@@ -168,7 +168,7 @@ async fn restated(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<i64>, Re
         .and_then(|h| h.r#ref.parse().ok()))
 }
 
-/// An agent's call in a schedule's or a goal's run: nobody is there to
+/// An agent's call in a schedule's run: nobody is there to
 /// see what changes (threat model F8, specs/062). The profile goes in on
 /// every turn, so such a run never changes it: it adds facts outside it.
 fn unattended(cx: &Cx<'_>) -> bool {

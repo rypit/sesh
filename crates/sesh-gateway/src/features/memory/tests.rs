@@ -497,7 +497,7 @@ async fn reindex_brings_the_index_in_step() {
 #[tokio::test]
 async fn a_run_nobody_watches_leaves_the_profile_alone() {
     // Threat model F8 (specs/062): the profile goes in on every turn, so a
-    // schedule's or a goal's run adds facts outside it and changes none in it.
+    // schedule's run adds facts outside it and changes none in it.
     let w = world(REG, |_| {}).await;
     let a1 = w.agent("a1", 1);
     let kept = approved(
@@ -509,7 +509,8 @@ async fn a_run_nobody_watches_leaves_the_profile_alone() {
     .await;
     assert_eq!(kept["profile"], true);
     let asked = w.channel.all().len();
-    for (n, kind) in [(5000, "schedule"), (5001, "goal")] {
+    let (n, kind) = (5000, "schedule");
+    {
         w.db.admin(&format!(
             "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
              started_at) OVERRIDING SYSTEM VALUE VALUES \

@@ -1014,8 +1014,8 @@ async fn a_background_runs_hand_overs_ride_on_its_posted_result() {
     ok(&w, &w.operator("ben").await, "list", json!({})).await;
     let bens = entries(&w, "ben").await[0].0.clone();
     w.db.admin(
-        "INSERT INTO probe_due (owner, id, agent, kind, request, chat, post) \
-         VALUES ('ana', 's1', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'Write it.', NULL, true)",
+        "INSERT INTO probe_due (owner, id, agent, request, chat, post) \
+         VALUES ('ana', 's1', '00000000-0000-4000-8000-0000000000a1', 'Write it.', NULL, true)",
     )
     .await;
     let k = w.kernel.clone();

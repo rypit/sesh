@@ -31,10 +31,9 @@
 //! An agent acts only in a run of its own that is in progress (contract
 //! §6). Its calls are recorded in the run's record, in the action's own
 //! transaction when the action went through; a change marked for a
-//! chat's run only is refused in any other; a goal's run is answered
-//! "already done" for a change an earlier run of the goal made; and the
-//! outcome's effects are delivered to the run, with the core's words and
-//! the agent's notices added (`core/effects`).
+//! chat's run only is refused in any other; and the outcome's effects
+//! are delivered to the run, with the core's words and the agent's
+//! notices added (`core/effects`).
 
 use super::asks::{self, Ask};
 use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
@@ -45,7 +44,7 @@ use super::directory::Directory;
 use super::effects::{Notifier, Sessions};
 use super::input;
 use super::policy::{self, Decision, Effect as RuleEffect, MadeBy, NewRule, Rule};
-use super::runs::{self, Run, SourceKind};
+use super::runs::{self, Run};
 use super::seams::model::Channel;
 use super::seams::secrets::{NoStore, SecretStore};
 use futures_util::future::BoxFuture;
@@ -792,9 +791,6 @@ impl Kernel {
                     "note": format!("{}.{} was already done; it was not done again.", f.id, a.id),
                 })));
             }
-            if let Some(o) = self.repeated(f, a, r, entry).await? {
-                return Ok(o);
-            }
         }
         let mut note = None;
         if let (Actor::Agent { agent, run }, Does::Change(change)) = (actor, &a.does) {
@@ -846,52 +842,6 @@ impl Kernel {
             Some(r) if r.agent == *agent && (stored || r.running()) => Ok(r),
             _ => Err(stop_same(403, "no run in progress for this agent")),
         }
-    }
-
-    /// A change an earlier run of the same goal already made: answered
-    /// as already done, with one audit row, never run again (L-RUN-027).
-    async fn repeated(
-        &self,
-        f: &'static Feature,
-        a: &'static Action,
-        rec: &mut Rec,
-        entry: &mut Entry,
-    ) -> Result<Option<Outcome>, Stop> {
-        let Does::Change(change) = &a.does else {
-            return Ok(None);
-        };
-        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Goal {
-            return Ok(None);
-        }
-        let (goal, digest, run) = (
-            rec.run.source.clone(),
-            rec.digest.clone().unwrap_or_default(),
-            rec.run.id,
-        );
-        let owner = rec.run.owner.clone();
-        let made = self
-            .in_tx(&owner, |rows| {
-                Box::pin(async move { runs::already_made(&rows, &goal, &digest, run).await })
-            })
-            .await
-            .map_err(db)?;
-        if !made {
-            return Ok(None);
-        }
-        let mut row = entry.clone();
-        row.outcome = Logged::Allowed;
-        row.reason = Some("already made in an earlier run of this goal; not run again".into());
-        if self.audit.write(&row).await.is_err() {
-            return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
-        }
-        let _ = self.write_rec(rec, "repeated", false, None).await;
-        Ok(Some(Outcome::result(json!({
-            "already_done": true,
-            "note": format!(
-                "An earlier run of this goal already made this change ({}.{}); it was not made again.",
-                f.id, a.id
-            ),
-        }))))
     }
 
     // -- 2. Derive the owner --------------------------------------------------

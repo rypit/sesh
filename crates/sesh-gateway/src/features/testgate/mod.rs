@@ -61,7 +61,6 @@ pub static TESTGATE: Feature = Feature {
                 }],
             }),
             standing: true,
-            repeat_safe: false,
             confirms: true,
             done: Words::new("done"),
             check: None,

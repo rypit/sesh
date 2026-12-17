@@ -318,7 +318,7 @@ fn the_declaration_is_what_it_should_be() {
             panic!("{id} always asks")
         };
         assert!(!c.standing && c.scope.is_empty(), "{id}: no standing rule");
-        assert!(c.check.is_some() && !c.repeat_safe && !p.samples.is_empty());
+        assert!(c.check.is_some() && !p.samples.is_empty());
         assert!(
             a.surfaces.command.is_none(),
             "{id}: no command writes a document"

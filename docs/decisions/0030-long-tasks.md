@@ -1,6 +1,6 @@
 # 0030. The gateway owns long tasks; an agent starts one without asking
 
-- **Status**: Accepted
+- **Status**: Superseded by 0088
 - **Date**: 2026-12-01
 - **Feature**: specs/023-long-tasks
 - **Supersedes / Amends**: ADR 0029 (the scheduler also works long tasks; the gateway's posts carry a status line)

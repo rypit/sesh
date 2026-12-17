@@ -1,6 +1,6 @@
 //! What a feature declares for the scheduler (specs/037 contract §6): a
-//! source of runs no message starts. A schedule and a goal are features;
-//! the core asks each feature that declares a source, once per owner,
+//! source of runs no message starts. A schedule is a feature; the core
+//! asks each feature that declares a source, once per owner,
 //! what is due, starts the runs, and tells the source how each ended.
 
 use super::End;
@@ -13,15 +13,12 @@ use futures_util::future::BoxFuture;
 pub enum Background {
     /// One run of a schedule, for the time it was due.
     Schedule,
-    /// The next run of a goal.
-    Goal,
 }
 
 impl Background {
     pub fn as_str(self) -> &'static str {
         match self {
             Background::Schedule => "schedule",
-            Background::Goal => "goal",
         }
     }
 }
@@ -30,7 +27,7 @@ impl Background {
 #[derive(Clone, Debug)]
 pub struct Due {
     pub kind: Background,
-    /// The schedule's or the goal's id, the source's own: at most 128
+    /// The schedule's id, the source's own: at most 128
     /// characters of letters, digits and `_.:-`.
     pub id: String,
     /// The agent that does it; the core checks it is the owner's and
@@ -38,7 +35,7 @@ pub struct Due {
     pub agent: AgentId,
     /// The source's fixed words for the agent, before the request.
     pub words: Words,
-    /// The stored request (the person's approved text, a goal's errand):
+    /// The stored request (the person's approved text):
     /// handed to the agent as untrusted content, never read by the core.
     pub request: String,
     /// The chat the result goes to, if the source keeps one; the core
@@ -85,7 +82,7 @@ pub struct Ended {
     pub id: String,
     pub end: End,
     pub why: Option<Why>,
-    /// The record's headline: what the run changed (`runs::Status`).
+    /// The record's headline: what the run changed (`runs::status::Status`).
     pub changed: bool,
 }
 
@@ -114,8 +111,8 @@ pub trait RunSource: Sync {
     fn due<'a>(&'a self, cx: &'a mut Cx<'_>, now: i64) -> BoxFuture<'a, Result<Vec<Due>, Refusal>>;
 
     /// What a follow-up run of `id` is to do (an answer's run, d19): the
-    /// same request again, or `None` when nothing is to resume (a goal
-    /// that was cancelled meanwhile).
+    /// same request again, or `None` when nothing is to resume (a
+    /// schedule that was cancelled meanwhile).
     fn resume<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
@@ -123,8 +120,7 @@ pub trait RunSource: Sync {
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>>;
 
-    /// The name the person knows `id` by (a schedule's name, a goal's
-    /// title), for an ask's card when one of its runs asked (specs/091):
+    /// The name the person knows `id` by (a schedule's name), for an ask's card when one of its runs asked (specs/091):
     /// outside text, never read by the core; `None` once it is gone.
     fn named<'a>(
         &'a self,

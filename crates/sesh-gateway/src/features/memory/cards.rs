@@ -59,7 +59,6 @@ fn said(s: &Shown, c: &Change, with_chat: bool) -> Line {
     let line = Line::from(who(s, c)).then(did);
     let line = match c.place.as_str() {
         "schedule" => line.then(" in a scheduled run"),
-        "goal" => line.then(" while working on a goal"),
         "chat" if with_chat => line.then(" in a chat"),
         _ => line,
     };

@@ -25,9 +25,9 @@ use super::cx::{AgentId, Owner, RunId};
 use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
-pub use handle::{Tell, Waits};
+pub use handle::Tell;
 pub use source::{Background, Due, Ended, Posting, RunSource, Why};
-pub use status::{Came, Status};
+pub use status::Status;
 
 /// What started a run (contract §6).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,22 +40,18 @@ pub enum StartedBy {
     Schedule {
         id: String,
     },
-    Goal {
-        id: String,
-    },
     /// A person's yes to an ask a run ended waiting on (d19).
     Answer {
         ask: String,
     },
 }
 
-/// What a run is about: the chat, the schedule or the goal. An answer's
+/// What a run is about: the chat or the schedule. An answer's
 /// run has the source of the run it follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceKind {
     Chat,
     Schedule,
-    Goal,
 }
 
 impl SourceKind {
@@ -63,14 +59,12 @@ impl SourceKind {
         match self {
             SourceKind::Chat => "chat",
             SourceKind::Schedule => "schedule",
-            SourceKind::Goal => "goal",
         }
     }
 
     fn parse(s: &str) -> SourceKind {
         match s {
             "schedule" => SourceKind::Schedule,
-            "goal" => SourceKind::Goal,
             _ => SourceKind::Chat,
         }
     }
@@ -79,7 +73,6 @@ impl SourceKind {
         match self {
             SourceKind::Chat => None,
             SourceKind::Schedule => Some(Background::Schedule),
-            SourceKind::Goal => Some(Background::Goal),
         }
     }
 }
@@ -124,7 +117,7 @@ pub struct Run {
     pub agent: AgentId,
     pub started_by: StartedBy,
     pub source_kind: SourceKind,
-    /// The chat's, the schedule's or the goal's id ('' for a temporary
+    /// The chat's or the schedule's id ('' for a temporary
     /// chat).
     pub source: String,
     /// The feature whose source made it due.
@@ -172,7 +165,6 @@ impl FromRow for Run {
             agent: data::col(r, "agent")?,
             started_by: match started_by.as_str() {
                 "schedule" => StartedBy::Schedule { id: source.clone() },
-                "goal" => StartedBy::Goal { id: source.clone() },
                 "answer" => StartedBy::Answer {
                     ask: ask.unwrap_or_default(),
                 },
@@ -422,44 +414,6 @@ pub(in crate::core) async fn entries(rows: &Rows<'_>, run: RunId) -> Result<Vec<
     .await
 }
 
-/// The entries of every run about one schedule or goal, up to `before`
-/// (not included), in order.
-pub(in crate::core) async fn entries_of(
-    rows: &Rows<'_>,
-    kind: SourceKind,
-    source: &str,
-    before: Option<RunId>,
-) -> Result<Vec<Entry>, Error> {
-    rows.all(
-        &format!(
-            "SELECT {ENTRY_COLS} FROM run_entries WHERE run IN \
-             (SELECT id FROM runs WHERE source_kind = $1 AND source = $2 \
-              AND ($3::bigint IS NULL OR id < $3)) ORDER BY id"
-        ),
-        &[&kind.as_str(), &source, &before.map(|r| r.0)],
-    )
-    .await
-}
-
-/// Whether an earlier run of the same goal made this change and it went
-/// through (contract §6, L-RUN-027).
-pub(in crate::core) async fn already_made(
-    rows: &Rows<'_>,
-    goal: &str,
-    digest: &str,
-    run: RunId,
-) -> Result<bool, Error> {
-    Ok(rows
-        .query_opt(
-            "SELECT 1 FROM run_entries e JOIN runs r ON r.id = e.run \
-             WHERE r.source_kind = 'goal' AND r.source = $1 AND e.digest = $2 \
-               AND e.outcome = 'done' AND e.run <> $3 LIMIT 1",
-            &[&goal, &digest, &run.0],
-        )
-        .await?
-        .is_some())
-}
-
 /// The newest ask of `run` still waiting for the person.
 pub(in crate::core) async fn pending_ask(
     rows: &Rows<'_>,
@@ -685,7 +639,7 @@ impl Kernel {
 
     /// When the person says yes to an ask a run ended waiting on, one
     /// follow-up run is queued, begun by what began the first (d19): a
-    /// chat's posts in that chat, a goal's is its next run, a schedule's
+    /// chat's posts in that chat, a schedule's
     /// finishes that run's work unless a later run of the same schedule
     /// has started since. A run still in progress sees the answer itself.
     pub(in crate::core) async fn follow_up(&self, owner: &Owner, ask: &Ask) {

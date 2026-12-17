@@ -130,7 +130,7 @@ impl Chosen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOf {
     pub id: RunId,
-    /// A chat's, a schedule's or a goal's (an answer's run has its first
+    /// A chat's or a schedule's (an answer's run has its first
     /// run's kind).
     pub kind: super::runs::SourceKind,
     /// Whether the person started it with a message: a chat's run, not an

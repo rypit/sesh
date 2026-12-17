@@ -55,7 +55,7 @@ pub struct Feature {
     pub shelf: bool,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
-    /// What it makes due for the scheduler: a schedule's or a goal's runs
+    /// What it makes due for the scheduler: a schedule's runs
     /// (contract §6).
     pub runs: Option<&'static dyn RunSource>,
     /// Its own settings, which the operator may set within their bounds
@@ -247,8 +247,6 @@ pub struct Change {
     pub ask: Ask,
     /// Always allow and Always deny are offered.
     pub standing: bool,
-    /// Running it twice does no harm.
-    pub repeat_safe: bool,
     /// Its reply shows it took effect.
     pub confirms: bool,
     /// The word an approved run's outcome uses: `"added"`.
@@ -260,9 +258,8 @@ pub struct Change {
     pub check: Option<Check>,
     /// Counted as a change made in a run's record and status line
     /// (contract §6). False only for a change to sesh's own record of the
-    /// run it is called in (a goal's checkpoint, a schedule's "nothing to
-    /// report"): its entry is kept as a read, and it is never "already
-    /// made".
+    /// run it is called in (a schedule's "nothing to report"): its entry
+    /// is kept as a read.
     pub counts: bool,
 }
 
@@ -732,7 +729,7 @@ impl Hooks {
 pub enum TurnKind {
     /// The person is in the chat.
     Chat,
-    /// A schedule's, a goal's or an answer's run: nobody is there.
+    /// A schedule's or an answer's run: nobody is there.
     Background,
 }
 
@@ -971,7 +968,6 @@ mod tests {
                         }],
                     }),
                     standing: true,
-                    repeat_safe: false,
                     confirms: true,
                     done: Words::new("added"),
                     check: None,
@@ -1026,7 +1022,7 @@ mod tests {
             panic!("add is a change")
         };
         assert!(matches!(change.ask, Ask::Always(_)));
-        assert!(change.standing && change.confirms && !change.repeat_safe);
+        assert!(change.standing && change.confirms);
         assert!(change.scope.is_empty());
         for a in NOTES.actions {
             assert!(a.run.input().is_ok(), "{}'s input is in the subset", a.id);

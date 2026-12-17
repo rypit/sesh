@@ -74,10 +74,10 @@ built as if fresh (ADR 0043 d30) and has no users.
    planning call as untrusted; it widens nothing. One that stalls twice
    is marked and plans fresh.
 9. **The goal feature goes.** Its folder, tools, cards, tables, fake and
-   eval task are removed in the PR that brings long jobs, with no
-   migration or alias.
-10. **Measure first.** Eval long tasks and a baseline on main, with
-    today's goal feature, come before any other part; each part must
+   eval task are removed first, before any job part, with no migration
+   or alias (the person's call: nothing is built beside the old model).
+10. **Measure first.** Eval long tasks and a baseline on main, after
+    the goal feature is removed, come before any job part; each part must
     move its criterion or is dropped.
 
 ## Consequences
@@ -91,8 +91,9 @@ built as if fresh (ADR 0043 d30) and has no users.
 - More of a job's state is in the gateway's tables, and all of it is
   owner-scoped and untrusted where the agent wrote it.
 - Standing rules decide less often: in a tainted run, never.
-- One larger change (spec tasks T023) swaps `goal` for long jobs in a
-  single PR, so sesh never has both.
+- The goal feature is removed before long jobs land (spec task T000),
+  so for a while sesh has no long work across runs at all. With no
+  users yet, that costs nothing, and sesh never has both models.
 
 ## Alternatives considered
 

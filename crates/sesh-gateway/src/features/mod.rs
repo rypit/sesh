@@ -17,7 +17,6 @@ use crate::core::declare::Feature;
 pub mod browser;
 pub mod docs;
 pub mod files;
-pub mod goal;
 pub mod google_calendar;
 pub mod google_contacts;
 pub mod google_docs;
@@ -49,7 +48,6 @@ pub static REGISTRY: &[&Feature] = &[
     &files::FILES,
     &browser::BROWSER,
     &schedule::SCHEDULE,
-    &goal::GOAL,
     &google_calendar::GOOGLE_CALENDAR,
     &google_docs::GOOGLE_DOCS,
     &google_mail::GOOGLE_MAIL,
@@ -216,7 +214,7 @@ mod tests {
     /// `Change` can't be declared without it, and a read has no such
     /// word), and no browser change is marked as confirming. A change to
     /// sesh's own record of a run (`counts: false`) never asks, offers no
-    /// rule and is safe to repeat.
+    /// rule.
     #[test]
     fn every_change_says_whether_its_reply_confirms_it() {
         let mut changes = 0;
@@ -229,7 +227,7 @@ mod tests {
                 }
                 if !c.counts {
                     assert!(
-                        matches!(c.ask, Ask::Never) && !c.standing && c.repeat_safe,
+                        matches!(c.ask, Ask::Never) && !c.standing,
                         "{}.{}",
                         f.id,
                         a.id
@@ -248,8 +246,7 @@ mod tests {
                     Does::Read => None,
                 })
         };
-        assert_eq!(confirms("goal", "start"), Some(true));
         assert_eq!(confirms("schedule", "propose"), Some(true));
-        assert_eq!(confirms("goal", "status"), None, "a read says nothing");
+        assert_eq!(confirms("schedule", "list"), None, "a read says nothing");
     }
 }

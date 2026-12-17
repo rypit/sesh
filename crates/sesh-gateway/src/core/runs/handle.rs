@@ -1,38 +1,20 @@
 //! What a source of runs may ask of the core about its own runs, through
-//! its `Cx` (contract §6; ADR 0043 d7, d19): whether a run that ended
-//! waiting still waits, cancelling its runs, and a note to the person.
-//! Each works for the calling feature's own runs and its owner's rows
-//! only, and none for an agent.
+//! its `Cx` (contract §6; ADR 0043 d7, d19): cancelling its runs, and a
+//! note to the person. Each works for the calling feature's own runs and
+//! its owner's rows only, and none for an agent.
 //!
-//! - [`Cx::waiting`]: what a run that ended waiting on the person waits
-//!   on now: still the person, answered (the core starts its follow-up,
-//!   d19), or settled without one (declined, expired, given up), so the
-//!   source may carry on by itself.
 //! - [`Cx::cancel_runs`]: ends every queued or running run of one of the
-//!   feature's schedules or goals and withdraws the asks its runs wait on;
+//!   feature's schedules and withdraws the asks its runs wait on;
 //!   nothing it was doing changes anything afterwards, and no run follows.
 //! - [`Cx::tell`]: a note in the person's chat with an agent, in the
 //!   feature's fixed words and with one of its cards, posted by the core
 //!   as it posts a run's result, and a notification if asked. Nothing an
 //!   agent wrote can be in it.
 
+use super::SourceKind;
 use super::source::Background;
-use super::{End, RunState, SourceKind};
-use crate::core::cx::{Actor, AgentId, CardRef, Cx, Refusal, RunId};
+use crate::core::cx::{Actor, AgentId, CardRef, Cx, Refusal};
 use crate::core::declare::Words;
-
-/// What a run that ended waiting on the person waits on now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Waits {
-    /// Not a run of this feature's that ended waiting.
-    No,
-    /// The person hasn't answered yet.
-    Pending,
-    /// The person said yes or provided: the core starts the follow-up run.
-    Answered,
-    /// Declined, expired or given up: nothing follows it.
-    Settled,
-}
 
 /// A note to the person (`Cx::tell`).
 #[derive(Clone, Debug)]
@@ -69,49 +51,8 @@ impl Cx<'_> {
         }
     }
 
-    /// What run `run` of this feature's, which ended waiting on the
-    /// person, waits on now.
-    pub async fn waiting(&self, run: RunId) -> Result<Waits, Refusal> {
-        self.not_an_agent()?;
-        let Some(r) = super::get(&self.rows, run).await? else {
-            return Ok(Waits::No);
-        };
-        let on = match (&r.state, r.feature.as_deref()) {
-            (RunState::Ended(End::Waiting(on)), Some(f)) if f == self.feature().id => on.clone(),
-            _ => return Ok(Waits::No),
-        };
-        if self
-            .rows
-            .query_opt("SELECT 1 FROM runs WHERE follows = $1", &[&run.0])
-            .await?
-            .is_some()
-        {
-            return Ok(Waits::Answered);
-        }
-        if on == DECLINED || on.is_empty() {
-            return Ok(Waits::Settled);
-        }
-        if on.starts_with("login:") {
-            // A login card lasts its grant's time; then nobody can answer.
-            let left = r.ended_at.unwrap_or(0) + self.kernel().settings.login_card_secs;
-            return Ok(if left > self.now {
-                Waits::Pending
-            } else {
-                Waits::Settled
-            });
-        }
-        let Some(ask) = crate::core::asks::get(&self.rows, &on).await? else {
-            return Ok(Waits::Settled);
-        };
-        Ok(match ask.state.as_str() {
-            "pending" if ask.expires_at > self.now => Waits::Pending,
-            "running" | "done" => Waits::Answered,
-            _ => Waits::Settled,
-        })
-    }
-
-    /// Cancels every queued or running run of this feature's schedule or
-    /// goal `id`, and withdraws every ask its runs still wait on: nothing
+    /// Cancels every queued or running run of this feature's schedule
+    /// `id`, and withdraws every ask its runs still wait on: nothing
     /// they did changes anything afterwards, and no run follows them. How
     /// many runs it ended. An agent's call may, only as the stored call of
     /// the person's yes (a schedule cancelled on the person's answer).
@@ -121,7 +62,6 @@ impl Cx<'_> {
         }
         let source_kind = match kind {
             Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
         };
         let (k, f) = (source_kind.as_str(), self.feature().id);
         let n = self
@@ -190,30 +130,6 @@ impl Cx<'_> {
             )
             .await?;
         Ok(())
-    }
-
-    /// What every run of this feature's schedule or goal `id` came to,
-    /// from their record alone (a goal's status line on its card and in
-    /// its status): never from an agent's reply.
-    pub async fn record_status(
-        &self,
-        kind: Background,
-        id: &str,
-    ) -> Result<super::Status, Refusal> {
-        let source_kind = match kind {
-            Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
-        };
-        let entries = self
-            .rows
-            .all::<super::Entry>(
-                "SELECT e.run, e.at, e.feature, e.action, e.does, e.outcome, e.confirms, \
-                 e.digest, e.summary, e.ask FROM run_entries e JOIN runs r ON r.id = e.run \
-                 WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 ORDER BY e.id",
-                &[&source_kind.as_str(), &id, &self.feature().id],
-            )
-            .await?;
-        Ok(super::Status::of(&entries))
     }
 
     /// Whether the owner's results can reach them: they are linked to

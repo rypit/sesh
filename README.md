@@ -50,7 +50,6 @@ An operator grants each agent the features it may use (`sesh agent add
 | `files` | read files you attach in the chat, and hand files back as cards | |
 | `browser` | its own sandboxed Chromium: read pages, log in for you, download; you watch and take over in the chat | submitting a form, uploading a file |
 | `schedule` | do something again on a schedule, or when a page changes, while you're away | setting one up, cancelling one |
-| `goal` | carry on an errand that takes longer than one reply | |
 | `google_calendar` | read your calendar | adding, changing or removing an event |
 | `google_mail` | read your mail and write drafts | a send, unless a rule of yours covers exactly its recipients; archiving, labelling or trashing a thread |
 | `google_contacts` | find your contacts | adding, changing or removing one, every time |
@@ -59,8 +58,8 @@ An operator grants each agent the features it may use (`sesh agent add
 | `google_slides` | read a presentation, slide by slide | every change, with every word on the card |
 
 Google features act on your own account once you connect it; see
-[Google](#google) under Try it. Schedules and goals are tested on the
-stub model only so far ([#70](https://github.com/rypit/sesh/issues/70)).
+[Google](#google) under Try it. Schedules are tested on the stub model
+only so far ([#70](https://github.com/rypit/sesh/issues/70)).
 
 ## Architecture
 

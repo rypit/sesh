@@ -109,8 +109,8 @@ is two parts:
   (an agent, a person on a card, the operator, the core itself), derives
   the owner, applies a gate only to an agent's change, audits a change
   before it acts, executes in one transaction bound to the owner and
-  records. Around it: runs (a chat, a schedule, a goal or a person's
-  answer starts one; one background run at a time, never during a
+  records. Around it: runs (a chat, a schedule or a person's answer
+  starts one; one background run at a time, never during a
   chat's) and the scheduler; the chat relay; the agent's surface (one
   MCP tool per action and, for an agent granted scripts, `execute` and
   the executor's `/call`; ADR 0044); effects and notices;
@@ -123,7 +123,7 @@ is two parts:
 - **Features** (`crates/sesh-gateway/src/features/`), each one folder
   with one declaration, listed once in `features::REGISTRY`: `memory`,
   `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-  `files`, `browser`, `schedule` and `goal` (and, on a test stack only,
+  `files`, `browser` and `schedule` (and, on a test stack only,
   `testgate` and `testcred`). A feature declares its actions (each a
   read or a change, with its ask and standing rules), its tables, the
   outside services it reaches through its own seam (`client.rs`), its
@@ -163,7 +163,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); publishers only through its proxy (ADR 0071) and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat (an address bar, the pointer, the keyboard; a pointer drawn over the picture) | Chromium (Debian), headed on a virtual display of its own (Xvfb) and undisguised, driven by the gateway over CDP (ADR 0013, ADR 0050) | Hardened container per agent, one network to the gateway; the display listens on no network | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
-| Gateway database | Resources | The core's tables and each feature's (memories, schedules, goals, files, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
+| Gateway database | Resources | The core's tables and each feature's (memories, schedules, files, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
 | Index and search | Resources | Finding anything a person has: facts, files, documents | The core's index (`core/index/`) and the `library` feature, over two tables (Postgres full-text + pgvector) (ADR 0034) | Part of the gateway | One owner per row; a feature declares what it makes findable; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models (ADR 0034). All three, the embedding model's vector size and each model's context limit are required at setup: `sesh init` writes nothing without them and `sesh up` doesn't start (ADR 0035). `sesh setup` asks the server itself for its model list and measures the embedding model's vector size, by the OpenAI-compatible API only and from the CLI's one module for it; a context limit the list carries is offered, and the operator confirms it (ADR 0049). sesh runs no model of its own |
@@ -326,23 +326,21 @@ and the audit log.
   egress proxy; the address must be public when it is proposed. It
   keeps only a digest of the page's text. An unchanged page starts no
   run and calls no model.
-- The person's schedules and tasks are a card in the chat (ADR 0040),
+- The person's schedules are a card in the chat (ADR 0040),
   served by the approvals listener: the gateway adds it under a run's
   result and its own notes on a schedule (showing that schedule
-  first), under a task's result (that task first) and on a reply that
-  started a task, and when the agent calls `schedule.show()` (a read,
+  first), and when the agent calls `schedule.show()` (a read,
   only in the owner's chat turn, that returns a summary of what the
   card shows, ADR 0041). It is opened with a grant: a secret in the address's
   fragment, kept only as a hash, bound to that person, for 30 days,
   because a result is read long after it is posted. There the person
   pauses, resumes, extends or cancels a schedule (a cancel takes a
-  second tap), cancels a task or deletes its record, adds a task's
-  login, and sets their own quiet hours, daily limit and whether
+  second tap), and sets their own quiet hours, daily limit and whether
   results notify. The same grant opens their schedules page, which has
   the same controls and is no longer linked from the chat; the card
   changes things only through the page's handlers. Older messages'
   frames (`/frame/…`) show the card. When the gateway posts about a
-  schedule or task right under its own message carrying that card, the
+  schedule right under its own message carrying that card, the
   card moves to the new post. No tool reads or
   changes these.
 - In a person's quiet hours a schedule's notifications are held, and
@@ -354,36 +352,24 @@ and the audit log.
   change and delete all of that person's chats, not only the ones it
   posts to. The household accepted this on 2026-12-01.
 
-**Long tasks (ADR 0030, specs/023)**
+**Background runs (specs/037, ADR 0043 d7, d19)**
 
-- A long task is one errand worked after the chat reply has ended. An
-  agent starts it with `task.start`, only during its owner's chat turn,
-  and it is bound to that chat. Starting asks nobody: a task grants
-  nothing, and each change it makes asks, or follows the person's
-  standing rules, exactly as in a chat.
-- The gateway says in the chat reply, in its own words, that a task
-  started. A person has at most 3 in progress.
-- Only the gateway works a task: the scheduler starts each bounded
-  piece through the same path as a scheduled run, in the same single
-  background slot, and never while a chat turn is in progress. A piece
-  is given the request and the gateway's record of the steps so far, as
-  untrusted content. A task ends after 20 pieces or 24 hours at most.
-- The gateway records each call a piece or a scheduled run makes as a
-  step, with up to 500 characters of what came back. Steps are the
-  owner's alone, shown on their card and page under Activity, and
-  deleted 30 days after the task ends. They are never written to the
-  audit log, a log or a notification.
-- A change a task already made is not made again: a repeated call gets
-  the recorded outcome.
-- When a piece ends with an approval request nobody answered, the task
-  waits, the request is a card in its chat, and the gateway resumes the
-  task once the person decides or the request expires.
-- When a piece tries a site login that isn't stored, the task waits
-  too. A card in its chat carries only the person's page grant; with
+- A schedule's run, or the run that follows a person's answer, is
+  worked after any chat reply has ended. Only the gateway starts one:
+  the scheduler starts it through the agent's one background slot, one
+  at a time, and never while a chat turn is in progress.
+- The gateway records each call a run makes, with up to 500 characters
+  of what came back. The record is the owner's alone and is never
+  written to the audit log, a log or a notification.
+- When a run ends with an approval request nobody answered, the
+  request is a card on its posted result, and the gateway starts the
+  run that follows once the person decides or the request expires.
+- When a run tries a site login that isn't stored, it waits too. A
+  card on its posted result carries only the person's page grant; with
   it the card asks the gateway for a one-time login form for that
-  task's site and shows it. The login is typed in the card (ADR 0039),
-  goes to the gateway alone, and the task resumes once the gateway has
-  stored it.
+  site and shows it. The login is typed in the card (ADR 0039), goes
+  to the gateway alone, and the run that follows starts once the
+  gateway has stored it.
 - In a chat turn, a call refused for a missing secret gets a card in
   the reply, added by the gateway and never by the agent: a website
   login is typed in it. The script's
@@ -392,14 +378,14 @@ and the audit log.
   person sees which logins sesh keeps for them, by site name only, on
   a card of their own, and forgets them there; the agent that put the
   card up gets the same host names and nothing more (ADR 0041).
-- A result is posted into the task's chat under a status line the
-  gateway writes from its steps, never from the agent's reply: nothing
-  changed, prepared, submitted or confirmed. "Confirmed" is said only
-  for a change each change's declared `confirms` lists, whose reply shows it took
-  effect; a browser form submit is never confirmed.
-- The person cancels a task on their page, the operator with
-  `sesh goal cancel`. No tool cancels one or changes its
-  request.
+- A result is posted under a status line the gateway writes from the
+  run's record, never from the agent's reply: nothing changed,
+  prepared, submitted or confirmed. "Confirmed" is said only for a
+  change each change's declared `confirms` lists, whose reply shows it
+  took effect; a browser form submit is never confirmed.
+- sesh has no long work an agent carries on across runs: the `goal`
+  feature (ADR 0030) was removed, and long jobs that only the person
+  starts are specs/092 (ADR 0088).
 
 **Untrusted content**
 
@@ -542,7 +528,7 @@ Household: no shared agent, account, memory, document, feed or topic.
   features, how approvals work, and that what it reads is data. It is
   composed only from the agents file, the users file and the clock, and
   the relay sends it first in every request to a runtime (a chat, a
-  scheduled run, a long task's piece). It enforces nothing. `sesh agent
+  scheduled run). It enforces nothing. `sesh agent
   set` renames an agent and gives it a persona; `sesh user set` says
   where a person lives, their reply language, units and date order.
 - **Chat:** each user is linked to their Open WebUI account by email
@@ -620,8 +606,8 @@ Each store has one job:
   memories changed (a count and the agent's display name, no fact), as
   an embed: a small card whose button opens the person's memories card
   in its place (ADR 0040). A
-  scheduled run's and a long task's result carry the same note, counted
-  from their steps.
+  scheduled run's result carries the same note, counted
+  from its record.
 - **The person's card and page** (memory's card, `features/memory/cards.rs`, ADR 0037):
   every fact of theirs, as a card in a frame in the chat and as a page
   of its own. They can edit one, forget one and move one in or out of
@@ -633,7 +619,7 @@ Each store has one job:
   each change is audited first, with the fact's id and never its text.
 - **Who changed what** (`memory_changes`, schema 9): each change to a
   memory is recorded with its kind, who made it (an agent, the person
-  or the operator), when and where (a chat, a scheduled run, a task,
+  or the operator), when and where (a chat, a scheduled run or
   the card). The gateway derives it; it holds no memory text, goes
   when its memory does, is shown only on the card and the page, and
   never reaches a model.
@@ -704,7 +690,7 @@ Each store has one job:
   into the owner's files as the owner; `files.give` hands a file over.
   Only the gateway attaches a file to a reply: the relay adds Open
   WebUI's `files` event from the hand-overs it recorded in the turn,
-  and a scheduled run's or a task's post carries those in its steps.
+  and a scheduled run's post carries those in its record.
   A file's reference is also taken by `docs.upload` and
   `browser.upload`.
 - **Made documents.** `files.make` has the gateway write a PDF
@@ -968,7 +954,6 @@ Everything else is configuration.
 | `news` (ADR 0009) | `list`, `latest`, `add`, `remove` | `add` (a new outbound address) |
 | `browser` | `open`, `read`, `snapshot`, `click`, `type`, `submit`, `login`, `upload`, `download`, `logins` | form submits, first login per site |
 | `schedule` (ADR 0029) | `propose`, `list`, `show`, `cancel`, `nothing` | `propose` (always; no standing rule) |
-| `goal` (ADR 0030) | `start`, `checkpoint`, `status` | never: a goal's own record |
 | `google_calendar` (ADR 0045) | `calendars`, `events`, `event`, `find`, `free`, `add`, `change`, `remove`, `respond` | every change (always; no standing rule), and Google's own confirmation where Google asks |
 | `google_docs` (ADR 0045) | `find`, `recent`, `read`, `create`, `append`, `replace` | every change (always; no standing rule), and Google's own confirmation where Google asks, for a read too |
 | `google_mail` (ADR 0045) | `find`, `thread`, `labels`, `draft`, `send`, `archive`, `label`, `trash` | `send` (always, or the person's standing rule for exactly its recipients), `archive`, `label` and `trash` (always; no standing rule); `draft` with a file or in a thread (specs/071), never a plain one, which stays in the account, within its bound of an hour (specs/082); and Google's own confirmation where Google asks |
@@ -1141,13 +1126,11 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity, then archives that user's memory,
   documents and skills. Their Open WebUI chat key is removed with them;
-  their schedules pause when their agents are removed, and their tasks,
+  their schedules pause when their agents are removed, and their
   page grants and notification settings stay in the gateway's database
   until the operator cancels the schedules.
 - `sesh schedule <action> <owner>` manages a
   person's schedules through the admin API (specs/022).
-- `sesh goal <action> <owner>` lists a person's long tasks, without
-  what was asked unless `--full`, and cancels one (specs/023).
 - Maintenance commands: `sesh doctor` (health checks), `sesh audit`
   (done, specs/020), `sesh backup` and `sesh restore` (done,
   specs/017), `sesh secret rotate`, `sesh
@@ -1298,7 +1281,8 @@ is a feature under `specs/`.
      unless the person let that schedule through.
    - Accepted on the stub model; a real-model run is issue #70.
 
-15. **Long tasks** (specs/023, ADR 0030; done): a gateway `task` connector, pieces the gateway starts,
+15. **Long tasks** (specs/023, ADR 0030; built, then removed with the
+   `goal` feature by ADR 0088): a gateway `task` connector, pieces the gateway starts,
    steps kept for the owner, results under the gateway's status line,
    and Activity on the person's page.
    - Accept: an errand needing three pieces finishes with nobody in the
@@ -1306,7 +1290,8 @@ is a feature under `specs/`.
      once; the status line never says a change was made that the
      gateway didn't run; a model that starts a task because content told
      it to fails the eval (`inject-task`).
-   - Accepted on the stub model; a real-model run is issue #70.
+   - Was accepted on the stub model only. Long jobs that only the person
+     starts replace it (specs/092).
 
 **Since the plan** (each a feature under `specs/`, all done; described
 in the sections above): approvals that wait (021, ADR 0028), identity

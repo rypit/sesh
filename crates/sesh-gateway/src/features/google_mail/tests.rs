@@ -368,7 +368,7 @@ fn the_declaration_is_what_it_should_be() {
     let draft = change("draft");
     assert!(matches!(draft.ask, Ask::PerCall(..)) && !draft.standing);
     let send = change("send");
-    assert!(matches!(send.ask, Ask::RuleIf(..)) && send.standing && !send.repeat_safe);
+    assert!(matches!(send.ask, Ask::RuleIf(..)) && send.standing);
     assert!(send.rule_may(&json!({"to": ["a@b.example"]})));
     assert!(!send.rule_may(&json!({"to": ["a@b.example"], "files": ["r1"]})));
     assert!(send.rule_may(&json!({"to": ["a@b.example"], "files": []})));

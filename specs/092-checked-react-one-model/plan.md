@@ -88,16 +88,17 @@ runtime/src/agent.js                       # the note's field, the recital
 The order follows the research (research.md R7): measure, then the
 gate, then jobs, then the rest. The baseline may reorder phases 1 and 2.
 
-- **Phase 0, measure** (nothing changes): eval long tasks; baseline on
-  main with today's goal feature; this spec and ADR 0088 updated with
-  the baseline.
+- **Phase 0, clear the ground and measure**: the `goal` feature and the
+  dead code only it read are removed first (the person's call: nothing
+  is built beside the old model); then eval long tasks; a baseline on
+  main with plain runs; this spec and ADR 0088 updated with the
+  baseline.
 - **Phase 1, the gate**: envelope for failed, waiting and empty
   results; repeats and early stop; cut and shape; outside text and
   taint. It works per run, so it lands before jobs exist.
 - **Phase 2, jobs**: every chat turn is a quick job (no change the
   person sees); planning and size; the start card with approvals; long
-  jobs with steps, evidence and the done check, removing `goal` in the
-  same PR; stalls, replan and the stuck card; the backstop; the plan
+  jobs with steps, evidence and the done check; stalls, replan and the stuck card; the backstop; the plan
   card's tracker.
 - **Phase 3, extend**: schedules as a when and a template; the note as a
   typed field; playbooks; optional done judge.

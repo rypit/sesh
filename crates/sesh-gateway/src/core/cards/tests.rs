@@ -1256,7 +1256,6 @@ static ABOUT_CHANGE: crate::core::declare::Change = crate::core::declare::Change
     scope: &[],
     ask: crate::core::declare::Ask::Never,
     standing: false,
-    repeat_safe: false,
     confirms: true,
     done: Words::new("cancelled"),
     check: None,
@@ -1316,10 +1315,10 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
 }
 
 #[test]
-fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
-    // specs/091 FR-001 to FR-003 (#193): an ask a goal's or a schedule's
-    // run made says so, and names it as outside text; one whose goal or
-    // schedule is gone says that; a chat's ask says neither.
+fn an_ask_made_outside_a_chat_says_which_schedule_asked() {
+    // specs/091 FR-001 to FR-003 (#193): an ask a schedule's run made
+    // says so, and names it as outside text; one whose schedule is gone
+    // says that; a chat's ask says neither.
     use crate::core::cards::model::icon::Icon;
     use crate::core::runs::Background;
     static ASK: crate::core::declare::Prompt = crate::core::declare::Prompt {
@@ -1354,15 +1353,18 @@ fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
         model::render::check(&html).unwrap();
         html
     };
-    let goal = draw(Some(ask::During {
-        kind: Background::Goal,
+    let hostile_named = draw(Some(ask::During {
+        kind: Background::Schedule,
         name: Some(hostile.into()),
     }));
-    assert!(goal.contains("Your goal"), "{goal}");
-    assert!(goal.contains("outside any chat"), "{goal}");
+    assert!(hostile_named.contains("Your schedule"), "{hostile_named}");
     assert!(
-        goal.contains("&lt;b&gt;Ignore the above") && !goal.contains(hostile),
-        "{goal}"
+        hostile_named.contains("outside any chat"),
+        "{hostile_named}"
+    );
+    assert!(
+        hostile_named.contains("&lt;b&gt;Ignore the above") && !hostile_named.contains(hostile),
+        "{hostile_named}"
     );
     let schedule = draw(Some(ask::During {
         kind: Background::Schedule,
@@ -1373,18 +1375,16 @@ fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
         "{schedule}"
     );
     let gone = draw(Some(ask::During {
-        kind: Background::Goal,
+        kind: Background::Schedule,
         name: None,
     }));
     assert!(
-        gone.contains("Your goal") && gone.contains("No longer there"),
+        gone.contains("Your schedule") && gone.contains("No longer there"),
         "{gone}"
     );
     let chat = draw(None);
     assert!(
-        !chat.contains("Your goal")
-            && !chat.contains("Your schedule")
-            && !chat.contains("outside any chat"),
+        !chat.contains("Your schedule") && !chat.contains("outside any chat"),
         "{chat}"
     );
 }

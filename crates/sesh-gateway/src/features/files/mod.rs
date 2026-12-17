@@ -59,7 +59,6 @@ const fn change(confirms: bool, done: &'static str) -> Does {
         scope: &[],
         ask: Ask::Never,
         standing: false,
-        repeat_safe: false,
         confirms,
         done: Words::new(done),
         check: None,
