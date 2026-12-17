@@ -86,9 +86,9 @@ feature is removed.
 ## What the person sees
 
 1. **A quick question gets a quick answer.** Nothing new shows.
-2. **A bigger request is worked through in order.** A working job runs
-   as one chat turn that follows its plan; the reply is the same as
-   today.
+2. **A bigger request is worked through in order, in view.** A working
+   job runs as one chat turn that follows its plan; its reply carries
+   the plan card (5) while it works.
 3. **A long request offers one start card.** It shows the outcome, the
    plan's steps, the limits, and for each change step the three choices
    (let it, ask each time, never). One yes starts the goal with those
@@ -96,8 +96,16 @@ feature is removed.
 4. **Setting up a schedule shows the same card,** with the timing in
    place of the outcome. Each firing then runs without asking again for
    what was approved.
-5. **A goal says where it stands.** Its card shows the steps, which are
-   done and the evidence for each, and the one it is on.
+5. **A plan shows as it runs.** Working and long jobs show the plan
+   card: a step tracker, each step a bold title over a one-line
+   description, the steps joined by a vertical line. The step being
+   worked is marked current; a step ticked by evidence turns into a
+   green circle with a white check; a skipped step shows grey with its
+   reason, a stuck one amber. The last row is "Final review", the done
+   check, in the gateway's own words: green only when every step is
+   proven, otherwise "Finished without checking". The card refreshes
+   while the job runs and stops when it ends; a done step opens to its
+   evidence.
 6. **A stuck goal asks.** After two stalls the job replans; if it stalls
    again it stops, and the person gets a card naming the step it is
    stuck on, with "Try another way", "Stop" and their own words.
@@ -146,8 +154,9 @@ feature is removed.
 - FR-011 The call returns a closed form: up to 12 steps, each with a
   feature and action the agent is offered, whether it changes
   something, whether it needs an earlier step's result, whether it
-  waits on someone or something outside, and a check in at most 120
-  characters. The gateway's parser keeps only steps whose action the
+  waits on someone or something outside, a title in at most 60
+  characters, a one-line description in at most 120, and a check in at
+  most 120 characters. The gateway's parser keeps only steps whose action the
   agent is offered and whose scope a rule can hold (carried from #221),
   and drops the rest with a count.
 - FR-012 Code reads the size from the plan's shape only (steps, distinct
@@ -238,6 +247,17 @@ feature is removed.
 - FR-047 **Backstop**: a quick or working job that runs out of actions,
   or meets a wait it can't finish in its turn, ends its reply with the
   start card for the same job made long, its plan and facts kept.
+- FR-048 **The plan card.** Working and long jobs show it; a quick
+  job shows none. It is drawn from a new closed block in the card
+  model, `Tracker`: one row per step with its state (`open`, `doing`,
+  `done`, `skipped`, `stuck`), its title and its description, then
+  the done check's row in fixed words ("Final review"). Titles and
+  descriptions are the planning call's words: `Outside`, shown only
+  through the one escape, never as a label, a button or a link; the
+  hostile-text walk covers the block. States come from `job_steps`
+  only, never from the agent's words. The card polls while the job is
+  `running` or `waiting` and stops when it ends; a long job's card is
+  the one the start card becomes once the person says yes.
 
 ### Approvals (on the start card)
 

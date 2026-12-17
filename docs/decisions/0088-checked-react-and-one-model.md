@@ -59,7 +59,10 @@ built as if fresh (ADR 0043 d30) and has no users.
    core tool `job_report`. A step is done only by citing record entries
    the gateway checks. Two stalls make a replan (`job_replan`, open
    steps only); a third asks the person. A job ends done only with every
-   step proven; otherwise "finished without checking".
+   step proven; otherwise "finished without checking". Working and
+   long jobs show the ledger as it runs on a plan card, a step tracker
+   drawn from a new closed card block, `Tracker`, whose states come
+   only from the ledger.
 7. **A schedule is a when and a template.** `schedule` stays a feature;
    it declares a source of jobs and holds a template id. The template
    (the request, its plan and approvals) is planned and approved once at

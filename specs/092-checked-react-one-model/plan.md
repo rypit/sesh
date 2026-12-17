@@ -72,7 +72,8 @@ crates/sesh-gateway/src/core/
 ├── jobs/templates.rs     # schedule templates and playbooks
 ├── agents/gate.rs        # the observation gate (FR-030 to FR-038)
 ├── cards/start.rs        # the start card (from #221's branch)
-├── cards/job.rs          # where a goal stands, stuck, done, save
+├── cards/job.rs          # the plan card (FR-048), stuck, done, save
+├── cards/model/          # a new closed block, Tracker (render.rs, style.css)
 ├── runs/                 # a run's source is a job; Goal goes
 └── policy.rs             # rules bound by run source (from #221's branch)
 crates/sesh-gateway/src/features/schedule/ # a when and a template id
@@ -96,7 +97,8 @@ gate, then jobs, then the rest. The baseline may reorder phases 1 and 2.
 - **Phase 2, jobs**: every chat turn is a quick job (no change the
   person sees); planning and size; the start card with approvals; long
   jobs with steps, evidence and the done check, removing `goal` in the
-  same PR; stalls, replan and the stuck card; the backstop.
+  same PR; stalls, replan and the stuck card; the backstop; the plan
+  card's tracker.
 - **Phase 3, extend**: schedules as a when and a template; the note as a
   typed field; playbooks; optional done judge.
 

@@ -58,6 +58,11 @@ long tasks, or it is dropped.
 - [ ] T024 Stalls, replan and the stuck card (FR-043, FR-044).
 - [ ] T025 The backstop (FR-047): a quick or working job that runs out
   offers the start card with its plan and facts.
+- [ ] T026 The plan card (FR-048): the `Tracker` block in the card
+  model (`render.rs`, `style.css`, fixtures, the hostile-text walk);
+  the card on working and long jobs, polling until the job ends; tests
+  that a step's state comes only from `job_steps` and that a quick job
+  shows no card.
 
 ## Phase 3: extend
 

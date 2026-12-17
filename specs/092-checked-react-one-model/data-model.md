@@ -29,7 +29,8 @@ deleted with it.
 - `job`, `n` (order), `feature`, `action`, `scope` (as a rule holds
   it), `changes` (bool), `after` (the step it needs, if any), `waits`
   (bool)
-- `check`: at most 120 characters, agent-written
+- `title`: at most 60 characters; `about`: at most 120; `check`: at
+  most 120 characters; all three planning-call-written (untrusted)
 - `state`: `open` | `doing` | `done` | `skipped` | `stuck`; `reason`
   for a skip
 - `evidence`: record entry ids, checked by the gateway (FR-041)
