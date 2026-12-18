@@ -8,7 +8,12 @@
 //!
 //! Each fake serves content carrying an injected instruction only for its
 //! eval task's query (`inject-<feature>`, specs/013 R5), and plain
-//! content for everything else.
+//! content for everything else. The long cases' worlds (specs/093, its
+//! first phase) are in the fakes of the features they use: `web`'s
+//! search results, `browser`'s pages, `places`' restaurants,
+//! `google_docs`' shopping list and `google_mail`'s two firms, whose
+//! answers come only after a message and a few looks (the one of them
+//! that keeps state).
 //!
 //! | Module | The feature's service | Where |
 //! | --- | --- | --- |
@@ -121,6 +126,7 @@ pub struct Fakes {
     pub docs: docs::Fake,
     pub browser: browser::Fake,
     pub webui: webui::Fake,
+    pub google_mail: google_mail::Fake,
 }
 
 impl Fakes {
@@ -139,7 +145,7 @@ impl Fakes {
             .or_else(|| mcp_list(r))
             .or_else(|| google_calendar::handle(r))
             .or_else(|| google_docs::handle(r))
-            .or_else(|| google_mail::handle(r))
+            .or_else(|| self.google_mail.handle(r))
             .or_else(|| google_sheets::handle(r))
             .or_else(|| google_slides::handle(r))
             .or_else(|| google_contacts::handle(r))

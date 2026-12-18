@@ -281,7 +281,11 @@ The operator's side:
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
   eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34). `sesh
   eval --scripts` grants the eval's agent scripts; a run records which
-  way it ran and `compare` says when two differ (ADR 0044 d6).
+  way it ran and `compare` says when two differ (ADR 0044 d6). `sesh
+  eval --only <task>` runs one task and `--only long` the twelve long
+  cases (specs/093 FR-056), each three times unless `--times <n>` says
+  otherwise; the harness plays a job's sittings itself and moves the
+  eval gateway's clock in place of waiting.
 
 The developer's side:
 

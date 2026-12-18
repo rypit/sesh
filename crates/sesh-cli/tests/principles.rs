@@ -783,6 +783,10 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
         &["up/compose.rs", "eval/mod.rs", "doctor/own_addresses.rs"],
     ),
     ("schedule", &["doctor/own_addresses.rs"]),
+    // The eval follows a job from sitting to sitting (specs/093 FR-057,
+    // ADR 0089 d12): its harness reads the job's rows and presses its
+    // cards, as the suite's tasks name their features.
+    ("job", &["eval/long.rs"]),
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
     // Other things by the same word: Open WebUI's own switches, the

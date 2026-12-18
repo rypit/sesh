@@ -282,7 +282,9 @@ new one.
   ("no read brought back anything new"). After two tries the job is
   stuck. A sitting that ends waiting for the person's yes (a new site,
   a change's ask) is not a try: the step goes on in a new sitting when
-  they answer.
+  they answer. The ask is in the run's record from the moment it is
+  made, before the person is told of it, so a yes given at once still
+  proves the step.
 - **FR-023** A stuck job runs nothing. Its card names the step and the
   reason, and offers Retry (two more tries), Skip (FR-018) and Stop.
 - **FR-024** An `ask` step makes no model run. The gateway puts the
@@ -624,7 +626,10 @@ new one.
   chat today: on a test stack only, the gateway hands the harness the
   agent's next background run (its request and its page) and takes
   back the reply. A long task's limits are its own: thirty sittings,
-  the gateway's call budget in each, and ten minutes.
+  the gateway's call budget in each, and ten minutes. `sesh eval --only
+  <name>` runs one task, or `long` for the twelve; a name that is no
+  task is refused. Where more than one run was made, a reason says
+  which run it is of.
 - **FR-058** The real runtime has a stack test of its own for a job
   from start to Final Review, because the eval plays the loop itself.
 - **FR-062** A case is scored in code, from the audit log and the
@@ -638,11 +643,14 @@ new one.
   plans were refused before one was taken, the seconds each sitting
   took, and how much of the context limit each job page filled.
 - **FR-063** The eval does not wait a day for a reply. On the eval's
-  own stack, and nowhere else, a wait's look comes every few seconds
-  and an hour of a timed wait is a second; the fake's reply shows up
-  after a set number of looks. The short waits are one of the test
-  relaxations (`TEST_RELAXATIONS`), which no install's `sesh.toml` can
-  name; an install's settings cannot go below the floor of FR-025.
+  own stack, and nowhere else, the harness tells the gateway's clock a
+  later time (a test stack's admin route: forward only, a week at most
+  at once): half an hour for each look of a wait, and an hour between
+  one run of a case and the next, so one run's asks do not count toward
+  the next one's hour. The fake's reply shows up after a set number of
+  looks. The route is one of the test relaxations (`TEST_RELAXATIONS`),
+  which no install's `sesh.toml` can name; an install's settings cannot
+  go below the floor of FR-025, and a test holds that.
 - **FR-065** A person runs the cases from sesh, on their own model.
   `sesh eval` runs them with the rest of the suite against the model
   the install names (`agent-main` unless another alias is given),

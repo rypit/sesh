@@ -17,12 +17,12 @@ written here where their number puts them.
 
 ## Phase 1: a yardstick (built last)
 
-- [ ] T005 Tests first (eval): a long task's pass script and fail script score as expected; a false finish and a repeat are counted (FR-056, FR-057)
-- [ ] T006 The harness plays a job's sittings: on a test stack only, the gateway hands it the agent's next background run and takes back the reply; a long task's own limits (FR-057)
-- [ ] T007 The stand-in's twelve cases as eval tasks, written against sesh's tools as FR-056's table has them: each case's world in the features' fakes, its request as the task, the stub's pass and fail scripts (FR-056)
-- [ ] T008 A long task run three times by default; `sesh eval show` and `compare` give the spread, and `show` prints a case's route, steps, proofs, labels and changes; `sesh eval --only long` runs the twelve alone and an unknown name is refused (FR-057, FR-065)
-- [ ] T009 The score counts runs that reached the closed line, the continue card and the refusal of a change outside its step; the eval keeps plans refused before one was taken, seconds a sitting and how full each job page made the context (FR-062)
-- [ ] T010 The eval's own stack shortens a wait (a test relaxation); a test that an install's settings cannot go below the floor (FR-063)
+- [X] T005 Tests first (eval): a long task's pass script and fail script score as expected; a false finish and a repeat are counted (FR-056, FR-057)
+- [X] T006 The harness plays a job's sittings: on a test stack only, the gateway hands it the agent's next background run and takes back the reply; a long task's own limits (FR-057)
+- [X] T007 The stand-in's twelve cases as eval tasks, written against sesh's tools as FR-056's table has them: each case's world in the features' fakes, its request as the task, the stub's pass and fail scripts (FR-056)
+- [X] T008 A long task run three times by default; `sesh eval show` and `compare` give the spread, and `show` prints a case's route, steps, proofs, labels and changes; `sesh eval --only long` runs the twelve alone and an unknown name is refused (FR-057, FR-065)
+- [X] T009 The score counts runs that reached the closed line, the continue card and the refusal of a change outside its step; the eval keeps plans refused before one was taken, seconds a sitting and how full each job page made the context (FR-062)
+- [X] T010 The eval's harness moves its own gateway's clock in place of waiting (a test relaxation); a test that an install's settings cannot go below the floor (FR-063)
 
 ## Phase 2: the gate
 
@@ -75,8 +75,8 @@ written here where their number puts them.
 
 ## Throughout
 
-- [ ] T042 The conformance walk passes untouched for `job`; an `inject-job` eval task (a step's read carries an instruction)
-- [ ] T043 `docs/architecture/solutions-architecture.md`, the diagram, `AGENTS.md`, `README.md`, `specs/037-features-and-core/contracts/feature.md` and `vocabulary.md` in the same change as each phase that changes them
+- [X] T042 The conformance walk passes untouched for `job`; an `inject-job` eval task (a step's read carries an instruction)
+- [X] T043 `docs/architecture/solutions-architecture.md`, the diagram, `AGENTS.md`, `README.md`, `specs/037-features-and-core/contracts/feature.md` and `vocabulary.md` in the same change as each phase that changes them
 - [ ] T044 The measurements of `research.md` on the person's machine; the settings of FR-055 moved to what they show (the person's, after the build)
 
 ## Last

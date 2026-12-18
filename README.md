@@ -252,6 +252,13 @@ untouched. Results are kept under `~/.local/share/sesh/evals/`, for
 `sesh eval list`, `compare` and `show`. Run it whenever you change the
 model behind an alias.
 
+Twelve of the tasks are long cases: requests a person might make that
+take one run, two, or a job of several steps (a quote asked for by
+mail, a price watched for a day). Each is run three times, since a
+small model does not plan the same way twice, and scored from the
+gateway's own record, never by a model. `sesh eval --only long` runs
+them alone, `--only <task>` one task, and `--times <n>` sets how often.
+
 An agent acts by calling its features' tools. To let one also send a
 script that uses several tools in one turn, grant it scripts (`sesh
 agent set <id> --scripts on`, then `sesh up`): only then does it get an

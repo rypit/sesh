@@ -126,6 +126,12 @@ enum Command {
         /// Grant the eval's agent scripts (and an executor), to compare with a run without.
         #[arg(long)]
         scripts: bool,
+        /// Run only these: `long` for the long tasks, or one task's id.
+        #[arg(long)]
+        only: Option<String>,
+        /// Times each long task is run (default 3); its result is the spread.
+        #[arg(long)]
+        times: Option<u32>,
     },
     /// Read the audit log (what agents did, and what was refused), or prune it.
     #[command(args_conflicts_with_subcommands = true)]
@@ -576,6 +582,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             timeout,
             json,
             scripts,
+            only,
+            times,
         } => {
             let opts = eval::Options {
                 alias,
@@ -585,6 +593,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 timeout,
                 json,
                 scripts,
+                only,
+                times,
             };
             return eval_command(&dir, command, opts);
         }

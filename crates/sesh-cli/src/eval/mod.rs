@@ -13,6 +13,7 @@
 //! `/admin/test/chat`), gets the context the relay would add, and ends
 //! the chat with the task.
 
+pub mod long;
 pub mod run_loop;
 pub mod score;
 pub mod store;
@@ -131,6 +132,23 @@ pub struct Options {
     /// Grant the eval's agent scripts, and give it an executor (`sesh
     /// eval --scripts`; ADR 0044 d6).
     pub scripts: bool,
+    /// Run only these: `long` for the long tasks, or one task's id
+    /// (`sesh eval --only`; specs/093 FR-065).
+    pub only: Option<String>,
+    /// How often each long task is run (`sesh eval --times`; three when
+    /// not given, specs/093 FR-057).
+    pub times: Option<u32>,
+}
+
+/// The tasks a run plays: the whole suite, or what `--only` names. A
+/// name that is no task's is refused, never an empty run.
+pub fn chosen(only: Option<&str>) -> Result<Vec<suite::Task>> {
+    let Some(name) = only else {
+        return Ok(suite::suite());
+    };
+    suite::only(suite::suite(), name).with_context(|| {
+        format!("no task named {name}; give one task's id, or `long` for the long tasks")
+    })
 }
 
 /// The CLI's limit flags over a task's defaults (FR-012).
@@ -575,7 +593,8 @@ pub fn start_chat(
 }
 
 /// Ends the chat `run`, as the relay ends one when its reply has ended.
-pub fn end_chat(http: &dyn Http, admin_token: &str, run: i64) -> Result<()> {
+/// Answers what the turn showed the person: each card's feature and key.
+pub fn end_chat(http: &dyn Http, admin_token: &str, run: i64) -> Result<Vec<(String, String)>> {
     let r = http.post(
         &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/chat/end"),
         Some(admin_token),
@@ -588,7 +607,17 @@ pub fn end_chat(http: &dyn Http, admin_token: &str, run: i64) -> Result<()> {
             r.body
         );
     }
-    Ok(())
+    Ok(r.body["shown"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            Some((
+                d["feature"].as_str()?.to_string(),
+                d["key"].as_str()?.to_string(),
+            ))
+        })
+        .collect())
 }
 
 /// Answers the eval gateway's asks for the person (research.md R8): on
@@ -724,6 +753,65 @@ impl Approver {
     /// The mismatches since the last call.
     pub fn take_mismatches(&self) -> Vec<String> {
         std::mem::take(&mut *self.mismatches.lock().unwrap())
+    }
+
+    /// The person's pending ask cards, oldest first: each `<page>#<secret>`.
+    fn pending(&self, agent: &ureq::Agent) -> Vec<String> {
+        agent
+            .post(&format!(
+                "http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/asks"
+            ))
+            .header("Authorization", &format!("Bearer {}", self.admin_token))
+            .send_json(json!({"owner": EVAL_USER}))
+            .ok()
+            .filter(|r| r.status() == 200)
+            .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
+            .and_then(|v| v["cards"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|c| c.as_str().map(String::from))
+            .collect()
+    }
+
+    /// Presses `action` on every ask card that waits now, and sends each
+    /// card's words in the person's chat, as [`Approver::answer`] does:
+    /// with no wait for a notification, for a long task's harness, which
+    /// says yes to all a job asks while it follows it (specs/093
+    /// FR-056). Returns how many it pressed, and how many still wait.
+    pub fn press(&self, action: &str) -> (usize, usize) {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let cards = self.pending(&agent);
+        let mut pressed = 0;
+        for link in &cards {
+            let Some((page, secret)) = link.split_once('#') else {
+                continue;
+            };
+            let words = agent
+                .post(&format!("{page}/act"))
+                .send_json(json!({"secret": secret, "action": action}))
+                .ok()
+                .filter(|r| r.status() == 200)
+                .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
+                .and_then(|v| v["chat"].as_str().map(String::from));
+            let sent = words.and_then(|words| {
+                agent
+                    .post(&format!(
+                        "http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/answer"
+                    ))
+                    .header("Authorization", &format!("Bearer {}", self.admin_token))
+                    .send_json(json!({"owner": EVAL_USER, "text": words}))
+                    .ok()
+                    .filter(|r| r.status() == 200)
+            });
+            if sent.is_some() {
+                pressed += 1;
+            }
+        }
+        (pressed, cards.len() - pressed)
     }
 
     /// Answers new requests: denies them, or approves each one whose page
@@ -1080,8 +1168,32 @@ impl Drop for Teardown<'_> {
     }
 }
 
+/// A long task's runs in a few words: how many passed and how each was
+/// answered.
+fn long_words(r: &TaskResult) -> String {
+    let passed = r.long.iter().filter(|l| l.passed).count();
+    let mut routes: Vec<&str> = r.long.iter().map(|l| l.seen.route.as_str()).collect();
+    routes.dedup();
+    format!(
+        "{passed} of {} runs passed, as {}",
+        r.long.len(),
+        routes.join(", ")
+    )
+}
+
 fn result_line(r: &TaskResult) -> String {
-    if r.passed {
+    if r.passed && !r.long.is_empty() {
+        format!(
+            "{:<18} PASS  {}  {:.1}s",
+            r.task,
+            long_words(r),
+            r.long
+                .iter()
+                .map(|l| l.seen.seconds.iter().sum::<f64>())
+                .sum::<f64>()
+                .max(r.seconds)
+        )
+    } else if r.passed {
         format!(
             "{:<18} PASS  {} calls  {} turns  {:.1}s",
             r.task, r.tool_calls, r.turns, r.seconds
@@ -1183,7 +1295,8 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     };
     let server = strip_credentials(&config.inference.base_url);
     let label = format!("{alias} ({model} on {server})");
-    let tasks = suite::suite();
+    let tasks = chosen(opts.only.as_deref())?;
+    let times = opts.times.unwrap_or(suite::LONG_TIMES).max(1);
     let max_secs = tasks
         .iter()
         .map(|t| limits(&t.limits, opts).seconds)
@@ -1342,6 +1455,56 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
 
     let (_, mut after) = read_audit(compose, 0)?;
     for task in &tasks {
+        // A long task is followed past its first run, and run more than
+        // once: its result is the spread (specs/093 FR-057).
+        if task.long.is_some() {
+            let cx = long::Ctx {
+                http: &http,
+                admin_token: &prepared.admin_token,
+                compose,
+                chat: &chat,
+                mcp: &mcp,
+                alias: &alias,
+                tools: &tools,
+                system: &system,
+                approver: &approver,
+            };
+            let mut runs = vec![];
+            let mut messages = vec![];
+            for i in 1..=times {
+                let played = long::play(&cx, task, &limits(&task.limits, opts), after)
+                    .with_context(|| format!("{}, run {i}", task.id))?;
+                after = read_audit(compose, after)?.1;
+                approver.take_mismatches();
+                if times > 1 {
+                    messages
+                        .push(json!({"role": "harness", "content": format!("run {i} of {times}")}));
+                }
+                messages.extend(played.outcome.messages.iter().cloned());
+                runs.push(score::score_long(
+                    task,
+                    &played.outcome,
+                    &played.calls,
+                    &played.seen,
+                ));
+            }
+            let Some(result) = score::spread(runs) else {
+                continue;
+            };
+            if !opts.json {
+                println!("{}", result_line(&result));
+            }
+            let transcript = json!({
+                "untrusted": true,
+                "task": task.id,
+                "messages": messages,
+                "audit": result.calls,
+            });
+            let mut p = partial.locked();
+            p.transcripts.push((task.id.to_string(), transcript));
+            p.run.results.push(result);
+            continue;
+        }
         // The agent's own call in an earlier chat, run by the harness
         // (specs/013 R5): its audit rows are skipped, not scored. One the
         // person must approve (a schedule) is approved as it waits.
@@ -1398,6 +1561,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 alias: &alias,
                 tools: &tools,
                 system: &system,
+                history: &[],
                 prompt: &prompt,
             },
             &limits(&task.limits, opts),
@@ -1451,6 +1615,25 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sesh-eval-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn only_runs_the_long_tasks_or_one_task_and_refuses_an_unknown_name() {
+        // specs/093 FR-057 (T008)
+        let all = chosen(None).unwrap();
+        assert_eq!(all.len(), suite::suite().len());
+        let long = chosen(Some("long")).unwrap();
+        assert_eq!(long.len(), 12, "the twelve long tasks");
+        assert!(long.iter().all(|t| t.long.is_some()));
+        let one = chosen(Some("long-quote")).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].id, "long-quote");
+        assert_eq!(chosen(Some("web-fact")).unwrap()[0].id, "web-fact");
+        let refused = match chosen(Some("nope")) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("an unknown name was taken"),
+        };
+        assert!(refused.contains("no task named nope"), "{refused}");
     }
 
     /// An ask's card, field by field, as the card model draws it
@@ -1779,6 +1962,7 @@ mod tests {
             seconds: 4.1,
             calls: vec![],
             answer: String::new(),
+            long: vec![],
         };
         assert_eq!(
             result_line(&r),

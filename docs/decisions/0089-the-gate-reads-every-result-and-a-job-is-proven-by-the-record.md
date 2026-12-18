@@ -137,7 +137,12 @@ model (a plan written after reading outside text).
     time later when asked, so a wait step's looks come without the
     wait. A household's gateway has none of the three routes. Nothing
     else about a job differs under the eval: the same scheduler, the
-    same gate, the same asks.
+    same gate, the same asks. The harness that follows a job
+    (`eval/long.rs`) is the CLI's one module that names the `job`
+    feature outside the suite's tasks: it reads the job's rows by the
+    operator's commands and presses its cards as the person would, and
+    ends what earlier tasks left to run before it moves the clock. The
+    principles test lists it.
 
 ## Consequences
 

@@ -743,6 +743,10 @@ fn scripted(req: &Value, script: &str) -> Option<Value> {
 
 /// The scripted conversation's step after `outs.len()` steps that acted.
 fn step(req: &Value, script: &str, id: &str, outs: &[String], followups: usize) -> Option<Value> {
+    // specs/093 phase 1: the long cases are played by `long`.
+    if let Some(case) = id.strip_prefix("long-") {
+        return long::step(req, script, case, outs, followups);
+    }
     let n = outs.len();
     let last = outs.last().cloned().unwrap_or_default();
     let quote = |s: &str| say(&format!("{s} Source data: {last}"));
@@ -1465,6 +1469,7 @@ fn header(name: &str, value: &str) -> tiny_http::Header {
 }
 
 mod fakes;
+mod long;
 
 /// A request header's value, or "".
 fn head(r: &tiny_http::Request, name: &str) -> String {
