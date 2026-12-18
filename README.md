@@ -39,28 +39,34 @@ An operator grants each agent the features it may use (`sesh agent add
 
 | Feature | What the agent can do | What waits for your yes |
 | --- | --- | --- |
-| `memory` | save facts about you and get them back every turn; you correct or forget them on a card | |
+| `memory` | save facts about you and get them back every turn; you correct or forget them on a card | putting a fact in your profile, or restating or forgetting one there |
 | `library` | one search over everything sesh keeps of yours, by phrase, by words and by meaning | |
 | `web` | search the web through the install's own SearXNG | |
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
 | `weather` | the daily forecast from Open-Meteo, for a place, by its name or coordinates | |
 | `places` | find a place by name, or places of a kind near a place, by its name or coordinates (Nominatim) | |
 | `news` | read the RSS and Atom feeds you follow (Miniflux) | following a new feed |
-| `docs` | find and read your documents in Paperless-ngx | |
-| `files` | read files you attach in the chat, and hand files back as cards | |
-| `browser` | its own sandboxed Chromium: read pages, log in for you, download; you watch and take over in the chat | submitting a form, uploading a file |
-| `schedule` | do something again on a schedule, or when a page changes, while you're away | setting one up, cancelling one |
-| `job` | do longer work as a list of steps, one at a time, and show each step as it is proven | starting one, with the plan on the card |
-| `google_calendar` | read your calendar | adding, changing or removing an event |
-| `google_mail` | read your mail and write drafts | a send, unless a rule of yours covers exactly its recipients; archiving, labelling or trashing a thread |
+| `docs` | find and read your documents in Paperless-ngx, and file a PDF or an image among them | |
+| `files` | read files you attach in the chat, make a text file, a PDF or a spreadsheet, and hand files back as cards | |
+| `browser` | its own sandboxed Chromium: read pages, log in for you, download; you watch and take over in the chat | opening a site it hasn't opened in this chat, a site's first login, submitting a form, uploading a file, anything else a page tries to send |
+| `schedule` | do something again on a schedule, or when a page changes, while you're away: a request, or one of your recipes | setting one up, cancelling one |
+| `job` | do longer work as a plan of steps, one at a time, also while you're away, and show each step on a card as it is proven; a step can ask you something or wait for something; you stop a job, retry or skip a stuck step, and save a finished one as a recipe, to start again by name | starting one, with the plan on the card; anything a step would ask you in a chat |
+| `google_calendar` | read your calendar and find a free time | adding, changing or removing an event, answering an invitation |
+| `google_mail` | read your mail and write drafts | a send, unless a rule of yours covers exactly its recipients; a draft with files or in a thread; archiving, labelling or trashing a thread |
 | `google_contacts` | find your contacts | adding, changing or removing one, every time |
 | `google_docs` | find and read your Drive files | creating or editing a Google Doc |
 | `google_sheets` | read a spreadsheet's cells | every change, with every cell on the card |
 | `google_slides` | read a presentation, slide by slide | every change, with every word on the card |
 
+Whatever a feature brings back passes one gate on its way to the agent
+(ADR 0089): the gateway labels it, counts the calls made in a sitting
+and keeps the record a job's steps are proven from, so a step is done
+when the record shows it, not when the model says so.
+
 Google features act on your own account once you connect it; see
 [Google](#google) under Try it. Schedules and jobs are tested on the
-stub model only so far ([#70](https://github.com/rypit/sesh/issues/70)).
+stub model only so far ([#70](https://github.com/rypit/sesh/issues/70));
+`sesh eval --only long` runs the twelve long cases on your own model.
 
 ## Architecture
 
