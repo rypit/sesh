@@ -491,3 +491,20 @@ pub async fn rests_swept(rows: &Rows<'_>, before: i64) -> Result<u64, Refusal> {
         .execute("DELETE FROM job_rests WHERE made_at < $1", &[&before])
         .await?)
 }
+
+/// A wait's next look is at `wake`; what the last one brought is its
+/// note.
+pub async fn looked(
+    rows: &Rows<'_>,
+    job: &str,
+    n: i32,
+    wake: i64,
+    note: &str,
+) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE job_steps SET wake_at = $3, note = $4 WHERE job = $1 AND n = $2",
+        &[&job, &n, &wake, &note],
+    )
+    .await?;
+    Ok(())
+}

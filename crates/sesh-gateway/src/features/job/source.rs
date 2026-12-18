@@ -123,6 +123,7 @@ async fn due_of(
         },
         request: page_of(cx, l, job, steps).await?,
         chat: job.chat.clone(),
+        look: None,
     })
 }
 
@@ -145,7 +146,7 @@ async fn note(cx: &Cx<'_>, job: &Job, words: Words) -> Result<(), Refusal> {
 /// A try of `step` did not count: it is tried again, or (after the
 /// tries a step has, or at once with `stuck`) the job is stuck and says
 /// so.
-async fn fail(
+pub(super) async fn fail(
     cx: &Cx<'_>,
     l: &Limits,
     job: &Job,
@@ -260,6 +261,7 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             words: REST_WORDS,
             request: page::rest_page(&calls, l.held),
             chat: rest.chat.clone(),
+            look: None,
         });
     }
     for job in store::list(&cx.rows, false).await? {
@@ -310,15 +312,16 @@ fn done_line(steps: &[Step]) -> Words {
 
 async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     let l = limits(cx);
+    // A run the person continued: its plan is put to them like any
+    // plan, and its reply is posted as the result (FR-035). It is no
+    // sitting of the job that may already have come of it.
+    if store::rest_moved(&cx.rows, &e.id, "due", "done").await? {
+        return Ok(match e.end {
+            End::Cancelled => Posting::Nothing,
+            _ => Posting::Post,
+        });
+    }
     let Some(job) = store::get(&cx.rows, &e.id).await? else {
-        // A run the person continued: its plan is put to them like any
-        // plan, and its reply is posted as the result (FR-035).
-        if store::rest_moved(&cx.rows, &e.id, "due", "done").await? {
-            return Ok(match e.end {
-                End::Cancelled => Posting::Nothing,
-                _ => Posting::Post,
-            });
-        }
         return Ok(Posting::Nothing);
     };
     if job.state != "running" {
@@ -334,6 +337,10 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     }
     if e.end == End::Cancelled {
         return Ok(Posting::Nothing);
+    }
+    if step.kind == Kind::Wait {
+        // A look: no model ran, and it is no sitting (FR-025).
+        return super::looks::ended(cx, &l, &job, step, &e).await;
     }
     let waiting = matches!(e.end, End::Waiting(_));
     store::sat(&cx.rows, &job.id, e.run.0, step.n).await?;

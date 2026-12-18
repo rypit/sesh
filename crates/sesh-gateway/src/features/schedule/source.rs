@@ -50,6 +50,7 @@ fn due_of(s: &Schedule) -> Due {
         words: RUN_WORDS,
         request: s.request.clone(),
         chat: s.chat.clone(),
+        look: None,
     }
 }
 

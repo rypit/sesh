@@ -102,7 +102,10 @@ model (a plan written after reading outside text).
 9. **A wait is the gateway's.** It repeats one read the plan names, on
    a timer no faster than a schedule may run, through the kernel as the
    agent's own call, with no model run. What a look brings back goes on
-   the job page marked as outside data.
+   the job page marked as outside data. A source says so by handing the
+   scheduler a `Due` with a `look` (a tool and its arguments): the
+   scheduler makes the run, the one call through the gate and the
+   kernel, and ends the run, with no runtime call.
 10. **No new concept for outside text.** A result's content is marked
     as untrusted data, as today. Because a job carries no approval
     (d5), nothing new needs protecting from it.

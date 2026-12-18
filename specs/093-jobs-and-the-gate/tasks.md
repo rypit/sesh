@@ -61,10 +61,10 @@ written here where their number puts them.
 
 ## Phase 6: stuck, ask and wait
 
-- [ ] T034 Tests first (feature): each stuck path with Retry, Skip and Stop; a skipped step is never proven and the job offers no recipe (FR-018, FR-022, FR-023, FR-044)
-- [ ] T035 Tests first (feature): an ask step makes no model run and waits; its answer goes on the page as outside text; an unanswered one leaves the job stuck after a week (FR-024)
-- [ ] T036 Tests first (feature): a wait step looks on a timer through the kernel, a quiet look is no failed try, and a reply that comes a day late proves it; a look's note is marked as outside data; a timed wait ends at its time (FR-025, FR-026)
-- [ ] T037 The stuck card; the ask on the card; the wait's timer in deferred work; the week's end; a stuck job left thirty days is removed (FR-029)
+- [X] T034 Tests first (feature): each stuck path with Retry, Skip and Stop; a skipped step is never proven and the job offers no recipe (FR-018, FR-022, FR-023, FR-044)
+- [X] T035 Tests first (feature): an ask step makes no model run and waits; its answer goes on the page as outside text; an unanswered one leaves the job stuck after a week (FR-024)
+- [X] T036 Tests first (feature): a wait step looks on a timer through the kernel, a quiet look is no failed try, and a reply that comes a day late proves it; a look's note is marked as outside data; a timed wait ends at its time (FR-025, FR-026)
+- [X] T037 The stuck card; the ask on the card; the wait's timer in deferred work; the week's end; a stuck job left thirty days is removed (FR-029)
 
 ## Phase 7: recipes
 

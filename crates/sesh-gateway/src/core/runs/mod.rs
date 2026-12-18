@@ -26,7 +26,7 @@ use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
 pub use handle::{Tell, Waits};
-pub use source::{Background, Called, Due, Ended, Own, Posting, RunSource, Stands, Why};
+pub use source::{Background, Called, Due, Ended, Look, Own, Posting, RunSource, Stands, Why};
 pub use status::{Came, Status};
 
 /// What started a run (contract §6).

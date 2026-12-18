@@ -1256,3 +1256,313 @@ async fn a_plan_handed_over_after_continue_asks_and_is_a_job_with_what_was_found
         step_col(&j.w, &id, 1, "proof").await
     );
 }
+
+// -- Ask, wait and stuck (FR-021 to FR-026, FR-029) ------------------------------
+
+use crate::core::testing::world::START;
+
+const DAY: i64 = 86_400;
+
+fn ask_step() -> Value {
+    json!({"kind": "ask", "title": "Which trail", "about": "The person picks",
+           "question": "Which trail: the ridge or the lake?"})
+}
+
+/// A wait step that repeats `probe_list` until it brings something.
+fn look_step() -> Value {
+    json!({"kind": "wait", "title": "Wait for the list", "about": "Until something is on it",
+           "tool": "probe_list", "args": "{}"})
+}
+
+/// The labels the gate kept for job `id`'s calls, oldest first.
+async fn labels(w: &World, id: &str) -> Vec<String> {
+    w.db.admin_rows(&format!(
+        "SELECT c.label FROM run_calls c JOIN runs r ON r.id = c.run \
+         WHERE r.source = '{id}' ORDER BY c.id"
+    ))
+    .await
+    .iter()
+    .map(|r| r.get::<_, String>("label"))
+    .collect()
+}
+
+#[tokio::test]
+async fn an_ask_step_waits_for_the_persons_answer_and_no_model_runs() {
+    // FR-016 (ask), FR-021, FR-024
+    let j = j().await;
+    item(&j.w, "ridge trail").await;
+    let id = started(
+        &j,
+        plan(vec![
+            step("find", "Trails"),
+            ask_step(),
+            step("find", "Weather"),
+            step("find", "Parking"),
+            step("write", "Write up"),
+        ]),
+    )
+    .await;
+    sit(&j, vec![list()], "The ridge and the lake are open.").await;
+    assert_eq!(col(&j.w, &id, "step").await, "2");
+    // The question is the job's, asked once; no model runs while it waits.
+    j.sched.tick().await;
+    j.sched.tick().await;
+    assert_eq!(j.rt.seen().len(), 1);
+    let said = posts(&j);
+    assert_eq!(
+        said.iter()
+            .filter(|p| p.contains("This job has a question for you."))
+            .count(),
+        1,
+        "{said:?}"
+    );
+    assert_eq!(col(&j.w, &id, "sittings").await, "1");
+    let card = track(&j.w, &id).await;
+    let html = j.w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Waiting for your answer")
+            && html.contains("Which trail: the ridge or the lake?")
+            && html.contains(">Answer<"),
+        "{html}"
+    );
+    // Only the person answers, and with something.
+    let op = j.w.operator("ana").await;
+    assert!(
+        j.w.kernel
+            .act(&op, "job", "answer", json!({"id": id, "text": "The lake"}))
+            .await
+            .is_err()
+    );
+    assert!(
+        j.w.press(&card, "answer", json!({"id": id, "text": "  "}))
+            .await
+            .is_err()
+    );
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "open");
+    j.w.press(
+        &card,
+        "answer",
+        json!({"id": id, "text": "The ridge <b>please</b>"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
+    assert!(
+        step_col(&j.w, &id, 2, "proof").await.contains("ask"),
+        "{}",
+        step_col(&j.w, &id, 2, "proof").await
+    );
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("You answered"), "{html}");
+    assert!(!html.contains("<b>please</b>"), "{html}");
+    // A second answer has no question to go to.
+    assert!(
+        j.w.press(&card, "answer", json!({"id": id, "text": "The lake"}))
+            .await
+            .is_err()
+    );
+    // The answer is on the next step's page, as the person's words.
+    item(&j.w, "rain").await;
+    sit(&j, vec![list()], "Rain on the ridge.").await;
+    let page = &j.rt.seen()[1].request;
+    assert!(
+        page.contains("The person answered: The ridge <b>please</b>"),
+        "{page}"
+    );
+    assert_eq!(step_col(&j.w, &id, 3, "state").await, "proven");
+}
+
+#[tokio::test]
+async fn a_question_nobody_answers_for_a_week_leaves_the_job_stuck() {
+    // FR-024, FR-022, FR-029
+    let j = j().await;
+    item(&j.w, "ridge trail").await;
+    let id = started(
+        &j,
+        plan(vec![
+            step("find", "Trails"),
+            ask_step(),
+            step("find", "Weather"),
+            step("find", "Parking"),
+            step("write", "Write up"),
+        ]),
+    )
+    .await;
+    sit(&j, vec![list()], "The ridge and the lake are open.").await;
+    j.sched.tick().await;
+    j.w.clock.set(START + 7 * DAY - 60);
+    j.sched.tick().await;
+    assert_eq!(col(&j.w, &id, "state").await, "running");
+    j.w.clock.set(START + 7 * DAY + 60);
+    j.sched.tick().await;
+    assert_eq!(col(&j.w, &id, "state").await, "stuck");
+    assert_eq!(step_col(&j.w, &id, 2, "why").await, "no_answer");
+    let said = posts(&j);
+    assert_eq!(
+        said.iter()
+            .filter(|p| p.contains("This job is stuck at a step."))
+            .count(),
+        1,
+        "{said:?}"
+    );
+    assert_eq!(j.rt.seen().len(), 1);
+    // Retry asks again: the question waits another week.
+    let card = track(&j.w, &id).await;
+    j.w.press(&card, "retry", json!({"id": id})).await.unwrap();
+    j.sched.tick().await;
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("Waiting for your answer"), "{html}");
+    // A stuck job nobody touches for thirty days is removed (FR-029).
+    j.w.clock.set(START + 15 * DAY);
+    j.sched.tick().await;
+    assert_eq!(col(&j.w, &id, "state").await, "stuck");
+    j.w.clock.set(START + 44 * DAY);
+    j.sched.tick().await;
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 1);
+    j.w.clock.set(START + 46 * DAY);
+    j.sched.tick().await;
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 0);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM job_steps").await, 0);
+}
+
+#[tokio::test]
+async fn a_timed_wait_makes_no_run_and_ends_at_its_time() {
+    // FR-016 (wait), FR-025
+    let j = j().await;
+    item(&j.w, "ridge trail").await;
+    let id = started(
+        &j,
+        plan(vec![
+            step("find", "Trails"),
+            json!({"kind": "wait", "title": "Wait for the forecast",
+                   "about": "Friday's is the one that counts", "hours": 2}),
+            step("find", "Weather"),
+            step("write", "Write up"),
+        ]),
+    )
+    .await;
+    sit(&j, vec![list()], "The ridge trail is open.").await;
+    j.sched.tick().await;
+    assert_eq!(col(&j.w, &id, "step").await, "2");
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("Waiting until"), "{html}");
+    j.w.clock.set(START + 2 * 3600 - 60);
+    j.sched.tick().await;
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "open");
+    assert_eq!(j.rt.seen().len(), 1);
+    // At its time the step is proven by the wait itself, and the next
+    // step sits in the same pass.
+    j.w.clock.set(START + 2 * 3600 + 60);
+    item(&j.w, "rain").await;
+    sit(&j, vec![list()], "Rain on Saturday.").await;
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
+    assert!(
+        step_col(&j.w, &id, 2, "proof").await.contains("waited"),
+        "{}",
+        step_col(&j.w, &id, 2, "proof").await
+    );
+    assert_eq!(step_col(&j.w, &id, 2, "sittings").await, "0");
+    assert_eq!(step_col(&j.w, &id, 3, "state").await, "proven");
+    assert_eq!(col(&j.w, &id, "sittings").await, "2");
+    // Nothing was posted for the wait.
+    assert!(posts(&j).is_empty(), "{:?}", posts(&j));
+}
+
+#[tokio::test]
+async fn a_wait_that_looks_reads_on_a_timer_with_no_model_until_something_arrives() {
+    // FR-025, FR-026
+    let j = j().await;
+    let id = started(
+        &j,
+        plan(vec![
+            look_step(),
+            step("find", "Weather"),
+            step("find", "Parking"),
+            step("write", "Write up"),
+        ]),
+    )
+    .await;
+    // The first look is made at once, by the gateway: no model runs.
+    j.sched.tick().await;
+    assert_eq!(j.rt.seen().len(), 0);
+    assert_eq!(labels(&j.w, &id).await, vec!["empty"]);
+    // An empty look is no failed try and no sitting.
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
+    assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
+    assert_eq!(col(&j.w, &id, "sittings").await, "0");
+    assert_eq!(
+        step_col(&j.w, &id, 1, "wake_at").await,
+        (START + 30 * 60).to_string()
+    );
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("Waiting for something to arrive"), "{html}");
+    // Before its time nothing looks.
+    j.w.clock.set(START + 29 * 60);
+    j.sched.tick().await;
+    assert_eq!(labels(&j.w, &id).await.len(), 1);
+    // It looks again, and again finds nothing.
+    j.w.clock.set(START + 31 * 60);
+    j.sched.tick().await;
+    assert_eq!(labels(&j.w, &id).await.len(), 2);
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
+    assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
+    // A day later something is there: the look proves the step, and its
+    // note is the start of what the look brought.
+    item(&j.w, "ridge trail").await;
+    j.w.clock.set(START + DAY);
+    j.sched.tick().await;
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "proven");
+    assert!(
+        step_col(&j.w, &id, 1, "proof").await.contains("arrived"),
+        "{}",
+        step_col(&j.w, &id, 1, "proof").await
+    );
+    assert!(
+        step_col(&j.w, &id, 1, "note").await.contains("ridge trail"),
+        "{}",
+        step_col(&j.w, &id, 1, "note").await
+    );
+    assert_eq!(j.rt.seen().len(), 0);
+    assert_eq!(col(&j.w, &id, "sittings").await, "0");
+    assert!(posts(&j).is_empty(), "{:?}", posts(&j));
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("something arrived"), "{html}");
+    // The next step's page holds what the look brought, as data.
+    item(&j.w, "rain").await;
+    sit(&j, vec![list()], "Rain on Saturday.").await;
+    let page = &j.rt.seen()[0].request;
+    assert!(page.contains("What the last look brought: "), "{page}");
+    assert!(page.contains("ridge trail"), "{page}");
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
+}
+
+#[tokio::test]
+async fn a_wait_nothing_arrives_for_in_a_week_leaves_the_job_stuck() {
+    // FR-026, FR-022
+    let j = j().await;
+    let id = started(
+        &j,
+        plan(vec![
+            look_step(),
+            step("find", "Weather"),
+            step("find", "Parking"),
+            step("write", "Write up"),
+        ]),
+    )
+    .await;
+    j.sched.tick().await;
+    j.w.clock.set(START + 7 * DAY + 60);
+    j.sched.tick().await;
+    assert_eq!(col(&j.w, &id, "state").await, "stuck");
+    assert_eq!(step_col(&j.w, &id, 1, "why").await, "no_arrival");
+    assert_eq!(labels(&j.w, &id).await.len(), 1);
+    assert_eq!(j.rt.seen().len(), 0);
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("nothing arrived in time"), "{html}");
+    // Skipped by the person, the job goes on at the next step.
+    let card = track(&j.w, &id).await;
+    j.w.press(&card, "skip", json!({"id": id})).await.unwrap();
+    item(&j.w, "rain").await;
+    sit(&j, vec![list()], "Rain on Saturday.").await;
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
+}

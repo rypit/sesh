@@ -293,9 +293,82 @@ impl Scheduler {
                 .finish(&run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         }
+        if let Some(look) = due.look {
+            return self.look(&run, look).await;
+        }
         // A job's page says what it has done: nothing else is carried
         // from one sitting to the next (specs/093 FR-019, FR-054).
         self.go(&run, due.words, due.request, String::new()).await;
+    }
+
+    /// A run with no model (specs/093 FR-025): its one call, made as
+    /// the agent's own through the gate and the kernel, so every rule
+    /// on it holds and the record keeps what it brought. A call that
+    /// asked the person leaves the run waiting, as any run's does.
+    async fn look(&self, run: &Run, look: super::Look) {
+        use crate::core::agents::observe::{self, Back, Before};
+        let k = &self.kernel;
+        if self
+            .audit(run, Logged::Attempted, "run started")
+            .await
+            .is_err()
+        {
+            return self.finish(run, End::Failed, Some(Why::Audit), "").await;
+        }
+        let Some(agent) = k.directory.agent(&run.agent.0) else {
+            return self
+                .finish(run, End::Failed, Some(Why::AgentGone), "")
+                .await;
+        };
+        let Some((feature, action)) = crate::core::agents::resolve(k.registry, &look.tool) else {
+            return self.finish(run, End::Failed, None, "").await;
+        };
+        let tool = observe::Tool::of(k.registry, feature, action, &look.args);
+        if let Ok(Before::Go(place)) = k.gate_before(run, &tool).await {
+            let who = Kernel::agent_in(run.agent.clone(), run.id);
+            let limit = Duration::from_secs(k.settings.run_secs);
+            let done = tokio::time::timeout(limit, k.act(&who, feature, action, look.args)).await;
+            let back = match done {
+                Ok(Ok(o)) => Back {
+                    failed: false,
+                    asked: observe::asked(&o.result),
+                    line: false,
+                    cut: false,
+                    hold: true,
+                    result: o.result,
+                },
+                Ok(Err(refused)) => Back {
+                    failed: true,
+                    asked: false,
+                    line: false,
+                    cut: false,
+                    hold: false,
+                    result: serde_json::Value::String(refused.message),
+                },
+                Err(_) => Back {
+                    failed: true,
+                    asked: false,
+                    line: false,
+                    cut: false,
+                    hold: false,
+                    result: serde_json::Value::String("the call ran out of time".into()),
+                },
+            };
+            k.gate_after(&agent, run, &tool, place, back).await;
+        }
+        let id = run.id;
+        let pending = k
+            .in_tx(&run.owner, |rows| {
+                Box::pin(async move { super::pending_ask(&rows, id).await })
+            })
+            .await
+            .ok()
+            .flatten();
+        let end = match pending {
+            Some(ask) => End::Waiting(ask),
+            None => End::Finished,
+        };
+        self.finish(run, end, None, "").await;
     }
 
     async fn start_queued(&self, run: Run) {
@@ -379,6 +452,11 @@ impl Scheduler {
                     .with_source(&run.owner, f, move |cx| src.resume(cx, kind, source))
                     .await
                 {
+                    // A look the person said yes to: the read again,
+                    // with no model.
+                    Some(Some(Due {
+                        look: Some(look), ..
+                    })) => return self.look(&run, look).await,
                     Some(Some(due)) => (due.words, due.request),
                     // Nothing to resume: a job cancelled meanwhile.
                     _ => return self.cancel(&run).await,

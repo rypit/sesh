@@ -1053,6 +1053,7 @@ fn due_of(r: &crate::core::data::Row) -> Due {
         words: RUN_WORDS,
         request: r.get("request"),
         chat: r.get("chat"),
+        look: None,
     }
 }
 

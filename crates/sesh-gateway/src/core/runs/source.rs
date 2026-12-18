@@ -44,6 +44,18 @@ pub struct Due {
     /// The chat the result goes to, if the source keeps one; the core
     /// posts there only if Open WebUI says it is the owner's.
     pub chat: Option<String>,
+    /// A run with no model: the core makes this one call as the agent's
+    /// own, through the gate and the kernel, and ends the run (a job's
+    /// wait that looks, specs/093 FR-025). `None` for any other run.
+    pub look: Option<Look>,
+}
+
+/// The one call of a run with no model.
+#[derive(Clone, Debug)]
+pub struct Look {
+    /// The tool's name.
+    pub tool: String,
+    pub args: serde_json::Value,
 }
 
 /// Why a run ended without the agent's reply.

@@ -288,9 +288,14 @@ new one.
   waits. For a read, the gateway makes that one call on a timer, every
   thirty minutes by default and never faster than once a minute (the
   feature's own setting, FR-055), through the
-  kernel as the agent's own call, so every rule on that read holds. A
-  look that comes back `empty` is not a failed try. A wait ends unproven
-  after a week, and the job is then stuck.
+  kernel as the agent's own call, so every rule on that read holds. The
+  first look is made at once. A look is a run with no model: the gate
+  keeps and labels its one call, and it is no sitting. A look whose
+  result has something in it (`none` or `cut`) proves the step. A look
+  that comes back `empty`, `failed` or `repeat` is not a failed try. A
+  look whose read asks the person waits for their answer, and their no
+  leaves the job stuck. A wait ends unproven after a week, and the job
+  is then stuck.
 - **FR-026** What a wait's look brought back goes on the job page as a
   note that is marked as outside data and cut short, under the same
   untrusted header as a tool result.
