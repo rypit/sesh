@@ -490,6 +490,17 @@ new one (decision 2 below is the person's on these names).
   and an hour of a timed wait is a second; the fake's reply shows up
   after a set number of looks. An install's settings cannot go below
   the floor of FR-025.
+- **FR-065** A person runs the cases from sesh, on their own model.
+  `sesh eval` runs them with the rest of the suite against the model
+  the install names (`agent-main` unless another alias is given),
+  through the eval's own short-lived gateway, with the fakes as the
+  outside world. `sesh eval --only long` runs the twelve alone. The
+  model is given sesh's tools by that gateway and nothing else: no
+  shell, no script and no file, where the paste test had a hosted
+  model run the script itself. Nothing of a run leaves the machine.
+  `sesh eval show` prints for a case what the stand-in's report did,
+  and `compare` sets two runs side by side, so two models or two
+  settings can be told apart.
 - **FR-064** The stand-in script stays in this spec's folder as the
   record of the two rounds. Nothing in sesh runs it and it is not kept
   in step with the code: once the cases are eval tasks, the eval is

@@ -69,4 +69,5 @@ tests first.
 - [ ] T038 The measurements of `research.md` on the person's machine; the settings of FR-055 moved to what they show
 - [ ] T039 The words of `job_start` and the one line in the agent's instructions, by the tool-words contract; the eval task whose answer can only come later fails on a promise with no job (FR-056, FR-060, FR-061)
 - [ ] T040 Tests first (eval): the pass and fail scripts of quote, visit, prices and parts score as expected; the score counts runs that reached the closed line, the continue card and the refusal of a change outside its step (FR-056, FR-062)
+- [ ] T042 Tests first (CLI): `sesh eval --only long` runs the twelve cases alone and an unknown name is refused; `sesh eval show` prints a case's route, steps, proofs, labels and changes (FR-065)
 - [ ] T041 The eval's own stack shortens a wait (a look every few seconds, an hour a second); a test that an install's settings cannot go below the floor (FR-063)

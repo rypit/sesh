@@ -99,7 +99,9 @@ as tasks, and `score.rs` what FR-057 and FR-062 score, read from the
 audit log and the job's rows. Each case's world goes into the fake of
 the feature it calls (`crates/sesh-stub-llm/src/fakes/`), with the
 stub's pass and fail scripts. The eval's own stack sets the short
-waits of FR-063; no install can. The script under `standin/` is not
+waits of FR-063; no install can. `sesh eval` gains `--only` (FR-065);
+the person runs the cases with it on their own model, and the model
+is given only the eval gateway's tools. The script under `standin/` is not
 moved and nothing runs it (FR-064).
 
 ### Removed
