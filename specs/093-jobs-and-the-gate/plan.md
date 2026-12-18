@@ -1,6 +1,6 @@
 # Plan: Jobs and the gate
 
-Draft. Nothing here is built. The paths are main's as read at commit
+Being built (`tasks.md`). The paths are main's as read at commit
 5ecf621; each is checked again when its phase starts.
 
 ## Constitution Check
@@ -83,7 +83,19 @@ No violation to justify.
   and the turning arc, with the reduced-motion rule. No script.
 - `runtime/src/agent.js`: `MAX_STEPS` becomes a ceiling above the
   gateway's budgets. The runtime is told no budget: the gateway closes
-  calls itself (FR-008). Its instructions gain the one line of FR-061.
+  calls itself (FR-008).
+- `crates/sesh-core/src/identity.rs`: the identity block's kind for a
+  goal's run becomes a job's, and the block gains the one line of
+  FR-061.
+- `core/runs/`: the record keeps, for every call, what the gate needs
+  (a hash of the arguments, a hash of the result, the label), and a
+  run handed over is marked as taken by its job (FR-034).
+- `core/kernel/` settings: the calls a sitting and the hand-over point
+  (FR-055).
+- `core/cards/ask.rs`: an ask's card may show a plan's steps, each as
+  `Outside`; this is the start card (FR-014).
+- `core/testing/`: the eval's way to play a background run, on a test
+  stack only (FR-057).
 
 ### The feature `job`
 
@@ -124,19 +136,28 @@ moved and nothing runs it (FR-064).
 ### Removed
 
 `features/goal/`, its registry line, `SourceKind::Goal`,
-`Background::Goal`, `goal.checkpoint`, the goal's cards and fixtures and
-their screenshots, the goal's eval tasks, and the words about goals in
-the runtime's instructions, `AGENTS.md`, `README.md`,
-`docs/architecture/solutions-architecture.md` and the diagram.
+`Background::Goal`, `StartedBy::Goal`, `goal.checkpoint`, the goal's
+cards and fixtures and their screenshots, the stub's goal scripts, the
+`inject-goal` eval task and its content in the web fake, the goal's
+lines in the stack tests and the setup's feature list, the `"goal"`
+row of the component map, the memory's place `goal`, and the words
+about goals in the identity block, `AGENTS.md`, `README.md`,
+`docs/architecture/solutions-architecture.md` and the diagram. The
+kind is renamed `job` in the core in the same change, with the probe
+as its user, so the guard never goes untested.
 
 ### Not touched
 
 How the kernel authorises, asks and audits; standing rules; the secret
-store; the link check; every other feature's code.
+store; the link check. Other features change only where named above:
+every change gains its standing in a job (a field with no default, so
+each declaration says it), the browser's key for opened sites, the
+memory's place, and the schedule's what.
 
 ## Order
 
 The phases in `tasks.md` are each useful alone and each tested with no
 real model: unit tests on pure functions, the stub's scripted
-conversations, and scenario files in the job page's shape. Phases 1
-and 2 are worth having whatever is decided about the rest.
+conversations, and scenario files in the job page's shape. They are
+built 0, 2, 3, 4, 5, 6, 7, then 1: the eval's cases come last because
+the eval cannot follow a job before jobs exist.

@@ -7,8 +7,11 @@
   `research.md` of the spec)
 - **Feature**: specs/093-jobs-and-the-gate
 - **Supersedes / Amends**: ADR 0043 (the run kinds; what a feature may
-  declare; where a tool result is built), ADR 0060, 0069 and 0087 where
-  they say "goal" (a job's run takes its place). The number 0088 was
+  declare; where a tool result is built), ADR 0053 and 0072 (a goal's
+  runs; a job's take their place), ADR 0060, 0069 and 0087 where they
+  say "goal" (a job's run takes its place; 0069 d3's "a chat's run
+  keeps no summary" now holds only for an agent that cannot hand work
+  over, d11 below). The number 0088 was
   used by a draft that was closed and is skipped.
 
 ## Context
@@ -46,7 +49,8 @@ model (a plan written after reading outside text).
    on a change, is unchanged.
 2. **The gateway owns the count of calls in a run.** It closes calls at
    the budget and at the second repeat, by answering without making
-   them. Once closed, only a hand-over or a reply works; a line that
+   them (the second repeat is the third time one call brings back one
+   result). Once closed, only a hand-over or a reply works; a line that
    asks the model to stop is advice, and one model ignored it. The runtime keeps only a fixed ceiling; nothing it counts is
    relied on.
 3. **Long work is a job, and `job` is a feature.** It takes the place of
@@ -100,6 +104,17 @@ model (a plan written after reading outside text).
 10. **No new concept for outside text.** A result's content is marked
     as untrusted data, as today. Because a job carries no approval
     (d5), nothing new needs protecting from it.
+11. **A job asks before it starts.** Handing over a plan is a change
+    that asks every time, with no standing rule, and its ask is the
+    start card with the plan on it. That holds in a chat, in a
+    schedule's run and after Continue. The one start that does not ask
+    is a recipe run by a schedule the person approved with the
+    recipe's name on its card. So that a job can start from what its
+    run already found, a chat's run of an agent that can hand work over
+    keeps the first part of each result with its record, as a
+    background run does; before this a chat's run kept none (ADR 0069
+    d3). It is the person's own data, under their owner, removed with
+    the run.
 
 ## Consequences
 
@@ -113,7 +128,7 @@ model (a plan written after reading outside text).
 - A plan handed over in the middle of a run is written after the model
   has read outside results, so a page can shape a plan. What bounds it:
   d5, the person's rules on every change, and the plan shown on a card
-  before it starts (the spec's decision 1).
+  before it starts (d11).
 - Nothing checks the reply of a quick run. The gate tells the model
   what happened; whether it says so is to be measured. A promise of
   later work with no job behind it is the same weakness.
@@ -144,4 +159,7 @@ model (a plan written after reading outside text).
 - **As many steps a sitting as fit.** Faster. It brings back the long
   chain inside a sitting, and makes proof for one step depend on calls
   made for another. Left until there are timings from a real model.
-- **A plan with no start card.** The spec's decision 1; the person's.
+- **A plan with no start card.** Faster by a tap. A bad plan then
+  costs the sittings it ran before the person looked, and nobody sees
+  a plan written after outside results were read. The person chose
+  the card.

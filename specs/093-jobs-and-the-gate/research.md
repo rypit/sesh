@@ -222,7 +222,7 @@ tools were made up:
 1. **Reading a page is a change in sesh.** `browser.read` asks before
    a new site, so it is declared a change. The spec proved a `find`
    step by its reads and refused any change outside a `do` step. Read
-   as written, seven of the twelve cases would have been refused. A
+   as written, eight of the twelve cases would have been refused. A
    change now declares how it stands in a job, and one that only reads
    counts as a read (FR-066).
 2. **Each sitting is a new run**, and the browser keeps the sites a
@@ -293,4 +293,4 @@ text. None of that is here: the model reports no progress, and a job
 carries no permission.
 
 Three of its commits build parts of the shared foundation. Whether to
-reuse them is decision 3 in the spec.
+reuse them was the person's decision: start clean.
