@@ -71,6 +71,7 @@ const AGENT_STEPS: &[&str] = &[
     "schedule-quiet",
     "schedule-watch",
     "schedule-whoami",
+    "schedule-recipe",
     "brief",
     "quiet",
     "job",
@@ -622,6 +623,8 @@ const STORED: &[(&str, &str)] = &[
 const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sailings\", request: \"Tell me today's first three sailings.\", at: \"07:00\" })";
 const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", request: \"Tell me if anything changed at the harbour.\", every_minutes: 240 })";
 const SCHEDULE_WHOAMI: &str = "async () => await schedule.propose({ title: \"Roll call\", request: \"Say who you are.\", every_minutes: 240 })";
+/// specs/093 FR-040: a schedule that starts a recipe by its name.
+const SCHEDULE_RECIPE: &str = "async () => await schedule.propose({ title: \"Beacon mornings\", recipe: \"Beacon round\", at: \"07:00\" })";
 const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier notice\", request: \"Tell me what changed at the pier.\", watch: \"http://fake-news.test:8000/pier\", every_minutes: 30 })";
 /// A scheduled run that uses three features, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
@@ -1125,6 +1128,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "schedule-quiet" => Some(SCHEDULE_QUIET),
         "schedule-watch" => Some(SCHEDULE_WATCH),
         "schedule-whoami" => Some(SCHEDULE_WHOAMI),
+        "schedule-recipe" => Some(SCHEDULE_RECIPE),
         "brief" => Some(BRIEF),
         "quiet" => Some(NOTHING),
         "schedules" => Some(SCHEDULES),
@@ -1168,7 +1172,8 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "browse" => "Browser",
             "login" => "Login",
             "remember" | "remember-me" => "Remembered",
-            "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami" => "Schedule",
+            "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami"
+            | "schedule-recipe" => "Schedule",
             "brief" => "Brief",
             "quiet" => "Nothing",
             "schedules" => "Schedules",
@@ -1857,6 +1862,22 @@ mod tests {
     }
 
     #[test]
+    fn the_runtime_proposes_a_schedule_that_starts_a_recipe() {
+        // specs/093 FR-040: a schedule names a recipe in place of a
+        // request, and the stored request it would have had is none.
+        let req = json!({"model": "agent-main", "tools": [
+            {"type": "function", "function": {"name": "tool_sesh_schedule_propose"}}],
+            "messages": [{"role": "user", "content": "[agent:schedule-recipe] each morning"}]});
+        let m = message(&req, true, Some("agent")).0;
+        let f = &m["tool_calls"][0]["function"];
+        assert_eq!(f["name"], "tool_sesh_schedule_propose", "{m}");
+        let args: Value = serde_json::from_str(f["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args["recipe"], "Beacon round", "{args}");
+        assert!(args.get("request").is_none(), "{args}");
+        assert!(AGENT_STEPS.contains(&"schedule-recipe"));
+    }
+
+    #[test]
     fn the_runtimes_scripted_job_plans_then_sits_then_reviews() {
         // specs/093 FR-058: with direct tools, as a runtime without
         // scripts has them.
@@ -2190,6 +2211,7 @@ mod tests {
             SCHEDULE_QUIET,
             SCHEDULE_WHOAMI,
             SCHEDULE_WATCH,
+            SCHEDULE_RECIPE,
             BRIEF,
             NOTHING,
             SCHEDULES,
@@ -2716,6 +2738,7 @@ mod tests {
             SCHEDULE_QUIET,
             SCHEDULE_WHOAMI,
             SCHEDULE_WATCH,
+            SCHEDULE_RECIPE,
             BRIEF,
             NOTHING,
             SCHEDULES,

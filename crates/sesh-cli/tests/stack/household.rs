@@ -92,7 +92,8 @@ pub(crate) fn household_stack() {
 }
 
 /// A file through Open WebUI, a document through Paperless, a background
-/// run's post, a job from its plan to its Final Review, a login through the secret store, a person's calendar
+/// run's post, a job from its plan to its Final Review and again from its
+/// recipe on a schedule, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
 /// nothing, an agent's name, and the household's rotations.
 #[test]
@@ -1084,94 +1085,195 @@ fn a_background_run_posts_to_its_owner(h: &H) {
     assert!(body.contains("Found: "), "L-RUN-016: {body}");
 }
 
-/// specs/093 FR-058: one job on the real stack, with the real runtime
-/// and the scripted model. The agent hands a plan over, sam starts it on
-/// its card, the scheduler gives each step its own sitting, each step is
-/// proven by the read it made, and the Final Review's result reaches
-/// sam's chat with the job's card.
-fn a_job_from_its_plan_to_final_review(h: &H) {
+/// sam's jobs, as the operator's `job list` has them.
+fn jobs(s: &Stack) -> Vec<Value> {
+    let out = s.sesh_ok(&["job", "list", "sam", "--all"]);
+    serde_json::from_str::<Value>(&out)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_else(|| panic!("the jobs: {out}"))
+}
+
+/// sam's agent's allowed calls of one action, as the audit log has them.
+fn reads(s: &Stack, feature: &str, action: &str) -> u64 {
+    s.audit_count(&format!(
+        "actor = 'agent' AND feature = '{feature}' AND action = '{action}' AND outcome = 'allowed'"
+    ))
+}
+
+/// Follows sam's one job that isn't in `known` to its end: it ended
+/// done, each of its three steps proven by its own read in a sitting of
+/// its own and the Final Review by its result, and its result is in
+/// sam's chat with the job's card. `searches` and `forecasts` are the
+/// agent's reads before it began. The job, as the operator's list has it.
+fn a_job_ends_proven(h: &H, what: &str, known: &[String], searches: u64, forecasts: u64) -> Value {
     let s = &h.stack;
-    s.step(
-        "specs/093 FR-058",
-        "a job runs from its plan to its Final Review: sam's yes starts it, each step is proven in a sitting of its own, and the result reaches sam's chat with the job's card",
+    let mut job = Value::Null;
+    wait_until(
+        420,
+        &format!("{what}: the job reaches its Final Review"),
+        || {
+            let new: Vec<Value> = jobs(s)
+                .into_iter()
+                .filter(|j| !known.iter().any(|k| j["id"] == k.as_str()))
+                .collect();
+            assert!(new.len() <= 1, "{what}: more than one job began: {new:?}");
+            job = new.into_iter().next().unwrap_or(Value::Null);
+            !job.is_null() && job["state"] != "running"
+        },
     );
-    let jobs = || -> Vec<Value> {
-        let out = s.sesh_ok(&["job", "list", "sam", "--all"]);
-        serde_json::from_str::<Value>(&out)
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_else(|| panic!("FR-058: the jobs: {out}"))
-    };
-    assert!(jobs().is_empty(), "FR-058: a job before any was asked for");
-    let calls = |feature: &str, action: &str| {
-        s.audit_count(&format!(
-            "actor = 'agent' AND feature = '{feature}' AND action = '{action}' AND outcome = 'allowed'"
-        ))
-    };
-    let (searches, forecasts) = (calls("web", "search"), calls("weather", "forecast"));
-    let before = s.notifications("sam").len();
-    let a = webui_chat(&h.sam, SAM, "[agent:job] look these up for me");
-    assert!(
-        a.contains("Job") && a.contains("card"),
-        "FR-058: the plan waits for sam: {a}"
-    );
-    assert!(jobs().is_empty(), "FR-058: a job began before sam's yes");
-    let ask = s.newest_ask("sam", before);
-    let (st, v) = ask.act("yes", json!({}));
-    assert_eq!(st, 200, "FR-058: starting the job: {v}");
-    let mut last = vec![];
-    wait_until(420, "FR-058: the job reaches its Final Review", || {
-        last = jobs();
-        last.len() == 1 && !matches!(last[0]["state"].as_str(), Some("running" | "waiting"))
-    });
-    let job = &last[0];
-    assert_eq!(job["state"], "done", "FR-058: the job ended: {job}");
-    assert_eq!(job["ended_why"], "", "FR-058: {job}");
+    assert_eq!(job["state"], "done", "{what}: the job ended: {job}");
+    assert_eq!(job["ended_why"], "", "{what}: {job}");
     let plan = job["plan"].as_array().cloned().unwrap_or_default();
     assert_eq!(
         plan.len(),
         4,
-        "FR-058: three steps and the Final Review: {job}"
+        "{what}: three steps and the Final Review: {job}"
     );
     for step in &plan[..3] {
         assert_eq!(
             (&step["kind"], &step["state"], &step["proof"]),
             (&json!("find"), &json!("proven"), &json!("find")),
-            "FR-058: a step proven by its own read: {job}"
+            "{what}: a step proven by its own read: {job}"
         );
-        assert_eq!(step["sittings"], 1, "FR-058: one sitting a step: {job}");
+        assert_eq!(step["sittings"], 1, "{what}: one sitting a step: {job}");
     }
     assert_eq!(
         (&plan[3]["kind"], &plan[3]["state"], &plan[3]["proof"]),
         (&json!("final"), &json!("proven"), &json!("result")),
-        "FR-058: the Final Review's result: {job}"
+        "{what}: the Final Review's result: {job}"
     );
     // Each step's read was the agent's own call, audited as any is.
     assert_eq!(
-        (calls("web", "search"), calls("weather", "forecast")),
+        (reads(s, "web", "search"), reads(s, "weather", "forecast")),
         (searches + 2, forecasts + 1),
-        "FR-058: the job's reads, one a step"
+        "{what}: the job's reads, one a step"
     );
     // The result is posted at the end of the scheduler's pass.
-    wait_until(60, "FR-058: the job's result is posted", || {
+    wait_until(60, &format!("{what}: the job's result is posted"), || {
         s.sql(
             "SELECT (SELECT count(*) FROM runs WHERE state <> 'ended' \
              OR (post AND posted_at IS NULL)) \
              + (SELECT count(*) FROM notes WHERE posted_at IS NULL)",
         ) == "0"
     });
-    let msgs = chat_messages(&h.sam, SAM.0)
-        .map(|c| c.1)
-        .unwrap_or_default();
     assert!(
-        msgs.iter()
-            .any(|(text, cards)| !text.trim().is_empty()
-                && cards.iter().any(|c| c.contains("/c/job/"))),
-        "FR-058: the result reaches sam's chat with the job's card: {msgs:?}"
+        job_card(h).is_some(),
+        "{what}: the result reaches sam's chat with the job's card"
     );
     assert!(
         chat_messages(&h.ben, SAM.0).is_none(),
-        "FR-058: something in ben's account"
+        "{what}: something in ben's account"
+    );
+    job
+}
+
+/// The newest job's card in sam's chat, under a message with words.
+fn job_card(h: &H) -> Option<String> {
+    let msgs = chat_messages(&h.sam, SAM.0)?.1;
+    msgs.iter()
+        .rev()
+        .filter(|(text, _)| !text.trim().is_empty())
+        .flat_map(|(_, cards)| cards.iter())
+        .find(|c| c.contains("/c/job/"))
+        .cloned()
+}
+
+/// specs/093 FR-058: one job on the real stack, with the real runtime
+/// and the scripted model. The agent hands a plan over, sam starts it on
+/// its card, the scheduler gives each step its own sitting, each step is
+/// proven by the read it made, and the Final Review's result reaches
+/// sam's chat with the job's card.
+///
+/// Then FR-040 and FR-044: sam saves that job's plan as a recipe on the
+/// job's card, a schedule that names the recipe is approved, and at its
+/// time a second job begins from the recipe with no run to plan it and
+/// nobody asked again, and ends at its own Final Review.
+fn a_job_from_its_plan_to_final_review(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/093 FR-058",
+        "a job runs from its plan to its Final Review: sam's yes starts it, each step is proven in a sitting of its own, and the result reaches sam's chat with the job's card",
+    );
+    assert!(jobs(s).is_empty(), "FR-058: a job before any was asked for");
+    let (searches, forecasts) = (reads(s, "web", "search"), reads(s, "weather", "forecast"));
+    let before = s.notifications("sam").len();
+    let a = webui_chat(&h.sam, SAM, "[agent:job] look these up for me");
+    assert!(
+        a.contains("Job") && a.contains("card"),
+        "FR-058: the plan waits for sam: {a}"
+    );
+    assert!(jobs(s).is_empty(), "FR-058: a job began before sam's yes");
+    let ask = s.newest_ask("sam", before);
+    let (st, v) = ask.act("yes", json!({}));
+    assert_eq!(st, 200, "FR-058: starting the job: {v}");
+    let first = a_job_ends_proven(h, "FR-058", &[], searches, forecasts);
+    let first = first["id"].as_str().unwrap_or_default().to_string();
+
+    s.step(
+        "specs/093 FR-040",
+        "sam saves the job's plan as a recipe on its card, and a schedule that names the recipe begins a job from it at its time, which ends at its Final Review",
+    );
+    const RECIPE: &str = "Beacon round";
+    let recipes = || -> Vec<Value> {
+        let out = s.sesh_ok(&["job", "recipes", "sam"]);
+        serde_json::from_str::<Value>(&out)
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_else(|| panic!("FR-044: the recipes: {out}"))
+    };
+    assert!(recipes().is_empty(), "FR-044: a recipe nobody saved");
+    // The card as sam's chat frames it, pressed where the tests reach
+    // the cards' port.
+    let first_card = job_card(h).expect("FR-044: the job's card");
+    let card = Card::from_link(&first_card[first_card.find("/c/").unwrap_or(0)..]);
+    let (st, v) = card.act("save", json!({"id": first, "name": RECIPE}));
+    assert_eq!(st, 200, "FR-044: saving the recipe: {v}");
+    let saved = recipes();
+    assert!(
+        saved.len() == 1 && saved[0]["name"] == RECIPE && saved[0]["steps"] == 3,
+        "FR-044: the recipe as sam named it: {saved:?}"
+    );
+    // The agent proposes a schedule that names it; sam says yes.
+    let before = s.notifications("sam").len();
+    let a = webui_chat(&h.sam, SAM, "[agent:schedule-recipe] each morning");
+    assert!(a.contains("Schedule"), "FR-040: the proposal waits: {a}");
+    let ask = s.newest_ask("sam", before);
+    let (st, v) = ask.act("yes", json!({"choice_0": "main", "choice_1": false}));
+    assert_eq!(st, 200, "FR-040: approving the schedule: {v}");
+    let listed: Value =
+        serde_json::from_str(&s.sesh_ok(&["schedule", "list", "sam", "--full"])).unwrap();
+    let id = listed
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["recipe"] == RECIPE))
+        .and_then(|x| x["id"].as_str().map(str::to_string))
+        .unwrap_or_else(|| panic!("FR-040: no schedule with the recipe: {listed}"));
+    assert_eq!(jobs(s).len(), 1, "FR-040: a job began before its time");
+    // Its time: the job begins from the recipe's plan, with no ask.
+    let asked = || s.sql("SELECT count(*) FROM asks WHERE feature = 'job'");
+    let asks = asked();
+    let (searches, forecasts) = (reads(s, "web", "search"), reads(s, "weather", "forecast"));
+    s.sesh_ok(&["schedule", "run", "sam", "--id", &id]);
+    let second = a_job_ends_proven(h, "FR-040", &[first], searches, forecasts);
+    assert_eq!(
+        second["request"], "Find out about the Varden beacon and tell me.",
+        "FR-040: the recipe's own request: {second}"
+    );
+    assert_ne!(
+        job_card(h),
+        Some(first_card),
+        "FR-040: the second job's own card is in sam's chat"
+    );
+    assert_eq!(
+        asked(),
+        asks,
+        "FR-040: nobody is asked again for a recipe on a schedule"
+    );
+    let saved = recipes();
+    assert_eq!(
+        (&saved[0]["used"], &saved[0]["proven"], &saved[0]["fails"]),
+        (&json!(1), &json!(1), &json!(0)),
+        "FR-045: the recipe counts how it did: {saved:?}"
     );
 }
 
