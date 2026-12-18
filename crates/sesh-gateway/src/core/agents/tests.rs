@@ -1161,6 +1161,7 @@ static TAKER: Feature = Feature {
     empties: &[],
     takes: Some(&crate::core::declare::Takes {
         start: "start",
+        also: &[],
         works: None,
     }),
     settings: &[],

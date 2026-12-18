@@ -24,7 +24,8 @@ pub enum Asked {
     Write,
 }
 
-/// One step of a plan, as the agent gives it.
+// One step of a plan, as the agent gives it. (No doc comment: it would
+// be listed with the tool on every turn and says nothing the tool doesn't.)
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -41,7 +42,7 @@ pub struct Step {
     /// A wait step's read: its arguments, as JSON text.
     #[schemars(length(min = 2, max = 1000))]
     pub args: Option<String>,
-    /// A wait step: the hours to wait, 1 to 168.
+    /// A wait step: the hours to wait.
     #[schemars(range(min = 1, max = 168))]
     pub hours: Option<u32>,
     /// An ask step: the question for your owner.

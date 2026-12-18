@@ -185,6 +185,7 @@ mod tests {
             step,
             sittings: 3,
             taken_run: None,
+            recipe: None,
             ended_why: String::new(),
             made_at: 0,
             moved_at: 0,

@@ -1930,7 +1930,19 @@ impl Kernel {
         let mut ask = ask;
         ask.chosen = Some(chosen);
         let (kind, result, waits) = self.run_stored(&ask).await;
-        let hold_until = self.now() + self.settings.outcome_hold_secs;
+        // Work handed over is put to the person every time (specs/093
+        // FR-014, FR-047): its outcome is the held call's alone, and a
+        // later call in the same words is a new ask, never a collection.
+        let handed = self
+            .registry
+            .iter()
+            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.hands(&ask.action)));
+        let held = if handed {
+            0
+        } else {
+            self.settings.outcome_hold_secs
+        };
+        let hold_until = self.now() + held;
         let finish_id = ask.id.clone();
         let _ = self
             .in_tx(&owner, |rows| {

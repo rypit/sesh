@@ -187,8 +187,10 @@ new one.
   started. Reply with what you have." before anyone is asked.
 - **FR-011** A job starts only from a plan handed over in one call,
   `job_start`, by a chat's run or a schedule's, or from a recipe. Its
-  argument is two to seven steps. Each step has a kind, a title and a
-  short description, and by kind:
+  arguments are the request, in the person's words, and two to seven
+  steps. Each step has a kind, a title and a short description, and by
+  kind (a wait step's read gives its arguments as JSON text, since the
+  listed schema takes no untyped value):
 
   | Kind | Means | Also carries |
   |---|---|---|
@@ -218,7 +220,11 @@ new one.
   runs (FR-042): the person approved that schedule with the recipe's
   name on its card. Not now keeps nothing of the plan, and the agent
   is told the person said no, as for any ask. A start card nobody
-  answers expires as any ask does and keeps nothing.
+  answers expires as any ask does and keeps nothing. A start is never
+  answered from an earlier one: the kernel keeps an approved call's
+  outcome for an identical call to collect, and for work handed over
+  it keeps it for no time, so the same plan or the same recipe asked
+  for again is put to the person again.
 - **FR-015** After a plan is put to the person in a run, each further
   call of that run is answered "The plan is with your owner. Reply to
   them now in one line." and is not made. When the person presses
@@ -449,18 +455,30 @@ new one.
 ### Schedules
 
 - **FR-040** A schedule is when plus what. What is words, as today, or
-  the name of one of the person's recipes. Its triggers (every, at,
-  watch) are unchanged.
+  the name of one of the person's recipes: `schedule_propose` takes a
+  `request` or a `recipe`, one of the two, and a name that is no recipe
+  of the person's is refused before anyone is asked. The card that asks
+  for the schedule, and the schedule's own card, show the recipe's name
+  as outside text. Its triggers (every, at, watch) are unchanged.
 - **FR-041** A schedule with words starts a run, as today. That run may
   hand over a plan (FR-032 to FR-034). The plan is put to the person
   with an ask made outside a chat, which names the schedule (FR-014),
   and the job it starts posts where the schedule posts.
 - **FR-042** A schedule with a recipe starts a job from the recipe's
-  plan when it fires, with no model run to plan it. If the recipe is
-  gone, the schedule is paused and the person is told.
+  plan when it fires, with no model run to plan it. The schedule asks
+  the core to begin the person's saved work of that name
+  (`core/takes.rs`), for its own agent, and names no feature; the job
+  posts where the schedule posts, and the person is told there with the
+  job's card. If the recipe is gone, the schedule is paused, its card
+  says why, and the person is told. A recipe that can't begin for
+  another reason (too many unfinished jobs, a plan that no longer
+  passes the checks) counts as a failure of that time, as a failed run
+  does.
 - **FR-043** A schedule does not fire while the job its last firing
   started is unfinished; that firing is counted as skipped. A stuck
-  job is unfinished: it waits for the person (FR-022).
+  job is unfinished: it waits for the person (FR-022). That holds for
+  the job a scheduled run handed over and for the job a recipe's
+  schedule began.
 
 ### Recipes
 
@@ -477,7 +495,9 @@ new one.
   agent's action `job_run` takes the name; it is a change that asks
   every time, and its ask is the start card of FR-014 with the
   recipe's plan), and a schedule can run one (FR-042). A name that is
-  no recipe's is answered with the names there are, as untrusted data.
+  no recipe's is answered with the names there are, as untrusted data,
+  and nobody is asked. A person keeps at most thirty recipes, the
+  operator's setting `recipes`.
   A recipe's name is the person's, typed when they save it: at most
   sixty characters, and one name once a person. sesh suggests none on
   its own in this spec.

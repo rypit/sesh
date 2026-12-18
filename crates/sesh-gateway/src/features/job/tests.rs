@@ -56,8 +56,22 @@ impl crate::core::declare::Seed for JobSeed {
                         step(Kind::Write, "Write"),
                         step(Kind::Final, "Final Review"),
                     ],
+                    recipe: None,
                     now: cx.now,
                 },
+            )
+            .await?;
+            // A recipe under the same id, so the one `id` the walk passes
+            // finds the job for the job's actions and the recipe for
+            // `remove`.
+            super::store::recipe_saved(
+                &cx.rows,
+                &id,
+                &id,
+                &format!("seeded {}", &id[..12]),
+                &format!("seeded {mark}"),
+                &json!([{"kind": "find", "title": "Look", "about": format!("seeded {mark}")}]),
+                cx.now,
             )
             .await?;
             Ok(vec![("id", id)])
@@ -1565,4 +1579,357 @@ async fn a_wait_nothing_arrives_for_in_a_week_leaves_the_job_stuck() {
     item(&j.w, "rain").await;
     sit(&j, vec![list()], "Rain on Saturday.").await;
     assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
+}
+
+// -- Recipes (FR-044 to FR-048) ------------------------------------------------
+
+/// A chat run of a1's that an earlier `end_chats` ended is in progress
+/// again.
+async fn revive(w: &World, n: i64) {
+    w.db.admin(&format!(
+        "UPDATE runs SET state = 'running', end_state = NULL, ended_at = NULL WHERE id = {n}"
+    ))
+    .await;
+}
+
+/// Runs the three finds of job `id` and its Final Review, each find
+/// bringing something new (`tag` keeps the items apart).
+async fn finish(j: &J, id: &str, tag: &str) {
+    for n in 1..=3 {
+        item(&j.w, &format!("{tag} {n}")).await;
+        sit(j, vec![list()], "Found it.").await;
+    }
+    sit(j, vec![], "All found.").await;
+    assert_eq!(col(&j.w, id, "state").await, "done");
+    assert_eq!(col(&j.w, id, "ended_why").await, "");
+}
+
+/// Ana saves job `id`'s plan as the recipe `name`, on its card.
+async fn save(j: &J, id: &str, name: &str) -> Result<(), crate::core::kernel::Refused> {
+    let card = track(&j.w, id).await;
+    j.w.press(&card, "save", json!({"id": id, "name": name}))
+        .await
+        .map(|_| ())
+}
+
+/// A column of ana's one recipe called `name`, as text.
+async fn recipe_col(w: &World, name: &str, column: &str) -> String {
+    w.db.admin_rows(&format!(
+        "SELECT {column}::text AS v FROM job_recipes WHERE owner = 'ana' AND name = '{name}'"
+    ))
+    .await[0]
+        .get::<_, Option<String>>("v")
+        .unwrap_or_default()
+}
+
+/// a1 asks for the recipe `name` in its chat run `n`.
+async fn ask_run(j: &J, n: i64, name: &str) -> Result<Value, crate::core::kernel::Refused> {
+    j.w.kernel
+        .act(&j.w.agent("a1", n), "job", "run", json!({"name": name}))
+        .await
+        .map(|o| o.result)
+}
+
+/// a1 asks for the recipe `name` in its chat run `n`, and ana says yes.
+/// The job's id.
+async fn run_recipe(j: &J, n: i64, name: &str) -> String {
+    revive(&j.w, n).await;
+    let r = ask_run(j, n, name).await.unwrap();
+    assert_eq!(r["asked"], json!(true), "{r}");
+    let card = ask_card(&j.w, r["ask"].as_str().unwrap()).await;
+    j.w.press(&card, "yes", json!({})).await.unwrap();
+    let id = took(&j.w, n).await;
+    end_chats(&j.w).await;
+    id
+}
+
+async fn recipes_card(w: &World) -> TestCard {
+    w.card("ana", "job", "recipes", None, Some(A1)).await
+}
+
+#[tokio::test]
+async fn a_recipe_is_saved_only_by_the_person_and_only_from_a_job_that_ended_fully_proven() {
+    // FR-044, FR-045, FR-047 (the name)
+    let j = j().await;
+    let id = started(&j, finds()).await;
+    // A job that is running offers nothing and saves nothing.
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(!html.contains("Save as recipe"), "{html}");
+    assert!(save(&j, &id, "Too early").await.is_err());
+    finish(&j, &id, "hike").await;
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(html.contains("Save as recipe"), "{html}");
+
+    // Saving is the person's press: no agent and no operator saves one,
+    // and no tool does.
+    let args = json!({"id": id, "name": "Saturday hike"});
+    assert!(
+        j.w.kernel
+            .act(&j.w.agent("a1", 2), "job", "save", args.clone())
+            .await
+            .is_err()
+    );
+    let op = j.w.operator("ana").await;
+    assert!(
+        j.w.kernel
+            .act(&op, "job", "save", args.clone())
+            .await
+            .is_err()
+    );
+    revive(&j.w, 2).await;
+    let (err, _) = in_chat(&j, 2, "job_save", args.clone()).await;
+    assert!(err);
+    // Another person saves nothing of ana's.
+    assert!(
+        j.w.kernel
+            .act(&j.w.person("ben"), "job", "save", args)
+            .await
+            .is_err()
+    );
+    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 0);
+
+    // A name is needed, sixty characters at most.
+    assert!(save(&j, &id, "   ").await.is_err());
+    assert!(save(&j, &id, &"x".repeat(61)).await.is_err());
+    // The person's press saves it: the name they typed, the job's
+    // request and its steps without Final Review, and no counts yet.
+    save(&j, &id, "  Saturday hike ").await.unwrap();
+    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 1);
+    assert_eq!(
+        recipe_col(&j.w, "Saturday hike", "request").await,
+        "Plan Saturday's hike."
+    );
+    assert_eq!(
+        recipe_col(&j.w, "Saturday hike", "jsonb_array_length(steps)").await,
+        "3"
+    );
+    assert_eq!(recipe_col(&j.w, "Saturday hike", "used").await, "0");
+    assert_eq!(recipe_col(&j.w, "Saturday hike", "proven").await, "0");
+    // The card no longer offers it, and a second save is refused.
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(
+        !html.contains("Save as recipe") && html.contains("Your recipes"),
+        "{html}"
+    );
+    assert!(save(&j, &id, "Again").await.is_err());
+
+    // A job with a skipped step never offers it (FR-044).
+    revive(&j.w, 2).await;
+    let id2 = started_in(&j, 2, finds_for("Plan Sunday's hike.")).await;
+    sit(&j, vec![], "Nothing.").await;
+    sit(&j, vec![], "Nothing.").await;
+    assert_eq!(col(&j.w, &id2, "state").await, "stuck");
+    j.w.press(&track(&j.w, &id2).await, "skip", json!({"id": id2}))
+        .await
+        .unwrap();
+    for n in 2..=3 {
+        item(&j.w, &format!("sunday {n}")).await;
+        sit(&j, vec![list()], "Found it.").await;
+    }
+    sit(&j, vec![], "All found.").await;
+    assert_eq!(col(&j.w, &id2, "state").await, "done");
+    let html = j.w.draw(&track(&j.w, &id2).await).await.unwrap();
+    assert!(!html.contains("Save as recipe"), "{html}");
+    assert!(save(&j, &id2, "Sunday hike").await.is_err());
+
+    // One name once a person, whatever its case.
+    revive(&j.w, 3).await;
+    let id3 = started_in(&j, 3, finds_for("Plan Monday's hike.")).await;
+    finish(&j, &id3, "monday").await;
+    assert!(save(&j, &id3, "saturday HIKE").await.is_err());
+    save(&j, &id3, "Monday hike").await.unwrap();
+    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 2);
+}
+
+#[tokio::test]
+async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_plan() {
+    // FR-014, FR-015, FR-046, FR-047
+    let j = j().await;
+    let first = started(&j, finds()).await;
+    finish(&j, &first, "hike").await;
+    save(&j, &first, "Saturday hike").await.unwrap();
+    let s = JOB.actions.iter().find(|a| a.id == "run").unwrap();
+    let Does::Change(c) = &s.does else { panic!() };
+    assert!(!c.standing && c.check.is_some());
+    assert!(matches!(c.ask, Ask::Reading(..)));
+    assert_eq!(s.surfaces.tool, Some(ToolIn::AnyRun));
+
+    // A name that is no recipe's asks nobody and starts nothing: it is
+    // answered with the names there are.
+    revive(&j.w, 2).await;
+    let r = ask_run(&j, 2, "Sunday hike").await.unwrap();
+    assert_eq!(r["started"], json!(false), "{r}");
+    assert_eq!(r["recipes"], json!(["Saturday hike"]), "{r}");
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 1);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM asks").await, 1);
+    // Another person's agent is told of none of ana's.
+    revive(&j.w, 201).await;
+    let r =
+        j.w.kernel
+            .act(
+                &j.w.agent("b1", 1),
+                "job",
+                "run",
+                json!({"name": "Saturday hike"}),
+            )
+            .await
+            .unwrap()
+            .result;
+    assert_eq!(r["recipes"], json!([]), "{r}");
+
+    // Its name, whatever its case, is put to the person with the plan;
+    // Not now keeps nothing.
+    let r = ask_run(&j, 2, "saturday HIKE").await.unwrap();
+    assert_eq!(r["asked"], json!(true), "{r}");
+    let card = ask_card(&j.w, r["ask"].as_str().unwrap()).await;
+    let html = j.w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Start this job?")
+            && html.contains("Trails")
+            && html.contains("Final Review")
+            && html.contains("Plan Saturday&#39;s hike."),
+        "{html}"
+    );
+    // The plan is with the person: the run only replies (FR-015).
+    let (err, said) = in_chat(&j, 2, "probe_list", json!({})).await;
+    assert!(
+        err && said.contains("The plan is with your owner."),
+        "{said}"
+    );
+    j.w.press(&card, "no", json!({})).await.unwrap();
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 1);
+    assert_eq!(recipe_col(&j.w, "Saturday hike", "used").await, "0");
+
+    // Their yes starts a job from the recipe's plan.
+    let id = run_recipe(&j, 3, "Saturday hike").await;
+    assert_eq!(col(&j.w, &id, "request").await, "Plan Saturday's hike.");
+    assert_eq!(
+        col(&j.w, &id, "recipe").await,
+        recipe_col(&j.w, "Saturday hike", "id").await
+    );
+    assert_eq!(
+        count(
+            &j.w,
+            &format!("SELECT count(*) FROM job_steps WHERE job = '{id}'")
+        )
+        .await,
+        4
+    );
+    assert_eq!(recipe_col(&j.w, "Saturday hike", "used").await, "1");
+    // It runs as any job does, and never offers to be saved again.
+    finish(&j, &id, "again").await;
+    let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
+    assert!(!html.contains("Save as recipe"), "{html}");
+
+    // A recipe is text an agent wrote: its shape is checked each time it
+    // is used, before anyone is asked (FR-046).
+    j.w.db
+        .admin(
+            "UPDATE job_recipes SET steps = '[{\"kind\": \"find\", \"title\": \"Trails\", \
+             \"about\": \"x\"}, {\"kind\": \"do\", \"title\": \"Pay\", \"about\": \"x\", \
+             \"tool\": \"bank_pay\"}]'",
+        )
+        .await;
+    revive(&j.w, 4).await;
+    let refused = ask_run(&j, 4, "Saturday hike").await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("must name a tool of yours"),
+        "{refused:?}"
+    );
+    j.w.db
+        .admin("UPDATE job_recipes SET steps = '{\"not\": \"a plan\"}'")
+        .await;
+    assert!(ask_run(&j, 4, "Saturday hike").await.is_err());
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 2);
+}
+
+#[tokio::test]
+async fn a_recipe_counts_how_it_does_is_marked_after_two_failures_and_can_be_removed() {
+    // FR-045, FR-048
+    let j = j().await;
+    let first = started(&j, finds()).await;
+    finish(&j, &first, "hike").await;
+    save(&j, &first, "Saturday hike").await.unwrap();
+    let get = |c: &'static str| recipe_col(&j.w, "Saturday hike", c);
+
+    // Used, and ended with every step proven.
+    let id = run_recipe(&j, 2, "Saturday hike").await;
+    finish(&j, &id, "two").await;
+    assert_eq!(
+        (get("used").await, get("proven").await, get("fails").await),
+        ("1".into(), "1".into(), "0".into())
+    );
+    let html = j.w.draw(&recipes_card(&j.w).await).await.unwrap();
+    assert!(
+        html.contains("Saturday hike")
+            && html.contains("Used 1 time")
+            && html.contains("1 ended with every step proven")
+            && !html.contains("Did not end fully proven"),
+        "{html}"
+    );
+
+    // Two in a row that did not end fully proven: marked on the card.
+    // Asked for again in the same words within the hour, it asks again:
+    // the first start's answer is never collected in place of a new one.
+    for n in [3, 4] {
+        let id = run_recipe(&j, n, "Saturday hike").await;
+        j.w.press(&track(&j.w, &id).await, "stop", json!({"id": id}))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        (get("used").await, get("proven").await, get("fails").await),
+        ("3".into(), "1".into(), "2".into())
+    );
+    let html = j.w.draw(&recipes_card(&j.w).await).await.unwrap();
+    assert!(
+        html.contains("Did not end fully proven the last 2 times"),
+        "{html}"
+    );
+    // One that ends fully proven clears the mark.
+    let id = run_recipe(&j, 5, "Saturday hike").await;
+    finish(&j, &id, "five").await;
+    assert_eq!(
+        (get("used").await, get("proven").await, get("fails").await),
+        ("4".into(), "2".into(), "0".into())
+    );
+
+    // The operator reads them; another person's are not theirs to see
+    // or remove.
+    let op = j.w.operator("ana").await;
+    let all =
+        j.w.kernel
+            .act(&op, "job", "recipes", json!({}))
+            .await
+            .unwrap()
+            .result;
+    assert_eq!(all[0]["name"], json!("Saturday hike"), "{all}");
+    assert_eq!(all[0]["steps"], json!(3), "{all}");
+    let rid = get("id").await;
+    let ben = j.w.operator("ben").await;
+    assert_eq!(
+        j.w.kernel
+            .act(&ben, "job", "recipes", json!({}))
+            .await
+            .unwrap()
+            .result,
+        json!([])
+    );
+    assert!(
+        j.w.kernel
+            .act(&j.w.person("ben"), "job", "remove", json!({"id": rid}))
+            .await
+            .is_err()
+    );
+    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 1);
+
+    // The person removes it on its card. Its jobs stay.
+    j.w.press(&recipes_card(&j.w).await, "remove", json!({"id": rid}))
+        .await
+        .unwrap();
+    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 0);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 5);
+    revive(&j.w, 6).await;
+    let r = ask_run(&j, 6, "Saturday hike").await.unwrap();
+    assert_eq!(r["recipes"], json!([]), "{r}");
 }

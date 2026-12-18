@@ -695,7 +695,7 @@ impl Kernel {
         let takes = self
             .registry
             .iter()
-            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.start == ask.action));
+            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.hands(&ask.action)));
         if takes {
             return;
         }

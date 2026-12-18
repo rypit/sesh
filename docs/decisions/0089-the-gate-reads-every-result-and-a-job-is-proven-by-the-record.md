@@ -88,7 +88,12 @@ model (a plan written after reading outside text).
    and asks whether the work its last run handed over is unfinished
    (`Works`, called only by the core, as the core, for the same owner).
    The core asks only a feature the agent is granted; with none, the
-   line names no tool and a schedule with a recipe pauses.
+   line names no tool and a schedule with a recipe pauses. The
+   declaration names the tool that starts new work (`start`) and any
+   that starts saved work (`also`); `Works` answers three things and
+   no more: whether work is unfinished, whether the owner has saved
+   work by a name (`known`, asked before a schedule with that name is
+   proposed), and to begin it (`begin`, for a schedule's time).
 7. **A plan and a recipe are agent-written content.** Their shape is
    checked in code each time they are used. They reach a model only on
    the job page, as untrusted content under the core's header, and a
@@ -114,7 +119,11 @@ model (a plan written after reading outside text).
     start card with the plan on it. That holds in a chat, in a
     schedule's run and after Continue. The one start that does not ask
     is a recipe run by a schedule the person approved with the
-    recipe's name on its card. So that a job can start from what its
+    recipe's name on its card. The kernel holds an approved call's
+    outcome for a retry of the same call; for a call that hands work
+    over it holds it for no time, so the same plan or the same recipe
+    handed over again is a new ask and never answered from an earlier
+    yes. So that a job can start from what its
     run already found, a chat's run of an agent that can hand work over
     keeps the first part of each result with its record, as a
     background run does; before this a chat's run kept none (ADR 0069

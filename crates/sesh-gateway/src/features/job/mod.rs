@@ -15,6 +15,11 @@
 //! - A job grants nothing: every change in one of its runs passes the
 //!   gate as it would in a chat, and is made only by the `do` step that
 //!   names its tool.
+//! - A job that ended with every step proven can be saved as a recipe,
+//!   by the person alone, under a name they type. A recipe is text an
+//!   agent wrote: a starting plan, checked as any plan is each time it
+//!   is used. An agent runs one by its name (`job.run`), which asks as
+//!   `job.start` does; a schedule runs one through `core/takes.rs`.
 //! - No tool reads a job. The card is where the person looks; the
 //!   operator reads its page (`sesh job page <owner> --id <id>`).
 //! - A request, a title, a note and a result an agent wrote reach the
@@ -32,6 +37,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+use crate::core::cards::Opens;
 use crate::core::cx::Cx;
 use crate::core::declare::{
     Action, AfterTurnFn, Ask, Button, CardDecl, Change, Does, Feature, Hooks, Icon, InJob,
@@ -45,6 +51,9 @@ pub const TRACK: &str = "track";
 
 /// The card of a run that used up its calls, with Continue on it.
 pub const REST: &str = "continue";
+
+/// The card: the person's recipes.
+pub const RECIPES: &str = "recipes";
 
 /// The person's, on the card: never a tool, never a command.
 const CARD: Surfaces = Surfaces {
@@ -162,6 +171,101 @@ Final Review",
             run: crate::typed!(actions::start),
         },
         Action {
+            id: "run",
+            about: Words::new(
+                "Start one of your owner's recipes (saved plans), only when they ask for it by \
+name. An unknown name returns the names there are.",
+            ),
+            does: Does::Change(Change {
+                scope: &[],
+                // A recipe's name is put to the person with its plan,
+                // every time, and no standing rule is offered; a name
+                // that is no recipe's starts nothing and asks nobody.
+                ask: Ask::Reading(
+                    Prompt {
+                        question: Words::new("Start this job?"),
+                        note: Some(Words::new(
+                            "This is a recipe you saved. Your agent works through its steps one at a time, also while you are away, and shows each as it is done. Anything it would ask you in a chat, it still asks.",
+                        )),
+                        yes: Words::new("Start"),
+                        no: Words::new("Not now"),
+                        fields: &[KeyField {
+                            arg: "name",
+                            label: Words::new("Recipe"),
+                            kind: Shows::Quote,
+                        }],
+                        choices: &[],
+                        about: Some(crate::about!(actions::about_run)),
+                        samples: &[Sample {
+                            name: "hike",
+                            args: || json!({"name": "Saturday hike"}),
+                            about: &[
+                                SampleAbout {
+                                    label: Words::new("What it is for"),
+                                    value: "Plan Saturday's hike: check the weather and the \
+ferry, and ask me which trail.",
+                                    kind: Shows::Quote,
+                                },
+                                SampleAbout {
+                                    label: Words::new("The plan"),
+                                    value: "Check the weather: Saturday's forecast for the hills\n\
+Check the ferry: The first sailing and the last one back\n\
+Choose the trail: asks you \"Which trail: the ridge or the lake?\"\n\
+Wait for the forecast: Friday evening's is the one that counts (waits 20 hours)\n\
+Final Review",
+                                    kind: Shows::Steps,
+                                },
+                            ],
+                            here: false,
+                            files: &[],
+                        }],
+                    },
+                    crate::asks!(actions::asks_run),
+                ),
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("started"),
+                check: Some(crate::checked!(actions::check_run)),
+                counts: true,
+                in_job: InJob::Bound,
+            }),
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: None,
+            },
+            run: crate::typed!(actions::run),
+        },
+        Action {
+            id: "save",
+            about: Words::new(
+                "Saves the plan of a job that ended with every step proven as a recipe, under \
+the person's name for it.",
+            ),
+            does: theirs("saved"),
+            surfaces: CARD,
+            run: crate::typed!(actions::save),
+        },
+        Action {
+            id: "remove",
+            about: Words::new(
+                "Removes a recipe. A job it started keeps running; a schedule that runs it is \
+paused when it next fires.",
+            ),
+            does: theirs("removed"),
+            surfaces: COMMAND,
+            run: crate::typed!(actions::remove),
+        },
+        Action {
+            id: "recipes",
+            about: Words::new(
+                "The person's recipes: id, name, what each is for, its steps and how it has done.",
+            ),
+            does: Does::Read,
+            surfaces: COMMAND,
+            run: crate::typed!(actions::recipes),
+        },
+        Action {
             id: "stop",
             about: Words::new("Stops a job: it runs nothing more, and keeps what it has done."),
             does: theirs("stopped"),
@@ -250,9 +354,31 @@ also the finished and stopped ones.",
                     action: "skip",
                     confirm: false,
                 },
+                Button {
+                    verb: "save",
+                    action: "save",
+                    confirm: false,
+                },
             ],
-            opens: &[],
+            opens: &[Opens {
+                verb: "recipes",
+                card: RECIPES,
+            }],
             fixtures: cards::track_fixtures,
+        },
+        CardDecl {
+            id: RECIPES,
+            icon: Icon::CheckCircle,
+            label: cards::RECIPES_LABEL,
+            lifetime: Lifetime(30 * 86_400),
+            draw: cards::draw_recipes,
+            buttons: &[Button {
+                verb: "remove",
+                action: "remove",
+                confirm: true,
+            }],
+            opens: &[],
+            fixtures: cards::recipes_fixtures,
         },
         CardDecl {
             id: REST,
@@ -279,14 +405,20 @@ also the finished and stopped ones.",
             n: 1,
             sql: include_str!("schema.sql"),
         }],
-        owner_tables: &["jobs", "job_steps", "job_runs", "job_rests"],
+        owner_tables: &["job_recipes", "jobs", "job_steps", "job_runs", "job_rests"],
         grants: &[
             // What the person started never changes: its agent, request
             // and chat, and a step's plan.
             Rights {
                 on: "TABLE jobs",
                 rights: "SELECT, INSERT, DELETE, UPDATE (state, step, sittings, taken_run, \
-ended_why, moved_at, ended_at)",
+recipe, ended_why, moved_at, ended_at)",
+            },
+            // A recipe's name, request and plan never change: only how
+            // it has done.
+            Rights {
+                on: "TABLE job_recipes",
+                rights: "SELECT, INSERT, DELETE, UPDATE (used, proven, fails)",
             },
             Rights {
                 on: "TABLE job_steps",
@@ -315,6 +447,7 @@ wait_run, wake_at, began_at)",
     empties: &[],
     takes: Some(&Takes {
         start: "start",
+        also: &["run"],
         works: Some(&source::SOURCE),
     }),
     settings: &[
@@ -379,6 +512,13 @@ wait_run, wake_at, began_at)",
             max: 10.0,
         },
         Setting {
+            key: "recipes",
+            about: Words::new("The most recipes one person may keep."),
+            default: 30.0,
+            min: 1.0,
+            max: 200.0,
+        },
+        Setting {
             key: "keep_days",
             about: Words::new(
                 "How many days an ended job, or a stuck one nobody touched, is kept.",
@@ -405,6 +545,7 @@ pub struct Limits {
     pub wait_days: i64,
     pub look_minutes: i64,
     pub unfinished: i64,
+    pub recipes: i64,
     pub keep_days: i64,
 }
 
@@ -420,6 +561,7 @@ pub fn limits(cx: &Cx<'_>) -> Limits {
         wait_days: s.get("wait_days") as i64,
         look_minutes: s.get("look_minutes") as i64,
         unfinished: s.get("unfinished") as i64,
+        recipes: s.get("recipes") as i64,
         keep_days: s.get("keep_days") as i64,
     }
 }

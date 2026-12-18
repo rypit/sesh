@@ -127,10 +127,26 @@ pub struct Takes {
     /// lines, is not counted against a sitting's calls and still works
     /// once they are closed (FR-008, FR-009).
     pub start: &'static str,
+    /// Its other actions that hand work over: saved work begun by its
+    /// name. Each stands as `start` does, but no line of the gate's
+    /// names it.
+    pub also: &'static [&'static str],
     /// What it answers the core about the work it holds, for a feature
     /// whose own runs hand work over or begin it by name (a schedule;
     /// FR-042, FR-043). `None` answers nothing.
     pub works: Option<&'static dyn crate::core::takes::Works>,
+}
+
+impl Takes {
+    /// Whether `action` hands work over.
+    pub fn hands(&self, action: &str) -> bool {
+        self.start == action || self.also.contains(&action)
+    }
+
+    /// Every action that hands work over, `start` first.
+    pub fn all(&self) -> impl Iterator<Item = &'static str> + '_ {
+        std::iter::once(self.start).chain(self.also.iter().copied())
+    }
 }
 
 /// One owner's data for the conformance walk (test builds only): written

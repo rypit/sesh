@@ -490,12 +490,64 @@ impl crate::core::takes::Works for Jobs {
         })
     }
 
+    fn known<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Refusal>> {
+        Box::pin(async move { Ok(store::recipe_named(&cx.rows, name).await?.is_some()) })
+    }
+
+    /// A schedule fires a recipe (FR-042): the job starts from the
+    /// recipe's plan as it stands, checked as any plan is, with no model
+    /// run to plan it and no second ask. The schedule's own card carried
+    /// the recipe's name to the person.
     fn begin<'a>(
         &'a self,
-        _cx: &'a mut Cx<'_>,
-        _b: &'a crate::core::takes::Begin,
+        cx: &'a mut Cx<'_>,
+        b: &'a crate::core::takes::Begin,
     ) -> BoxFuture<'a, Result<String, Refusal>> {
-        Box::pin(async move { Err(Refusal::NotFound) })
+        Box::pin(async move {
+            let Some(r) = store::recipe_named(&cx.rows, &b.name).await? else {
+                return Err(Refusal::NotFound);
+            };
+            let l = limits(cx);
+            let planned = super::actions::recipe_plan(cx, &l, &b.agent, &r)?;
+            if store::unfinished(&cx.rows).await? >= l.unfinished {
+                return Err(Refusal::Conflict(Words::fill(
+                    "You have {} jobs that are not finished, the most you may. Nothing was started.",
+                    vec![Slot::Num(l.unfinished)],
+                )));
+            }
+            let id = sesh_core::util::random_hex(16).map_err(|_| {
+                Refusal::Unavailable(Words::new("No id could be made; nothing was started."))
+            })?;
+            store::insert(
+                &cx.rows,
+                &store::New {
+                    id: &id,
+                    agent: &b.agent.0,
+                    chat: b.chat.as_deref(),
+                    request: &r.request,
+                    steps: &planned,
+                    recipe: Some(&r.id),
+                    now: cx.now,
+                },
+            )
+            .await?;
+            store::recipe_used(&cx.rows, &r.id).await?;
+            cx.tell(Tell {
+                agent: b.agent.clone(),
+                chat: b.chat.clone(),
+                words: Words::new(
+                    "This job started from your recipe, at the time you set for it. Its steps run one a sitting, and the card in this message follows it.",
+                ),
+                card: Some(CardRef::about(TRACK, id.clone())),
+                notify: false,
+            })
+            .await?;
+            Ok(id)
+        })
     }
 }
 

@@ -169,6 +169,40 @@ fn docker() -> Command {
 /// `features`) may take, a first pull included.
 const IMAGE_ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Waits for `child` to end, at most `within`: how it ended and all it
+/// printed, or `None` if it was still running then (the caller stops
+/// it). What it prints is read as it comes. Left in the pipe until the
+/// child ended, an answer larger than the pipe holds (64 KiB, or a page
+/// on a busy host) would block the child's write, and it would never end.
+fn answered(
+    child: &mut std::process::Child,
+    within: std::time::Duration,
+) -> Result<Option<(std::process::ExitStatus, Vec<u8>)>> {
+    use std::io::Read;
+    let reader = child.stdout.take().map(|mut out| {
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = out.read_to_end(&mut all);
+            all
+        })
+    });
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let out = match reader {
+                Some(r) => r.join().unwrap_or_default(),
+                None => Vec::new(),
+            };
+            return Ok(Some((status, out)));
+        }
+        if std::time::Instant::now() > deadline {
+            // The reader ends by itself once the caller stops the child.
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
 pub struct DockerCompose {
     pub project: String,
@@ -373,27 +407,19 @@ impl Compose for DockerCompose {
             .stderr(std::process::Stdio::null())
             .spawn()
             .context("can't run `docker`; is Docker installed and running?")?;
-        let deadline = std::time::Instant::now() + IMAGE_ANSWER;
-        loop {
-            if child.try_wait()?.is_some() {
-                break;
-            }
-            if std::time::Instant::now() > deadline {
-                let _ = self.docker(&["rm", "-f", &name]);
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!(
-                    "{image} didn't answer `{}`: is it older than this sesh? build it with `make images IMAGES=gateway`",
-                    args.join(" ")
-                );
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
+        let Some((status, out)) = answered(&mut child, IMAGE_ANSWER)? else {
+            let _ = self.docker(&["rm", "-f", &name]);
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!(
+                "{image} didn't answer `{}`: is it older than this sesh? build it with `make images IMAGES=gateway`",
+                args.join(" ")
+            );
+        };
+        if !status.success() {
             bail!("can't run {image}");
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
     fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {
@@ -689,6 +715,33 @@ fn parse_configured_images(json: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_larger_than_a_pipe_holds_is_read_whole_and_a_silent_child_is_given_up_on() {
+        // `sesh up` asks the gateway's image for its schema, which grows
+        // with every feature's tables: past what a pipe holds, a child
+        // nobody reads from never ends.
+        let piped = |script: &str| {
+            Command::new("sh")
+                .args(["-c", script])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut big = piped("head -c 300000 /dev/zero");
+        let (status, out) = answered(&mut big, std::time::Duration::from_secs(20))
+            .unwrap()
+            .expect("it ends");
+        assert!(status.success());
+        assert_eq!(out.len(), 300_000);
+        // One that never answers is the caller's to stop.
+        let mut silent = piped("sleep 30");
+        let waited = answered(&mut silent, std::time::Duration::from_millis(300)).unwrap();
+        assert!(waited.is_none());
+        let _ = silent.kill();
+        let _ = silent.wait();
+    }
 
     #[test]
     fn compose_gets_only_dockers_settings_and_what_sesh_passes() {

@@ -97,7 +97,7 @@ chooses where its results go.",
                 ask: Ask::Always(Prompt {
                     question: Words::new("Start this schedule?"),
                     note: Some(Words::new(
-                        "Your agent is asked this again each time, while you are away, until it ends or you cancel it.",
+                        "It runs again each time, while you are away, until it ends or you cancel it.",
                     )),
                     yes: Words::new("Start it"),
                     no: Words::new("Don't start it"),
@@ -111,6 +111,11 @@ chooses where its results go.",
                             arg: "request",
                             label: Words::new("Each time, your agent is asked"),
                             kind: Shows::Quote,
+                        },
+                        KeyField {
+                            arg: "recipe",
+                            label: Words::new("Each time, it starts your recipe"),
+                            kind: Shows::Line,
                         },
                         KeyField {
                             arg: "every_minutes",
@@ -439,7 +444,7 @@ result notifications a day, and whether results notify.",
                 on: "TABLE schedules",
                 rights: "SELECT, INSERT, UPDATE (state, paused_why, ended_by, next_run_at, \
 offered_at, ends_at, extend_offered, failures, skipped, page_digest, seen_digest, last_run_at, \
-last_end, run_now, rings)",
+last_end, run_now, rings, job)",
             },
             Rights::all("TABLE schedule_quiet_runs"),
         ],

@@ -43,6 +43,7 @@ impl crate::core::declare::Seed for ScheduleSeed {
                     name: "Seeded",
                     request: &format!("seeded {mark}"),
                     trigger: &t,
+                    recipe: None,
                     chat: None,
                     next_run_at: cx.now + 3600,
                     ends_at: cx.now + 86_400 * 30,
@@ -1421,8 +1422,8 @@ fn the_schedule_question_is_short_with_the_rest_quietly_under_it() {
     let html = shot(&format!("schedule/ask-propose-{}", p.samples[0].name));
     assert!(
         html.contains(
-            "<h1>Start this schedule?</h1><p class=note>Your agent is asked this again each time, \
-while you are away, until it ends or you cancel it.</p>"
+            "<h1>Start this schedule?</h1><p class=note>It runs again each time, while you are \
+away, until it ends or you cancel it.</p>"
         ),
         "{html}"
     );
@@ -1532,4 +1533,221 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     assert_eq!(rt.seen()[2].words.text(), RUN_WORDS.text());
     assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
     let _ = chats;
+}
+
+/// A recipe of ana's, as if she saved it from a job that ended proven.
+async fn recipe(w: &World, name: &str) {
+    let id = sesh_core::util::random_hex(16).unwrap();
+    let steps = json!([
+        {"kind": "find", "title": "Morning", "about": "Morning sailings"},
+        {"kind": "find", "title": "Evening", "about": "Evening sailings"},
+        {"kind": "find", "title": "Prices", "about": "What each costs"},
+    ]);
+    w.db.admin(&format!(
+        "INSERT INTO job_recipes (id, owner, name, request, steps, made_at) VALUES \
+         ('{id}', 'ana', '{name}', 'Compare this week''s sailings.', '{steps}'::jsonb, {START})"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_is_gone() {
+    // specs/093 FR-040, FR-042, FR-043, FR-014
+    let w = world(REG_WORK, |_| {}).await;
+    end_chats(&w).await;
+    let rt = Arc::new(FakeRuntime::default());
+    let chats = Arc::new(FakeChats::default());
+    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    recipe(&w, "Ferry week").await;
+    chats.own("ana", "c-ferry");
+    let id = schedule(
+        &w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    // What it does is the recipe, by its name, and it posts in a chat.
+    w.db.admin(&format!(
+        "UPDATE schedules SET chat = 'c-ferry', request = '', recipe = 'ferry WEEK' \
+         WHERE id = '{id}'"
+    ))
+    .await;
+    // Its time comes: the job begins from the recipe's plan. No run of
+    // the schedule's is started to plan it, and nobody is asked again.
+    w.clock.set(START + 60);
+    rt.reply(A1, "Nothing yet.");
+    sched.tick().await;
+    assert!(
+        rt.seen().iter().all(|r| r.words.text() != RUN_WORDS.text()),
+        "no scheduled run"
+    );
+    assert_eq!(count(&w, "SELECT count(*) FROM asks").await, 0);
+    let job = &w
+        .db
+        .admin_rows("SELECT id, chat, state, request FROM jobs")
+        .await[0];
+    let first: String = job.get("id");
+    assert_eq!(
+        job.get::<_, Option<String>>("chat").as_deref(),
+        Some("c-ferry"),
+        "the job posts where the schedule posts"
+    );
+    assert_eq!(
+        job.get::<_, String>("request"),
+        "Compare this week's sailings."
+    );
+    assert_eq!(col(&w, &id, "job").await.as_deref(), Some(first.as_str()));
+    assert_eq!(
+        col(&w, &id, "next_run_at").await,
+        Some((START + 60 + 3600).to_string())
+    );
+    assert_eq!(col(&w, &id, "failures").await.as_deref(), Some("0"));
+    assert_eq!(
+        count(&w, "SELECT used::bigint FROM job_recipes").await,
+        1,
+        "the recipe counts its use"
+    );
+    // The person is told where the schedule posts, with the job's card.
+    assert!(
+        chats
+            .posts()
+            .iter()
+            .any(|(p, chat)| chat == "c-ferry" && p.text.contains("from your recipe")),
+        "{:?}",
+        chats.posts()
+    );
+    // Its next time comes while that job is unfinished: nothing begins,
+    // and the time is counted as skipped.
+    w.clock.set(START + 60 + 3600);
+    rt.reply(A1, "Nothing yet.");
+    sched.tick().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 1);
+    assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
+    // That job over, the next time begins another.
+    w.db.admin(&format!(
+        "UPDATE jobs SET state = 'stopped' WHERE id = '{first}'"
+    ))
+    .await;
+    w.clock.set(START + 60 + 2 * 3600);
+    rt.reply(A1, "Nothing yet.");
+    sched.tick().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
+    assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
+    assert_eq!(count(&w, "SELECT used::bigint FROM job_recipes").await, 2);
+    // The recipe removed, the schedule pauses at its next time and says
+    // so; nothing begins, and no run is started in its place.
+    w.db.admin("UPDATE jobs SET state = 'stopped'").await;
+    w.db.admin("DELETE FROM job_recipes").await;
+    let told = notes(&w);
+    w.clock.set(START + 60 + 3 * 3600);
+    sched.tick().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
+    assert_eq!(col(&w, &id, "state").await.as_deref(), Some("paused"));
+    assert_eq!(
+        col(&w, &id, "paused_why").await.as_deref(),
+        Some("recipe_gone")
+    );
+    assert!(
+        chats
+            .posts()
+            .iter()
+            .any(|(p, _)| p.text.contains("the recipe it runs was removed")),
+        "{:?}",
+        chats.posts()
+    );
+    assert!(notes(&w) > told, "the person is notified");
+    assert!(
+        rt.seen().iter().all(|r| r.words.text() != RUN_WORDS.text()),
+        "no scheduled run"
+    );
+    // Its card says why it is paused, and names the recipe as outside text.
+    let card = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("Paused: its recipe is gone"), "{html}");
+    assert!(
+        html.contains("Each time, it starts your recipe") && html.contains("ferry WEEK"),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_takes_a_request_or_a_recipe_the_person_has_and_never_both() {
+    // specs/093 FR-040, FR-047 (a name that is no recipe's starts nothing)
+    let w = world(REG_WORK, |_| {}).await;
+    recipe(&w, "Ferry week").await;
+    let propose = |args: Value| {
+        let w = &w;
+        async move {
+            w.kernel
+                .act(&w.agent("a1", 1), "schedule", "propose", args)
+                .await
+        }
+    };
+    let when = json!({"title": "Ferry", "at": "07:00", "days": ["mon"]});
+    let with = |more: Value| {
+        let mut v = when.clone();
+        for (k, x) in more.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    // Neither, and both, are refused before anyone is asked.
+    for args in [
+        when.clone(),
+        with(json!({"request": "Tell me the first sailing.", "recipe": "Ferry week"})),
+    ] {
+        let e = propose(args).await.unwrap_err();
+        assert_eq!(e.status, 400);
+        assert!(e.message.contains("either a request or a recipe"), "{e:?}");
+    }
+    // So is a name that is no recipe of this person's: ben's agent can't
+    // schedule ana's.
+    let e = propose(with(json!({"recipe": "Harbour"})))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("no recipe with that name"), "{e:?}");
+    let theirs = w
+        .kernel
+        .act(
+            &w.agent("b1", 1),
+            "schedule",
+            "propose",
+            with(json!({"recipe": "Ferry week"})),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        theirs.message.contains("no recipe with that name"),
+        "{theirs:?}"
+    );
+    assert_eq!(count(&w, "SELECT count(*) FROM asks").await, 0);
+    // One the person has is put to them with its name on the card.
+    let o = propose(with(json!({"recipe": "ferry week"})))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], json!(true), "{}", o.result);
+    let ask = o.result["ask"].as_str().unwrap().to_string();
+    let card = ask_card(&w, &ask).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("Start this schedule?"), "{html}");
+    assert!(
+        html.contains("Each time, it starts your recipe") && html.contains("ferry week"),
+        "{html}"
+    );
+    assert!(!html.contains("your agent is asked"), "{html}");
+    // Their yes makes it: the recipe's name is kept, and no request.
+    let said = w.press(&card, "yes", json!({"choice_0": "main"})).await;
+    assert!(matches!(said, Ok(Pressed::Said(_))), "{said:?}");
+    let row = &w
+        .db
+        .admin_rows("SELECT request, recipe FROM schedules")
+        .await[0];
+    assert_eq!(row.get::<_, String>("request"), "");
+    assert_eq!(
+        row.get::<_, Option<String>>("recipe").as_deref(),
+        Some("ferry week")
+    );
 }

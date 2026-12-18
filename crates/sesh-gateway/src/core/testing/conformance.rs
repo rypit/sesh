@@ -1729,6 +1729,7 @@ mod tests {
         ],
         takes: Some(&crate::core::declare::Takes {
             start: "look",
+            also: &[],
             works: None,
         }),
         settings: &[],

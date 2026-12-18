@@ -68,6 +68,13 @@ pub trait Works: Sync {
         id: &'a str,
     ) -> BoxFuture<'a, Result<bool, Refusal>>;
 
+    /// Whether the owner has saved work named `name`.
+    fn known<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Refusal>>;
+
     /// Begins the owner's saved work `b.name`; the id of what began.
     /// `Refusal::NotFound` when no saved work has that name.
     fn begin<'a>(
@@ -138,6 +145,28 @@ impl Cx<'_> {
             Some(id) => self.work_unfinished(&id).await,
             None => Ok(false),
         }
+    }
+
+    /// Whether the owner has saved work named `name` that
+    /// [`Cx::work_begin`] could begin. `false` when nothing holds any.
+    pub async fn work_known(&self, name: &str) -> Result<bool, Refusal> {
+        self.has_runs()?;
+        let Some((f, works)) = self.works() else {
+            return Ok(false);
+        };
+        let actor = Actor::Core {
+            owner: self.owner.clone(),
+        };
+        let mut cx = Cx::new(
+            self.kernel(),
+            f,
+            self.owner,
+            &actor,
+            self.rows,
+            self.now,
+            Arc::new(AtomicBool::new(false)),
+        );
+        works.known(&mut cx, name).await
     }
 
     /// Begins the owner's saved work `b.name` for `b.agent`; the id of
@@ -419,7 +448,11 @@ impl Cx<'_> {
         if run.job().is_some() {
             return Ok(None);
         }
-        let start = self.feature().takes.map(|t| t.start).unwrap_or_default();
+        let hands: Vec<&str> = self
+            .feature()
+            .takes
+            .map(|t| t.all().collect())
+            .unwrap_or_default();
         let r = self
             .rows
             .query_one(
@@ -428,9 +461,9 @@ impl Cx<'_> {
                  (SELECT coalesce(bool_or(shut), false) FROM run_calls WHERE run = r.id) AS shut, \
                  (SELECT count(*) FROM run_calls WHERE run = r.id AND held IS NOT NULL) AS held, \
                  EXISTS (SELECT 1 FROM asks a WHERE a.run = r.id AND a.feature = $2 \
-                 AND a.action = $3) AS asked \
+                 AND a.action = ANY($3)) AS asked \
                  FROM runs r WHERE r.id = $1",
-                &[&run.id.0, &self.feature().id, &start],
+                &[&run.id.0, &self.feature().id, &hands],
             )
             .await?;
         let taken: Option<String> = data::col(&r, "taken_by")?;

@@ -68,9 +68,9 @@ written here where their number puts them.
 
 ## Phase 7: recipes
 
-- [ ] T038 Tests first (feature, negative): a recipe is saved only on the person's press and only from a fully proven job; another owner's recipe is refused; a recipe's shape is checked each time it is used (FR-044 to FR-046)
-- [ ] T039 Save as recipe; `job_run` by name, which asks with the plan; the two counts; the mark after two failures; remove (FR-045, FR-047, FR-048)
-- [ ] T040 A schedule's what takes a recipe, started through `core/takes.rs` without a second ask; a gone recipe pauses the schedule (FR-040, FR-042)
+- [X] T038 Tests first (feature, negative): a recipe is saved only on the person's press and only from a fully proven job; another owner's recipe is refused; a recipe's shape is checked each time it is used (FR-044 to FR-046)
+- [X] T039 Save as recipe; `job_run` by name, which asks with the plan; the two counts; the mark after two failures; remove (FR-045, FR-047, FR-048)
+- [X] T040 A schedule's what takes a recipe, started through `core/takes.rs` without a second ask; a gone recipe pauses the schedule (FR-040, FR-042)
 - [ ] T041 Stack test: a schedule fires a recipe and the job ends at Final Review
 
 ## Throughout

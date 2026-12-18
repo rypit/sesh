@@ -82,6 +82,7 @@ fn state(s: &Schedule) -> Line {
         },
         ("paused", "failures") => Line::from("Paused: it failed too many times in a row"),
         ("paused", "agent_gone") => Line::from("Paused: its agent is gone"),
+        ("paused", "recipe_gone") => Line::from("Paused: its recipe is gone"),
         ("paused", "operator") => Line::from("Paused by the operator"),
         ("paused", _) => Line::from("Paused"),
         ("cancelled", "") if s.ended_by == "operator" => Line::from("Cancelled by the operator"),
@@ -143,10 +144,16 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
     vec![
         Block::Heading(Line::from(Outside::new(&s.name, 300))),
         Block::Note(Line::from(runs(s)).then(" · ").and(state(s))),
-        Block::Fields(vec![Fact::new(
-            "Each time, your agent is asked",
-            Value::Quote(Outside::lines(&s.request, 4000)),
-        )]),
+        Block::Fields(vec![match &s.recipe {
+            Some(r) => Fact::new(
+                "Each time, it starts your recipe",
+                Value::Outside(Outside::new(r, 100)),
+            ),
+            None => Fact::new(
+                "Each time, your agent is asked",
+                Value::Quote(Outside::lines(&s.request, 4000)),
+            ),
+        }]),
         Block::Group {
             id: RowId::new(&s.id),
             blocks: if seen.is_empty() {
@@ -331,6 +338,8 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
         name,
         request,
         trigger: Some(trigger),
+        recipe: None,
+        job: None,
         chat: None,
         state: state.into(),
         paused_why: String::new(),
@@ -384,6 +393,16 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
 
 pub fn list_fixtures(t: &Texts) -> Vec<Fixture> {
     let schedules = sample(t);
+    let recipe: Vec<Schedule> = schedules
+        .first()
+        .map(|s| Schedule {
+            name: t.t("Sunday hike"),
+            request: String::new(),
+            recipe: Some(t.t("Weekend hike plan")),
+            ..s.clone()
+        })
+        .into_iter()
+        .collect();
     let hostile = match t {
         Texts::Hostile(h) => Some(h.to_string()),
         Texts::Plain => None,
@@ -420,6 +439,17 @@ pub fn list_fixtures(t: &Texts) -> Vec<Fixture> {
             card: list(&Shown {
                 schedules: &schedules,
                 focus: schedules.first(),
+                settings: &quiet,
+                now: DAY,
+                name: &name,
+            }),
+        },
+        // One that starts a recipe each time, in place of a request.
+        Fixture {
+            state: Some("recipe"),
+            card: list(&Shown {
+                schedules: &recipe,
+                focus: recipe.first(),
                 settings: &quiet,
                 now: DAY,
                 name: &name,

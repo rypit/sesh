@@ -2,6 +2,27 @@
 -- puts them under the owner policy and grants what the declaration
 -- names. A row's owner is the transaction's: no statement names one.
 
+-- A plan the person saved from a job that ended with every step proven
+-- (FR-044 to FR-048). Its name is theirs, typed when they saved it; its
+-- request and steps are what an agent wrote: untrusted, and checked
+-- again each time it is used.
+CREATE TABLE job_recipes (
+    id      text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+    owner   text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+    name    text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+    request text NOT NULL CHECK (char_length(request) BETWEEN 1 AND 2000),
+    -- The steps as a plan gives them, without Final Review.
+    steps   jsonb NOT NULL,
+    -- Times a job was started from it, times one ended with every step
+    -- proven, and how many in a row did not.
+    used    int NOT NULL DEFAULT 0,
+    proven  int NOT NULL DEFAULT 0,
+    fails   int NOT NULL DEFAULT 0,
+    made_at bigint NOT NULL
+);
+-- One name once a person.
+CREATE UNIQUE INDEX job_recipes_by_name ON job_recipes (owner, lower(name));
+
 -- Long work the person started: a plan sesh runs one step a sitting.
 -- Its agent, request and chat never change after the person's yes.
 CREATE TABLE jobs (
@@ -20,6 +41,8 @@ CREATE TABLE jobs (
     sittings  int NOT NULL DEFAULT 0,
     -- The run its plan was handed over in (FR-034).
     taken_run bigint,
+    -- The recipe it was started from, or was saved as.
+    recipe    text REFERENCES job_recipes (id) ON DELETE SET NULL,
     -- Why it ended, when it did not finish.
     ended_why text NOT NULL DEFAULT ''
               CHECK (ended_why IN ('', 'person', 'operator', 'sittings', 'agent_gone', 'no_result')),

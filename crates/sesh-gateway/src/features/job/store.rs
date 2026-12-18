@@ -21,6 +21,8 @@ pub struct Job {
     pub step: i32,
     pub sittings: i32,
     pub taken_run: Option<i64>,
+    /// The recipe it was started from, or was saved as.
+    pub recipe: Option<String>,
     pub ended_why: String,
     pub made_at: i64,
     pub moved_at: i64,
@@ -34,7 +36,7 @@ impl Job {
     }
 }
 
-const JOB: &str = "id, agent, chat, request, state, step, sittings, taken_run, ended_why, \
+const JOB: &str = "id, agent, chat, request, state, step, sittings, taken_run, recipe, ended_why, \
     made_at, moved_at, ended_at";
 
 impl FromRow for Job {
@@ -48,6 +50,7 @@ impl FromRow for Job {
             step: data::col(r, "step")?,
             sittings: data::col(r, "sittings")?,
             taken_run: data::col(r, "taken_run")?,
+            recipe: data::col(r, "recipe")?,
             ended_why: data::col(r, "ended_why")?,
             made_at: data::col(r, "made_at")?,
             moved_at: data::col(r, "moved_at")?,
@@ -117,14 +120,23 @@ pub struct New<'a> {
     pub chat: Option<&'a str>,
     pub request: &'a str,
     pub steps: &'a [Planned],
+    /// The recipe it is started from.
+    pub recipe: Option<&'a str>,
     pub now: i64,
 }
 
 pub async fn insert(rows: &Rows<'_>, j: &New<'_>) -> Result<(), Refusal> {
     rows.execute(
-        "INSERT INTO jobs (id, agent, chat, request, state, made_at, moved_at) \
-         VALUES ($1, $2, $3, $4, 'running', $5, $5)",
-        &[&j.id, &AgentRef(j.agent), &j.chat, &j.request, &j.now],
+        "INSERT INTO jobs (id, agent, chat, request, state, made_at, moved_at, recipe) \
+         VALUES ($1, $2, $3, $4, 'running', $5, $5, $6)",
+        &[
+            &j.id,
+            &AgentRef(j.agent),
+            &j.chat,
+            &j.request,
+            &j.now,
+            &j.recipe,
+        ],
     )
     .await?;
     for (i, s) in j.steps.iter().enumerate() {
@@ -386,14 +398,29 @@ pub async fn end(
     why: &str,
     now: i64,
 ) -> Result<bool, Refusal> {
-    Ok(rows
+    let ended = rows
         .execute(
             "UPDATE jobs SET state = $2, ended_why = $3, moved_at = $4, ended_at = $4 \
              WHERE id = $1 AND state IN ('running', 'stuck')",
             &[&job, &state, &why, &now],
         )
         .await?
-        == 1)
+        == 1;
+    if ended {
+        // Its recipe's counts (FR-045, FR-048): it ended with every step
+        // proven, or it did not.
+        rows.execute(
+            "UPDATE job_recipes r SET proven = r.proven + x.ok, \
+             fails = CASE WHEN x.ok = 1 THEN 0 ELSE r.fails + 1 END \
+             FROM (SELECT j.recipe, CASE WHEN j.state = 'done' AND j.ended_why = '' \
+             AND NOT EXISTS (SELECT 1 FROM job_steps s WHERE s.job = j.id \
+             AND s.state <> 'proven') THEN 1 ELSE 0 END AS ok \
+             FROM jobs j WHERE j.id = $1) x WHERE r.id = x.recipe",
+            &[&job],
+        )
+        .await?;
+    }
+    Ok(ended)
 }
 
 /// Removes jobs that ended, or have been stuck untouched, before
@@ -507,4 +534,106 @@ pub async fn looked(
     )
     .await?;
     Ok(())
+}
+
+// -- Recipes: plans the person saved (FR-044 to FR-048) --------------------------
+
+/// A saved plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recipe {
+    pub id: String,
+    /// The person's own name for it.
+    pub name: String,
+    /// What an agent wrote: untrusted.
+    pub request: String,
+    /// The steps as a plan gives them: untrusted, checked at each use.
+    pub steps: Value,
+    pub used: i32,
+    pub proven: i32,
+    /// How many jobs in a row did not end with every step proven.
+    pub fails: i32,
+    pub made_at: i64,
+}
+
+const RECIPE: &str = "id, name, request, steps::text AS steps, used, proven, fails, made_at";
+
+impl FromRow for Recipe {
+    fn from_row(r: &Row) -> Result<Self, data::Error> {
+        let steps: String = data::col(r, "steps")?;
+        Ok(Recipe {
+            id: data::col(r, "id")?,
+            name: data::col(r, "name")?,
+            request: data::col(r, "request")?,
+            steps: serde_json::from_str(&steps).unwrap_or(Value::Null),
+            used: data::col(r, "used")?,
+            proven: data::col(r, "proven")?,
+            fails: data::col(r, "fails")?,
+            made_at: data::col(r, "made_at")?,
+        })
+    }
+}
+
+/// The owner's recipes, by name.
+pub async fn recipes(rows: &Rows<'_>) -> Result<Vec<Recipe>, Refusal> {
+    Ok(rows
+        .all(
+            &format!("SELECT {RECIPE} FROM job_recipes ORDER BY lower(name)"),
+            &[],
+        )
+        .await?)
+}
+
+/// The owner's recipe called `name`, whatever its case.
+pub async fn recipe_named(rows: &Rows<'_>, name: &str) -> Result<Option<Recipe>, Refusal> {
+    Ok(rows
+        .opt(
+            &format!("SELECT {RECIPE} FROM job_recipes WHERE lower(name) = lower($1)"),
+            &[&name],
+        )
+        .await?)
+}
+
+/// Saves job `job`'s plan as the recipe `id`, and marks the job as its
+/// source. False when the job is not one a recipe is saved from: not
+/// ended with every step proven, or saved already.
+pub async fn recipe_saved(
+    rows: &Rows<'_>,
+    id: &str,
+    job: &str,
+    name: &str,
+    request: &str,
+    steps: &Value,
+    now: i64,
+) -> Result<bool, Refusal> {
+    rows.execute(
+        "INSERT INTO job_recipes (id, name, request, steps, made_at) \
+         VALUES ($1, $2, $3, $4::text::jsonb, $5)",
+        &[&id, &name, &request, &steps.to_string(), &now],
+    )
+    .await?;
+    Ok(rows
+        .execute(
+            "UPDATE jobs SET recipe = $2 WHERE id = $1 AND recipe IS NULL",
+            &[&job, &id],
+        )
+        .await?
+        == 1)
+}
+
+/// A job was started from the recipe.
+pub async fn recipe_used(rows: &Rows<'_>, id: &str) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE job_recipes SET used = used + 1 WHERE id = $1",
+        &[&id],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Removes the owner's recipe `id`. False when there was none.
+pub async fn recipe_removed(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
+    Ok(rows
+        .execute("DELETE FROM job_recipes WHERE id = $1", &[&id])
+        .await?
+        == 1)
 }

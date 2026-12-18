@@ -7,10 +7,10 @@
 
 use super::plan::Kind;
 use super::proof::Proof;
-use super::store::{self, Job, Rest, Step};
+use super::store::{self, Job, Recipe, Rest, Step};
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
 use crate::core::cards::model::{
-    Action, Block, Card, Field, Input, Mark, RowId, Stage, Style, Target,
+    Action, Block, Card, Field, Input, Mark, Row, RowId, Stage, Style, Target,
 };
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Fixture, Icon, Texts, Words};
@@ -212,6 +212,43 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
             ],
             expires: None,
         }),
+        // A job that ended with every step proven offers its plan as a
+        // recipe, under a name the person types (FR-044).
+        _ if super::actions::savable(job, steps) => {
+            blocks.push(Block::Note(
+                "Save this plan as a recipe to run it again by name, in a chat or on a schedule."
+                    .into(),
+            ));
+            blocks.push(Block::Form(vec![Field {
+                id: "name",
+                label: Words::new("Recipe name"),
+                input: Input::Text {
+                    value: None,
+                    max: 60,
+                },
+            }]));
+            blocks.push(Block::Buttons {
+                actions: vec![Action {
+                    verb: "save",
+                    label: Words::new("Save as recipe"),
+                    style: Style::Alt,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &["name"],
+                    },
+                }],
+                expires: None,
+            });
+        }
+        _ if job.recipe.is_some() => blocks.push(Block::Buttons {
+            actions: vec![Action {
+                verb: "recipes",
+                label: Words::new("Your recipes"),
+                style: Style::Small,
+                target: Target::Open,
+            }],
+            expires: None,
+        }),
         _ => {}
     }
     if !blocks.is_empty() {
@@ -255,6 +292,106 @@ pub fn draw_track<'a>(
         let steps = store::steps(&cx.rows, &job.id).await?;
         Ok(track(&job, &steps))
     })
+}
+
+// -- The recipes card (FR-045, FR-048) --------------------------------------------
+
+pub const RECIPES_LABEL: Words = Words::new("Recipes");
+
+/// The most recipes the card lists.
+const SHOWN: usize = 50;
+
+fn times(n: i32) -> Words {
+    match n {
+        1 => Words::new("Used 1 time"),
+        n => Words::fill("Used {} times", vec![Slot::Num(i64::from(n))]),
+    }
+}
+
+/// One recipe: the person's name for it, how it has done, and Remove.
+fn recipe_row(r: &Recipe) -> Row {
+    let mut sub = Line::new();
+    // Two jobs in a row that did not end with every step proven: said
+    // first (FR-048).
+    if r.fails >= 2 {
+        sub = sub.then(Words::fill(
+            "Did not end fully proven the last {} times · ",
+            vec![Slot::Num(i64::from(r.fails))],
+        ));
+    }
+    sub = sub.then(times(r.used)).then(" · ").then(Words::fill(
+        "{} ended with every step proven",
+        vec![Slot::Num(i64::from(r.proven))],
+    ));
+    Row {
+        title: Line::from(Outside::new(&r.name, 60)),
+        sub: Some(sub),
+        actions: vec![Action {
+            verb: "remove",
+            label: Words::new("Remove"),
+            style: Style::Danger {
+                ask: Words::new("Remove this recipe? A schedule that runs it is paused."),
+                go: Words::new("Remove it"),
+                keep: Words::new("Keep it"),
+            },
+            target: ACT,
+        }],
+        more: vec![],
+        id: RowId::new(&r.id),
+    }
+}
+
+/// The person's recipes.
+pub fn recipes(all: &[Recipe]) -> Card {
+    let c = Card::new(Icon::CheckCircle, RECIPES_LABEL)
+        .touch()
+        .with(Block::Heading("Your recipes".into()));
+    if all.is_empty() {
+        return c.with(Block::Note(
+            "You have no recipes. A job that ends with every step proven offers to save its plan as one.".into(),
+        ));
+    }
+    c.with(Block::Note(
+        "A recipe is a plan your agent wrote that once ran to the end. Ask your agent to run one by its name, and you are asked before it starts. A schedule you approve with a recipe starts it each time.".into(),
+    ))
+    .with(Block::List {
+        rows: all.iter().take(SHOWN).map(recipe_row).collect(),
+        more: all.len().saturating_sub(SHOWN) as u32,
+    })
+}
+
+pub fn draw_recipes<'a>(
+    cx: &'a mut Cx<'_>,
+    _: Option<String>,
+) -> BoxFuture<'a, Result<Card, Refusal>> {
+    Box::pin(async move { Ok(recipes(&store::recipes(&cx.rows).await?)) })
+}
+
+pub fn recipes_fixtures(t: &Texts) -> Vec<Fixture> {
+    let of = |n: u8, name: &'static str, used, proven, fails| Recipe {
+        id: format!("{n:032x}"),
+        name: t.t(name),
+        request: t.t("Plan Saturday's hike."),
+        steps: serde_json::Value::Null,
+        used,
+        proven,
+        fails,
+        made_at: DAY,
+    };
+    vec![
+        Fixture {
+            state: None,
+            card: recipes(&[
+                of(1, "Saturday hike", 6, 5, 0),
+                of(2, "Month-end invoices", 3, 1, 2),
+                of(3, "Weekly shop", 1, 0, 1),
+            ]),
+        },
+        Fixture {
+            state: Some("none"),
+            card: recipes(&[]),
+        },
+    ]
 }
 
 // -- The continue card (FR-035) ---------------------------------------------------
@@ -376,6 +513,7 @@ fn job(t: &Texts, state: &str, step: i32, why: &str) -> Job {
         step,
         sittings: step,
         taken_run: None,
+        recipe: None,
         ended_why: why.into(),
         made_at: DAY - 3_600,
         moved_at: DAY,
@@ -518,5 +656,13 @@ pub fn track_fixtures(t: &Texts) -> Vec<Fixture> {
             card: track(&job(t, "done", 6, ""), &plan(t, 6)),
         },
         fixture("stopped", job(t, "stopped", 2, "person"), plan(t, 1)),
+        fixture(
+            "saved",
+            Job {
+                recipe: Some("0123456789abcdef0123456789abcdef".into()),
+                ..job(t, "done", 6, "")
+            },
+            plan(t, 6),
+        ),
     ]
 }

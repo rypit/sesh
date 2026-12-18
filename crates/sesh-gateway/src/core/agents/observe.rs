@@ -306,7 +306,7 @@ impl Tool {
                     Does::Read => true,
                     Does::Change(c) => c.in_job == InJob::Reads,
                 },
-                takes: f.takes.is_some_and(|t| t.start == a.id),
+                takes: f.takes.is_some_and(|t| t.hands(a.id)),
                 script: false,
                 call,
                 args,
@@ -562,7 +562,11 @@ impl Kernel {
         let taking: Vec<String> = self
             .registry
             .iter()
-            .filter_map(|f| f.takes.map(|t| tool_name(f.id, t.start)))
+            .flat_map(|f| {
+                f.takes
+                    .into_iter()
+                    .flat_map(move |t| t.all().map(move |a| tool_name(f.id, a)))
+            })
             .collect();
         self.in_tx(&run.owner, |rows| {
             Box::pin(async move { reserve(&rows, &r, &t, calls, &taking, now).await })
