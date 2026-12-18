@@ -87,11 +87,25 @@ fn call(feature: &str, action: &str, args: Value) -> Value {
     json!({"feature": feature, "action": action, "args": args})
 }
 
-/// The `execute` reply's JSON, after its header line.
+/// A reply's JSON, after its header line; the gateway's lines, if any,
+/// stand before the header (specs/093 FR-003).
 fn body(out: &str) -> Value {
-    let (head, rest) = out.split_once('\n').expect("a header line");
-    assert_eq!(head, UNTRUSTED_HEADER);
+    let at = out.find(UNTRUSTED_HEADER).expect("a header line");
+    let rest = out[at..].split_once('\n').expect("JSON after the header").1;
     serde_json::from_str(rest).expect("JSON after the header")
+}
+
+/// The gateway's lines of a reply: what stands before the header, or
+/// before a refusal's last line.
+fn gate(out: &str) -> Vec<&str> {
+    match out.find(UNTRUSTED_HEADER) {
+        Some(at) => out[..at].lines().collect(),
+        None => {
+            let mut l: Vec<&str> = out.lines().collect();
+            l.pop();
+            l
+        }
+    }
 }
 
 #[tokio::test]
@@ -923,6 +937,8 @@ static TWO_WORDS: Feature = Feature {
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[],
     session: None,
     test_only: true,
@@ -1075,4 +1091,428 @@ fn a_calls_run_is_read_from_its_meta() {
     assert_eq!(of(json!({"sesh/run": "last"})), Some(RunId(-1)));
     assert_eq!(of(json!({"sesh/run": null})), Some(RunId(-1)));
     assert_eq!(of(json!({"progressToken": 1})), None);
+}
+
+// The gate (specs/093 FR-001 to FR-009, FR-033; ADR 0089 d1, d2)
+
+use super::observe;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Start {
+    /// Whether the plan is refused.
+    #[serde(default)]
+    refuse: bool,
+}
+
+fn taker_start<'a>(
+    _: &'a mut crate::core::cx::Cx<'_>,
+    a: Start,
+) -> BoxFuture<'a, Result<crate::core::cx::Outcome, crate::core::cx::Refusal>> {
+    Box::pin(async move {
+        if a.refuse {
+            return Err(crate::core::cx::Refusal::Invalid(
+                crate::core::declare::Words::new("This is small. Do it now."),
+            ));
+        }
+        Ok(crate::core::cx::Outcome::result(json!({"started": true})))
+    })
+}
+
+/// A feature that takes long work: its `start` is the tool the gate's
+/// lines name.
+static TAKER: Feature = Feature {
+    id: "taker",
+    about: crate::core::declare::Words::new("Takes long work."),
+    actions: &[crate::core::declare::Action {
+        id: "start",
+        about: crate::core::declare::Words::new("Starts it."),
+        does: crate::core::declare::Does::Change(crate::core::declare::Change {
+            scope: &[],
+            ask: crate::core::declare::Ask::Never,
+            standing: false,
+            repeat_safe: false,
+            confirms: true,
+            done: crate::core::declare::Words::new("started"),
+            check: None,
+            counts: true,
+        }),
+        surfaces: crate::core::declare::Surfaces {
+            tool: Some(crate::core::declare::ToolIn::AnyRun),
+            command: None,
+        },
+        run: crate::typed!(taker_start),
+    }],
+    cards: &[],
+    hooks: crate::core::declare::Hooks::NONE,
+    knows: None,
+    schema: crate::core::declare::Schema::NONE,
+    outside: &[],
+    credentials: &[],
+    purposes: &[],
+    searchable: &[],
+    searches: crate::core::declare::Searches::Own,
+    files: None,
+    shelf: false,
+    deferred: &[],
+    runs: None,
+    empties: &[],
+    takes: Some(&crate::core::declare::Takes { start: "start" }),
+    settings: &[],
+    session: None,
+    test_only: true,
+    seed: None,
+};
+
+static TAKING: &[&Feature] = &[&PROBE, &TAKER];
+
+const PLAIN_CLOSED: &str = "No more calls this sitting. Reply with what you have.";
+const PLAIN_HAND_OVER: &str = "This is taking more than one sitting. Reply with what you have.";
+
+/// One tool call of a1's, in run `run` of its nine (none: the newest).
+async fn tool(s: &Surface, run: Option<i64>, name: &str, args: Value) -> (bool, String) {
+    s.direct(
+        &AgentId(A1.into()),
+        run.map(RunId),
+        name,
+        args,
+        std::future::pending::<()>(),
+        &Plain,
+    )
+    .await
+}
+
+async fn add(s: &Surface, run: Option<i64>, text: &str) -> (bool, String) {
+    tool(s, run, "probe_add", json!({"text": text})).await
+}
+
+/// The gate's record of a run: each call's label, and whether it counts.
+async fn record(w: &World, run: i64) -> Vec<(Option<String>, bool)> {
+    w.db.admin_rows(&format!(
+        "SELECT label, counts FROM run_calls WHERE run = {run} ORDER BY id"
+    ))
+    .await
+    .iter()
+    .map(|r| (r.get("label"), r.get("counts")))
+    .collect()
+}
+
+/// The first part of each result the gate kept for a run.
+async fn held(w: &World, run: i64) -> Vec<Option<String>> {
+    w.db.admin_rows(&format!(
+        "SELECT held FROM run_calls WHERE run = {run} ORDER BY id"
+    ))
+    .await
+    .iter()
+    .map(|r| r.get("held"))
+    .collect()
+}
+
+async fn items(w: &World) -> i64 {
+    w.db.admin_rows("SELECT count(*) AS n FROM probe_items")
+        .await[0]
+        .get("n")
+}
+
+#[tokio::test]
+async fn every_result_gets_one_label_and_its_line_before_the_header() {
+    // FR-001 to FR-004: an action's tool.
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    let s = surface(&w, Duration::ZERO);
+    // A read that finds nothing.
+    let (err, out) = tool(&s, None, "probe_list", json!({})).await;
+    assert!(!err, "{out}");
+    assert_eq!(gate(&out), vec![observe::EMPTY]);
+    assert_eq!(body(&out)["result"], json!([]));
+    // A change that was made, and a read that holds something: no line,
+    // and the header is the first line, as before.
+    let (err, out) = add(&s, None, "milk").await;
+    assert!(!err && out.starts_with(UNTRUSTED_HEADER), "{out}");
+    let (_, out) = tool(&s, None, "probe_list", json!({})).await;
+    assert!(out.starts_with(UNTRUSTED_HEADER), "{out}");
+    // The same call bringing back the same result.
+    let (_, out) = tool(&s, None, "probe_list", json!({})).await;
+    assert_eq!(gate(&out), vec![observe::REPEAT]);
+    assert!(body(&out)["result"].to_string().contains("milk"));
+    // A refused call: the line, then the refusal's own words.
+    let (err, out) = tool(
+        &s,
+        None,
+        "probe_later",
+        json!({"item": "eggs", "fail": true}),
+    )
+    .await;
+    assert!(err, "{out}");
+    assert_eq!(gate(&out), vec![observe::FAILED]);
+    assert!(out.ends_with("The item was not added."), "{out}");
+    // A name that is no tool's is a failed call too, and no word of it
+    // is kept.
+    let (err, out) = tool(&s, None, "nothing_here", json!({})).await;
+    assert!(err && out.starts_with(observe::FAILED), "{out}");
+    // A change the person is asked about: the ask's own words, no line.
+    let (err, out) = tool(&s, None, "probe_remove", json!({"text": "milk"})).await;
+    assert!(!err && out.starts_with(UNTRUSTED_HEADER), "{out}");
+    assert_eq!(body(&out)["result"]["asked"], true);
+    // A result longer than its room, in another of the agent's runs: the
+    // line stands whole, and only what follows the header is cut.
+    let small = Arc::new(Surface::new(
+        w.kernel.clone(),
+        s.executor.clone(),
+        Settings {
+            max_result_bytes: 150,
+            ..Settings::default()
+        },
+    ));
+    for i in 0..4 {
+        add(&small, Some(1), &format!("item number {i}")).await;
+    }
+    let (_, out) = tool(&small, Some(1), "probe_list", json!({})).await;
+    assert_eq!(out.lines().next(), Some(observe::CUT), "{out}");
+    assert!(out.contains(UNTRUSTED_HEADER) && out.contains("truncated"));
+    let labels: Vec<Option<String>> = record(&w, 9).await.into_iter().map(|r| r.0).collect();
+    let want = [
+        "empty", "none", "none", "repeat", "failed", "failed", "asked",
+    ];
+    assert_eq!(
+        labels,
+        want.iter().map(|l| Some(l.to_string())).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        record(&w, 1).await.last().unwrap().0.as_deref(),
+        Some("cut")
+    );
+    let kept =
+        w.db.admin_rows("SELECT feature, action, call FROM run_calls WHERE run = 9 ORDER BY id")
+            .await;
+    let (f, a, c): (String, String, String) = (
+        kept[5].get("feature"),
+        kept[5].get("action"),
+        kept[5].get("call"),
+    );
+    assert_eq!((f.as_str(), a.as_str(), c.len()), ("", "", 64));
+}
+
+#[tokio::test]
+async fn the_third_time_a_call_brings_the_same_result_calls_close() {
+    // FR-005, FR-009.
+    let w = world(REG, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    add(&s, None, "milk").await;
+    let (_, first) = tool(&s, None, "probe_list", json!({})).await;
+    assert!(gate(&first).is_empty(), "{first}");
+    let (_, second) = tool(&s, None, "probe_list", json!({})).await;
+    assert_eq!(gate(&second), vec![observe::REPEAT]);
+    // The third is still made, and says calls are closed.
+    let (err, third) = tool(&s, None, "probe_list", json!({})).await;
+    assert!(!err, "{third}");
+    assert_eq!(gate(&third), vec![observe::REPEAT, PLAIN_CLOSED]);
+    assert!(body(&third)["result"].to_string().contains("milk"));
+    // A further call is answered, kept as closed, and not made.
+    let (err, out) = add(&s, None, "eggs").await;
+    assert!(err, "{out}");
+    assert_eq!(out, PLAIN_CLOSED);
+    assert_eq!(items(&w).await, 1);
+    let rec = record(&w, 9).await;
+    assert_eq!(rec.last().unwrap(), &(Some("closed".to_string()), false));
+    assert_eq!(rec.iter().filter(|r| r.1).count(), 4);
+    // The same arguments with a different result are no repeat, and
+    // another run's sitting is its own.
+    let (_, out) = tool(&s, Some(1), "probe_list", json!({})).await;
+    assert!(gate(&out).is_empty(), "{out}");
+    add(&s, Some(1), "eggs").await;
+    let (_, out) = tool(&s, Some(1), "probe_list", json!({})).await;
+    assert!(gate(&out).is_empty(), "{out}");
+}
+
+#[tokio::test]
+async fn a_sitting_has_its_calls_counted_from_the_record() {
+    // FR-007, FR-008, FR-033.
+    let w = world(REG, |s| {
+        s.calls = 5;
+        s.hand_over = 3;
+    })
+    .await;
+    let s = surface(&w, Duration::ZERO);
+    for text in ["one", "two"] {
+        let (err, out) = add(&s, None, text).await;
+        assert!(!err && gate(&out).is_empty(), "{out}");
+    }
+    // The hand-over line, once, with no tool to name; two calls left.
+    let (_, out) = add(&s, None, "three").await;
+    assert_eq!(gate(&out), vec![PLAIN_HAND_OVER, observe::TWO_LEFT]);
+    let (_, out) = add(&s, None, "four").await;
+    assert!(gate(&out).is_empty(), "{out}");
+    // The last call is made and says so.
+    let (err, out) = add(&s, None, "five").await;
+    assert!(!err, "{out}");
+    assert_eq!(gate(&out), vec![PLAIN_CLOSED]);
+    // The count is the record's: a surface started anew finds calls
+    // closed.
+    let again = surface(&w, Duration::ZERO);
+    let (err, out) = add(&again, None, "six").await;
+    assert!(err, "{out}");
+    assert_eq!(out, PLAIN_CLOSED);
+    assert_eq!(items(&w).await, 5);
+    // Calls made at once take their places one after another.
+    let mut made = vec![];
+    for i in 0..9 {
+        let s = s.clone();
+        made.push(tokio::spawn(async move {
+            add(&s, Some(2), &format!("at once {i}")).await
+        }));
+    }
+    let mut closed = 0;
+    for m in made {
+        let (err, out) = m.await.unwrap();
+        if err {
+            assert_eq!(out, PLAIN_CLOSED);
+            closed += 1;
+        }
+    }
+    assert_eq!(closed, 4);
+    assert_eq!(items(&w).await, 10);
+}
+
+#[tokio::test]
+async fn the_tool_that_takes_long_work_is_named_not_counted_and_never_closed() {
+    // FR-008, FR-009, FR-033.
+    let w = world(TAKING, |s| {
+        s.calls = 4;
+        s.hand_over = 2;
+    })
+    .await;
+    let s = surface(&w, Duration::ZERO);
+    add(&s, None, "one").await;
+    // Not counted: the next call is still the second.
+    let (err, out) = tool(&s, None, "taker_start", json!({})).await;
+    assert!(!err && gate(&out).is_empty(), "{out}");
+    let (_, out) = add(&s, None, "two").await;
+    assert_eq!(
+        gate(&out),
+        vec![
+            "This is taking more than one sitting. Hand over the steps that are left with \
+             taker_start, or reply with what you have.",
+            observe::TWO_LEFT
+        ]
+    );
+    add(&s, None, "three").await;
+    let closed = "No more calls this sitting. Hand over the rest with taker_start, or reply \
+                  with what you have.";
+    let (_, out) = add(&s, None, "four").await;
+    assert_eq!(gate(&out), vec![closed]);
+    let (err, out) = add(&s, None, "five").await;
+    assert!(err, "{out}");
+    assert_eq!(out, closed);
+    // Still works once calls are closed; a refusal of it is the
+    // gateway's own line and gets no label.
+    let (err, out) = tool(&s, None, "taker_start", json!({})).await;
+    assert!(!err && out.starts_with(UNTRUSTED_HEADER), "{out}");
+    let (err, out) = tool(&s, None, "taker_start", json!({"refuse": true})).await;
+    assert!(err, "{out}");
+    assert_eq!(out, "This is small. Do it now.");
+    assert_eq!(record(&w, 9).await.iter().filter(|r| r.1).count(), 4);
+    // A schedule's run may hand over too; a job's own run is told of no
+    // tool and gets no hand-over line.
+    w.db.admin(
+        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE id = 1;
+         UPDATE runs SET started_by = 'job', source_kind = 'job' WHERE id = 2;",
+    )
+    .await;
+    add(&s, Some(1), "one").await;
+    let (_, out) = add(&s, Some(1), "two").await;
+    assert!(gate(&out)[0].contains("taker_start"), "{out}");
+    add(&s, Some(2), "one").await;
+    let (_, out) = add(&s, Some(2), "two").await;
+    assert_eq!(gate(&out), vec![observe::TWO_LEFT]);
+    add(&s, Some(2), "three").await;
+    let (_, out) = add(&s, Some(2), "four").await;
+    assert_eq!(gate(&out), vec![PLAIN_CLOSED]);
+}
+
+#[tokio::test]
+async fn a_scripts_calls_take_their_places_and_its_reply_says_where_the_sitting_stands() {
+    // FR-001, FR-003: `execute` and the executor's `/call`.
+    let w = world(REG, |s| {
+        s.calls = 4;
+        s.hand_over = 2;
+    })
+    .await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId(A1.into());
+    let script = json!([
+        call("probe", "list", json!({})),
+        call("probe", "add", json!({"text": "one"})),
+        call("probe", "later", json!({"item": "x", "fail": true})),
+        call("probe", "add", json!({"text": "two"})),
+        call("probe", "add", json!({"text": "three"})),
+    ])
+    .to_string();
+    let (err, out) = s
+        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .await;
+    assert!(!err, "{out}");
+    // The script reads each call's lines in `gate`, beside `ok`.
+    let b = body(&out);
+    let calls = b["result"].as_array().unwrap();
+    assert_eq!(calls[0]["body"]["gate"], json!([observe::EMPTY]));
+    assert_eq!(calls[0]["body"]["ok"], true);
+    assert_eq!(
+        calls[1]["body"]["gate"],
+        json!([PLAIN_HAND_OVER, observe::TWO_LEFT])
+    );
+    assert_eq!(calls[2]["body"]["ok"], false);
+    assert_eq!(calls[2]["body"]["gate"], json!([observe::FAILED]));
+    assert_eq!(calls[3]["body"]["gate"], json!([PLAIN_CLOSED]));
+    // The fifth is answered and not made.
+    assert_eq!(calls[4]["status"], 429);
+    assert_eq!(
+        calls[4]["body"],
+        json!({"ok": false, "error": PLAIN_CLOSED, "gate": [PLAIN_CLOSED]})
+    );
+    // The model reads where the sitting stands, not each call's label.
+    assert_eq!(
+        gate(&out),
+        vec![PLAIN_HAND_OVER, observe::TWO_LEFT, PLAIN_CLOSED]
+    );
+    // The script itself is not a call; its calls are.
+    let rec = record(&w, 9).await;
+    assert_eq!(rec.iter().filter(|r| r.1).count(), 4);
+    assert_eq!(rec[0], (Some("none".to_string()), false));
+    // No script starts once calls are closed.
+    let (err, out) = s
+        .execute(&a1, None, "[]", std::future::pending::<()>(), &Plain)
+        .await;
+    assert!(err, "{out}");
+    assert_eq!(out, PLAIN_CLOSED);
+}
+
+#[tokio::test]
+async fn the_first_part_of_a_result_is_kept_where_the_work_may_be_handed_on() {
+    // FR-034: a background run's results, and a chat's when its agent
+    // may hand the work over; never a refusal's words.
+    let w = world(REG, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    w.db.admin("UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE id = 1")
+        .await;
+    add(&s, None, "milk").await;
+    add(&s, Some(1), "eggs").await;
+    tool(
+        &s,
+        Some(1),
+        "probe_later",
+        json!({"item": "x", "fail": true}),
+    )
+    .await;
+    assert_eq!(held(&w, 9).await, vec![None]);
+    let kept = held(&w, 1).await;
+    assert!(
+        kept[0].as_deref().is_some_and(|h| !h.is_empty()),
+        "{kept:?}"
+    );
+    assert_eq!(kept[1], None);
+    let w = world(TAKING, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    add(&s, None, "milk").await;
+    assert!(held(&w, 9).await[0].is_some());
 }

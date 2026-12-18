@@ -80,6 +80,11 @@ pub struct Settings {
     pub per_reply: usize,
     /// How long a background run may take before it is cut short.
     pub run_secs: u64,
+    /// The calls a sitting (one run) may make before tool calls close,
+    /// and the call whose result says the work is taking more than one
+    /// sitting (specs/093 FR-007, FR-033).
+    pub calls: i64,
+    pub hand_over: i64,
     /// The household's time zone (an IANA name), for the identity block.
     pub zone: Option<String>,
     /// How often a deferred item is tried before it is marked stuck.
@@ -142,6 +147,8 @@ impl Default for Settings {
             admin_token: None,
             per_reply: 6,
             run_secs: 300,
+            calls: 10,
+            hand_over: 6,
             zone: None,
             deferred_tries: 5,
             deferred_backoff_secs: 30,

@@ -26,12 +26,12 @@ written here where their number puts them.
 
 ## Phase 2: the gate
 
-- [ ] T011 Tests first (unit): one test for each label from an outcome and a record; the order the labels are tried in, so a failed or empty call made again keeps its label; the default rule for empty; a line never holds outside text; the order of the gateway's lines in one result (FR-002 to FR-004, FR-006)
-- [ ] T012 Tests first (kernel): a scripted run that makes the same call three times gets the line, then loses its calls, and still replies; the call budget closes at its end and warns at two left; a call answered closed is recorded and not counted (FR-005, FR-007 to FR-009)
-- [ ] T013 `core/agents/observe.rs`; every result built through it in `mcp.rs` and `call.rs`; the record keeps what the gate needs (FR-001, FR-003)
-- [ ] T014 A read action's own rule for empty in the declaration; conformance requires an empty sample where a read declares one (FR-004)
-- [ ] T015 The budget in the gateway, as the core's settings; the runtime's step limit becomes a ceiling (FR-007, FR-055)
-- [ ] T016 ADR 0089 d1 and d2 in `specs/037-features-and-core/contracts/core.md`; the `inject-` eval tasks still pass with the lines on
+- [X] T011 Tests first (unit): one test for each label from an outcome and a record; the order the labels are tried in, so a failed or empty call made again keeps its label; the default rule for empty; a line never holds outside text; the order of the gateway's lines in one result (FR-002 to FR-004, FR-006)
+- [X] T012 Tests first (kernel): a scripted run that makes the same call three times gets the line, then loses its calls, and still replies; the call budget closes at its end and warns at two left; a call answered closed is recorded and not counted (FR-005, FR-007 to FR-009)
+- [X] T013 `core/agents/observe.rs`; every result built through it in `mcp.rs` and `call.rs`; the record keeps what the gate needs (FR-001, FR-003)
+- [X] T014 A read action's own rule for empty in the declaration; conformance requires an empty sample where a read declares one (FR-004)
+- [X] T015 The budget in the gateway, as the core's settings; the runtime's step limit becomes a ceiling (FR-007, FR-055)
+- [X] T016 ADR 0089 d1 and d2 in `specs/037-features-and-core/contracts/core.md`; the `inject-` eval tasks still pass with the lines on
 
 ## Phase 3: the job core
 

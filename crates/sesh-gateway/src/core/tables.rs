@@ -57,6 +57,7 @@ pub static SCHEMA: Schema = Schema {
         "standing_rules",
         "runs",
         "run_entries",
+        "run_calls",
         "deferred",
         "card_grants",
         "file_refs",
@@ -87,6 +88,7 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE runs"),
         Rights::all("TABLE run_entries"),
+        Rights::all("TABLE run_calls"),
         Rights::all("TABLE deferred"),
         Rights {
             on: "TABLE card_grants",
@@ -253,6 +255,30 @@ CREATE TABLE run_entries (
 CREATE INDEX run_entries_run ON run_entries (run, id);
 CREATE INDEX run_entries_ask ON run_entries (ask) WHERE ask IS NOT NULL;
 REVOKE ALL ON run_entries FROM PUBLIC;
+
+-- What the gate saw of each call an agent made (specs/093, ADR 0089
+-- d1, d2): its label, and hashes of the call and of its result, so a
+-- repeat and a sitting's count are read from here and a restart loses
+-- neither. `label` is null while the call is being made. `held` is the
+-- first part of the result, kept only where a job may need it (FR-034).
+CREATE TABLE run_calls (
+  id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner   text NOT NULL,
+  run     bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  at      bigint NOT NULL,
+  feature text NOT NULL,
+  action  text NOT NULL,
+  reads   boolean NOT NULL,
+  counts  boolean NOT NULL,
+  call    text NOT NULL,
+  label   text CHECK (label IN
+    ('failed', 'empty', 'cut', 'repeat', 'asked', 'none', 'closed')),
+  result  text,
+  shut    boolean NOT NULL DEFAULT false,
+  held    text CHECK (held IS NULL OR char_length(held) <= 600)
+);
+CREATE INDEX run_calls_run ON run_calls (run, id);
+REVOKE ALL ON run_calls FROM PUBLIC;
 
 CREATE TABLE deferred (
   id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

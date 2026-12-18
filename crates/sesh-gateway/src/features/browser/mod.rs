@@ -645,6 +645,29 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[
+        crate::core::declare::Empty {
+            action: "logins",
+            when: Some(crate::core::agents::observe::nothing_shown),
+            sample: r#"{"summary":{"logins":[]},"left_out":0}"#,
+        },
+        crate::core::declare::Empty {
+            action: "read",
+            when: Some(no_words),
+            sample: r#"{"url":"https://example.org/","title":"","markdown":"","truncated":false}"#,
+        },
+        crate::core::declare::Empty {
+            action: "open",
+            when: Some(no_words),
+            sample: r#"{"url":"https://example.org/","title":"","text":"","elements":[]}"#,
+        },
+        crate::core::declare::Empty {
+            action: "snapshot",
+            when: Some(no_words),
+            sample: r#"{"url":"https://example.org/","title":"","text":"","elements":[]}"#,
+        },
+    ],
+    takes: None,
     settings: &[
         Setting {
             key: "read_max_bytes",
@@ -836,4 +859,15 @@ fn prune<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>> {
         store::prune_opened(&cx.rows, cx.now - 7 * 86_400).await?;
         Ok(())
     })
+}
+
+/// A page with no words on it (specs/093 FR-004): no text of the page's
+/// and nothing to act on. Its address and title are not what was asked
+/// for.
+fn no_words(v: &serde_json::Value) -> bool {
+    use crate::core::agents::observe::{no_rows, no_text};
+    v.is_object()
+        && no_text(v, "markdown")
+        && no_text(v, "text")
+        && (v.get("elements").is_none() || no_rows(v, "elements"))
 }

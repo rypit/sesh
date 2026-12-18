@@ -448,6 +448,12 @@ last_end, run_now, rings)",
     shelf: false,
     deferred: &[],
     runs: Some(&source::SOURCE),
+    empties: &[crate::core::declare::Empty {
+        action: "show",
+        when: Some(crate::core::agents::observe::nothing_shown),
+        sample: r#"{"summary":{"schedules":[]},"left_out":0}"#,
+    }],
+    takes: None,
     settings: &[
         Setting {
             key: "min_minutes",

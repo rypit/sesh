@@ -86,6 +86,8 @@ pub static TESTGATE: Feature = Feature {
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[],
     session: None,
     test_only: true,

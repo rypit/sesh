@@ -6,7 +6,9 @@
 //! it is one `Kernel::act` as the agent in its run. The reply
 //! is the action's result under the untrusted header, with the core's
 //! words about what it did with the call's effects (`told`) and the
-//! agent's notices.
+//! agent's notices. Every result passes the gate first (`observe.rs`,
+//! specs/093): the gateway's own lines stand before the header, and a
+//! call made once the sitting's calls are closed is answered, not made.
 //!
 //! **`execute`**, only for an agent granted scripts, runs one script in
 //! the agent's run: its execution gets a capability bound to that run,
@@ -28,6 +30,7 @@
 //! waiting at once.
 
 use super::caps::new_execution_id;
+use super::observe::{self, Back, Before, Place};
 use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, resolve, tools};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
 use crate::core::cx::{AgentId, RunId};
@@ -52,6 +55,8 @@ pub const RUN_META: &str = "sesh/run";
 pub const RUN_ENDED: &str = "that run has ended; nothing was run";
 
 const NO_RUN: &str = "no run in progress for this agent; nothing was run";
+/// The gate's record could not be written: nothing is run unrecorded.
+pub(super) const NO_RECORD: &str = "the run's record is unavailable; nothing was run";
 
 /// The run a request's `_meta` names: its id, as a number or digits; a
 /// value that is neither names no run of anyone's (`RunId(-1)`), which
@@ -267,9 +272,9 @@ impl Surface {
         courtesy: &dyn Courtesy,
     ) -> (bool, String) {
         let k = &self.kernel;
-        if k.directory.agent(&agent.0).is_none() {
+        let Some(record) = k.directory.agent(&agent.0) else {
             return (true, "this agent no longer exists".into());
-        }
+        };
         let run = match self.run_for(agent, named).await {
             Ok(r) => r,
             Err(why) => return (true, why.into()),
@@ -285,6 +290,20 @@ impl Surface {
                 .unwrap_or((name, ""))
         });
         let (feature, action) = (feature.to_string(), action.to_string());
+        // The gate (specs/093): the call takes its place in the sitting
+        // before it is made, or finds calls closed and is not made.
+        let tool = observe::Tool::of(k.registry, &feature, &action, &args);
+        let place = match k.gate_before(&run, &tool).await {
+            Ok(Before::Go(place)) => place,
+            Ok(Before::Closed) => {
+                return (
+                    true,
+                    observe::closed(k.sitting(&record, &run).tool.as_deref()),
+                );
+            }
+            Err(_) => return (true, NO_RECORD.into()),
+        };
+        let hold = k.holds(&record, &run);
         let who = Kernel::agent_in(agent.clone(), run.id);
         let kernel = k.clone();
         let written = args.to_string();
@@ -294,8 +313,16 @@ impl Surface {
         };
         let outcome = match done {
             Ok(Ok(o)) => o,
-            Ok(Err(refused)) => return (true, refused.message),
-            Err(_) => return (true, "the call failed".into()),
+            Ok(Err(refused)) => {
+                return self
+                    .failed(&record, &run, &tool, place, refused.message)
+                    .await;
+            }
+            Err(_) => {
+                return self
+                    .failed(&record, &run, &tool, place, "the call failed".into())
+                    .await;
+            }
         };
         let mut body = json!({"result": outcome.result});
         if !outcome.told.is_empty() {
@@ -310,14 +337,46 @@ impl Surface {
         if !outcome.notices.is_empty() {
             body["notices"] = json!(outcome.notices.iter().map(|w| w.text()).collect::<Vec<_>>());
         }
-        let text = cap_text(
-            format!("{UNTRUSTED_HEADER}\n{body}"),
-            self.settings.max_result_bytes,
-        );
+        let rest = format!("{UNTRUSTED_HEADER}\n{body}");
+        let back = Back {
+            failed: false,
+            asked: observe::asked(&outcome.result),
+            line: false,
+            cut: rest.len() > self.settings.max_result_bytes,
+            hold,
+            result: outcome.result,
+        };
+        let (_, lines) = k.gate_after(&record, &run, &tool, place, back).await;
+        // The gateway's lines come first, whole: only what follows the
+        // header is cut to the room.
+        let text = observe::with_lines(&lines, &cap_text(rest, self.settings.max_result_bytes));
         // The addresses the agent read this turn, but none it wrote in the
         // call: a link to one opens (specs/090 FR-003).
         k.reads.note_except(run.id.0, &text, &written);
         (false, text)
+    }
+
+    /// A call that was refused or broke, as its agent reads it: the
+    /// gate's lines, then why. A refusal of the tool that takes long
+    /// work is already the gateway's line and gets no label (FR-009).
+    async fn failed(
+        &self,
+        agent: &sesh_core::Agent,
+        run: &Run,
+        tool: &observe::Tool,
+        place: Place,
+        why: String,
+    ) -> (bool, String) {
+        let back = Back {
+            failed: true,
+            asked: false,
+            line: tool.takes,
+            cut: false,
+            hold: false,
+            result: Value::String(why.clone()),
+        };
+        let (_, lines) = self.kernel.gate_after(agent, run, tool, place, back).await;
+        (true, observe::with_lines(&lines, &why))
     }
 
     /// Runs `code` for `agent` in the run it names, or its run in
@@ -346,6 +405,19 @@ impl Surface {
         let run = match self.run_for(agent, named).await {
             Ok(r) => r,
             Err(why) => return (true, why.into()),
+        };
+        // A script is not a call of its own, but none starts once calls
+        // are closed; each call it makes takes its own place.
+        let tool = observe::Tool::script(code);
+        let place = match k.gate_before(&run, &tool).await {
+            Ok(Before::Go(place)) => place,
+            Ok(Before::Closed) => {
+                return (
+                    true,
+                    observe::closed(k.sitting(&record, &run).tool.as_deref()),
+                );
+            }
+            Err(_) => return (true, NO_RECORD.into()),
         };
         let features = self.offered(&record, Some(&run));
         let execution = new_execution_id();
@@ -397,10 +469,24 @@ impl Surface {
         if !notices.is_empty() {
             body["notices"] = json!(notices);
         }
-        let text = cap_text(
-            format!("{UNTRUSTED_HEADER}\n{body}"),
-            self.settings.max_result_bytes,
-        );
+        let rest = format!("{UNTRUSTED_HEADER}\n{body}");
+        // Labelled from how the script ended (FR-003); the lines its
+        // calls brought about the sitting follow its own.
+        let back = Back {
+            failed: is_error,
+            asked: false,
+            line: false,
+            cut: rest.len() > self.settings.max_result_bytes,
+            hold: false,
+            result: body,
+        };
+        let (_, mut lines) = k.gate_after(&record, &run, &tool, place, back).await;
+        for l in said.gate {
+            if !lines.contains(&l) {
+                lines.push(l);
+            }
+        }
+        let text = observe::with_lines(&lines, &cap_text(rest, self.settings.max_result_bytes));
         // A script's output is the agent's own: what it read is noted as
         // each call returns (`agents/call.rs`).
         (is_error, text)

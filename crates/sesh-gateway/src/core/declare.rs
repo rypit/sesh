@@ -58,6 +58,12 @@ pub struct Feature {
     /// What it makes due for the scheduler: a schedule's or a job's runs
     /// (contract §6).
     pub runs: Option<&'static dyn RunSource>,
+    /// Its reads whose results the gate's own rule for "nothing found"
+    /// reads wrongly (specs/093 FR-004): each says when one is empty.
+    pub empties: &'static [Empty],
+    /// It takes long work (specs/093 FR-052, ADR 0089 d6): the gate's
+    /// lines name its tool, and nothing else of the core's names it.
+    pub takes: Option<&'static Takes>,
     /// Its own settings, which the operator may set within their bounds
     /// (`[gateway.features.<id>]`); `cx.settings` reads them.
     pub settings: &'static [Setting],
@@ -95,6 +101,30 @@ impl Feature {
             || self.searches == Searches::Every;
         !self.test_only && reads && content
     }
+}
+
+/// When one read's result holds nothing, where the gate's own rule
+/// (`core/agents/observe.rs`: null, an empty text, an empty list, or an
+/// object whose lists are all empty and that has no text of its own)
+/// would read it wrongly (specs/093 FR-004).
+pub struct Empty {
+    /// The read action's id.
+    pub action: &'static str,
+    /// Whether this result holds nothing. `None`: a result of this
+    /// action always holds something (an empty list is its answer).
+    pub when: Option<fn(&Value) -> bool>,
+    /// A result with nothing in it, as the action gives it (JSON): the
+    /// rule catches it, the conformance walk checks. Empty for `None`.
+    pub sample: &'static str,
+}
+
+/// What a feature that takes long work tells the core (specs/093
+/// FR-052): the gate reaches it only through this.
+pub struct Takes {
+    /// The action that hands work over. Its tool is named in the gate's
+    /// lines, is not counted against a sitting's calls and still works
+    /// once they are closed (FR-008, FR-009).
+    pub start: &'static str,
 }
 
 /// One owner's data for the conformance walk (test builds only): written
@@ -1010,6 +1040,8 @@ mod tests {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[],
+        takes: None,
         settings: &[],
         session: None,
         test_only: true,
@@ -1087,6 +1119,7 @@ mod tests {
                 "standing_rules",
                 "runs",
                 "run_entries",
+                "run_calls",
                 "deferred",
                 "card_grants",
                 "file_refs",

@@ -332,6 +332,12 @@ refreshes what is stale, removes what no memory stands behind.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "show",
+        when: Some(crate::core::agents::observe::nothing_shown),
+        sample: r#"{"summary":{"memories":[]},"left_out":0}"#,
+    }],
+    takes: None,
     settings: &[
         Setting {
             key: "max_facts",

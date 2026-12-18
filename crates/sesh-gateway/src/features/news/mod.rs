@@ -165,6 +165,12 @@ summary.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "latest",
+        when: Some(no_items),
+        sample: r#"{"feed":"The Pier","items":[],"more":false}"#,
+    }],
+    takes: None,
     settings: &[
         Setting {
             key: MAX_FEEDS,
@@ -324,4 +330,10 @@ fn remove<'a>(cx: &'a mut Cx<'_>, args: ByName) -> BoxFuture<'a, Result<Outcome,
         client::delete(cx, &a, f).await?;
         Ok(Outcome::result(json!({"removed": f.name})))
     })
+}
+
+/// A feed with nothing new (specs/093 FR-004); its name is not news.
+fn no_items(v: &serde_json::Value) -> bool {
+    crate::core::agents::observe::no_rows(v, "items")
+        && v.get("more") != Some(&serde_json::Value::Bool(true))
 }

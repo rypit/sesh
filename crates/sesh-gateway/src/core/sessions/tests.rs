@@ -141,6 +141,8 @@ static BENCH: Feature = Feature {
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[],
     session: Some(&SESSION),
     test_only: true,

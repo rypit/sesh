@@ -136,6 +136,8 @@ takes one; the file itself never comes back.",
         handler: finish,
     }],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[Setting {
         key: MAX_MB,
         about: Words::new("The largest file docs.upload files, in megabytes."),

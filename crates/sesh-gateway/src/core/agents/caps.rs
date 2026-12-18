@@ -56,6 +56,9 @@ impl Bad {
 pub struct Said {
     pub told: Vec<String>,
     pub notices: Vec<String>,
+    /// The gate's lines about the sitting that its calls brought
+    /// (specs/093 FR-003): each once, in the order they came.
+    pub gate: Vec<String>,
 }
 
 #[derive(Default)]
@@ -136,6 +139,20 @@ impl Capabilities {
         }
         s.notices.extend(notices);
     }
+
+    /// Keeps the gate's lines about the sitting for `execution`'s reply.
+    pub fn gate(&self, execution: &str, lines: &[String]) {
+        if lines.is_empty() {
+            return;
+        }
+        let mut m = self.said.lock().unwrap_or_else(|p| p.into_inner());
+        let s = m.entry(execution.to_string()).or_default();
+        for l in lines {
+            if !s.gate.contains(l) {
+                s.gate.push(l.clone());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -172,7 +189,10 @@ mod tests {
             vec!["told".into(), "told".into()],
             vec!["notice".into()],
         );
+        c.gate("exec_1", &["two".into()]);
+        c.gate("exec_1", &["two".into(), "closed".into()]);
         let said = c.revoke(&cap);
+        assert_eq!(said.gate, vec!["two".to_string(), "closed".to_string()]);
         assert_eq!(said.told, vec!["told".to_string()]);
         assert_eq!(said.notices, vec!["notice".to_string()]);
         assert_eq!(c.use_for_call(Some(&cap), 2).unwrap_err(), Bad::Unknown);

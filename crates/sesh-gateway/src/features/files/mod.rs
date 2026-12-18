@@ -196,6 +196,8 @@ the chat app, and from the gateway and the index.",
         handler: read::read,
     }],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[
         Setting {
             key: "wait_secs",

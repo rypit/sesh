@@ -29,8 +29,13 @@ const GATEWAY_MCP = "http://gateway:7000/mcp";
 const ROUTER = "http://litellm:4000/v1";
 /** The alias every turn uses (constitution IX). */
 const ALIAS = "agent-main";
-/** Tool steps per turn (research R3). */
-const MAX_STEPS = 10;
+/**
+ * A fixed ceiling on a turn's model steps, above any budget an install
+ * may set (specs/093 FR-007). The gateway holds each sitting's calls and
+ * closes them; the runtime is told nothing of the budget and only keeps
+ * a turn from running on for good.
+ */
+const MAX_STEPS = 48;
 
 export class Runtime extends Agent {
   async onStart() {

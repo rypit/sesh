@@ -139,9 +139,9 @@ new one.
   is labelled from how the script ended.
 - **FR-004** A read's result is `empty` when it is null, an empty text,
   an empty list, or an object whose lists are all empty and that has no
-  text of its own. A read action may declare its own rule for empty in
-  its declaration; the conformance walk requires every read action to
-  have a sample of an empty result that the rule catches.
+  text of its own. An action may declare its own rule for empty in
+  its declaration, with a sample of an empty result; the conformance
+  walk requires that the rule catches its sample.
 - **FR-005** A repeat is judged by the result. The call is made, since
   a page can change between two looks. The first time a call repeats
   in a sitting it gets its line. The second time it repeats (the third

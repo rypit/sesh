@@ -504,6 +504,8 @@ pub(crate) static PROBE: Feature = Feature {
         handler: mark,
     }],
     runs: Some(&SOURCE),
+    empties: &[],
+    takes: None,
     settings: &[],
     session: None,
     test_only: true,

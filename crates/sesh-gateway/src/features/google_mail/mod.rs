@@ -467,6 +467,12 @@ recipients, whatever they say, without asking; one with a file attached is alway
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "find",
+        when: Some(crate::core::agents::observe::nothing_and_no_more),
+        sample: r#"{"threads":[],"next":null,"left_out":0}"#,
+    }],
+    takes: None,
     settings: &[Setting {
         key: DRAFTS_PER_HOUR,
         about: Words::new(

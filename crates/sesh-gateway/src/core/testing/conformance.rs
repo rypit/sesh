@@ -538,6 +538,40 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 ));
             }
         }
+        // Its own rules for a result that holds nothing (specs/093
+        // FR-004): each names an action of its own, once; a rule catches
+        // its sample, and an action whose results always hold something
+        // gives none.
+        let mut ruled = std::collections::BTreeSet::new();
+        for e in f.empties {
+            let known = f.actions.iter().any(|a| a.id == e.action);
+            let caught = match e.when {
+                Some(when) => serde_json::from_str::<Value>(e.sample).is_ok_and(|v| when(&v)),
+                None => e.sample.is_empty(),
+            };
+            if !known || !ruled.insert(e.action) || !caught {
+                problems.push(format!(
+                    "{}: its rule for an empty result of {} names no action of its own, is given twice, or doesn't catch its sample",
+                    f.id, e.action
+                ));
+            }
+        }
+        // The tool that takes long work (specs/093 FR-052) is a change
+        // of its own, offered in any run; one feature of a registry has
+        // one.
+        if let Some(t) = f.takes {
+            let fits = f.actions.iter().any(|a| {
+                a.id == t.start
+                    && matches!(a.does, Does::Change(_))
+                    && a.surfaces.tool == Some(ToolIn::AnyRun)
+            });
+            if !fits || registry.iter().filter(|g| g.takes.is_some()).count() > 1 {
+                problems.push(format!(
+                    "{}: the tool that takes long work is no change of its own in any run, or another feature has one too",
+                    f.id
+                ));
+            }
+        }
         for p in f.purposes {
             if !purposes.insert(p.name)
                 || CORE_PURPOSES.iter().any(|c| c.name == p.name)
@@ -1664,6 +1698,19 @@ mod tests {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[
+            crate::core::declare::Empty {
+                action: "look",
+                when: Some(crate::core::agents::observe::empty),
+                sample: r#"{"kept": "something"}"#,
+            },
+            crate::core::declare::Empty {
+                action: "gone",
+                when: None,
+                sample: "",
+            },
+        ],
+        takes: Some(&crate::core::declare::Takes { start: "look" }),
         settings: &[],
         session: None,
         test_only: true,
@@ -1821,6 +1868,8 @@ mod tests {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[],
+        takes: None,
         settings: &[],
         session: None,
         test_only: true,
@@ -1881,6 +1930,9 @@ mod tests {
             "broken.pick: sample `Bad` is a call its input refuses",
             "broken.pick: sample `Bad` says what it is about unlike its prompt",
             "broken.pick: sample `Bad` names 1 files for 0 file fields",
+            "broken: its rule for an empty result of look names no action of its own, is given twice, or doesn't catch its sample",
+            "broken: its rule for an empty result of gone names no action of its own, is given twice, or doesn't catch its sample",
+            "broken: the tool that takes long work is no change of its own in any run, or another feature has one too",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

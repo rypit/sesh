@@ -203,6 +203,28 @@ its id declares `Prompt::about`, so the person is asked about the thing
 as stored (`schedule.cancel`).
 A change to the run's own record (`schedule.nothing`) declares `counts: false`.
 
+### What a result of nothing looks like
+
+The gate (specs/093 FR-004, `core/agents/observe.rs`) tells an agent
+"Nothing was found." when a read's result is null, an empty text, an
+empty list, or an object whose lists are all empty and that has no text
+of its own. A read whose nothing looks otherwise declares its own rule
+(`empties: &[Empty { action, when: Some(rule), sample }]`): a feed's
+name beside no items (`news.latest`), a page's address beside no words
+(`browser.read`), a card's summary with no rows (`memory.show`,
+`observe::nothing_shown`), or a list that is empty only because the
+rest is on the next page (`observe::nothing_and_no_more`). `when: None`
+says a result of this action always holds something
+(`google_calendar.free`: no free time is an answer). The `sample` is an
+empty result as the action returns it; the walk checks the rule catches
+it. A result that is only the first part says so with `cut`, `more` or
+`truncated: true` at its top, and the gate tells the agent it was cut.
+
+A feature that takes work too long for one sitting names its tool
+(`takes: Some(&Takes { start })`, a change of its own offered in any
+run; `job` is the one): the gate's lines name it, never count it, and
+never close it.
+
 ## 4c. A session
 
 A feature that opens something for an agent that outlives a call

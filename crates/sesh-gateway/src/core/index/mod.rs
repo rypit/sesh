@@ -176,6 +176,8 @@ pub(in crate::core) static WORK: Feature = Feature {
         handler: embed,
     }],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[],
     session: None,
     test_only: false,
