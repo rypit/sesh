@@ -535,18 +535,27 @@ async fn card(
         .issue_card(&who, &feature, &card, b["about"].as_str())
         .await
     {
-        Ok(l) => Json(json!({
-            "path": l.path,
-            "secret": l.secret,
-            "address": format!(
-                "{}{}#{}",
-                a.kernel.settings.cards_base.trim_end_matches('/'),
-                l.path,
-                l.secret
-            ),
-            "expires_at": l.expires_at,
-        }))
-        .into_response(),
+        Ok(l) => {
+            let mut v = json!({
+                "path": l.path,
+                "secret": l.secret,
+                "address": format!(
+                    "{}{}#{}",
+                    a.kernel.settings.cards_base.trim_end_matches('/'),
+                    l.path,
+                    l.secret
+                ),
+                "expires_at": l.expires_at,
+            });
+            // A connect page: what it does, for the operator to pass on
+            // with the link (specs/096 FR-011).
+            if card == super::cards::CONNECT
+                && let Some(says) = a.kernel.connect_says(&feature)
+            {
+                v["says"] = json!(says);
+            }
+            Json(v).into_response()
+        }
         Err(r) => refused(r),
     }
 }

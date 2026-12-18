@@ -334,7 +334,14 @@ impl Cx<'_> {
             // The token in memory is no good: the next call gets another.
             self.kernel().grant_stale(self.feature(), self.owner);
         }
-        read(component, tool, r.status, &r.body)
+        match read(component, tool, r.status, &r.body) {
+            // A grant the service won't take is usually the client's
+            // project: the words say where the fix is told.
+            Err(Refusal::Outside(w)) if matches!(r.status, 401 | 403) => Err(Refusal::Outside(
+                self.kernel().grant_refused(self.feature(), w),
+            )),
+            other => other,
+        }
     }
 
     /// The names of the tools `component`'s MCP server lists (it needs no

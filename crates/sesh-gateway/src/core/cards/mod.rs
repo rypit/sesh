@@ -996,20 +996,51 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
         )
     })
     .chain(
-        // The connect card: the service's name is a feature's declared
-        // words, here the core's sample.
+        // The connect card, as it is for a grant at Google: the setup is
+        // the seam's own, so the pictures show the words a person reads
+        // (specs/096). This install's address is the operator's setting:
+        // outside text. The last two are a card whose address the
+        // authority won't take, and one at an authority that says
+        // nothing of how, with the core's sample for the service. Each
+        // state's closed section has a picture of it open.
         [
-            (None, connect::Stands::NoClient),
-            (Some("client"), connect::Stands::Client),
-            (Some("connected"), connect::Stands::Connected),
+            (None, connect::Stands::NoClient, true, true, false),
+            (Some("by-hand"), connect::Stands::NoClient, true, true, true),
+            (Some("client"), connect::Stands::Client, true, true, false),
+            (Some("client-error"), connect::Stands::Client, true, true, true),
+            (Some("connected"), connect::Stands::Connected, true, true, false),
+            (Some("connected-refused"), connect::Stands::Connected, true, true, true),
+            (Some("wont-fit"), connect::Stands::NoClient, true, false, false),
+            (Some("no-setup"), connect::Stands::NoClient, false, true, false),
         ]
         .into_iter()
-        .map(|(state, stands)| {
+        .map(|(state, stands, setup, fits, open)| {
+            let address = t.t(if fits {
+                "https://sesh.example.net/grant/back"
+            } else {
+                "http://192.168.1.20:7002/grant/back"
+            });
             (
                 CONNECT,
                 Fixture {
                     state,
-                    card: connect::draw(&Words::new("Example Calendar"), stands),
+                    card: connect::draw(
+                        &connect::View {
+                            service: &Words::new(if setup {
+                                "Google Calendar"
+                            } else {
+                                "Example Calendar"
+                            }),
+                            setup: crate::core::seams::oauth::GOOGLE
+                                .setup
+                                .filter(|_| setup),
+                            redirect: Some(&address),
+                            fits,
+                            turn_on: setup,
+                            open,
+                        },
+                        stands,
+                    ),
                 },
             )
         }),

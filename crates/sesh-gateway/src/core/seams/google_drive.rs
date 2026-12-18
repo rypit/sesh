@@ -26,6 +26,12 @@ pub const DRIVE: Outside = Outside {
     secs: 30,
 };
 
+/// What a client's project must have turned on to reach Drive: its MCP
+/// service and the Drive API, by Google's ids (specs/096 FR-002). A
+/// feature that uses this seam names them among its grant's `services`.
+pub const MCP_SERVICE: &str = "drivemcp.googleapis.com";
+pub const API_SERVICE: &str = "drive.googleapis.com";
+
 /// Reading any file the person can.
 pub const READONLY: &str = "https://www.googleapis.com/auth/drive.readonly";
 /// Creating a file, and the files sesh made.

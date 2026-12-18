@@ -59,12 +59,20 @@ impl Cx<'_> {
                 vec![Slot::Words(Words::new(component))],
             ))
         };
+        // A grant the service won't take is usually the client's
+        // project: the words say where the fix is told.
+        let check = |template| {
+            Refusal::Outside(self.kernel().grant_refused(
+                self.feature(),
+                Words::fill(template, vec![Slot::Words(Words::new(component))]),
+            ))
+        };
         match r.status {
             401 => {
                 self.kernel().grant_stale(self.feature(), self.owner);
-                Err(said(NO_ACCESS))
+                Err(check(NO_ACCESS))
             }
-            403 => Err(said(FORBIDDEN)),
+            403 => Err(check(FORBIDDEN)),
             429 => Err(said(BUSY)),
             500..=599 => Err(said(FAILED)),
             _ => Ok(r),

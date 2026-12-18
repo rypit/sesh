@@ -420,6 +420,12 @@ async fn grant_back(
     use crate::core::grants::Back;
     let state = q.get("state").map(String::as_str).unwrap_or("");
     let code = q.get("code").map(String::as_str);
+    // What the authority says in place of a code: matched against what
+    // its setup declares, never shown (specs/096 FR-008).
+    let error = q
+        .get("error")
+        .map(String::as_str)
+        .filter(|e| !e.is_empty() && e.len() <= 64 && e.bytes().all(|b| b.is_ascii_graphic()));
     if state.is_empty() || state.len() > 128 {
         return plain_page(
             StatusCode::BAD_REQUEST,
@@ -435,17 +441,17 @@ async fn grant_back(
         .filter_map(|c| c.trim().split_once('='))
         .find(|(k, _)| *k == crate::core::grants::BINDER)
         .map(|(_, v)| v.to_string());
-    match site.kernel.grant_back(state, code, binder.as_deref()).await {
+    match site
+        .kernel
+        .grant_back(state, code, error, binder.as_deref())
+        .await
+    {
         Back::Connected(service) => plain_page(
             StatusCode::OK,
             Words::fill("{} is connected", vec![Slot::Words(service)]),
             Words::new("You can close this window and go back to your chat."),
         ),
-        Back::Not(why) => plain_page(
-            StatusCode::OK,
-            Words::new("Nothing was connected"),
-            Words::new(why),
-        ),
+        Back::Not(why) => plain_page(StatusCode::OK, Words::new("Nothing was connected"), why),
     }
 }
 

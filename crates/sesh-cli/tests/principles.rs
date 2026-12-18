@@ -146,10 +146,17 @@ const COMPONENTS: &[Component] = &[
         cli: &[],
     },
     // specs/039 (ADR 0045 d5, d6): Google's OAuth endpoints, held by the
-    // core's one seam for a person's grant.
+    // core's one seam for a person's grant. With them, the Cloud
+    // console's pages where a person makes their client (specs/096, ADR
+    // 0092 d6): the gateway reaches none of them, the connect card opens
+    // them on the person's press, and no other module may hold one.
     Component {
         name: "Google's OAuth endpoints",
-        markers: &["accounts.google.com", "oauth2.googleapis.com"],
+        markers: &[
+            "accounts.google.com",
+            "oauth2.googleapis.com",
+            "console.cloud.google.com",
+        ],
         gateway: &["core/seams/oauth.rs"],
         cli: &[],
     },
@@ -501,6 +508,50 @@ fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) 
         }
     }
     out
+}
+
+/// What makes a card open an outside address, and the only modules that
+/// may name it: the card model and the core's own cards (specs/090 FR-008;
+/// specs/096 FR-006, ADR 0092 d5). A feature's card can't.
+const OUTSIDE_OPENERS: &[&str] = &["Acted::Out", "Target::Out", "Target::Beside"];
+const OUTSIDE_OPENER_MODULES: &[(&str, &[&str])] =
+    &[("sesh-gateway", &["core/cards/", "core/testing/world.rs"])];
+
+#[test]
+fn only_the_core_opens_an_outside_address_from_a_card() {
+    let all = [("sesh-gateway", sources("sesh-gateway"))];
+    let found = stray_uses(OUTSIDE_OPENERS, OUTSIDE_OPENER_MODULES, &all);
+    assert!(found.is_empty(), "outside addresses opened: {found:#?}");
+    // The core's two: an outside link's page and the connect card.
+    let users: Vec<&str> = all[0]
+        .1
+        .iter()
+        .filter(|(f, code)| {
+            f.starts_with("core/cards/") && !f.contains("/model/") && code.contains("Acted::Out")
+        })
+        .map(|(f, _)| f.as_str())
+        .filter(|f| !matches!(*f, "core/cards/mod.rs" | "core/cards/routes.rs"))
+        .collect();
+    assert_eq!(users, ["core/cards/connect.rs", "core/cards/link.rs"]);
+
+    // The check fails on a planted violation.
+    let planted = [(
+        "sesh-gateway",
+        vec![
+            (
+                "features/news/cards.rs".to_string(),
+                "target: Target::Beside,".to_string(),
+            ),
+            (
+                "core/cards/link.rs".to_string(),
+                "Ok(Acted::Out(address))".to_string(),
+            ),
+        ],
+    )];
+    assert_eq!(
+        stray_uses(OUTSIDE_OPENERS, OUTSIDE_OPENER_MODULES, &planted),
+        vec!["Target::Beside in sesh-gateway/src/features/news/cards.rs"]
+    );
 }
 
 #[test]

@@ -461,6 +461,7 @@ recipients, whatever they say, without asking; one with a file attached is alway
             authority: &GOOGLE,
             scopes: client::SCOPES,
             service: Words::new("Gmail"),
+            services: client::SERVICES,
         }),
         rotate: None,
     }],

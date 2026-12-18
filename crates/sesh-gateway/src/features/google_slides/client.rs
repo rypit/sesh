@@ -30,6 +30,17 @@ pub const SLIDES: Outside = Outside {
     secs: 30,
 };
 
+/// What the project of the person's client must have turned on for this
+/// feature, by Google's ids: its MCP service and its API, and Drive's,
+/// which it asks who owns a file (specs/096 FR-002). The connect card
+/// offers Google's page that turns them on.
+pub const SERVICES: &[&str] = &[
+    "slidesmcp.googleapis.com",
+    "slides.googleapis.com",
+    google_drive::MCP_SERVICE,
+    google_drive::API_SERVICE,
+];
+
 /// The scopes the mapped tools need: the person's presentations, and of
 /// the rest of their Drive only a file's name and owner, so a change card
 /// can say whose presentation it is (specs/087, ADR 0083).

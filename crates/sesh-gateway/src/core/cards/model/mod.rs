@@ -576,6 +576,11 @@ pub enum Target {
     /// referrer: an outside link's "Open it" (specs/090 FR-008). The
     /// card stays and is drawn again.
     Out,
+    /// As `Out`, but always in a tab of its own, also when the card is
+    /// the person's own page: a page the person works in beside the card
+    /// (the connect card's steps at an authority, specs/096 FR-006). The
+    /// address is the core's own constant, never outside text.
+    Beside,
 }
 
 /// A card's shell (contracts/card-page.md): the shared style, the card

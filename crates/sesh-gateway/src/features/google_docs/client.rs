@@ -32,6 +32,16 @@ pub const DOCS: Outside = Outside {
     secs: 30,
 };
 
+/// What the project of the person's client must have turned on for this
+/// feature, by Google's ids: Drive's and Docs' MCP services and APIs (specs/096
+/// FR-002). The connect card offers Google's page that turns them on.
+pub const SERVICES: &[&str] = &[
+    google_drive::MCP_SERVICE,
+    google_drive::API_SERVICE,
+    "docsmcp.googleapis.com",
+    "docs.googleapis.com",
+];
+
 /// The least the mapped tools need: reading any file the person can,
 /// editing a Google Doc, creating a file.
 pub const SCOPES: &[&str] = &[
