@@ -207,8 +207,10 @@ every rule that was only words was ignored at least once.
 
 No third round on hosted models is planned. The next evidence is the
 person's own model on their machine. The twelve cases become tasks of
-the eval suite (FR-056, FR-062 to FR-064), which is how they are run
-there.
+the eval suite (FR-056, FR-062 to FR-065), and the person runs them
+with `sesh eval`. No program is written to drive the script with that
+model before the build: its first run is the eval, through sesh's own
+gateway.
 
 The script was not changed after round two. It differs from the spec
 in the two things round two changed: a step has eight calls in it, and
