@@ -233,10 +233,7 @@ async fn page_keeping(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
 /// has them: those it opened, not those the person was on (specs/074
 /// FR-001).
 async fn guard(cx: &Cx<'_>, p: &Page) -> Result<(), Refusal> {
-    let opened = match chat_key(cx) {
-        Some(chat) => store::opened_in(&cx.rows, &chat).await?,
-        None => vec![],
-    };
+    let opened = opened_here(cx).await?;
     let persons = match agent_of(cx) {
         Some(agent) => store::person_sites(&cx.rows, &agent).await?,
         None => vec![],
@@ -387,16 +384,27 @@ async fn snapshot_of(p: &Page) -> Result<Value, Refusal> {
 
 /// `browser.read`: a page's main text, in a fresh browser with none of
 /// the agent's logins, through the egress port.
-/// What the sites opened are kept under: the agent and its chat, or its
-/// run when it isn't a chat's (a schedule's, a goal's), so a yes in one
-/// chat opens nothing in another (threat model F2).
+/// What the sites opened are kept under: the agent and its chat, its
+/// job for all the job's runs (specs/093 FR-067), or its run when it is
+/// neither's (a schedule's), so a yes in one chat opens nothing in
+/// another (threat model F2).
 fn chat_key(cx: &Cx<'_>) -> Option<String> {
     let agent = cx.agent.as_ref().map(|a| a.id.0.clone())?;
     let run = cx.run.as_ref()?;
-    Some(match (&run.kind, &run.chat) {
-        (crate::core::runs::SourceKind::Chat, Some(chat)) => format!("{agent}:chat:{chat}"),
-        _ => format!("{agent}:run:{}", run.id.0),
-    })
+    Some(format!("{agent}:{}", run.under))
+}
+
+/// The sites opened where this call is made. A job begins with those
+/// of the chat it was started in (specs/093 FR-067).
+async fn opened_here(cx: &Cx<'_>) -> Result<Vec<String>, Refusal> {
+    let Some(key) = chat_key(cx) else {
+        return Ok(vec![]);
+    };
+    let mut sites = store::opened_in(&cx.rows, &key).await?;
+    if let (Some(agent), Some(began)) = (cx.agent.as_ref(), cx.began_under().await?) {
+        sites.extend(store::opened_in(&cx.rows, &format!("{}:{began}", agent.id.0)).await?);
+    }
+    Ok(sites)
 }
 
 /// An address's host, as the sites opened keep it.
@@ -413,10 +421,10 @@ pub fn new_site<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool
         let Some(host) = check_url(&a.url).ok().as_ref().and_then(host_of) else {
             return Ok(false);
         };
-        let Some(chat) = chat_key(cx) else {
+        if chat_key(cx).is_none() {
             return Ok(true);
-        };
-        Ok(!covered(&host, &store::opened_in(&cx.rows, &chat).await?))
+        }
+        Ok(!covered(&host, &opened_here(cx).await?))
     })
 }
 
@@ -502,10 +510,7 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let max = cx.settings.get("read_max_bytes") as usize;
         // The read's page goes on only to the sites this chat opened, and
         // the one it was asked to read (specs/074 FR-005).
-        let mut sites = match chat_key(cx) {
-            Some(chat) => store::opened_in(&cx.rows, &chat).await?,
-            None => vec![],
-        };
+        let mut sites = opened_here(cx).await?;
         sites.extend(host_of(&url));
         let r = read_fresh(&p.cdp, &proxy, url.as_str(), &sites, max, timeout(cx)).await;
         let refused = s.refused();
@@ -695,8 +700,8 @@ pub fn click<'a>(cx: &'a mut Cx<'_>, a: Element) -> Run<'a> {
                 .ok()
                 .as_ref()
                 .and_then(host_of)
-            && let Some(chat) = chat_key(cx)
-            && !covered(&host, &store::opened_in(&cx.rows, &chat).await?)
+            && chat_key(cx).is_some()
+            && !covered(&host, &opened_here(cx).await?)
         {
             return Err(Refusal::Invalid(NEW_SITE_LINK));
         }

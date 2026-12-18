@@ -29,11 +29,12 @@ use super::agents::mcp::Tools;
 use super::agents::{self, Surface};
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::routes::{self as card_routes, Site};
-use super::commands::{self, Admin};
+use super::commands::{self, Admin, Hand};
 use super::deferred::{Periods, Supervisor, start_core_jobs};
 use super::kernel::Kernel;
 use super::notify::Limited;
 use super::relay::{self, Relay};
+use super::runs::handed::Handed;
 use super::runs::scheduler::Scheduler;
 use axum::Router;
 use axum::extract::{Request, State};
@@ -61,6 +62,9 @@ pub struct Gateway {
     pub surface: Arc<Surface>,
     pub relay: Arc<Relay>,
     pub scheduler: Arc<Scheduler>,
+    /// A test stack's hand-over of background runs to its harness
+    /// (`core/runs/handed.rs`); none on a household's gateway.
+    pub handed: Option<Arc<Handed>>,
     /// The core's notifier, whose quiet hours' release is a job.
     pub notifier: Option<Arc<Limited>>,
     /// The cards' framing origins and the operator's stylesheet.
@@ -199,6 +203,10 @@ pub async fn serve(g: Gateway, l: Listeners, periods: Periods) -> Served {
             commands::router(Admin {
                 kernel: g.kernel.clone(),
                 supervisor: Some(supervisor.clone()),
+                hand: g.handed.clone().map(|handed| Hand {
+                    scheduler: g.scheduler.clone(),
+                    handed,
+                }),
             }),
         ),
     ];

@@ -11,6 +11,14 @@
 //! - A due time the scheduler was told of and couldn't start before the
 //!   next one came is skipped and counted; missed times are not made up
 //!   one by one.
+//! - A time that comes while the work its last run handed over is
+//!   unfinished is skipped and counted (specs/093 FR-043).
+//! - One that runs a recipe starts no run: its time begins the person's
+//!   saved work of that name through the core (`cx.work_begin`), with no
+//!   model run to plan it and no second ask, since the person approved
+//!   the schedule with the recipe's name on its card (FR-042). The
+//!   recipe gone, it pauses and says so; no time fires while what its
+//!   last one began is unfinished (FR-043).
 //! - Failures in a row pause it, said in its chat and by a notification.
 //! - Its agent gone, it pauses.
 
@@ -22,6 +30,7 @@ use crate::core::cards::model::words::{Slot, Time, TimeStyle};
 use crate::core::cx::{AgentId, CardRef, Cx, Refusal};
 use crate::core::declare::Words;
 use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource, Tell, Why};
+use crate::core::takes::Begin;
 use futures_util::future::BoxFuture;
 
 /// What the core tells the agent at the start of a scheduled run, before
@@ -48,6 +57,7 @@ fn due_of(s: &Schedule) -> Due {
         words: RUN_WORDS,
         request: s.request.clone(),
         chat: s.chat.clone(),
+        look: None,
     }
 }
 
@@ -77,6 +87,12 @@ async fn pause(cx: &Cx<'_>, s: &Schedule, why: &str, words: Words) -> Result<(),
     }
     Ok(())
 }
+
+/// Said when the recipe a schedule runs is no longer the person's.
+const RECIPE_GONE: Words = Words::new(
+    "This schedule is paused: the recipe it runs was removed. Cancel it, or save a recipe with \
+that name again and resume it.",
+);
 
 fn failures_words(n: i32) -> Words {
     Words::fill(
@@ -149,6 +165,20 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             seen_digest: &s.seen_digest,
             run_now: s.run_now,
         };
+        // The work its last run handed over is unfinished: this time is
+        // not fired, and is counted as skipped (specs/093 FR-043).
+        let began = match &s.job {
+            Some(job) => cx.work_unfinished(job).await?,
+            None => false,
+        };
+        if began || cx.work_left_by(&s.id).await? {
+            r.next_run_at = Some(following(&trigger, next, now, &tz));
+            r.offered_at = None;
+            r.skipped += 1;
+            r.run_now = false;
+            store::ran(&cx.rows, &s.id, &r).await?;
+            continue;
+        }
         // Offered before and still not started when its next time came:
         // that time is skipped, and counted.
         if !s.run_now
@@ -191,6 +221,44 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
                     continue;
                 }
             }
+        }
+        // What it does is a recipe: its time begins that saved work, and
+        // no run is started.
+        if let Some(name) = &s.recipe {
+            r.next_run_at = Some(following(&trigger, next, now, &tz));
+            r.offered_at = None;
+            r.run_now = false;
+            if !changed.is_empty() {
+                // No run follows to keep the changed page's digest.
+                r.page_digest = &changed;
+            }
+            let begin = Begin {
+                name: name.clone(),
+                agent: AgentId(s.agent.clone()),
+                chat: s.chat.clone(),
+            };
+            match cx.work_begin(&begin).await {
+                Ok(job) => {
+                    r.failures = 0;
+                    store::ran(&cx.rows, &s.id, &r).await?;
+                    store::began(&cx.rows, &s.id, &job).await?;
+                    store::ended(&cx.rows, &s.id, now, End::Finished.as_str()).await?;
+                }
+                Err(Refusal::NotFound) => {
+                    store::ran(&cx.rows, &s.id, &r).await?;
+                    pause(cx, &s, "recipe_gone", RECIPE_GONE).await?;
+                }
+                Err(Refusal::Data(e)) => return Err(Refusal::Data(e)),
+                Err(_) => {
+                    r.failures += 1;
+                    store::ran(&cx.rows, &s.id, &r).await?;
+                    store::ended(&cx.rows, &s.id, now, End::Failed.as_str()).await?;
+                    if r.failures >= l.pause_after {
+                        pause(cx, &s, "failures", failures_words(r.failures)).await?;
+                    }
+                }
+            }
+            continue;
         }
         if !changed.is_empty() {
             r.seen_digest = &changed;

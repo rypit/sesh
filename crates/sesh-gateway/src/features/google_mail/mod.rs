@@ -30,6 +30,7 @@ mod client;
 #[cfg(test)]
 mod tests;
 
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
     Prompt, Rights, Sample, SampleAbout, SampleFile, Schema, SchemaStep, Searches, Setting, Shows,
@@ -171,6 +172,7 @@ macro_rules! tidy {
             done: Words::new($done),
             check: Some($check),
             counts: true,
+            in_job: InJob::Bound,
         })
     };
 }
@@ -263,6 +265,7 @@ the thread of the message it answers.",
                 done: Words::new("drafted"),
                 check: Some(crate::checked!(actions::check_draft)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::draft),
@@ -315,6 +318,7 @@ recipients, whatever they say, without asking; one with a file attached is alway
                 done: Words::new("sent"),
                 check: Some(crate::checked!(actions::check_send)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::send),
@@ -467,6 +471,12 @@ recipients, whatever they say, without asking; one with a file attached is alway
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "find",
+        when: Some(crate::core::agents::observe::nothing_and_no_more),
+        sample: r#"{"threads":[],"next":null,"left_out":0}"#,
+    }],
+    takes: None,
     settings: &[Setting {
         key: DRAFTS_PER_HOUR,
         about: Words::new(

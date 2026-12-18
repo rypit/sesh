@@ -31,8 +31,8 @@
 //! An agent acts only in a run of its own that is in progress (contract
 //! §6). Its calls are recorded in the run's record, in the action's own
 //! transaction when the action went through; a change marked for a
-//! chat's run only is refused in any other; a goal's run is answered
-//! "already done" for a change an earlier run of the goal made; and the
+//! chat's run only is refused in any other; a job's run is answered
+//! "already done" for a change an earlier run of the job made; and the
 //! outcome's effects are delivered to the run, with the core's words and
 //! the agent's notices added (`core/effects`).
 
@@ -80,6 +80,11 @@ pub struct Settings {
     pub per_reply: usize,
     /// How long a background run may take before it is cut short.
     pub run_secs: u64,
+    /// The calls a sitting (one run) may make before tool calls close,
+    /// and the call whose result says the work is taking more than one
+    /// sitting (specs/093 FR-007, FR-033).
+    pub calls: i64,
+    pub hand_over: i64,
     /// The household's time zone (an IANA name), for the identity block.
     pub zone: Option<String>,
     /// How often a deferred item is tried before it is marked stuck.
@@ -142,6 +147,8 @@ impl Default for Settings {
             admin_token: None,
             per_reply: 6,
             run_secs: 300,
+            calls: 10,
+            hand_over: 6,
             zone: None,
             deferred_tries: 5,
             deferred_backoff_secs: 30,
@@ -164,35 +171,50 @@ impl Default for Settings {
     }
 }
 
-/// The kernel's clock, in seconds; a test may set it.
+/// The kernel's clock, in seconds; a test may set it, and a test stack's
+/// admin may move it forward (specs/093 FR-063).
 #[derive(Clone, Default)]
-pub struct Clock(Option<Arc<AtomicI64>>);
+pub struct Clock {
+    fixed: Option<Arc<AtomicI64>>,
+    /// Seconds ahead of the time it would tell otherwise.
+    ahead: Arc<AtomicI64>,
+}
 
 impl Clock {
     pub fn system() -> Clock {
-        Clock(None)
+        Clock::default()
     }
 
     /// A clock that stands at `at` until it is set.
     pub fn at(at: i64) -> Clock {
-        Clock(Some(Arc::new(AtomicI64::new(at))))
+        Clock {
+            fixed: Some(Arc::new(AtomicI64::new(at))),
+            ahead: Arc::default(),
+        }
     }
 
     pub fn set(&self, at: i64) {
-        self.0
+        self.fixed
             .as_ref()
             .expect("only a test's clock is set")
             .store(at, Ordering::SeqCst);
     }
 
+    /// Tells a time `secs` later from now on: only a test stack's admin
+    /// route calls it, so its eval need not wait out a job's wait.
+    pub fn forward(&self, secs: i64) {
+        self.ahead.fetch_add(secs.max(0), Ordering::SeqCst);
+    }
+
     pub fn now(&self) -> i64 {
-        match &self.0 {
+        let base = match &self.fixed {
             Some(t) => t.load(Ordering::SeqCst),
             None => std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
-        }
+        };
+        base + self.ahead.load(Ordering::SeqCst)
     }
 }
 
@@ -518,6 +540,8 @@ fn stop_same(status: u16, reason: &str) -> Stop {
 const DB_DOWN: &str = "the database is unavailable; nothing was done";
 const APPROVALS_DOWN: &str = "approvals unavailable; nothing was run";
 const AUDIT_DOWN: &str = "audit log unavailable; call not completed";
+/// What a change a job already made is answered with (specs/093 FR-038).
+pub const ALREADY_MADE: &str = "This change was already made in this job. It was not made again.";
 const TOO_MANY: &str = "too many calls at once; nothing was done";
 
 /// What the gate lets through.
@@ -777,6 +801,11 @@ impl Kernel {
                     "only in a chat's run",
                 ));
             }
+            // In a job's run, the job says what its step may call
+            // (specs/093 FR-059).
+            if r.run.source_kind == SourceKind::Job {
+                self.allowed(&d.owner, f, a, &r.run).await?;
+            }
             // Before a call: a hook may say it is already done, and
             // nothing else.
             if self.before_call(&r.run, &r.call()).await == Carry::AlreadyDone {
@@ -792,7 +821,7 @@ impl Kernel {
                     "note": format!("{}.{} was already done; it was not done again.", f.id, a.id),
                 })));
             }
-            if let Some(o) = self.repeated(f, a, r, entry).await? {
+            if let Some(o) = self.repeated(a, r, entry).await? {
                 return Ok(o);
             }
         }
@@ -848,11 +877,52 @@ impl Kernel {
         }
     }
 
-    /// A change an earlier run of the same goal already made: answered
+    /// Asks the source of a job's run whether its step may make this
+    /// call. A call it does not allow is neither asked nor run, with one
+    /// audit row; the source's words are the answer.
+    async fn allowed(
+        &self,
+        owner: &Owner,
+        f: &'static Feature,
+        a: &'static Action,
+        run: &Run,
+    ) -> Result<(), Stop> {
+        let source = run
+            .feature
+            .as_deref()
+            .and_then(|id| self.registry.iter().copied().find(|x| x.id == id))
+            .and_then(|jf| jf.runs.map(|s| (jf, s)));
+        let Some((jf, src)) = source else {
+            return Ok(());
+        };
+        let call = runs::Called {
+            tool: crate::core::agents::tool_name(f.id, a.id),
+            feature: f.id,
+            stands: runs::Stands::of(a),
+        };
+        let down = |_| stop(503, DB_DOWN, "database unavailable");
+        let mut conn = self.pool.conn().await.map_err(down)?;
+        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
+        let core = Actor::Core {
+            owner: owner.clone(),
+        };
+        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx::new(self, jf, owner, &core, tx.rows(), self.now(), added);
+            src.allows(&mut cx, run.source.clone(), call).await
+        };
+        let _ = tx.rollback().await;
+        match r {
+            Ok(None) => Ok(()),
+            Ok(Some(words)) => Err(stop(409, words.text(), "not this step's call")),
+            Err(_) => Err(stop(503, DB_DOWN, "the job could not be read")),
+        }
+    }
+
+    /// A change an earlier run of the same job already made: answered
     /// as already done, with one audit row, never run again (L-RUN-027).
     async fn repeated(
         &self,
-        f: &'static Feature,
         a: &'static Action,
         rec: &mut Rec,
         entry: &mut Entry,
@@ -860,10 +930,10 @@ impl Kernel {
         let Does::Change(change) = &a.does else {
             return Ok(None);
         };
-        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Goal {
+        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Job {
             return Ok(None);
         }
-        let (goal, digest, run) = (
+        let (job, digest, run) = (
             rec.run.source.clone(),
             rec.digest.clone().unwrap_or_default(),
             rec.run.id,
@@ -871,7 +941,7 @@ impl Kernel {
         let owner = rec.run.owner.clone();
         let made = self
             .in_tx(&owner, |rows| {
-                Box::pin(async move { runs::already_made(&rows, &goal, &digest, run).await })
+                Box::pin(async move { runs::already_made(&rows, &job, &digest, run).await })
             })
             .await
             .map_err(db)?;
@@ -880,17 +950,14 @@ impl Kernel {
         }
         let mut row = entry.clone();
         row.outcome = Logged::Allowed;
-        row.reason = Some("already made in an earlier run of this goal; not run again".into());
+        row.reason = Some("already made in an earlier run of this job; not run again".into());
         if self.audit.write(&row).await.is_err() {
             return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
         }
         let _ = self.write_rec(rec, "repeated", false, None).await;
         Ok(Some(Outcome::result(json!({
             "already_done": true,
-            "note": format!(
-                "An earlier run of this goal already made this change ({}.{}); it was not made again.",
-                f.id, a.id
-            ),
+            "note": ALREADY_MADE,
         }))))
     }
 
@@ -1137,15 +1204,31 @@ impl Kernel {
         // Counted again where it is inserted, under the owner's lock: calls
         // made at once all passed the count above.
         let (pending_max, per_hour) = (self.settings.pending_max, self.settings.per_hour);
+        // The run's record: an entry waiting on the ask, its id only. It
+        // is written with the ask, before the person is told: their yes
+        // may come while they are still being told, and it settles this
+        // entry (a job's step is proven by it, and the guard against a
+        // change made twice reads it).
+        let waiting = rec.as_mut().map(|r| {
+            r.ask = Some(id.clone());
+            let e = r.entry("asked", false, None, now);
+            r.ask = None;
+            e
+        });
+        let o = owner.0.clone();
         let inserted = self
             .in_tx(owner, |rows| {
-                Box::pin(
-                    async move { asks::insert_within(&rows, &ask, pending_max, per_hour).await },
-                )
+                Box::pin(async move {
+                    let made = asks::insert_within(&rows, &ask, pending_max, per_hour).await?;
+                    if made && let Some(e) = &waiting {
+                        runs::add_entry(&rows, &o, e).await?;
+                    }
+                    Ok(made)
+                })
             })
             .await;
         match inserted {
-            Ok(true) => {}
+            Ok(true) => mark_written(rec),
             Ok(false) => return Err(stop_same(429, "too many approval requests")),
             // An identical call asked at the same moment: one ask a call
             // (threat model F29); this call holds on that one.
@@ -1196,20 +1279,7 @@ impl Kernel {
                 "approval channel unavailable",
             ));
         }
-        // The run's record: an entry waiting on the ask, its id only.
-        if let Some(r) = rec.as_mut() {
-            r.ask = Some(id.clone());
-            let at = self.now();
-            let mut e = r.entry("asked", false, None, at);
-            e.ask = Some(id.clone());
-            let o = owner.0.clone();
-            let _ = self
-                .in_tx(owner, |rows| {
-                    Box::pin(async move { runs::add_entry(&rows, &o, &e).await })
-                })
-                .await;
-            r.ask = None;
-            r.written = true;
+        if let Some(r) = rec.as_ref() {
             // The ask's card goes on the run now, not after the hold: in a
             // chat the person sees it while the call waits.
             let d = super::effects::Delivery {
@@ -1878,7 +1948,19 @@ impl Kernel {
         let mut ask = ask;
         ask.chosen = Some(chosen);
         let (kind, result, waits) = self.run_stored(&ask).await;
-        let hold_until = self.now() + self.settings.outcome_hold_secs;
+        // Work handed over is put to the person every time (specs/093
+        // FR-014, FR-047): its outcome is the held call's alone, and a
+        // later call in the same words is a new ask, never a collection.
+        let handed = self
+            .registry
+            .iter()
+            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.hands(&ask.action)));
+        let held = if handed {
+            0
+        } else {
+            self.settings.outcome_hold_secs
+        };
+        let hold_until = self.now() + held;
         let finish_id = ask.id.clone();
         let _ = self
             .in_tx(&owner, |rows| {
@@ -2470,6 +2552,11 @@ const ASKED_TO_CONNECT: &str = "This needs your owner to connect their account f
 
 /// Step 3's check of the arguments: against the schema derived from the
 /// action's type, then deserialised into that type.
+/// Whether `a` takes `args`, as the kernel checks an agent's call.
+pub(in crate::core) fn takes_args(a: &Action, args: &Value) -> bool {
+    check_args(a, args).is_ok()
+}
+
 fn check_args(a: &Action, args: &Value) -> Result<(), Stop> {
     let schema = a
         .run

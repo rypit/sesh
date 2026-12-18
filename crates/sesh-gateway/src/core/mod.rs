@@ -44,6 +44,7 @@ pub mod seams;
 pub mod sessions;
 pub mod shown;
 pub mod tables;
+pub mod takes;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod text;

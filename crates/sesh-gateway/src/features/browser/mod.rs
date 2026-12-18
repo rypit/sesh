@@ -57,6 +57,7 @@ mod tests;
 pub mod totp;
 
 use crate::core::cx::{Cx, Refusal};
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Credential, CredentialKind, Does, Feature, FileSource,
     Hooks, Housekeeping, Icon, KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleFile,
@@ -194,6 +195,7 @@ that submits a form, a first login and an upload ask your owner first. Downloads
                 done: Words::new("read"),
                 check: None,
                 counts: true,
+                in_job: InJob::Reads,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::read),
@@ -213,6 +215,7 @@ numbered links, buttons and fields (a field's value is never shown).",
                 done: Words::new("opened"),
                 check: None,
                 counts: true,
+                in_job: InJob::Reads,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::open),
@@ -241,6 +244,7 @@ form (for one that does, use browser.submit). Returns a snapshot.",
                 done: Words::new("clicked"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::click),
@@ -310,6 +314,7 @@ and the fields still hold what they were shown. Returns a snapshot.",
                 done: Words::new("submitted"),
                 check: Some(crate::checked!(actions::check_submit)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::submit),
@@ -357,6 +362,7 @@ site the page is on and where it sends (`held_sends`' `to`). Asks your owner. Re
                 done: Words::new("sent"),
                 check: Some(crate::checked!(actions::check_send)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::send),
@@ -376,6 +382,7 @@ form with browser.submit. Returns a snapshot.",
                 done: Words::new("typed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::type_),
@@ -420,6 +427,7 @@ only whether it worked.",
                 done: Words::new("logged in"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::login),
@@ -516,6 +524,7 @@ them. Returns a snapshot.",
                 done: Words::new("uploaded"),
                 check: Some(crate::checked!(actions::check_upload)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::upload),
@@ -536,6 +545,7 @@ the secret store and the list, and a later login there asks again.",
                 done: Words::new("forgotten"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             // The person's (the card) and the operator's; no agent's.
             surfaces: Surfaces {
@@ -645,6 +655,29 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[
+        crate::core::declare::Empty {
+            action: "logins",
+            when: Some(crate::core::agents::observe::nothing_shown),
+            sample: r#"{"summary":{"logins":[]},"left_out":0}"#,
+        },
+        crate::core::declare::Empty {
+            action: "read",
+            when: Some(no_words),
+            sample: r#"{"url":"https://example.org/","title":"","markdown":"","truncated":false}"#,
+        },
+        crate::core::declare::Empty {
+            action: "open",
+            when: Some(no_words),
+            sample: r#"{"url":"https://example.org/","title":"","text":"","elements":[]}"#,
+        },
+        crate::core::declare::Empty {
+            action: "snapshot",
+            when: Some(no_words),
+            sample: r#"{"url":"https://example.org/","title":"","text":"","elements":[]}"#,
+        },
+    ],
+    takes: None,
     settings: &[
         Setting {
             key: "read_max_bytes",
@@ -836,4 +869,15 @@ fn prune<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>> {
         store::prune_opened(&cx.rows, cx.now - 7 * 86_400).await?;
         Ok(())
     })
+}
+
+/// A page with no words on it (specs/093 FR-004): no text of the page's
+/// and nothing to act on. Its address and title are not what was asked
+/// for.
+fn no_words(v: &serde_json::Value) -> bool {
+    use crate::core::agents::observe::{no_rows, no_text};
+    v.is_object()
+        && no_text(v, "markdown")
+        && no_text(v, "text")
+        && (v.get("elements").is_none() || no_rows(v, "elements"))
 }

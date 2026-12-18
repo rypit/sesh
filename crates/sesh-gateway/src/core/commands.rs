@@ -28,11 +28,19 @@
 //!   (a temporary chat, its run the agent's one in progress) and returns
 //!   the run and the context the relay would add before the turn
 //!   (`Kernel::before_turn`); `POST /admin/test/chat/end` with `{agent,
-//!   run}` ends it as the relay does; `POST /admin/test/asks` with
+//!   run}` ends it as the relay does, the features' hooks told of the
+//!   turn first, and says what the turn showed the person (each card's
+//!   feature and key); `POST /admin/test/asks` with
 //!   `{owner}` gives the cards of the person's pending asks, as their chat
 //!   shows them, oldest first; `POST /admin/test/answer` with `{owner,
 //!   text}` is a message the person sent in their signed-in chat, taken
-//!   as the relay takes an ask's answer (threat model F6). The eval's
+//!   as the relay takes an ask's answer (threat model F6); `POST
+//!   /admin/test/run` with `{agent}` asks the scheduler for one pass and
+//!   hands over the background run it started for the agent, with the
+//!   messages its runtime would be sent, and `POST /admin/test/run/end`
+//!   with `{agent, run, reply}` gives that run its reply (specs/093
+//!   FR-057); `POST /admin/test/clock` with `{forward}` tells the time
+//!   that many seconds later from now on (FR-063). The eval's
 //!   harness plays the chat app and the runtime with them. A household's
 //!   gateway serves none of them (404). Starting a chat is audited as the
 //!   operator's.
@@ -48,6 +56,8 @@ use super::cx::{AgentId, Owner, RunId};
 use super::declare::{Does, Print};
 use super::deferred::{JobState, Supervisor};
 use super::kernel::{Kernel, Refused};
+use super::runs::handed::Handed;
+use super::runs::scheduler::{RunRequest, Scheduler};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -60,6 +70,16 @@ use std::sync::Arc;
 pub struct Admin {
     pub kernel: Arc<Kernel>,
     pub supervisor: Option<Arc<Supervisor>>,
+    /// A test stack's hand-over of background runs; none on a household's
+    /// gateway.
+    pub hand: Option<Hand>,
+}
+
+/// What a test stack's harness plays a background run through: the
+/// scheduler it asks for a pass, and where that pass's runs wait.
+pub struct Hand {
+    pub scheduler: Arc<Scheduler>,
+    pub handed: Arc<Handed>,
 }
 
 pub fn router(admin: Admin) -> Router {
@@ -76,6 +96,9 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/test/chat/end", post(test_chat_end))
         .route("/admin/test/asks", post(test_asks))
         .route("/admin/test/answer", post(test_answer))
+        .route("/admin/test/run", post(test_run))
+        .route("/admin/test/run/end", post(test_run_end))
+        .route("/admin/test/clock", post(test_clock))
         .with_state(Arc::new(admin))
 }
 
@@ -742,14 +765,115 @@ async fn test_chat_end(
             message: "no run".into(),
         });
     };
+    // As the relay does: the features' hooks are told of the turn, then
+    // the run ends; what the turn showed the person (each card's feature
+    // and key, never an address) is the harness's to read.
+    a.kernel.after_turn(&owner, RunId(run)).await;
+    let shown: Vec<Value> = a
+        .kernel
+        .deliveries(&owner, RunId(run))
+        .await
+        .iter()
+        .map(|d| d.to_json())
+        .collect();
     match a.kernel.end_chat(&owner, RunId(run), false).await {
-        Ok(end) => Json(json!({"end": end.as_str()})).into_response(),
+        Ok(end) => Json(json!({"end": end.as_str(), "shown": shown})).into_response(),
         Err(_) => refused(Refused {
             status: 503,
             message: "the database is unavailable".into(),
         }),
     }
 }
+
+/// `POST /admin/test/run` with `{agent}`: one pass of the scheduler, and
+/// the background run it started for `agent`, handed to the caller to
+/// play its runtime (specs/093 FR-057): `{run, messages}`, the messages
+/// being what the runtime would be sent. `{run: null}` when the pass
+/// started no run that asks the agent anything. From the first call on,
+/// that agent's background runs wait for this route.
+async fn test_run(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    let agent = b["agent"].as_str().unwrap_or("").to_string();
+    if let Err(r) = test_agent(&a, &h, &agent).await {
+        return refused(r);
+    }
+    let Some(hand) = &a.hand else {
+        return refused(Refused {
+            status: 404,
+            message: "not found".into(),
+        });
+    };
+    hand.handed.attach(&agent);
+    let handed = |req: Option<RunRequest>| {
+        Json(match req {
+            Some(req) => json!({
+                "run": req.run.0,
+                "messages": crate::core::seams::runtime::run_messages(&req),
+            }),
+            None => json!({"run": null}),
+        })
+        .into_response()
+    };
+    let s = hand.scheduler.clone();
+    let mut pass = tokio::spawn(async move { s.tick().await });
+    loop {
+        if let Some(req) = hand.handed.take(&agent) {
+            // The pass goes on: it waits for this run's reply.
+            return handed(Some(req));
+        }
+        tokio::select! {
+            _ = hand.handed.came() => {}
+            _ = &mut pass => return handed(hand.handed.take(&agent)),
+        }
+    }
+}
+
+/// `POST /admin/test/run/end` with `{agent, run, reply}`: the reply of a
+/// run this agent's harness took; answered once the run has ended and
+/// its result is where the scheduler puts it.
+async fn test_run_end(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    let agent = b["agent"].as_str().unwrap_or("");
+    if let Err(r) = test_agent(&a, &h, agent).await {
+        return refused(r);
+    }
+    let (Some(hand), Some(run)) = (&a.hand, b["run"].as_i64()) else {
+        return refused(Refused {
+            status: 404,
+            message: "not found".into(),
+        });
+    };
+    let reply = b["reply"].as_str().unwrap_or("").to_string();
+    // The pass that started this run is under way: it waits for the reply.
+    let pass = hand.scheduler.passes();
+    if !hand.handed.end(run, reply) {
+        return refused(Refused {
+            status: 410,
+            message: "that run is not waiting for a reply".into(),
+        });
+    }
+    hand.scheduler.after(pass).await;
+    Json(json!({"ok": true})).into_response()
+}
+
+/// `POST /admin/test/clock` with `{forward}`: a test stack's clock told
+/// `forward` seconds later from now on (specs/093 FR-063), so its eval
+/// need not wait out a job's wait. Answers the time it tells now.
+async fn test_clock(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    let forward = b["forward"].as_i64().filter(|s| (0..=WEEK).contains(s));
+    let (true, Some(forward)) = (a.kernel.settings.test_stack, forward) else {
+        return refused(Refused {
+            status: 404,
+            message: "not found".into(),
+        });
+    };
+    a.kernel.clock.forward(forward);
+    Json(json!({"now": a.kernel.now()})).into_response()
+}
+
+/// The furthest one call moves a test stack's clock.
+const WEEK: i64 = 7 * 24 * 3600;
 
 /// A test stack's person, by name: the admin token, a test stack, a user.
 async fn test_person(a: &Admin, h: &HeaderMap, owner: &str) -> Result<Owner, Refused> {
@@ -865,6 +989,7 @@ mod tests {
         let app = router(Admin {
             kernel: w.kernel.clone(),
             supervisor: sup,
+            hand: None,
         });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
@@ -924,6 +1049,8 @@ mod tests {
         );
         let (s, v) = post(&end, ADMIN, json!({"agent": A1, "run": run})).await;
         assert_eq!((s, v["end"].as_str()), (200, Some("finished")), "{v}");
+        // What the turn showed the person: nothing, here (FR-062).
+        assert_eq!(v["shown"], json!([]), "{v}");
         // (The world's own chats, runs 1 to 9, are still in progress.)
         let left = w.kernel.run_in_progress(&AgentId(A1.into())).await;
         assert!(left.is_some_and(|r| r.id.0 < run));
@@ -934,6 +1061,242 @@ mod tests {
         assert_eq!(s, 404);
         let left = home.kernel.run_in_progress(&AgentId(A1.into())).await;
         assert!(left.is_some_and(|r| r.id.0 < 1000), "no run started");
+    }
+
+    /// A test stack's world with a scheduler whose runs can be handed
+    /// over, no run in progress, and `id` due for ana's agent.
+    async fn handed_world(
+        test_stack: bool,
+    ) -> (World, String, Arc<crate::core::testing::fakes::FakeRuntime>) {
+        let (w, base, rt, _) = handed_world_with(test_stack).await;
+        (w, base, rt)
+    }
+
+    /// [`handed_world`], and its scheduler: the one the supervisor's
+    /// loop would tick.
+    async fn handed_world_with(
+        test_stack: bool,
+    ) -> (
+        World,
+        String,
+        Arc<crate::core::testing::fakes::FakeRuntime>,
+        Arc<Scheduler>,
+    ) {
+        use crate::core::testing::fakes::{FakeChats, FakeRuntime};
+        let w = world(REG, |s| s.test_stack = test_stack).await;
+        w.db.admin(
+            "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id < 1000",
+        )
+        .await;
+        let rt = Arc::new(FakeRuntime::default());
+        let handed = Arc::new(Handed::new(rt.clone()));
+        let scheduler = Arc::new(Scheduler::new(
+            w.kernel.clone(),
+            handed.clone(),
+            Arc::new(FakeChats::default()),
+        ));
+        let app = router(Admin {
+            kernel: w.kernel.clone(),
+            supervisor: None,
+            hand: test_stack.then_some(Hand {
+                scheduler: scheduler.clone(),
+                handed,
+            }),
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        (w, base, rt, scheduler)
+    }
+
+    async fn make_due(w: &World, id: &str) {
+        w.db.admin(&format!(
+            "INSERT INTO probe_due (owner, id, agent, kind, request, chat, post) \
+             VALUES ('ana', '{id}', '{A1}', 'schedule', 'check the tide', NULL, false)"
+        ))
+        .await;
+    }
+
+    async fn due_state(w: &World, id: &str) -> (String, Option<String>) {
+        let r = &w
+            .db
+            .admin_rows(&format!(
+                "SELECT state, last_end FROM probe_due WHERE id = '{id}'"
+            ))
+            .await[0];
+        (r.get(0), r.get(1))
+    }
+
+    #[tokio::test]
+    async fn a_test_stacks_harness_is_handed_a_background_run_and_gives_its_reply() {
+        // specs/093 FR-057: the eval's harness plays the runtime in a run
+        // nobody watches, as it does in a chat.
+        let (w, base, rt) = handed_world(true).await;
+        let run = format!("{base}/admin/test/run");
+        let end = format!("{base}/admin/test/run/end");
+        let body = json!({"agent": A1});
+        assert_eq!(post(&run, "tok-a1", body.clone()).await.0, 403);
+        assert_eq!(post(&run, "wrong", body.clone()).await.0, 401);
+        assert_eq!(post(&run, ADMIN, json!({"agent": "nobody"})).await.0, 404);
+        // Nothing is due: a pass, and no run.
+        let (s, v) = post(&run, ADMIN, body.clone()).await;
+        assert_eq!((s, v["run"].is_null()), (200, true), "{v}");
+        make_due(&w, "d1").await;
+        let (s, v) = post(&run, ADMIN, body.clone()).await;
+        assert_eq!(s, 200, "{v}");
+        let id = v["run"].as_i64().expect("a run is handed over");
+        // What the runtime would be sent: the identity block first, the
+        // stored request last, as the person's message.
+        let m = v["messages"].as_array().unwrap();
+        assert_eq!(m[0]["role"], "system");
+        assert_eq!(
+            (
+                m.last().unwrap()["role"].as_str(),
+                m.last().unwrap()["content"].as_str()
+            ),
+            (Some("user"), Some("check the tide"))
+        );
+        // The run is the agent's one in progress: its calls land in it.
+        let now = w.kernel.run_in_progress(&AgentId(A1.into())).await.unwrap();
+        assert_eq!((now.id.0, now.is_chat()), (id, false));
+        assert!(rt.seen().is_empty(), "the runtime was never called");
+        // Another agent's harness can't end it, nor a wrong run.
+        let (s, _) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": id + 1, "reply": "x"}),
+        )
+        .await;
+        assert_eq!(s, 410);
+        let (s, v) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": id, "reply": "low at six"}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        // Answered only once the run has ended and its source was told.
+        assert!(
+            w.kernel
+                .run_in_progress(&AgentId(A1.into()))
+                .await
+                .is_none()
+        );
+        assert_eq!(due_state(&w, "d1").await.1.as_deref(), Some("finished"));
+        let ended: Option<String> =
+            w.db.admin_rows(&format!("SELECT end_state FROM runs WHERE id = {id}"))
+                .await[0]
+                .get(0);
+        assert_eq!(ended.as_deref(), Some("finished"));
+        let (s, _) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": id, "reply": "again"}),
+        )
+        .await;
+        assert_eq!(s, 410, "a run is answered once");
+    }
+
+    #[tokio::test]
+    async fn a_runs_end_is_answered_though_the_next_pass_already_waits_on_the_harness() {
+        // specs/093 FR-057: the scheduler's own loop passes too. Its next
+        // pass may start the agent's next run the moment this one ends,
+        // and that run waits for the harness: the end of the first is
+        // answered all the same, or neither could go on.
+        let (w, base, _, sched) = handed_world_with(true).await;
+        let run = format!("{base}/admin/test/run");
+        let end = format!("{base}/admin/test/run/end");
+        make_due(&w, "d1").await;
+        let (_, v) = post(&run, ADMIN, json!({"agent": A1})).await;
+        let first = v["run"].as_i64().expect("a run is handed over");
+        // The loop's pass, waiting its turn, with more work due by then.
+        make_due(&w, "d2").await;
+        let s = sched.clone();
+        let looped = tokio::spawn(async move { s.tick().await });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let ended = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            post(
+                &end,
+                ADMIN,
+                json!({"agent": A1, "run": first, "reply": "one"}),
+            ),
+        )
+        .await
+        .expect("the end of a run is answered while the next one waits");
+        assert_eq!(ended.0, 200, "{}", ended.1);
+        assert_eq!(due_state(&w, "d1").await.1.as_deref(), Some("finished"));
+        // The next run is the harness's to take and to end.
+        let (_, v) = post(&run, ADMIN, json!({"agent": A1})).await;
+        let second = v["run"].as_i64().expect("the next run is handed over");
+        assert_ne!(first, second);
+        let (s, v) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": second, "reply": "two"}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(due_state(&w, "d2").await.1.as_deref(), Some("finished"));
+        looped.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_an_agent_a_harness_asked_for_is_handed_over_and_never_off_a_test_stack() {
+        // Before a harness asks, a test stack's runs go to the runtime
+        // untouched; a household's gateway has no such route.
+        use crate::core::runs::scheduler::Runtime;
+        let rt = Arc::new(crate::core::testing::fakes::FakeRuntime::default());
+        rt.reply(A1, "from the runtime");
+        let handed = Handed::new(rt.clone());
+        let req = RunRequest {
+            run: RunId(7),
+            owner: Owner("ana".into()),
+            agent: AgentId(A1.into()),
+            identity: String::new(),
+            words: crate::core::declare::Words::new("w"),
+            request: String::new(),
+            so_far: String::new(),
+            notices: vec![],
+            context: String::new(),
+        };
+        assert_eq!(handed.run(&req).await.unwrap().text, "from the runtime");
+        assert!(handed.take(A1).is_none());
+        let (home, base, _) = handed_world(false).await;
+        make_due(&home, "d1").await;
+        for path in [
+            "/admin/test/run",
+            "/admin/test/run/end",
+            "/admin/test/clock",
+        ] {
+            let body = json!({"agent": A1, "run": 1, "forward": 60});
+            assert_eq!(
+                post(&format!("{base}{path}"), ADMIN, body).await.0,
+                404,
+                "{path}"
+            );
+        }
+        assert_eq!(due_state(&home, "d1").await.0, "due", "no pass was made");
+    }
+
+    #[tokio::test]
+    async fn a_test_stacks_admin_moves_its_clock_forward_and_never_back() {
+        // specs/093 FR-063: the eval need not wait out a job's wait.
+        let (w, base, _) = handed_world(true).await;
+        let clock = format!("{base}/admin/test/clock");
+        let before = w.kernel.now();
+        assert_eq!(post(&clock, "tok-a1", json!({"forward": 60})).await.0, 403);
+        let (s, v) = post(&clock, ADMIN, json!({"forward": 3600})).await;
+        assert_eq!((s, v["now"].as_i64()), (200, Some(before + 3600)), "{v}");
+        assert_eq!(w.kernel.now(), before + 3600);
+        for bad in [
+            json!({"forward": -5}),
+            json!({"forward": 8 * 24 * 3600}),
+            json!({}),
+        ] {
+            assert_eq!(post(&clock, ADMIN, bad).await.0, 404);
+        }
+        assert_eq!(w.kernel.now(), before + 3600);
     }
 
     #[tokio::test]

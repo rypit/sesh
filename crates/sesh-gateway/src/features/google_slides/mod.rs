@@ -27,6 +27,7 @@ mod client;
 #[cfg(test)]
 mod tests;
 
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
     Prompt, Sample, SampleAbout, Schema, Searches, Shows, Surfaces, ToolIn, Whose, Words,
@@ -88,6 +89,7 @@ macro_rules! asked {
             done: Words::new($done),
             check: Some($check),
             counts: true,
+            in_job: InJob::Bound,
         })
     };
 }
@@ -347,9 +349,33 @@ shared with sees the change.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[
+        crate::core::declare::Empty {
+            action: "read",
+            when: Some(no_boxes),
+            sample: r#"{"id":"p1","slide":1,"boxes":[],"notes":null,"cut":false}"#,
+        },
+        crate::core::declare::Empty {
+            action: "get",
+            when: Some(no_slides),
+            sample: r#"{"id":"p1","title":"Plan","slides":[],"cut":false}"#,
+        },
+    ],
+    takes: None,
     settings: &[],
     session: None,
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),
 };
+
+/// A slide with no words on it or in its notes (specs/093 FR-004).
+fn no_boxes(v: &serde_json::Value) -> bool {
+    crate::core::agents::observe::no_rows(v, "boxes")
+        && v.get("notes").is_none_or(serde_json::Value::is_null)
+}
+
+/// A presentation with no slide (specs/093 FR-004).
+fn no_slides(v: &serde_json::Value) -> bool {
+    crate::core::agents::observe::no_rows(v, "slides")
+}

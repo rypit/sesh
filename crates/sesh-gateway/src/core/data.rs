@@ -1065,8 +1065,8 @@ mod tests {
             "audit",
             "asks",
             "runs",
-            "goals",
             "schedules",
+            "jobs",
             "browser_downloads",
         ] {
             assert!(tables.iter().any(|x| x == t), "{t} in {tables:?}");

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::core::cx::Effect;
+use crate::core::declare::InJob;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::{A1, A2, B1};
 use crate::core::testing::world::{START, World, world};
@@ -1867,6 +1868,7 @@ mod reading {
                 done: Words::new("acted"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
@@ -1887,6 +1889,8 @@ mod reading {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[],
+        takes: None,
         settings: &[],
         session: None,
         test_only: true,
@@ -2096,6 +2100,7 @@ mod rule_if {
                 done: Words::new("posted"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
@@ -2116,6 +2121,8 @@ mod rule_if {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[],
+        takes: None,
         settings: &[],
         session: None,
         test_only: true,

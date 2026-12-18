@@ -20,6 +20,10 @@ pub struct Schedule {
     pub name: String,
     pub request: String,
     pub trigger: Option<Trigger>,
+    /// The name of the saved work it begins each time, if it runs one.
+    pub recipe: Option<String>,
+    /// What its last firing began from that name.
+    pub job: Option<String>,
     pub chat: Option<String>,
     pub state: String,
     pub paused_why: String,
@@ -48,7 +52,7 @@ impl Schedule {
     }
 }
 
-const COLS: &str = "id, agent, name, request, trigger::text AS trigger, chat, state, paused_why, \
+const COLS: &str = "id, agent, name, request, trigger::text AS trigger, recipe, job, chat, state, paused_why, \
     ended_by, next_run_at, offered_at, ends_at, period_secs, extend_offered, failures, skipped, \
     page_digest, seen_digest, last_run_at, last_end, run_now, rings, created_at";
 
@@ -63,6 +67,8 @@ impl FromRow for Schedule {
             trigger: serde_json::from_str::<Value>(&trigger)
                 .ok()
                 .and_then(|v| Trigger::stored(&v)),
+            recipe: data::col(r, "recipe")?,
+            job: data::col(r, "job")?,
             chat: data::col(r, "chat")?,
             state: data::col(r, "state")?,
             paused_why: data::col(r, "paused_why")?,
@@ -92,6 +98,7 @@ pub struct New<'a> {
     pub name: &'a str,
     pub request: &'a str,
     pub trigger: &'a Trigger,
+    pub recipe: Option<&'a str>,
     pub chat: Option<&'a str>,
     pub next_run_at: i64,
     pub ends_at: i64,
@@ -103,8 +110,8 @@ pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
     let trigger = s.trigger.to_json().to_string();
     rows.execute(
         "INSERT INTO schedules (id, agent, name, request, trigger, chat, state, next_run_at, \
-         ends_at, period_secs, created_at, rings) \
-         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10, $11)",
+         ends_at, period_secs, created_at, rings, recipe) \
+         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10, $11, $12)",
         &[
             &s.id,
             &AgentRef(s.agent),
@@ -117,6 +124,7 @@ pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
             &(s.ends_at - s.now).max(1),
             &s.now,
             &s.rings,
+            &s.recipe,
         ],
     )
     .await?;
@@ -284,6 +292,13 @@ pub async fn ran(rows: &Rows<'_>, id: &str, r: &Ran<'_>) -> Result<(), Refusal> 
         ],
     )
     .await?;
+    Ok(())
+}
+
+/// Its firing began the saved work `job`.
+pub async fn began(rows: &Rows<'_>, id: &str, job: &str) -> Result<(), Refusal> {
+    rows.execute("UPDATE schedules SET job = $2 WHERE id = $1", &[&id, &job])
+        .await?;
     Ok(())
 }
 

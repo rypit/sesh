@@ -190,19 +190,46 @@ it on and says whether the core posts the result (`Posting::Post`,
 person let it notify them in quiet hours, `Nothing`); `resume` gives a
 follow-up run its request again (d19). It never starts, posts or
 cancels a run itself: `cx.cancel_runs(kind, id)` asks the core to end
-its runs of one schedule or goal, `cx.waiting(run)` says what a run that
+its runs of one schedule or job, `cx.waiting(run)` says what a run that
 ended waiting waits on now, and `cx.tell(Tell { … })` leaves the person
 a note in its own fixed words with one of its cards. `schedule` is the
-first (a watched page read in `due`, before any write); `goal` the
-second (a run that ends without its checkpoint finishes it; one that
+first (a watched page read in `due`, before any write); `job` the
+second (specs/093: a run is one sitting of one step; one that
 ends waiting waits, and `cx.waiting` says when to carry on). An action that runs only on the person's yes and needs
 their decision (where results go, whether they ring in quiet hours)
 declares `Prompt::choices` and reads `cx.chosen`, never an argument;
 such an action offers no standing rule. A change that names a thing by
 its id declares `Prompt::about`, so the person is asked about the thing
 as stored (`schedule.cancel`).
-A change to the run's own record (`schedule.nothing`,
-`goal.checkpoint`) declares `counts: false`.
+A change to the run's own record (`schedule.nothing`) declares `counts: false`.
+
+### What a result of nothing looks like
+
+The gate (specs/093 FR-004, `core/agents/observe.rs`) tells an agent
+"Nothing was found." when a read's result is null, an empty text, an
+empty list, or an object whose lists are all empty and that has no text
+of its own. A read whose nothing looks otherwise declares its own rule
+(`empties: &[Empty { action, when: Some(rule), sample }]`): a feed's
+name beside no items (`news.latest`), a page's address beside no words
+(`browser.read`), a card's summary with no rows (`memory.show`,
+`observe::nothing_shown`), or a list that is empty only because the
+rest is on the next page (`observe::nothing_and_no_more`). `when: None`
+says a result of this action always holds something
+(`google_calendar.free`: no free time is an answer). The `sample` is an
+empty result as the action returns it; the walk checks the rule catches
+it. A result that is only the first part says so with `cut`, `more` or
+`truncated: true` at its top, and the gate tells the agent it was cut.
+
+A feature that takes work too long for one sitting names its tool
+(`takes: Some(&Takes { start, also, works })`, changes of its own
+offered in any run; `job` is the one): the gate's lines name `start`,
+never count it or a tool in `also` (one that starts saved work), and
+never close them. `works` is its `Works` (`core/takes.rs`), which the
+core alone calls, as the core, for the same owner: whether work it
+names is unfinished, whether the owner has saved work by a name, and
+to begin that work at a schedule's time. An approved call of `start`
+or of a tool in `also` is held for no time: the same call again is a
+new ask.
 
 ## 4c. A session
 

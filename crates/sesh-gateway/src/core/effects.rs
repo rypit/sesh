@@ -18,7 +18,7 @@
 //!   asks and that something waits, never an argument.
 //! - Notifications go through [`Notifier`], the seam to ntfy. What one
 //!   says is a closed set ([`Notification`]): nothing an agent wrote, no
-//!   schedule's name, goal's title, site, request or result can be in one.
+//!   schedule's name, job's title, site, request or result can be in one.
 
 use super::cx::{AgentId, Owner};
 use super::declare::Words;

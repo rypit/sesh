@@ -117,11 +117,17 @@ core), derives the owner, applies a gate only to an agent's change,
 audits a change before it acts, executes in one transaction bound to the
 owner and records. Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
-scheduler (`core/runs/`; a chat, a schedule, a goal or an answer starts
+scheduler (`core/runs/`; a chat, a schedule, a job or an answer starts
 a run, one background run at a time and never during a chat's), the
 chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
 per offered action, named `<feature>_<action>`, and, for an agent
 granted scripts, `execute` and the executor's `/call`; ADR 0044),
+the gate every result passes on its way to the agent
+(`core/agents/observe.rs`: a label, the gateway's fixed lines, the
+count of calls in a sitting, the record; ADR 0089), the hand-over of
+long work (`core/takes.rs`: a feature that takes it declares `takes`,
+and the core asks it whether work is unfinished or saved by a name and
+begins it for a schedule, naming no feature),
 effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
 the index (`core/index/`), file references (`core/refs.rs`), hooks
@@ -152,7 +158,7 @@ runtimes, the executor, OAuth, and the map lookup (Nominatim) that
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule`, `goal`, `google_calendar`,
+`files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
@@ -275,7 +281,11 @@ The operator's side:
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
   eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34). `sesh
   eval --scripts` grants the eval's agent scripts; a run records which
-  way it ran and `compare` says when two differ (ADR 0044 d6).
+  way it ran and `compare` says when two differ (ADR 0044 d6). `sesh
+  eval --only <task>` runs one task and `--only long` the twelve long
+  cases (specs/093 FR-056), each three times unless `--times <n>` says
+  otherwise; the harness plays a job's sittings itself and moves the
+  eval gateway's clock in place of waiting.
 
 The developer's side:
 

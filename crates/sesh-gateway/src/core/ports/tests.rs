@@ -276,6 +276,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
             runtimes,
             Arc::new(Webui::new(&webui_base, keys)),
         )),
+        handed: None,
         notifier: None,
         origins: vec!["http://chat.test".into()],
         theme: None,

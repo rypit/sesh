@@ -57,6 +57,7 @@ pub static SCHEMA: Schema = Schema {
         "standing_rules",
         "runs",
         "run_entries",
+        "run_calls",
         "deferred",
         "card_grants",
         "file_refs",
@@ -87,6 +88,7 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE runs"),
         Rights::all("TABLE run_entries"),
+        Rights::all("TABLE run_calls"),
         Rights::all("TABLE deferred"),
         Rights {
             on: "TABLE card_grants",
@@ -203,8 +205,8 @@ CREATE TABLE runs (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner       text NOT NULL,
   agent       uuid NOT NULL,
-  started_by  text NOT NULL CHECK (started_by IN ('chat', 'schedule', 'goal', 'answer')),
-  source_kind text NOT NULL CHECK (source_kind IN ('chat', 'schedule', 'goal')),
+  started_by  text NOT NULL CHECK (started_by IN ('chat', 'schedule', 'job', 'answer')),
+  source_kind text NOT NULL CHECK (source_kind IN ('chat', 'schedule', 'job')),
   source      text NOT NULL,
   feature     text,
   chat        text,
@@ -225,6 +227,9 @@ CREATE TABLE runs (
   -- own choice): never content.
   rings       boolean NOT NULL DEFAULT false,
   effects     jsonb NOT NULL DEFAULT '[]'::jsonb,
+  -- The job that took this run's work over (specs/093 FR-034): its
+  -- record counts as the job's from then on. Never content.
+  taken_by    text,
   CHECK ((state = 'ended') = (end_state IS NOT NULL)),
   CHECK (posted_at IS NULL OR result IS NULL),
   CHECK (started_by = 'answer' OR (ask IS NULL AND follows IS NULL)),
@@ -253,6 +258,32 @@ CREATE TABLE run_entries (
 CREATE INDEX run_entries_run ON run_entries (run, id);
 CREATE INDEX run_entries_ask ON run_entries (ask) WHERE ask IS NOT NULL;
 REVOKE ALL ON run_entries FROM PUBLIC;
+
+-- What the gate saw of each call an agent made (specs/093, ADR 0089
+-- d1, d2): its label, and hashes of the call and of its result, so a
+-- repeat and a sitting's count are read from here and a restart loses
+-- neither. `label` is null while the call is being made. `held` is the
+-- first part of the result and `args` the first part of the arguments,
+-- kept only where a job may need them (FR-034).
+CREATE TABLE run_calls (
+  id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner   text NOT NULL,
+  run     bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  at      bigint NOT NULL,
+  feature text NOT NULL,
+  action  text NOT NULL,
+  reads   boolean NOT NULL,
+  counts  boolean NOT NULL,
+  call    text NOT NULL,
+  label   text CHECK (label IN
+    ('failed', 'empty', 'cut', 'repeat', 'asked', 'none', 'closed')),
+  result  text,
+  shut    boolean NOT NULL DEFAULT false,
+  held    text CHECK (held IS NULL OR char_length(held) <= 600),
+  args    text CHECK (args IS NULL OR char_length(args) <= 300)
+);
+CREATE INDEX run_calls_run ON run_calls (run, id);
+REVOKE ALL ON run_calls FROM PUBLIC;
 
 CREATE TABLE deferred (
   id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

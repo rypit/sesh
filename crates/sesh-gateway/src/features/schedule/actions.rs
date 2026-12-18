@@ -37,18 +37,21 @@ pub const RINGS: &str = "rings";
 
 // -- Arguments ----------------------------------------------------------------
 
-/// `propose`'s arguments: a name, the request, and one of three triggers
+/// `propose`'s arguments: a name, what it does (the request, or one of
+/// the owner's recipes by name) and one of three triggers
 /// (`every_minutes`; `at` with `days`; `watch` with `every_minutes`).
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Propose {
-    /// What the person will call it.
     #[schemars(length(min = 1, max = 60))]
     pub title: String,
     /// What you will be asked each time, written to make sense with nobody
     /// present.
     #[schemars(length(min = 1, max = 2000))]
-    pub request: String,
+    pub request: Option<String>,
+    /// In place of `request`: one of your owner's recipes, by name, to start each time.
+    #[schemars(length(min = 1, max = 60))]
+    pub recipe: Option<String>,
     /// Run every this many minutes; with `watch`, check the page this often.
     #[schemars(range(min = 1, max = 10080))]
     pub every_minutes: Option<u32>,
@@ -61,8 +64,7 @@ pub struct Propose {
     /// Run only when this public web page's text changes.
     #[schemars(length(min = 1, max = 2000))]
     pub watch: Option<String>,
-    /// The last day it runs, like 2026-12-31 (at most the operator's limit
-    /// away).
+    /// The last day it runs, like 2026-12-31.
     #[schemars(length(min = 1, max = 40))]
     pub ends: Option<String>,
 }
@@ -116,6 +118,11 @@ const UNLINKED: Words = Words::new(
     "Your owner isn't linked to their chat account yet, so results would have nowhere to go; \
 the operator links them with sesh user link. Nothing was proposed.",
 );
+const ONE_WHAT: Words = Words::new(
+    "A schedule needs a title and either a request or a recipe, not both; nothing was proposed.",
+);
+const NO_RECIPE: Words =
+    Words::new("Your owner has no recipe with that name; nothing was proposed.");
 const NOT_LIVE: Words = Words::new("That schedule has ended; nothing was changed.");
 const NOT_PAUSED: Words = Words::new("That schedule isn't paused; nothing was changed.");
 const NOT_ACTIVE: Words = Words::new("That schedule isn't running; nothing was changed.");
@@ -145,7 +152,9 @@ pub fn local(cx: &Cx<'_>, t: i64) -> String {
 /// A proposal as the gateway reads it.
 pub struct Read {
     pub name: String,
+    /// Empty with a recipe.
     pub request: String,
+    pub recipe: Option<String>,
     pub trigger: Trigger,
     pub ends_at: i64,
 }
@@ -153,11 +162,12 @@ pub struct Read {
 /// Reads and checks a proposal: before anyone is asked, and again when the
 /// person's yes runs it. Nothing is written.
 async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
-    let (name, request) = (a.title.trim(), a.request.trim());
-    if name.is_empty() || request.is_empty() {
-        return Err(Refusal::Invalid(Words::new(
-            "A schedule needs a title and a request; nothing was proposed.",
-        )));
+    let name = a.title.trim();
+    let request = a.request.as_deref().map(str::trim).unwrap_or_default();
+    let recipe = a.recipe.as_deref().map(str::trim).unwrap_or_default();
+    // What it does is words or a recipe's name: one of the two (FR-040).
+    if name.is_empty() || request.is_empty() == recipe.is_empty() {
+        return Err(Refusal::Invalid(ONE_WHAT));
     }
     let trigger = Trigger::of(
         Asked {
@@ -190,9 +200,15 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
     if n >= l.max_per_owner {
         return Err(full(l.max_per_owner));
     }
+    // A recipe is the owner's own, by its name: one that isn't there is
+    // refused before anyone is asked.
+    if !recipe.is_empty() && !cx.work_known(recipe).await? {
+        return Err(Refusal::Invalid(NO_RECIPE));
+    }
     Ok(Read {
         name: name.to_string(),
         request: request.to_string(),
+        recipe: (!recipe.is_empty()).then(|| recipe.to_string()),
         trigger,
         ends_at,
     })
@@ -231,6 +247,7 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
                 name: &p.name,
                 request: &p.request,
                 trigger: &p.trigger,
+                recipe: p.recipe.as_deref(),
                 chat: chat.as_deref(),
                 next_run_at: next,
                 ends_at: p.ends_at,
@@ -271,6 +288,7 @@ fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
         // What the agent wrote and the person approved: data, like any
         // stored text.
         v["request"] = json!(s.request);
+        v["recipe"] = json!(s.recipe);
         v["watches"] = json!(s.trigger.as_ref().and_then(Trigger::watched));
     }
     v
@@ -460,10 +478,17 @@ pub fn about_cancel<'a>(
                 value: s.name.clone(),
                 kind: crate::core::declare::Shows::Name,
             },
-            Described {
-                label: Words::new("Each time, your agent is asked"),
-                value: s.request.clone(),
-                kind: crate::core::declare::Shows::Quote,
+            match &s.recipe {
+                Some(r) => Described {
+                    label: Words::new("Each time, it starts your recipe"),
+                    value: r.clone(),
+                    kind: crate::core::declare::Shows::Line,
+                },
+                None => Described {
+                    label: Words::new("Each time, your agent is asked"),
+                    value: s.request.clone(),
+                    kind: crate::core::declare::Shows::Quote,
+                },
             },
         ];
         if let Some(t) = &s.trigger {

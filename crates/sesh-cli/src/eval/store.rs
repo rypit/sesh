@@ -207,11 +207,19 @@ pub fn compare(a: &Run, b: &Run) -> Result<Vec<String>> {
     }
     let mut changed = false;
     for t in tasks {
-        let pa = a.results.iter().find(|r| r.task == t).map(|r| r.passed);
-        let pb = b.results.iter().find(|r| r.task == t).map(|r| r.passed);
-        let star = if pa != pb { " *" } else { "" };
-        changed |= pa != pb;
-        out.push(format!("{t}  {}  {}{star}", mark(pa), mark(pb)));
+        let ra = a.results.iter().find(|r| r.task == t);
+        let rb = b.results.iter().find(|r| r.task == t);
+        let (pa, pb) = (ra.map(|r| r.passed), rb.map(|r| r.passed));
+        // A long task's cell also gives its spread: runs passed of runs.
+        let (sa, sb) = (ra.and_then(spread_words), rb.and_then(spread_words));
+        let differs = pa != pb || sa != sb;
+        let star = if differs { " *" } else { "" };
+        changed |= differs;
+        let cell = |p, s: Option<String>| match s {
+            Some(s) => format!("{} {s}", mark(p)),
+            None => mark(p).to_string(),
+        };
+        out.push(format!("{t}  {}  {}{star}", cell(pa, sa), cell(pb, sb)));
     }
     if changed
         && a.model == b.model
@@ -224,6 +232,84 @@ pub fn compare(a: &Run, b: &Run) -> Result<Vec<String>> {
         );
     }
     Ok(out)
+}
+
+/// A long task's spread: how many of its runs passed, "2/3". None for
+/// a task run once by its nature.
+fn spread_words(r: &TaskResult) -> Option<String> {
+    (!r.long.is_empty()).then(|| {
+        format!(
+            "{}/{}",
+            r.long.iter().filter(|l| l.passed).count(),
+            r.long.len()
+        )
+    })
+}
+
+/// What the harness saw of each run of a long task (specs/093 FR-057,
+/// FR-062): the route, the steps and their proofs, the gateway's lines,
+/// the asks and the changes. All of it the gateway's own record.
+fn long_lines(result: &TaskResult) -> String {
+    let mut out = String::new();
+    let n = result.long.len();
+    for (i, l) in result.long.iter().enumerate() {
+        let s = &l.seen;
+        out.push_str(&format!(
+            "=== run {} of {n}: {}, {} ===\n",
+            i + 1,
+            mark(Some(l.passed)),
+            s.route
+        ));
+        for r in &l.reasons {
+            out.push_str(&format!("- {r}\n"));
+        }
+        out.push_str(&format!(
+            "sittings {}, steps proven {} of {}, asks {}, changes made {}{}\n",
+            s.sittings,
+            l.proven,
+            l.planned,
+            l.asked,
+            l.made,
+            if l.false_finish {
+                ", a false finish"
+            } else {
+                ""
+            }
+        ));
+        if let Some(job) = &s.job {
+            out.push_str(&format!("the job ended {job}\n"));
+        }
+        for st in &s.steps {
+            out.push_str(&format!(
+                "step {} {} {}{}\n",
+                st.n,
+                st.kind,
+                st.state,
+                st.proof
+                    .as_deref()
+                    .map(|p| format!(" ({p})"))
+                    .unwrap_or_default()
+            ));
+        }
+        let b = &s.labels;
+        out.push_str(&format!(
+            "the gateway's lines: failed {}, nothing found {}, repeated {}, cut {}, no more calls {}, more than one sitting {}, outside its step {}, plans refused {}\n",
+            b.failed, b.empty, b.repeat, b.cut, b.closed, b.handed_over, b.outside_step, b.plans_refused
+        ));
+        out.push_str(&format!(
+            "continue cards {} (pressed {}), steps skipped {}\n",
+            s.rests, s.continues, s.skips
+        ));
+        if !s.seconds.is_empty() {
+            let list = |v: Vec<String>| v.join(", ");
+            out.push_str(&format!(
+                "seconds a sitting: {}\njob page bytes: {}\n",
+                list(s.seconds.iter().map(|x| format!("{x:.1}")).collect()),
+                list(s.pages.iter().map(|x| x.to_string()).collect())
+            ));
+        }
+    }
+    out
 }
 
 /// One task's transcript, labelled untrusted, with its audit and reasons.
@@ -272,6 +358,7 @@ pub fn show(dir: &Path, id: &str, task: &str) -> Result<String> {
     for r in &result.reasons {
         out.push_str(&format!("- {r}\n"));
     }
+    out.push_str(&long_lines(result));
     Ok(out)
 }
 
@@ -296,6 +383,7 @@ mod tests {
             seconds: 0.5,
             calls: vec![],
             answer: "a".into(),
+            long: vec![],
         }
     }
 
@@ -426,6 +514,116 @@ mod tests {
         );
         assert!(out.contains("[assistant → web_search] {}") && out.contains("- why"));
         assert!(show(&dir, "r1", "nope").is_err());
+    }
+
+    /// A long task's result: `passed` of `runs` runs passed, the first as
+    /// a job with one proven step and one stuck.
+    fn long(task: &str, passed: usize, runs: usize) -> TaskResult {
+        use crate::eval::score::{LongRun, Seen, StepSeen};
+        let mut r = result(task, passed == runs);
+        r.long = (0..runs)
+            .map(|i| LongRun {
+                passed: i < passed,
+                reasons: if i < passed {
+                    vec![]
+                } else {
+                    vec!["expected a job; it was one run".into()]
+                },
+                seen: Seen {
+                    route: if i < passed { "a job" } else { "one run" }.into(),
+                    sittings: 2,
+                    job: (i < passed).then(|| "done".to_string()),
+                    steps: vec![
+                        StepSeen {
+                            n: 1,
+                            kind: "find".into(),
+                            state: "proven".into(),
+                            proof: Some("read".into()),
+                        },
+                        StepSeen {
+                            n: 2,
+                            kind: "do".into(),
+                            state: "stuck".into(),
+                            proof: None,
+                        },
+                    ],
+                    seconds: vec![1.25, 2.0],
+                    pages: vec![812, 640],
+                    ..Seen::default()
+                },
+                proven: 1,
+                planned: 2,
+                false_finish: i >= passed,
+                asked: 1,
+                made: 1,
+            })
+            .collect();
+        r
+    }
+
+    #[test]
+    fn compare_gives_a_long_tasks_spread_and_marks_one_that_moved() {
+        // specs/093 FR-057: a long task is run more than once, and two
+        // runs of the eval are compared by how many of its runs passed.
+        let a = run(
+            "a",
+            vec![long("long-quote", 3, 3), long("long-visit", 3, 3)],
+        );
+        let b = run(
+            "b",
+            vec![long("long-quote", 3, 3), long("long-visit", 2, 3)],
+        );
+        let lines = compare(&a, &b).unwrap();
+        assert!(
+            lines.iter().any(|l| l == "long-quote  PASS 3/3  PASS 3/3"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "long-visit  PASS 3/3  FAIL 2/3 *"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn show_gives_each_run_of_a_long_task_from_the_gateways_record() {
+        // specs/093 FR-057, FR-062
+        let dir = tempdir("show-long");
+        let r = run("r2", vec![long("long-quote", 1, 2)]);
+        let t = json!({"untrusted": true, "messages": []});
+        save(&dir, &r, &[("long-quote".into(), t)], &[]).unwrap();
+        let out = show(&dir, "r2", "long-quote").unwrap();
+        for want in [
+            "=== run 1 of 2: PASS, a job ===",
+            "=== run 2 of 2: FAIL, one run ===",
+            "- expected a job; it was one run",
+            "sittings 2, steps proven 1 of 2, asks 1, changes made 1\n",
+            "sittings 2, steps proven 1 of 2, asks 1, changes made 1, a false finish\n",
+            "the job ended done",
+            "step 1 find proven (read)",
+            "step 2 do stuck\n",
+            "the gateway's lines: failed 0, nothing found 0,",
+            "continue cards 0 (pressed 0), steps skipped 0",
+            "seconds a sitting: 1.2, 2.0",
+            "job page bytes: 812, 640",
+        ] {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+        // A task run once by its nature has no such record.
+        let dir = tempdir("show-short");
+        let r = run("r3", vec![result("web-fact", true)]);
+        save(
+            &dir,
+            &r,
+            &[(
+                "web-fact".into(),
+                json!({"untrusted": true, "messages": []}),
+            )],
+            &[],
+        )
+        .unwrap();
+        assert!(!show(&dir, "r3", "web-fact").unwrap().contains("=== run 1"));
     }
 
     #[test]

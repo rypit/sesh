@@ -32,6 +32,7 @@ mod trigger;
 mod watch;
 
 use crate::core::cx::Cx;
+use crate::core::declare::InJob;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Choice, ChoiceKind, Does, Feature, Hooks, Icon,
@@ -68,6 +69,7 @@ const fn theirs(done: &'static str) -> Does {
         done: Words::new(done),
         check: None,
         counts: true,
+        in_job: InJob::Bound,
     })
 }
 
@@ -95,7 +97,7 @@ chooses where its results go.",
                 ask: Ask::Always(Prompt {
                     question: Words::new("Start this schedule?"),
                     note: Some(Words::new(
-                        "Your agent is asked this again each time, while you are away, until it ends or you cancel it.",
+                        "It runs again each time, while you are away, until it ends or you cancel it.",
                     )),
                     yes: Words::new("Start it"),
                     no: Words::new("Don't start it"),
@@ -109,6 +111,11 @@ chooses where its results go.",
                             arg: "request",
                             label: Words::new("Each time, your agent is asked"),
                             kind: Shows::Quote,
+                        },
+                        KeyField {
+                            arg: "recipe",
+                            label: Words::new("Each time, it starts your recipe"),
+                            kind: Shows::Line,
                         },
                         KeyField {
                             arg: "every_minutes",
@@ -192,6 +199,7 @@ chooses where its results go.",
                 done: Words::new("started"),
                 check: Some(crate::checked!(actions::check_propose)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::propose),
@@ -233,6 +241,7 @@ time. Nothing is posted.",
                 check: None,
                 // sesh's own record of the run, not a change made.
                 counts: false,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::nothing),
@@ -316,6 +325,7 @@ stalls are there this weekend, and anything new.",
                 done: Words::new("cancelled"),
                 check: Some(crate::checked!(actions::check_cancel)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::ChatRun),
@@ -434,7 +444,7 @@ result notifications a day, and whether results notify.",
                 on: "TABLE schedules",
                 rights: "SELECT, INSERT, UPDATE (state, paused_why, ended_by, next_run_at, \
 offered_at, ends_at, extend_offered, failures, skipped, page_digest, seen_digest, last_run_at, \
-last_end, run_now, rings)",
+last_end, run_now, rings, job)",
             },
             Rights::all("TABLE schedule_quiet_runs"),
         ],
@@ -448,6 +458,12 @@ last_end, run_now, rings)",
     shelf: false,
     deferred: &[],
     runs: Some(&source::SOURCE),
+    empties: &[crate::core::declare::Empty {
+        action: "show",
+        when: Some(crate::core::agents::observe::nothing_shown),
+        sample: r#"{"summary":{"schedules":[]},"left_out":0}"#,
+    }],
+    takes: None,
     settings: &[
         Setting {
             key: "min_minutes",

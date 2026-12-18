@@ -100,6 +100,10 @@ pub struct Scheduler {
     pub(in crate::core) kernel: Arc<Kernel>,
     runtime: Arc<dyn Runtime>,
     pub(in crate::core) chats: Arc<dyn Chats>,
+    /// One pass at a time, whoever asks for it.
+    passing: tokio::sync::Mutex<()>,
+    /// How many passes have ended.
+    passed: tokio::sync::watch::Sender<u64>,
 }
 
 impl Scheduler {
@@ -108,12 +112,30 @@ impl Scheduler {
             kernel,
             runtime,
             chats,
+            passing: tokio::sync::Mutex::new(()),
+            passed: tokio::sync::watch::Sender::new(0),
         }
+    }
+
+    /// How many passes have ended: taken while a pass is under way, it
+    /// names that pass to [`Scheduler::after`].
+    pub fn passes(&self) -> u64 {
+        *self.passed.borrow()
+    }
+
+    /// Resolves when more than `passes` passes have ended: the pass under
+    /// way when that count was taken is over, what it started has ended
+    /// and what it could post is posted. It waits for no later pass: the
+    /// next one may already be waiting on whoever asks.
+    pub async fn after(&self, passes: u64) {
+        let mut seen = self.passed.subscribe();
+        let _ = seen.wait_for(|n| *n > passes).await;
     }
 
     /// One pass: post what waits, start what is due (one run per agent,
     /// none for a busy agent), wait for those runs, and post again.
     pub async fn tick(&self) -> Tick {
+        let _one = self.passing.lock().await;
         let mut t = Tick {
             posted: self.post_pending().await,
             ..Tick::default()
@@ -122,6 +144,7 @@ impl Scheduler {
         t.started = work.len();
         join_all(work.into_iter().map(|w| self.start(w))).await;
         t.posted += self.post_pending().await;
+        self.passed.send_modify(|n| *n += 1);
         t
     }
 
@@ -243,7 +266,7 @@ impl Scheduler {
         let now = k.now();
         let kind = match due.kind {
             Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
+            Background::Job => SourceKind::Job,
         };
         let allowed = self.may_run(&owner, &due.agent, Some(f.id));
         let (o, a, id, chat) = (
@@ -293,12 +316,82 @@ impl Scheduler {
                 .finish(&run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         }
-        let so_far = if kind == SourceKind::Goal {
-            self.so_far(&owner, kind, &due.id, Some(run.id)).await
-        } else {
-            String::new()
+        if let Some(look) = due.look {
+            return self.look(&run, look).await;
+        }
+        // A job's page says what it has done: nothing else is carried
+        // from one sitting to the next (specs/093 FR-019, FR-054).
+        self.go(&run, due.words, due.request, String::new()).await;
+    }
+
+    /// A run with no model (specs/093 FR-025): its one call, made as
+    /// the agent's own through the gate and the kernel, so every rule
+    /// on it holds and the record keeps what it brought. A call that
+    /// asked the person leaves the run waiting, as any run's does.
+    async fn look(&self, run: &Run, look: super::Look) {
+        use crate::core::agents::observe::{self, Back, Before};
+        let k = &self.kernel;
+        if self
+            .audit(run, Logged::Attempted, "run started")
+            .await
+            .is_err()
+        {
+            return self.finish(run, End::Failed, Some(Why::Audit), "").await;
+        }
+        let Some(agent) = k.directory.agent(&run.agent.0) else {
+            return self
+                .finish(run, End::Failed, Some(Why::AgentGone), "")
+                .await;
         };
-        self.go(&run, due.words, due.request, so_far).await;
+        let Some((feature, action)) = crate::core::agents::resolve(k.registry, &look.tool) else {
+            return self.finish(run, End::Failed, None, "").await;
+        };
+        let tool = observe::Tool::of(k.registry, feature, action, &look.args);
+        if let Ok(Before::Go(place)) = k.gate_before(run, &tool).await {
+            let who = Kernel::agent_in(run.agent.clone(), run.id);
+            let limit = Duration::from_secs(k.settings.run_secs);
+            let done = tokio::time::timeout(limit, k.act(&who, feature, action, look.args)).await;
+            let back = match done {
+                Ok(Ok(o)) => Back {
+                    failed: false,
+                    asked: observe::asked(&o.result),
+                    line: false,
+                    cut: false,
+                    hold: true,
+                    result: o.result,
+                },
+                Ok(Err(refused)) => Back {
+                    failed: true,
+                    asked: false,
+                    line: false,
+                    cut: false,
+                    hold: false,
+                    result: serde_json::Value::String(refused.message),
+                },
+                Err(_) => Back {
+                    failed: true,
+                    asked: false,
+                    line: false,
+                    cut: false,
+                    hold: false,
+                    result: serde_json::Value::String("the call ran out of time".into()),
+                },
+            };
+            k.gate_after(&agent, run, &tool, place, back).await;
+        }
+        let id = run.id;
+        let pending = k
+            .in_tx(&run.owner, |rows| {
+                Box::pin(async move { super::pending_ask(&rows, id).await })
+            })
+            .await
+            .ok()
+            .flatten();
+        let end = match pending {
+            Some(ask) => End::Waiting(ask),
+            None => End::Finished,
+        };
+        self.finish(run, end, None, "").await;
     }
 
     async fn start_queued(&self, run: Run) {
@@ -338,6 +431,8 @@ impl Scheduler {
         }
         let first = run.follows;
         let so_far = match first {
+            // A job's page replaces it (specs/093 FR-054).
+            Some(_) if run.source_kind == SourceKind::Job => String::new(),
             Some(first) => {
                 let owner = run.owner.clone();
                 k.in_tx(&owner, |rows| {
@@ -380,8 +475,13 @@ impl Scheduler {
                     .with_source(&run.owner, f, move |cx| src.resume(cx, kind, source))
                     .await
                 {
+                    // A look the person said yes to: the read again,
+                    // with no model.
+                    Some(Some(Due {
+                        look: Some(look), ..
+                    })) => return self.look(&run, look).await,
                     Some(Some(due)) => (due.words, due.request),
-                    // Nothing to resume: a goal cancelled meanwhile.
+                    // Nothing to resume: a job cancelled meanwhile.
                     _ => return self.cancel(&run).await,
                 }
             }
@@ -394,24 +494,6 @@ impl Scheduler {
     /// posted, no source told.
     async fn cancel(&self, run: &Run) {
         let _ = self.kernel.cancel_run(&run.owner, run.id).await;
-    }
-
-    /// The record so far of a schedule or a goal, before `run`.
-    async fn so_far(
-        &self,
-        owner: &Owner,
-        kind: SourceKind,
-        id: &str,
-        before: Option<RunId>,
-    ) -> String {
-        let id = id.to_string();
-        self.kernel
-            .in_tx(owner, |rows| {
-                Box::pin(async move { entries_of(&rows, kind, &id, before).await })
-            })
-            .await
-            .map(|e| so_far(&e))
-            .unwrap_or_default()
     }
 
     /// Does a run that is in progress: audited first, the runtime asked
@@ -434,7 +516,7 @@ impl Scheduler {
                 .await;
         };
         let kind = match run.source_kind {
-            SourceKind::Goal => sesh_core::identity::Kind::Goal,
+            SourceKind::Job => sesh_core::identity::Kind::Job,
             _ => sesh_core::identity::Kind::ScheduledRun,
         };
         let req = RunRequest {
@@ -509,14 +591,14 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let (id, e) = (run.id, end.clone());
-        // A goal's status covers every run of it; any other run's, its own.
-        let goal = (run.source_kind == SourceKind::Goal).then(|| run.source.clone());
+        // A job's status covers every run of it; any other run's, its own.
+        let job = (run.source_kind == SourceKind::Job).then(|| run.source.clone());
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
                     let moved = super::end(&rows, id, &e, why, now).await?;
-                    let record = match goal {
-                        Some(g) => entries_of(&rows, SourceKind::Goal, &g, None).await?,
+                    let record = match job {
+                        Some(g) => entries_of(&rows, SourceKind::Job, &g, None).await?,
                         None => entries(&rows, id).await?,
                     };
                     Ok((moved, record))
@@ -541,6 +623,7 @@ impl Scheduler {
                             end: end.clone(),
                             why,
                             changed: status.changed(),
+                            reply: reply.trim().to_string(),
                         };
                         self.tell(&run.owner, f, src, told).await
                     }
@@ -549,15 +632,28 @@ impl Scheduler {
             }
             (Some(_), None) => Posting::Nothing,
         };
-        let text = match reply.trim() {
+        let said = match &posting {
+            Posting::Own(o) => o.body.as_deref().unwrap_or(reply),
+            _ => reply,
+        };
+        let text = match said.trim() {
             "" => status.text(&end),
             r => format!("{}\n\n{r}", status.text(&end)),
         };
-        let post = posting != Posting::Nothing;
+        let text = match &posting {
+            Posting::Own(o) => format!("{}\n{text}", o.line.text()),
+            _ => text,
+        };
+        let post = !matches!(posting, Posting::Nothing);
         let rings = matches!(posting, Posting::PostRinging(_));
         // A card the source puts first among what rides on the result.
         let first = match (&posting, run.feature.as_deref()) {
-            (Posting::PostWith(c) | Posting::PostRinging(c), Some(feature)) => k
+            (
+                Posting::PostWith(c)
+                | Posting::PostRinging(c)
+                | Posting::Own(super::source::Own { card: Some(c), .. }),
+                Some(feature),
+            ) => k
                 .card_decl(feature, c.card)
                 .map(|_| {
                     let d = crate::core::effects::Delivery {
@@ -679,8 +775,9 @@ impl Scheduler {
                 end: End::Failed,
                 why: Some(Why::Interrupted),
                 changed: false,
+                reply: String::new(),
             };
-            if self.tell(&run.owner, f, src, told).await == Posting::Nothing {
+            if matches!(self.tell(&run.owner, f, src, told).await, Posting::Nothing) {
                 let id = run.id;
                 let _ = k
                     .in_tx(&run.owner, |rows| {

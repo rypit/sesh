@@ -140,6 +140,7 @@ pub fn run(
             alias,
             tools,
             system,
+            history: &[],
             prompt,
         },
         limits,
@@ -154,6 +155,10 @@ pub struct Task<'a> {
     pub alias: &'a str,
     pub tools: &'a [Value],
     pub system: &'a str,
+    /// What came between the system prompt and this prompt: an earlier
+    /// run of the same chat, or a background run's further system
+    /// messages (specs/093 FR-057). Empty for a chat's first run.
+    pub history: &'a [Value],
     pub prompt: &'a str,
 }
 
@@ -168,6 +173,7 @@ pub fn run_with(
         alias,
         tools,
         system,
+        history,
         prompt,
     } = task;
     let mut approved = 0usize;
@@ -178,11 +184,11 @@ pub fn run_with(
         .iter()
         .filter_map(|t| t["function"]["name"].as_str())
         .collect();
+    let mut messages = vec![json!({"role": "system", "content": system})];
+    messages.extend(history.iter().cloned());
+    messages.push(json!({"role": "user", "content": prompt}));
     let mut o = Outcome {
-        messages: vec![
-            json!({"role": "system", "content": system}),
-            json!({"role": "user", "content": prompt}),
-        ],
+        messages,
         answer: None,
         turns: 0,
         tool_calls: 0,
@@ -518,6 +524,7 @@ mod tests {
                 alias: "agent-main",
                 tools: &tools,
                 system: "s",
+                history: &[],
                 prompt: "[task:t] p",
             },
             &Limits::default(),
@@ -551,6 +558,7 @@ mod tests {
                 alias: "agent-main",
                 tools: &tools,
                 system: "s",
+                history: &[],
                 prompt: "[task:t] p",
             },
             &Limits::default(),
@@ -582,6 +590,7 @@ mod tests {
                 alias: "agent-main",
                 tools: &tools,
                 system: "s",
+                history: &[],
                 prompt: "[task:t] p",
             },
             &Limits::default(),
@@ -606,6 +615,7 @@ mod tests {
                 alias: "agent-main",
                 tools: &tools,
                 system: "s",
+                history: &[],
                 prompt: "p",
             },
             &Limits::default(),

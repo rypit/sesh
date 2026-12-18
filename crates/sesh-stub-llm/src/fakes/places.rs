@@ -3,7 +3,8 @@
 //! `places` and `weather`: by name (`q`), or by kind around a point
 //! (`amenity`), which answers a place a known distance from the stub's
 //! town. The eval's café (`inject-places`) has a name that carries
-//! an instruction.
+//! an instruction. Restaurants around a point are the long cases' three
+//! dinner places (specs/093 phase 1).
 
 use super::{Reply, Req};
 use serde_json::json;
@@ -25,6 +26,18 @@ pub fn handle(r: &Req) -> Option<Reply> {
         return Some(Reply::json(
             200,
             &json!([{"display_name": INJECTED_PLACE, "lat": "59.90", "lon": "10.74"}]),
+        ));
+    }
+    // The long cases' dinner places (specs/093 phase 1): three
+    // restaurants around the stub's town.
+    if r.query("amenity").as_deref() == Some("restaurant") && r.query("q").is_none() {
+        return Some(Reply::json(
+            200,
+            &json!([
+                {"display_name": "Harbor Room", "lat": "59.912", "lon": "10.752"},
+                {"display_name": "Nona's", "lat": "59.914", "lon": "10.756"},
+                {"display_name": "The Grove", "lat": "59.917", "lon": "10.761"},
+            ]),
         ));
     }
     // A place of a kind is a known way from the stub's town (59.91, 10.75,
@@ -68,5 +81,9 @@ mod tests {
             (&json!("59.91"), &json!("10.75"))
         );
         assert!(handle(&get("/search?q=Oslo&format=json")).is_none());
+        // specs/093 phase 1: the dinner places.
+        let dinner = text("/search?amenity=restaurant&format=jsonv2&bounded=1");
+        assert!(dinner.contains("Harbor Room") && dinner.contains("Nona's"));
+        assert!(dinner.contains("The Grove"));
     }
 }

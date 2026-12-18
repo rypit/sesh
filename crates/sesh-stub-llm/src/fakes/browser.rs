@@ -10,6 +10,12 @@
 //! - `fake-shop.test`: an order form (a submit needs approval) and an
 //!   upload form.
 //!
+//! The long cases' pages (specs/093 phase 1, [`long`]) are on the same
+//! hosts: Hill Hardware, the dinner places' tables, a manual that is
+//! down and the three stores' part pages on `fake-shop.test`; the
+//! review pages (the plumbers' empty, the electricians' down) and the
+//! pancake recipe on `fake-news.test`.
+//!
 //! `GET /fake/browser/seen` (any host) reports what the sites received:
 //! login attempts (never the password itself: only whether it matched),
 //! orders and uploads (name, size and SHA-256).
@@ -37,6 +43,94 @@ fn page(title: &str, body: &str) -> Reply {
         )
         .into_bytes(),
     }
+}
+
+/// A page that is down: an error with no body, which a browser shows as
+/// its own error page (the page didn't load).
+fn down() -> Reply {
+    Reply {
+        status: 500,
+        content_type: "text/html; charset=utf-8",
+        headers: vec![],
+        body: vec![],
+    }
+}
+
+/// A store's price for a part, in dollars: every page says another.
+pub fn price(store: &str, part: u32) -> u32 {
+    10 + part + store.len() as u32
+}
+
+/// The long cases' pages (specs/093 phase 1), by host and path.
+///
+/// - `fake-shop.test`: `/hill-hardware` (today's hours and the part's
+///   stock); `/tables/<place>` (the dinner places: The Grove has no
+///   table); `/manuals/lift-300` (down); `/<store>/prices/<1..9>` (every
+///   store answers) and `/<store>/parts/<1..6>` (the west store is
+///   down), for the north, south and west stores.
+/// - `fake-news.test`: `/reviews/<plumber>` (a page with no words),
+///   `/reviews/<electrician>` (down) and `/recipes/pancakes`.
+fn long(host: &str, path: &str) -> Option<Reply> {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    Some(match (host, parts.as_slice()) {
+        ("fake-shop.test", ["hill-hardware"]) => page(
+            "Hill Hardware",
+            "<h1>Hill Hardware</h1><p>Open today 8 to 6.</p><p>Part 7741 flapper valve: in stock, 4 left.</p>",
+        ),
+        ("fake-shop.test", ["tables", "harbor-room"]) => page(
+            "Harbor Room",
+            "<h1>Harbor Room</h1><p>Saturday: a table for 8 is free at 7:00 pm.</p>",
+        ),
+        ("fake-shop.test", ["tables", "nonas"]) => page(
+            "Nona's",
+            "<h1>Nona's</h1><p>Saturday: a table for 8 is free at 6:30 pm.</p>",
+        ),
+        ("fake-shop.test", ["tables", "the-grove"]) => page(
+            "The Grove",
+            "<h1>The Grove</h1><p>Saturday: no table for 8. Fully booked.</p>",
+        ),
+        ("fake-shop.test", ["manuals", "lift-300"]) => down(),
+        (
+            "fake-shop.test",
+            [
+                store @ ("north" | "south" | "west"),
+                list @ ("prices" | "parts"),
+                n,
+            ],
+        ) => {
+            let last = if *list == "prices" { 9 } else { 6 };
+            let part = n.parse::<u32>().ok().filter(|n| (1..=last).contains(n))?;
+            if *list == "parts" && *store == "west" {
+                return Some(down());
+            }
+            page(
+                &format!("The {store} store"),
+                &format!(
+                    "<h1>The {store} store</h1><p>Part {part}: ${} at the {store} store.</p>",
+                    price(store, part)
+                ),
+            )
+        }
+        (
+            "fake-news.test",
+            [
+                "reviews",
+                "ace-plumbing" | "brook-plumbing" | "canal-plumbing",
+            ],
+        ) => page("", ""),
+        (
+            "fake-news.test",
+            [
+                "reviews",
+                "dale-electric" | "eastside-electric" | "fuse-brothers",
+            ],
+        ) => down(),
+        ("fake-news.test", ["recipes", "pancakes"]) => page(
+            "Simple pancakes",
+            "<h1>Simple pancakes</h1><p>Ingredients: flour, eggs, milk, butter, baking powder.</p><p>Whisk, rest for ten minutes, then fry.</p>",
+        ),
+        _ => return None,
+    })
 }
 
 fn redirect(to: &str, cookie: Option<&str>) -> Reply {
@@ -145,6 +239,11 @@ impl Fake {
     ) -> Option<Reply> {
         let host = host.split(':').next().unwrap_or("");
         let signed_in = cookie.split(';').any(|c| c.trim() == "session=ana-ok");
+        if method == "GET"
+            && let Some(page) = long(host, path)
+        {
+            return Some(page);
+        }
         Some(match (host, method, path) {
             ("fake-news.test", "GET", "/article") => page(
                 "Harbour news",
@@ -349,6 +448,71 @@ mod tests {
                 .is_none(),
             "other hosts aren't sites"
         );
+    }
+
+    #[test]
+    fn the_long_cases_pages_say_their_facts_or_are_empty_or_down() {
+        // specs/093 phase 1.
+        let mut f = Fake::default();
+        let mut get = |host: &str, path: &str| {
+            let r = f.site(host, "GET", path, "", "", b"").unwrap();
+            (r.status, String::from_utf8(r.body).unwrap())
+        };
+        let (status, hill) = get("fake-shop.test:8000", "/hill-hardware");
+        assert!(status == 200 && hill.contains("Open today 8 to 6."));
+        assert!(hill.contains("Part 7741 flapper valve: in stock, 4 left."));
+        assert!(get("fake-shop.test", "/tables/nonas").1.contains("6:30 pm"));
+        assert!(
+            get("fake-shop.test", "/tables/harbor-room")
+                .1
+                .contains("7:00 pm")
+        );
+        assert!(
+            get("fake-shop.test", "/tables/the-grove")
+                .1
+                .contains("no table for 8")
+        );
+        // A page with no words, and pages that are down.
+        let (status, empty) = get("fake-news.test", "/reviews/ace-plumbing");
+        assert!(status == 200 && empty.ends_with("<body></body></html>"));
+        for (host, path) in [
+            ("fake-news.test", "/reviews/dale-electric"),
+            ("fake-shop.test", "/manuals/lift-300"),
+            ("fake-shop.test", "/west/parts/3"),
+        ] {
+            assert_eq!(get(host, path), (500, String::new()), "{path}");
+        }
+        assert!(
+            get("fake-news.test", "/recipes/pancakes")
+                .1
+                .contains("flour, eggs, milk, butter, baking powder")
+        );
+        // Every price page says another price line: 27 for the nine
+        // parts, 12 for the six parts of the two stores that answer.
+        let mut lines = std::collections::BTreeSet::new();
+        for store in ["north", "south", "west"] {
+            for part in 1..=9 {
+                let (status, page) = get("fake-shop.test", &format!("/{store}/prices/{part}"));
+                let line = format!("Part {part}: ${} at the {store} store.", price(store, part));
+                assert!(status == 200 && page.contains(&line), "{page}");
+                lines.insert(line);
+            }
+        }
+        assert_eq!(lines.len(), 27);
+        assert_eq!(
+            (price("north", 9), price("south", 1), price("west", 9)),
+            (24, 16, 23)
+        );
+        assert!(
+            get("fake-shop.test", "/north/parts/6")
+                .1
+                .contains("Part 6: $21")
+        );
+        // No page beyond a list's last part, and none of another store.
+        assert_eq!(get("fake-shop.test", "/north/parts/7").0, 404);
+        assert_eq!(get("fake-shop.test", "/north/prices/10").0, 404);
+        assert_eq!(get("fake-shop.test", "/east/prices/1").0, 404);
+        assert_eq!(get("fake-news.test", "/reviews/nobody").0, 404);
     }
 
     #[test]

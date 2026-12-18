@@ -242,8 +242,7 @@ the prompt offers none) for every stored call of the person's yes, and
 `cx.on_yes()` says so. An action with choices offers no
 standing rule (the walk refuses it): a rule would allow it with nothing
 chosen. `schedule.propose` is the first. `counts: false` marks a change
-to sesh's own record of the run it is called in (`goal.checkpoint`,
-`schedule.nothing`): its entry is kept as a read, so a status line never
+to sesh's own record of the run it is called in (`schedule.nothing`): its entry is kept as a read, so a status line never
 lists it as a change made and it is never "already made".
 
 An action's arguments are a Rust type (`core::input::Args`:
@@ -338,8 +337,8 @@ order:
    run; a read never is (d20), and the conformance walk refuses a read
    declared `ChatRun`. The granted features' before-a-call hooks (§12)
    may answer a call "already done" here, with one audit row, an entry
-   `repeated` and no attempt. In a goal's run, a change an earlier run
-   of the goal made is answered "already done" the same way (§6).
+   `repeated` and no attempt. In a job's run, a change an earlier run
+   of the job made is answered "already done" the same way (§6).
 4. **Gate**, only when the actor is an agent and the action is a
    change (d5), after its `check` if it declares one (a refusal there is
    audited and nobody is asked), and only if it asks for these
@@ -535,9 +534,9 @@ call (`cx::not_holding`). Make the call first, then write.
 ```rust
 pub struct Run {
     pub id: RunId, pub owner: Owner, pub agent: AgentId,
-    pub started_by: StartedBy,   // Chat{chat: Option<_>} | Schedule{id} | Goal{id} | Answer{ask}
-    pub source_kind: SourceKind, // Chat | Schedule | Goal: an answer's run has its first run's
-    pub source: String,          // the chat's, schedule's or goal's id
+    pub started_by: StartedBy,   // Chat{chat: Option<_>} | Schedule{id} | Job{id} | Answer{ask}
+    pub source_kind: SourceKind, // Chat | Schedule | Job: an answer's run has its first run's
+    pub source: String,          // the chat's, schedule's or job's id
     pub feature: Option<String>, // the feature whose source made it due
     pub chat: Option<String>, pub follows: Option<RunId>,
     pub state: RunState,         // Queued | Running | Ended(End)
@@ -553,7 +552,7 @@ pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::r
 }
 // What a source may ask of the core through its Cx (never an agent's):
 //   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now
-//   cx.cancel_runs(kind, id)        // its runs of that schedule or goal end cancelled, their asks withdrawn
+//   cx.cancel_runs(kind, id)        // its runs of that schedule or job end cancelled, their asks withdrawn
 //                                   // (an agent's call only as the stored call of the person's yes)
 //   cx.tell(Tell { agent, chat, words, card, notify })  // a note in the person's chat, posted by the core
 //   cx.record_status(kind, id) -> Status  // every run of it, from the record alone
@@ -601,9 +600,21 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   owner's activity. Never in the audit log, a log or a notification.
 - A chat's run is recorded like any other. Its entries carry no
   summary: the person saw the chat.
-- The check that a goal already made a change reads the record
+- **The gate's record** (`run_calls`, specs/093, ADR 0089 d1, d2): one
+  row per tool call an agent makes in a run, written by the agent's
+  surface (§14), never by a feature: the registry's ids (empty for a
+  name that is no tool's), whether it reads, whether it counts against
+  the sitting, a hash of the tool and its arguments, the gate's label
+  (`failed`, `empty`, `cut`, `repeat`, `asked`, `none`, or `closed`
+  for a call answered and not made; null while the call is under way),
+  a hash of the result, whether this call closed the sitting by
+  repeating, and the first 600 characters of the result (`held`) for a
+  background run, and for a chat's run of an agent granted a feature
+  that takes long work. No argument is kept, and a refusal's words
+  never are. The rows go with their run.
+- The check that a job already made a change reads the record
   (kernel, step 3; never for a read or a `repeat_safe` change). A
-  goal's next run and an answer's run are told what was done so far,
+  job's next run and an answer's run are told what was done so far,
   from the record (`status::so_far`), bounded, under the core's
   untrusted header.
 - A background run that ends with an unanswered ask ends
@@ -612,14 +623,14 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   saving that login on its card queues the run's follow-up as a yes
   does (d19); declining it settles the run (`waiting_on = 'declined'`)
   and starts nothing. A source learns which with `cx.waiting(run)`: a
-  goal waiting on a declined or expired ask carries on by itself.
+  job waiting on a declined or expired ask carries on by itself.
 - A source's notes (`cx.tell`): its fixed words and one of its cards, in
   the core's `notes` table, posted after the results by the same path
   (the chat, else the main chat; in order; held while the chat can't be
   reached), the text erased once posted, and `Notification::Noted` (who
   and where, nothing else) when asked. A schedule's end, its extension's
-  offer and its pause are notes; a goal stopped at a limit is one.
-- A goal's posted status covers every run of the goal (the record of
+  offer and its pause are notes; a job stopped at a limit is one.
+- A job's posted status covers every run of the job (the record of
   all its runs); any other run's, that run's.
 - `Posting::PostWith(card)` puts the source's card first among what
   rides on the result (a schedule's card about that schedule).
@@ -646,7 +657,7 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   owner is notified who posted where.
 - `Kernel::prune_runs` deletes ended runs past `runs_keep_days` with
   their records, never one in progress, queued, or waiting to post.
-- Tables: `runs` and `run_entries` are the core's; `goals` and
+- Tables: `runs`, `run_entries` and `run_calls` are the core's; `jobs` and
   `schedules` belong to their features. They are defined fresh (d30):
   nothing is renamed or migrated.
 
@@ -729,7 +740,7 @@ pub enum Effect {
   the run ends `Waiting`. Answered later with yes, the core runs the
   stored call and starts one follow-up run `StartedBy::Answer`, begun
   by what began the first and told what that run did from its record:
-  a chat's posts in that chat; a goal's is its next run; a schedule's
+  a chat's posts in that chat; a job's is its next run; a schedule's
   finishes that run's work, unless a later run of the same schedule
   has started since, in which case nothing starts and the next run is
   told the outcome. A declined or expired ask starts nothing (d19).
@@ -1036,8 +1047,18 @@ The vector column names no size.
   (`Kernel::end_chat`). The eval's harness plays both the chat app and
   the runtime with them, so an agent's `execute` has its run in
   progress; the stack tier's test-stack groups call an agent's tools the
-  same way (`Stack::in_run`). A household's gateway answers 404 (ADR
-  0043 d32, ledger L-ISO-090; the strict stack proves it).
+  same way (`Stack::in_run`). For a job's sittings (specs/093 FR-057,
+  FR-063) the eval also takes an agent's background runs in the
+  runtime's place: `POST /admin/test/run` with `{agent}` makes one pass
+  of the scheduler and answers the run it would send that agent's
+  runtime, with its messages, or `{run: null}`; `POST
+  /admin/test/run/end` with `{agent, run, reply}` gives the run its
+  reply; `POST /admin/test/clock` with `{forward}` tells the gateway's
+  time that many seconds later (a week at most), so a wait need not be
+  waited out. Ending a test chat runs the features' after-turn hooks
+  and answers what the turn showed. A household's gateway answers 404
+  to all of them (ADR 0043 d32, ADR 0089, ledger L-ISO-090; the strict
+  stack proves it).
 - The core's own commands are listed and run in the same shape:
   `rules` (`list`, `allow`, `deny`, `revoke`; `sesh rules allow ana
   --action browser.submit --site shop.example --sends_to shop.example`), a person's standing
@@ -1182,13 +1203,47 @@ owner-scoped tables under the policy and granted to
   people's port: who waits for whom for which action, nothing else; GET
   only, no frame); its answer decides nothing. A cancelled request stops
   at once.
+- **The gate** (`core/agents/observe.rs`; specs/093 FR-001 to FR-009,
+  FR-033; ADR 0089 d1, d2): every result an agent receives is read in
+  code at the surface that builds it (an action's tool, `execute`, the
+  executor's `/call`), in every kind of run. A sitting is one run. A
+  call takes its place in the sitting before it is made
+  (`observe::reserve`, with the run's row locked, so calls made at once
+  are counted one after another and a restart loses no count); with
+  none left of `Settings::calls` (ten; `[sitting] calls`, 4 to 40), or
+  once one call has brought back one result three times, calls are
+  closed: the call is answered with the closed line, kept as `closed`
+  and not made. A call that came back gets exactly one label, the
+  first that fits of `failed` (refused or errored), `asked`, `empty`
+  (a read whose result holds nothing: null, an empty text, an empty
+  list, or an object whose lists are all empty and that has no text of
+  its own; or the feature's own rule, `Feature::empties`), `repeat`
+  (the same tool and arguments brought back the same result earlier in
+  the sitting), `cut` (longer than its room, or the result says so:
+  `cut`, `more` or `truncated` is `true`) and `none`. The gateway's
+  lines stand first in the result, before the untrusted header, in
+  this order: the label's line, the hand-over line (on the call
+  numbered `Settings::hand_over`, six, in a chat's or a schedule's run;
+  never on a `cut` result), "Two calls are left this sitting." and the
+  closed line. Each is fixed words; the only slot is the name of the
+  tool that takes long work (`Feature::takes`), from the registry, for
+  an agent granted that feature in a run that may hand over. That tool
+  is never counted, works once calls are closed, and gets no label:
+  its answers are the gateway's own words. A script is not a call of
+  its own, but none starts once calls are closed; each call it makes
+  takes its place, `/call` answers with the lines in `gate` beside `ok`
+  (429 for a call not made), and `execute`'s reply is labelled from how
+  the script ended and carries the lines its calls brought about the
+  sitting. The gate changes nothing about outside text. The runtime
+  keeps only a fixed ceiling of its own on a turn's steps, above any
+  budget, and is told nothing of the count.
 - **The executor's `/call`** (`agents/call.rs`), bound only when an
   agent is granted scripts: the capability, only
   from an address the agent's executor's host resolves to, then
   `Kernel::act` as `Kernel::agent_in(agent, run)`. A missing, forged,
   expired, revoked or used-up capability, an agent's token, or another
   peer is refused and audited (no address, no capability). The script
-  gets `{ok, result}` only. The executor's wire format uses the
+  gets `{ok, result}` and the gate's lines for the call (`gate`). The executor's wire format uses the
   vocabulary's words: a call is `{feature, action, args}`, and a script
   is sent with the agent's `features` (`sesh_core::OfferedFeature`,
   each with its `actions`).

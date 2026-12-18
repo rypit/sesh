@@ -81,6 +81,8 @@ found) and up to 10 places, each's name, coordinates and distance_km or distance
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[Setting {
         key: UNITS,
         about: Words::new(

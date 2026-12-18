@@ -100,6 +100,7 @@ fn block(b: &Block, ck: Ck) -> String {
                 .map(|l| format!("<li>{}</li>", l.html_at(ck)))
                 .collect::<String>()
         ),
+        Block::Track(stages) => track(stages, ck),
         Block::Details {
             key,
             summary,
@@ -224,8 +225,33 @@ fn quote(o: &Outside, ck: Ck) -> String {
     )
 }
 
+/// Steps down one line, each with its mark: a job's, or a plan's.
+fn track(stages: &[Stage], ck: Ck) -> String {
+    format!(
+        "<ol class=track>{}</ol>",
+        stages
+            .iter()
+            .map(|s| {
+                let p = |l: &Option<Line>| {
+                    l.as_ref()
+                        .map(|l| format!("<p>{}</p>", l.html_at(ck)))
+                        .unwrap_or_default()
+                };
+                format!(
+                    "<li class={}><span class=m></span><b>{}</b>{}{}</li>",
+                    s.mark.class(),
+                    s.title.html_at(ck),
+                    p(&s.about),
+                    p(&s.under)
+                )
+            })
+            .collect::<String>()
+    )
+}
+
 fn value(v: &Value, ck: Ck) -> String {
     match v {
+        Value::Track(stages) => track(stages, ck),
         Value::Outside(o) => o.html(),
         Value::Lines(ls) => lines(ls),
         Value::Quote(o) => quote(o, ck),
@@ -685,6 +711,61 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
             one(Block::Steps(vec![Line::from("One"), Line::from(o("two"))])),
             "<ol class=steps><li>One</li><li><bdi dir=auto>two</bdi></li></ol>"
         );
+        // A job's steps: the mark is a class of the style's own, and a
+        // title, what it is for and what is under it are lines.
+        assert_eq!(
+            one(Block::Track(vec![
+                Stage {
+                    mark: Mark::Proven,
+                    title: Line::from(o("Find <b>flights</b>")),
+                    about: Some(Line::from(o("Two options"))),
+                    under: Some(Line::from("2 reads brought back something new")),
+                },
+                Stage {
+                    mark: Mark::Running,
+                    title: Line::from("Final Review"),
+                    about: None,
+                    under: None,
+                },
+            ])),
+            "<ol class=track><li class=proven><span class=m></span><b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b>\
+<p><bdi dir=auto>Two options</bdi></p><p>2 reads brought back something new</p></li>\
+<li class=running><span class=m></span><b>Final Review</b></li></ol>"
+        );
+        // The same steps as a fact's value: a plan put to the person,
+        // drawn as the job will be.
+        assert_eq!(
+            one(Block::Fields(vec![Fact::new(
+                "The plan",
+                Value::Track(vec![Stage {
+                    mark: Mark::Open,
+                    title: Line::from(o("Find <b>flights</b>")),
+                    about: Some(Line::from(o("Two options"))),
+                    under: None,
+                }])
+            )])),
+            "<dl class=fields><div><dt>The plan</dt><dd><ol class=track><li class=open><span class=m></span>\
+<b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b><p><bdi dir=auto>Two options</bdi></p></li></ol></dd></div></dl>"
+        );
+        for m in [
+            Mark::Open,
+            Mark::Running,
+            Mark::Proven,
+            Mark::Stuck,
+            Mark::Skipped,
+            Mark::Waiting,
+        ] {
+            let rule = format!(".track .{}", m.class());
+            // Not started and waiting are both the notch.
+            let notch = matches!(m, Mark::Open | Mark::Waiting);
+            assert!(notch || STYLE.contains(&rule), "no {rule}");
+        }
+        // The arc turns by the style alone, and is still for a person
+        // who asked for less motion (specs/093 FR-050).
+        assert!(STYLE.contains("@keyframes turn{to{transform:rotate(1turn)}}"));
+        assert!(STYLE.contains(
+            "@media (prefers-reduced-motion:reduce){.track .running .m{animation:none}}"
+        ));
         let more = Icon::ExpandMore.html();
         assert_eq!(
             one(Block::Details {

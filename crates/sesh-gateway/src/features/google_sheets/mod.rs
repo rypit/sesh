@@ -26,6 +26,7 @@ mod client;
 #[cfg(test)]
 mod tests;
 
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
     Prompt, Sample, SampleAbout, Schema, Searches, Shows, Surfaces, ToolIn, Whose, Words,
@@ -85,6 +86,7 @@ macro_rules! asked {
             done: Words::new($done),
             check: Some($check),
             counts: true,
+            in_job: InJob::Bound,
         })
     };
 }
@@ -351,9 +353,20 @@ sees the change.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "read",
+        when: Some(no_cells),
+        sample: r#"{"id":"s1","range":"A1:B2","rows":[],"cut":false}"#,
+    }],
+    takes: None,
     settings: &[],
     session: None,
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),
 };
+
+/// A range with no cell in it (specs/093 FR-004).
+fn no_cells(v: &serde_json::Value) -> bool {
+    crate::core::agents::observe::no_rows(v, "rows")
+}

@@ -767,7 +767,7 @@ mod tests {
             "The reranking model (a number or a name) [bge-reranker-v2-m3]",
             "bge-m3 makes vectors of 1024 numbers (measured)",
             "[32768]",
-            "[memory,library,web,weather,places,news,docs,files,browser,schedule,goal]",
+            "[memory,library,web,weather,places,news,docs,files,browser,schedule,job]",
         ] {
             assert!(printed.contains(part), "{part}: {printed}");
         }

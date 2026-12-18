@@ -23,6 +23,7 @@ mod tests;
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::data;
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Deferred, Does, Feature, FileSource, Hooks,
     Rights, Schema, SchemaStep, Searches, Setting, Surfaces, ToolIn, Whose, Words,
@@ -89,6 +90,7 @@ are cut, and say so).",
                 done: Words::new("filed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(upload),
@@ -136,6 +138,8 @@ takes one; the file itself never comes back.",
         handler: finish,
     }],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[Setting {
         key: MAX_MB,
         about: Words::new("The largest file docs.upload files, in megabytes."),

@@ -8,10 +8,14 @@
 //! the run the execution belongs to. An agent's token is not accepted in
 //! a capability's place.
 //!
-//! The script gets the result only; what the core said of the call's
-//! effects and the agent's notices are kept for the `execute` reply.
+//! The script gets the result and the gate's lines for it (`gate`,
+//! specs/093 FR-003); what the core said of the call's effects, the
+//! agent's notices and the gate's lines about the sitting are kept for
+//! the `execute` reply.
 
 use super::Surface;
+use super::mcp::NO_RECORD;
+use super::observe::{self, Back, Before, Label, Tool};
 use crate::core::audit::{Entry, Outcome as Logged, Who, summarize};
 use crate::core::kernel::Kernel;
 use axum::Json;
@@ -122,6 +126,31 @@ impl Surface {
                 Err(_) => refuse(503, "audit log unavailable; call not completed"),
             };
         }
+        // The gate (specs/093 FR-003): a script's call takes its place in
+        // the sitting as any call does, and its answer carries the
+        // gateway's lines in `gate`. A run that has ended is the
+        // kernel's to refuse.
+        let record = k.directory.agent(&grant.agent.0);
+        let run = k.running_run(&grant.agent, grant.run).await;
+        let gate = match (&record, &run) {
+            (Some(record), Some(run)) => {
+                let tool = Tool::of(k.registry, feature, action, &args);
+                match k.gate_before(run, &tool).await {
+                    Ok(Before::Go(place)) => Some((record, run, tool, place)),
+                    Ok(Before::Closed(why)) => {
+                        let line = k.shut_line(record, run, why);
+                        self.caps
+                            .gate(&grant.execution, std::slice::from_ref(&line));
+                        return Reply {
+                            status: 429,
+                            body: json!({"ok": false, "error": line, "gate": [line]}),
+                        };
+                    }
+                    Err(_) => return refuse(503, NO_RECORD),
+                }
+            }
+            _ => None,
+        };
         let who = Kernel::agent_in(grant.agent.clone(), grant.run);
         let written = args.to_string();
         match k.act(&who, feature, action, args).await {
@@ -135,13 +164,47 @@ impl Surface {
                     o.told.iter().map(|w| w.text()).collect(),
                     o.notices.iter().map(|w| w.text()).collect(),
                 );
-                Reply {
-                    status: 200,
-                    body: json!({"ok": true, "result": o.result}),
+                let mut body = json!({"ok": true, "result": o.result});
+                if let Some((record, run, tool, place)) = gate {
+                    let back = Back {
+                        failed: false,
+                        asked: observe::asked(&o.result),
+                        line: false,
+                        cut: false,
+                        hold: k.holds(record, run),
+                        result: o.result,
+                    };
+                    let (label, lines) = k.gate_after(record, run, &tool, place, back).await;
+                    self.said(&grant.execution, label, &lines);
+                    body["gate"] = json!(lines);
                 }
+                Reply { status: 200, body }
             }
-            Err(r) => refuse(r.status, &r.message),
+            Err(r) => {
+                let mut reply = refuse(r.status, &r.message);
+                if let Some((record, run, tool, place)) = gate {
+                    let back = Back {
+                        failed: true,
+                        asked: false,
+                        line: tool.takes,
+                        cut: false,
+                        hold: false,
+                        result: Value::String(r.message),
+                    };
+                    let (label, lines) = k.gate_after(record, run, &tool, place, back).await;
+                    self.said(&grant.execution, label, &lines);
+                    reply.body["gate"] = json!(lines);
+                }
+                reply
+            }
         }
+    }
+
+    /// Keeps the lines about the sitting (all but the label's own) for
+    /// the script's `execute` reply: the model reads them there.
+    fn said(&self, execution: &str, label: Label, lines: &[String]) {
+        let own = usize::from(label.line().is_some());
+        self.caps.gate(execution, lines.get(own..).unwrap_or(&[]));
     }
 }
 

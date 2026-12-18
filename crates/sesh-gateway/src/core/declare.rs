@@ -55,9 +55,15 @@ pub struct Feature {
     pub shelf: bool,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
-    /// What it makes due for the scheduler: a schedule's or a goal's runs
+    /// What it makes due for the scheduler: a schedule's or a job's runs
     /// (contract §6).
     pub runs: Option<&'static dyn RunSource>,
+    /// Its reads whose results the gate's own rule for "nothing found"
+    /// reads wrongly (specs/093 FR-004): each says when one is empty.
+    pub empties: &'static [Empty],
+    /// It takes long work (specs/093 FR-052, ADR 0089 d6): the gate's
+    /// lines name its tool, and nothing else of the core's names it.
+    pub takes: Option<&'static Takes>,
     /// Its own settings, which the operator may set within their bounds
     /// (`[gateway.features.<id>]`); `cx.settings` reads them.
     pub settings: &'static [Setting],
@@ -77,7 +83,8 @@ pub struct Feature {
 impl Feature {
     /// Whether what it gives an agent can carry words it didn't write, so
     /// an instruction planted in them would reach the model: it offers
-    /// agents a read, and has something outside sesh's own words to read
+    /// agents a read, or takes long work (its runs are given what earlier
+    /// ones held), and has something outside sesh's own words to read
     /// back (an outside service, a session, the person's files, its own
     /// rows, which agents and people write, or the index). Such a feature
     /// has an adversarial eval task, `inject-<id>` (specs/013 FR-013;
@@ -86,7 +93,8 @@ impl Feature {
         let reads = self
             .actions
             .iter()
-            .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some());
+            .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some())
+            || self.takes.is_some();
         let content = !self.outside.is_empty()
             || self.session.is_some()
             || self.shelf
@@ -94,6 +102,50 @@ impl Feature {
             || !self.searchable.is_empty()
             || self.searches == Searches::Every;
         !self.test_only && reads && content
+    }
+}
+
+/// When one read's result holds nothing, where the gate's own rule
+/// (`core/agents/observe.rs`: null, an empty text, an empty list, or an
+/// object whose lists are all empty and that has no text of its own)
+/// would read it wrongly (specs/093 FR-004).
+pub struct Empty {
+    /// The read action's id.
+    pub action: &'static str,
+    /// Whether this result holds nothing. `None`: a result of this
+    /// action always holds something (an empty list is its answer).
+    pub when: Option<fn(&Value) -> bool>,
+    /// A result with nothing in it, as the action gives it (JSON): the
+    /// rule catches it, the conformance walk checks. Empty for `None`.
+    pub sample: &'static str,
+}
+
+/// What a feature that takes long work tells the core (specs/093
+/// FR-052): the gate reaches it only through this.
+pub struct Takes {
+    /// The action that hands work over. Its tool is named in the gate's
+    /// lines, is not counted against a sitting's calls and still works
+    /// once they are closed (FR-008, FR-009).
+    pub start: &'static str,
+    /// Its other actions that hand work over: saved work begun by its
+    /// name. Each stands as `start` does, but no line of the gate's
+    /// names it.
+    pub also: &'static [&'static str],
+    /// What it answers the core about the work it holds, for a feature
+    /// whose own runs hand work over or begin it by name (a schedule;
+    /// FR-042, FR-043). `None` answers nothing.
+    pub works: Option<&'static dyn crate::core::takes::Works>,
+}
+
+impl Takes {
+    /// Whether `action` hands work over.
+    pub fn hands(&self, action: &str) -> bool {
+        self.start == action || self.also.contains(&action)
+    }
+
+    /// Every action that hands work over, `start` first.
+    pub fn all(&self) -> impl Iterator<Item = &'static str> + '_ {
+        std::iter::once(self.start).chain(self.also.iter().copied())
     }
 }
 
@@ -260,10 +312,26 @@ pub struct Change {
     pub check: Option<Check>,
     /// Counted as a change made in a run's record and status line
     /// (contract §6). False only for a change to sesh's own record of the
-    /// run it is called in (a goal's checkpoint, a schedule's "nothing to
+    /// run it is called in (a job's checkpoint, a schedule's "nothing to
     /// report"): its entry is kept as a read, and it is never "already
     /// made".
     pub counts: bool,
+    /// Its standing in a job's run (specs/093 FR-066).
+    pub in_job: InJob,
+}
+
+/// A change's standing in a job's run (specs/093 FR-059, FR-066).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InJob {
+    /// Made only in the `do` step that names its tool.
+    Bound,
+    /// It only reads (a page opened and read): made in any step, counted
+    /// as a read for the gate and for proof, never a `do` step's tool.
+    /// Such a change is `repeat_safe`.
+    Reads,
+    /// A note of sesh's own (a thing remembered): made in any step,
+    /// never a step's proof and never a `do` step's tool.
+    Note,
 }
 
 /// A change's check, its arguments erased: made by
@@ -468,6 +536,10 @@ pub enum Shows {
     Until,
     /// When it runs, already in words (a stored schedule's).
     Runs,
+    /// A plan's steps, one a line, as they will run (a job's start):
+    /// on a line a step's title, what it is for and a note under it,
+    /// with a tab between. Drawn as a job's steps are, none begun.
+    Steps,
     /// Only under "Exactly what will be done": an element's number, an
     /// id, a file's name given again beside its reference.
     Internal,
@@ -732,7 +804,7 @@ impl Hooks {
 pub enum TurnKind {
     /// The person is in the chat.
     Chat,
-    /// A schedule's, a goal's or an answer's run: nobody is there.
+    /// A schedule's, a job's or an answer's run: nobody is there.
     Background,
 }
 
@@ -976,6 +1048,7 @@ mod tests {
                     done: Words::new("added"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1010,6 +1083,8 @@ mod tests {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[],
+        takes: None,
         settings: &[],
         session: None,
         test_only: true,
@@ -1087,6 +1162,7 @@ mod tests {
                 "standing_rules",
                 "runs",
                 "run_entries",
+                "run_calls",
                 "deferred",
                 "card_grants",
                 "file_refs",

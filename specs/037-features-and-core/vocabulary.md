@@ -94,12 +94,12 @@ for background work only; a chat turn leaves none.
 - A **chat**: the person sends a message. *Today*: `gw/relay.rs`.
 - A **schedule**: the clock says so. *Today*: the `schedule` connector
   and `gw/schedule/`.
-- A **goal**: an errand that takes several runs; it holds what remains
-  and starts the next run until it is done. *Today*: a long task
+- A **job**: longer work as a list of steps (specs/093); it holds what
+  remains and starts the next run until it is done. *Today*: a long task
   (`long_tasks`, the `task` connector, `gw/task/`), worked in "pieces".
 
 **Scheduler.** The part of the core that starts the runs no message
-starts (a schedule's, a goal's): one at a time, never during a chat's
+starts (a schedule's, a job's): one at a time, never during a chat's
 run. A peer of the chat relay.
 *Today*: `schedule::scheduler`, started in `gw/main.rs`.
 
@@ -182,7 +182,7 @@ constitution's workflow say "feature NNN" for this today; they will say
 stays in the code (`Connector`, `CONNECTOR_NAMES`) until the spec's
 tasks move it.
 
-**Task, piece, step, check.** Today's words for a goal, a goal's run,
+**Task, piece, step, check.** Today's words for a job, a job's run,
 an entry in a run's record, and a schedule's run that reads a watched
 page. "Task" also names the `tasks` table, which holds runs. They stay
 in the code until the spec's tasks move them.

@@ -39,6 +39,7 @@ use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Ta
 use crate::core::cx::{
     AgentId, CardRef, Cx, Effect, FileRef, Notice, Outcome, Refusal, SessionRef,
 };
+use crate::core::declare::InJob;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
@@ -94,6 +95,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(add),
@@ -129,6 +131,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(remove),
@@ -174,6 +177,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("sent"),
                 check: Some(crate::checked!(send_check)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(send),
@@ -190,6 +194,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(touch),
@@ -206,6 +211,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(later),
@@ -229,6 +235,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("pinned"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::ChatRun),
@@ -267,6 +274,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("forgotten"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(forget),
@@ -283,6 +291,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(seen),
@@ -320,6 +329,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("kept"),
                 check: None,
                 counts: true,
+                in_job: InJob::Note,
             }),
             surfaces: BOTH,
             run: crate::typed!(note),
@@ -336,6 +346,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(unnote),
@@ -504,6 +515,8 @@ pub(crate) static PROBE: Feature = Feature {
         handler: mark,
     }],
     runs: Some(&SOURCE),
+    empties: &[],
+    takes: None,
     settings: &[],
     session: None,
     test_only: true,
@@ -1030,8 +1043,8 @@ const RUN_WORDS: Words = Words::new("This is a probe run. Do what the request sa
 
 fn due_of(r: &crate::core::data::Row) -> Due {
     Due {
-        kind: if r.get::<_, String>("kind") == "goal" {
-            Background::Goal
+        kind: if r.get::<_, String>("kind") == "job" {
+            Background::Job
         } else {
             Background::Schedule
         },
@@ -1040,6 +1053,7 @@ fn due_of(r: &crate::core::data::Row) -> Due {
         words: RUN_WORDS,
         request: r.get("request"),
         chat: r.get("chat"),
+        look: None,
     }
 }
 
@@ -1101,11 +1115,11 @@ impl RunSource for Runs {
         e: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>> {
         Box::pin(async move {
-            // A goal waits on its ask, and is due again after a failure;
+            // A job waits on its ask, and is due again after a failure;
             // anything else has run.
             let state = match (&e.kind, &e.end) {
-                (Background::Goal, End::Waiting(_)) => "waiting",
-                (Background::Goal, End::Failed) => "due",
+                (Background::Job, End::Waiting(_)) => "waiting",
+                (Background::Job, End::Failed) => "due",
                 _ => "ran",
             };
             let r = cx

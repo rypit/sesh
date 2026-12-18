@@ -62,6 +62,8 @@ day's date, max/min, precipitation, summary.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[Setting {
         key: UNITS,
         about: Words::new(

@@ -27,6 +27,7 @@ mod client;
 #[cfg(test)]
 mod tests;
 
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
     Prompt, Sample, SampleAbout, Schema, Searches, Shows, Surfaces, ToolIn, Whose, Words,
@@ -98,6 +99,7 @@ macro_rules! asked {
             done: Words::new($done),
             check: Some($check),
             counts: true,
+            in_job: InJob::Bound,
         })
     };
 }
@@ -449,6 +451,29 @@ a few words if wanted. Google tells the organizer.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[
+        crate::core::declare::Empty {
+            action: "free",
+            when: None,
+            sample: r#""#,
+        },
+        crate::core::declare::Empty {
+            action: "events",
+            when: Some(crate::core::agents::observe::nothing_and_no_more),
+            sample: r#"{"events":[],"more":false}"#,
+        },
+        crate::core::declare::Empty {
+            action: "find",
+            when: Some(crate::core::agents::observe::nothing_and_no_more),
+            sample: r#"{"events":[],"more":false}"#,
+        },
+        crate::core::declare::Empty {
+            action: "calendars",
+            when: Some(crate::core::agents::observe::nothing_and_no_more),
+            sample: r#"{"calendars":[],"more":false}"#,
+        },
+    ],
+    takes: None,
     settings: &[],
     session: None,
     test_only: false,

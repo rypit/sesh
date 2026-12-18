@@ -38,7 +38,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
         "SESH_GATEWAY_TEST_FEATURES",
         Place::ComposeRelax,
-        "the gateway's refusal of the test-only features, and of the eval's test chat route (`/admin/test/chat`, ADR 0043 d32)",
+        "the gateway's refusal of the test-only features, and of the eval's test routes (`/admin/test/chat`, and for a job's sittings `/admin/test/run` and `/admin/test/clock`; ADR 0043 d32, ADR 0089)",
     ),
     (
         "egress_allow",

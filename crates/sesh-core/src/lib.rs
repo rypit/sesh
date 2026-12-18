@@ -894,6 +894,23 @@ mod tests {
     }
 
     #[test]
+    fn a_sittings_calls_default_and_are_bounded() {
+        // specs/093 FR-055: ten calls a sitting (4 to 40), the hand-over
+        // line at the sixth (2 to the calls a sitting).
+        let s = GatewaySettings::default();
+        assert_eq!((s.sitting.calls, s.sitting.hand_over), (10, 6));
+        let set: GatewaySettings = toml::from_str("[sitting]\ncalls = 8\nhand_over = 8").unwrap();
+        assert!(set.validate().is_ok());
+        for (calls, hand_over) in [(3, 2), (41, 6), (10, 1), (10, 11)] {
+            let g = GatewaySettings {
+                sitting: SittingSettings { calls, hand_over },
+                ..Default::default()
+            };
+            assert!(g.validate().is_err(), "{calls} {hand_over}");
+        }
+    }
+
+    #[test]
     fn schedule_settings_default_and_validate() {
         // specs/022 data-model.md, "Outside the database".
         let s = GatewaySettings::default();
@@ -1064,6 +1081,9 @@ pub struct GatewaySettings {
     /// Schedules' limits (specs/022 data-model.md).
     #[serde(default)]
     pub schedules: ScheduleSettings,
+    /// The calls of one sitting (specs/093 FR-055).
+    #[serde(default)]
+    pub sitting: SittingSettings,
     /// The household's time zone, an IANA name, for schedules' times of
     /// day (specs/022 research R8). Unset means UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1107,6 +1127,27 @@ impl Default for ScheduleSettings {
             run_secs: 300,
             webui_url: "http://open-webui:8080".into(),
             chat_url: "http://127.0.0.1:3000".into(),
+        }
+    }
+}
+
+/// One sitting's calls (specs/093 FR-007, FR-033, FR-055): a sitting is
+/// one run, a chat's or a job's step, and the gateway counts its calls.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SittingSettings {
+    /// The calls a sitting may make before tool calls close.
+    pub calls: u32,
+    /// The call whose result says the work is taking more than one
+    /// sitting.
+    pub hand_over: u32,
+}
+
+impl Default for SittingSettings {
+    fn default() -> Self {
+        SittingSettings {
+            calls: 10,
+            hand_over: 6,
         }
     }
 }
@@ -1479,6 +1520,7 @@ impl Default for GatewaySettings {
             login_failures_per_minute: d_login_failures(),
             audit: AuditSettings::default(),
             schedules: ScheduleSettings::default(),
+            sitting: SittingSettings::default(),
             time_zone: None,
             identity: IdentitySettings::default(),
             own_addresses: vec![],
@@ -1552,6 +1594,13 @@ impl GatewaySettings {
         }
         if a.operator_topic.is_empty() {
             bail!("audit.operator_topic can't be empty");
+        }
+        let g = &self.sitting;
+        if !(4..=40).contains(&g.calls) {
+            bail!("gateway.sitting.calls must be 4-40");
+        }
+        if !(2..=g.calls).contains(&g.hand_over) {
+            bail!("gateway.sitting.hand_over must be 2 to gateway.sitting.calls");
         }
         let d = &self.schedules;
         if !(10..=3600).contains(&d.run_secs) {

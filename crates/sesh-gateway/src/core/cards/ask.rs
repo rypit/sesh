@@ -29,8 +29,8 @@
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
 use super::model::{
-    Action, Block, CallLabel, CallRow, Card, Fact, FileType, FileView, Pick, PickInput,
-    ScheduleView, SiteView, Style, Target, Value as Shown,
+    Action, Block, CallLabel, CallRow, Card, Fact, FileType, FileView, Mark, Pick, PickInput,
+    ScheduleView, SiteView, Stage, Style, Target, Value as Shown,
 };
 use super::{Opened, bad};
 use crate::core::data::AgentRef;
@@ -48,7 +48,7 @@ const RULE_NOTE: Words = Words::new(
     "A rule covers every call of this action within that scope, whatever else the call says, for 90 days.",
 );
 
-/// Under the question of an ask a goal's or schedule's run made: the
+/// Under the question of an ask a job's or schedule's run made: the
 /// person is answering away from the chat the work started in.
 const DURING: Words =
     Words::new("Your agent asked this while working on its own, outside any chat.");
@@ -143,7 +143,7 @@ pub(in crate::core) struct AskFile {
     pub size: i64,
 }
 
-/// The goal or schedule whose run made an ask, outside any chat
+/// The job or schedule whose run made an ask, outside any chat
 /// (specs/091).
 #[derive(Clone, Debug)]
 pub(in crate::core) struct During {
@@ -171,7 +171,7 @@ pub(in crate::core) struct AskView<'a> {
     /// reference a field holds (a field may hold a list of them); `None`
     /// for a reference that names none (gone, expired, another's).
     pub files: Vec<Option<AskFile>>,
-    /// The goal or schedule whose run asked; `None` for a chat's ask.
+    /// The job or schedule whose run asked; `None` for a chat's ask.
     pub during: Option<During>,
 }
 
@@ -325,13 +325,37 @@ fn shown_as(kind: Shows, v: &Value) -> Shown {
     match (kind, v) {
         (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
         (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
+        (Shows::Steps, Value::String(s)) => Shown::Track(s.lines().map(planned).collect()),
         _ => Shown::Lines(value_lines(v, kind.escape())),
+    }
+}
+
+/// One line of a plan as a step not yet begun: its title, what it is
+/// for and a note under it, with a tab between, each outside text.
+fn planned(line: &str) -> Stage {
+    let mut parts = line.split('\t');
+    let mut part = || {
+        parts
+            .next()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| Line::from(Outside::whole(p, FieldKind::Other)))
+    };
+    Stage {
+        mark: Mark::Open,
+        title: part().unwrap_or_default(),
+        about: part(),
+        under: part(),
     }
 }
 
 /// Every outside text a shown value holds, for the look-alike check.
 fn outsides(v: &Shown) -> Vec<&Outside> {
     match v {
+        Shown::Track(stages) => stages
+            .iter()
+            .flat_map(|s| std::iter::once(&s.title).chain(&s.about).chain(&s.under))
+            .flat_map(Line::outsides)
+            .collect(),
         Shown::Outside(o) | Shown::Quote(o) => vec![o],
         Shown::Lines(ls) => ls.iter().collect(),
         Shown::Site(s) => vec![&s.address],
@@ -395,10 +419,10 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         let shown = shown_as(d.kind, &Value::String(d.value.clone()));
         facts.push(Fact::new(d.label.clone(), shown));
     }
-    // Which goal or schedule asked, before anything else (specs/091).
+    // Which job or schedule asked, before anything else (specs/091).
     if let Some(d) = &v.during {
         let label = match d.kind {
-            crate::core::runs::Background::Goal => Words::new("Your goal"),
+            crate::core::runs::Background::Job => Words::new("Your job"),
             crate::core::runs::Background::Schedule => Words::new("Your schedule"),
         };
         let value = match &d.name {
@@ -722,7 +746,7 @@ impl Kernel {
         .flatten()
     }
 
-    /// Which goal or schedule a run is one of, named by the feature whose
+    /// Which job or schedule a run is one of, named by the feature whose
     /// source made it due, read as the person in a transaction of theirs
     /// that is always rolled back; `None` for a chat's run (specs/091).
     async fn during_of(&self, o: &Opened, run: &crate::core::runs::Run) -> Option<During> {

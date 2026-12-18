@@ -19,6 +19,7 @@ mod client;
 mod tests;
 
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::declare::InJob;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Hooks, KeyField, Print, Prompt,
@@ -126,6 +127,7 @@ summary.",
                 done: Words::new("added"),
                 check: Some(crate::checked!(check_add)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL_AND_COMMAND,
             run: crate::typed!(add),
@@ -142,6 +144,7 @@ summary.",
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: COMMAND,
             run: crate::typed!(remove),
@@ -165,6 +168,12 @@ summary.",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "latest",
+        when: Some(no_items),
+        sample: r#"{"feed":"The Pier","items":[],"more":false}"#,
+    }],
+    takes: None,
     settings: &[
         Setting {
             key: MAX_FEEDS,
@@ -324,4 +333,10 @@ fn remove<'a>(cx: &'a mut Cx<'_>, args: ByName) -> BoxFuture<'a, Result<Outcome,
         client::delete(cx, &a, f).await?;
         Ok(Outcome::result(json!({"removed": f.name})))
     })
+}
+
+/// A feed with nothing new (specs/093 FR-004); its name is not news.
+fn no_items(v: &serde_json::Value) -> bool {
+    crate::core::agents::observe::no_rows(v, "items")
+        && v.get("more") != Some(&serde_json::Value::Bool(true))
 }

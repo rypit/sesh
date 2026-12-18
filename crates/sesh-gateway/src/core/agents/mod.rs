@@ -28,6 +28,7 @@ pub mod auth;
 pub mod call;
 pub mod caps;
 pub mod mcp;
+pub mod observe;
 pub mod status;
 
 use super::declare::{Does, Feature, ToolIn};

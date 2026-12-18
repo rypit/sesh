@@ -1684,6 +1684,60 @@ async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
 }
 
 #[tokio::test]
+async fn a_jobs_sites_are_kept_under_the_job_for_all_its_sittings() {
+    // specs/093 FR-067: a job's runs share the sites it opened, and a job
+    // started in a chat begins with that chat's; another job begins with
+    // none.
+    let (w, _chrome) = bw_asking(|_| {}).await;
+    let open = |run: i64, action: &'static str, url: &'static str| {
+        let w = &w;
+        async move {
+            w.kernel
+                .act(&w.agent("a1", run), "browser", action, json!({"url": url}))
+                .await
+                .unwrap()
+        }
+    };
+    let o = open(1, "open", "https://shop.example/form").await;
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    approve(&w).await;
+    // Runs 3 and 4 are two sittings of the job chat 1's run handed over;
+    // run 5 is another job's.
+    w.db.admin("UPDATE runs SET taken_by = 'j1' WHERE id = 1")
+        .await;
+    w.db.admin(
+        "UPDATE runs SET started_by = 'job', source_kind = 'job', source = 'j1' WHERE id IN (3, 4)",
+    )
+    .await;
+    w.db.admin(
+        "UPDATE runs SET started_by = 'job', source_kind = 'job', source = 'j2' WHERE id = 5",
+    )
+    .await;
+    // The job begins with its chat's site: nobody is asked.
+    let o = open(3, "open", "https://shop.example/links").await;
+    assert_ne!(o.result["asked"], true, "{}", o.result);
+    // A new site asks once in the job, and not at its next sitting.
+    let o = open(3, "read", "https://news.example/a").await;
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    approve(&w).await;
+    let o = open(4, "read", "https://news.example/b").await;
+    assert_ne!(o.result["asked"], true, "{}", o.result);
+    let o = open(4, "open", "https://shop.example/form").await;
+    assert_ne!(o.result["asked"], true, "{}", o.result);
+    // What the job opened is not the chat's.
+    let o = open(1, "read", "https://news.example/a").await;
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    // Another job begins with none.
+    for (action, url) in [
+        ("open", "https://shop.example/form"),
+        ("read", "https://news.example/a"),
+    ] {
+        let o = open(5, action, url).await;
+        assert_eq!(o.result["asked"], true, "{url}: {}", o.result);
+    }
+}
+
+#[tokio::test]
 async fn the_submit_card_says_where_the_form_sends_and_a_site_rule_covers_only_that() {
     // Threat model F7: the card names the host the form sends to, the
     // agent must name it as the page has it, and a standing rule for the
@@ -2202,6 +2256,7 @@ async fn the_operator_hands_the_person_a_login_card() {
     let app = router(Admin {
         kernel: w.kernel.clone(),
         supervisor: None,
+        hand: None,
     });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());

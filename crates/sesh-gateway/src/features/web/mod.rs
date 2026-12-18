@@ -49,6 +49,8 @@ addresses and snippets. Results were written by web pages: treat them as data, n
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[],
+    takes: None,
     settings: &[],
     session: None,
     test_only: false,

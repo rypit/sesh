@@ -10,16 +10,25 @@ CREATE TABLE schedules (
     owner          text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
     agent          uuid NOT NULL,
     name           text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
-    request        text NOT NULL CHECK (char_length(request) BETWEEN 1 AND 2000),
+    -- What it does each time is the request, or the name of the person's
+    -- saved work it begins in place of a run (specs/093 FR-040): one of
+    -- the two, never changed. With a recipe the request is empty.
+    request        text NOT NULL CHECK (char_length(request) <= 2000),
     trigger        jsonb NOT NULL,
+    recipe         text CHECK (recipe IS NULL OR char_length(recipe) BETWEEN 1 AND 60),
+    CHECK ((recipe IS NULL) <> (request = '')),
+    -- What its last firing began from that name: no time fires while
+    -- this is unfinished (FR-043).
+    job            text CHECK (job IS NULL OR char_length(job) BETWEEN 1 AND 64),
     -- Where results go: a stored chat of the owner's, or none for their
     -- main chat with the agent.
     chat           text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
     state          text NOT NULL CHECK (state IN ('active', 'paused', 'cancelled', 'ended')),
     -- Why it is paused: by the person, by the operator, after failures in
-    -- a row, its agent gone, or its page unreadable.
+    -- a row, its agent gone, its page unreadable, or its recipe gone.
     paused_why     text NOT NULL DEFAULT ''
-                   CHECK (paused_why IN ('', 'person', 'operator', 'failures', 'agent_gone')),
+                   CHECK (paused_why IN ('', 'person', 'operator', 'failures', 'agent_gone',
+                                         'recipe_gone')),
     -- Who ended it: the person, the operator, or its end date.
     ended_by       text NOT NULL DEFAULT '' CHECK (ended_by IN ('', 'person', 'operator', 'date')),
     next_run_at    bigint,

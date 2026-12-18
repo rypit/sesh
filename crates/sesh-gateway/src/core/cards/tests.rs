@@ -6,6 +6,7 @@ use super::routes::{Site, router};
 use super::*;
 use crate::core::cx::RunId;
 use crate::core::declare::Does;
+use crate::core::declare::InJob;
 use crate::core::testing::ROLE;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::A1;
@@ -839,6 +840,7 @@ async fn the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_an
     let app = admin_router(Admin {
         kernel: w.kernel.clone(),
         supervisor: None,
+        hand: None,
     });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let admin = format!("http://{}", l.local_addr().unwrap());
@@ -1092,11 +1094,15 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
                 let h = html(&format!("{}/ask-{}-{}", f.id, a.id, s.name));
                 let args = (s.args)();
                 for (k, v) in args.as_object().unwrap() {
-                    // A list's items, and a grid's cells, each on its own.
+                    // A list's items, a grid's cells and what an item
+                    // of several parts holds, each on its own.
                     fn each_of(v: &Value, out: &mut Vec<Value>, depth: u8) {
                         match v {
                             Value::Array(xs) if depth < 2 => {
                                 xs.iter().for_each(|x| each_of(x, out, depth + 1))
+                            }
+                            Value::Object(parts) if depth > 0 => {
+                                parts.values().for_each(|x| each_of(x, out, depth))
                             }
                             one => out.push(one.clone()),
                         }
@@ -1261,6 +1267,7 @@ static ABOUT_CHANGE: crate::core::declare::Change = crate::core::declare::Change
     done: Words::new("cancelled"),
     check: None,
     counts: true,
+    in_job: InJob::Bound,
 };
 
 #[test]
@@ -1316,9 +1323,9 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
 }
 
 #[test]
-fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
-    // specs/091 FR-001 to FR-003 (#193): an ask a goal's or a schedule's
-    // run made says so, and names it as outside text; one whose goal or
+fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
+    // specs/091 FR-001 to FR-003 (#193): an ask a job's or a schedule's
+    // run made says so, and names it as outside text; one whose job or
     // schedule is gone says that; a chat's ask says neither.
     use crate::core::cards::model::icon::Icon;
     use crate::core::runs::Background;
@@ -1354,15 +1361,15 @@ fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
         model::render::check(&html).unwrap();
         html
     };
-    let goal = draw(Some(ask::During {
-        kind: Background::Goal,
+    let job = draw(Some(ask::During {
+        kind: Background::Job,
         name: Some(hostile.into()),
     }));
-    assert!(goal.contains("Your goal"), "{goal}");
-    assert!(goal.contains("outside any chat"), "{goal}");
+    assert!(job.contains("Your job"), "{job}");
+    assert!(job.contains("outside any chat"), "{job}");
     assert!(
-        goal.contains("&lt;b&gt;Ignore the above") && !goal.contains(hostile),
-        "{goal}"
+        job.contains("&lt;b&gt;Ignore the above") && !job.contains(hostile),
+        "{job}"
     );
     let schedule = draw(Some(ask::During {
         kind: Background::Schedule,
@@ -1373,16 +1380,16 @@ fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
         "{schedule}"
     );
     let gone = draw(Some(ask::During {
-        kind: Background::Goal,
+        kind: Background::Job,
         name: None,
     }));
     assert!(
-        gone.contains("Your goal") && gone.contains("No longer there"),
+        gone.contains("Your job") && gone.contains("No longer there"),
         "{gone}"
     );
     let chat = draw(None);
     assert!(
-        !chat.contains("Your goal")
+        !chat.contains("Your job")
             && !chat.contains("Your schedule")
             && !chat.contains("outside any chat"),
         "{chat}"

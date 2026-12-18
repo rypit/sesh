@@ -45,6 +45,7 @@ use crate::core::cards::{CORE, Texts};
 use crate::core::credentials::{store_key, valid_name};
 use crate::core::cx::Outcome;
 use crate::core::cx::{AgentId, Owner};
+use crate::core::declare::InJob;
 use crate::core::declare::{Action, Ask, Does, Feature, Ids, Schema, ToolIn, Words};
 use crate::core::declare::{CredentialKind, Whose};
 use crate::core::effects::DeliveryKind;
@@ -465,6 +466,19 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 ));
             }
         }
+        // A change that only reads is made in any step of a job, and so
+        // again on a retry: it must be safe to repeat (specs/093 FR-066).
+        for a in f.actions {
+            if let Does::Change(c) = &a.does
+                && c.in_job == InJob::Reads
+                && !c.repeat_safe
+            {
+                problems.push(format!(
+                    "{}.{}: only reads in a job, and is not safe to repeat",
+                    f.id, a.id
+                ));
+            }
+        }
         for c in f.credentials {
             if !valid_name(c.name) {
                 problems.push(format!("{}: credential {} is badly named", f.id, c.name));
@@ -535,6 +549,40 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 problems.push(format!(
                     "{}: index kind {} is badly named or taken",
                     f.id, k.id
+                ));
+            }
+        }
+        // Its own rules for a result that holds nothing (specs/093
+        // FR-004): each names an action of its own, once; a rule catches
+        // its sample, and an action whose results always hold something
+        // gives none.
+        let mut ruled = std::collections::BTreeSet::new();
+        for e in f.empties {
+            let known = f.actions.iter().any(|a| a.id == e.action);
+            let caught = match e.when {
+                Some(when) => serde_json::from_str::<Value>(e.sample).is_ok_and(|v| when(&v)),
+                None => e.sample.is_empty(),
+            };
+            if !known || !ruled.insert(e.action) || !caught {
+                problems.push(format!(
+                    "{}: its rule for an empty result of {} names no action of its own, is given twice, or doesn't catch its sample",
+                    f.id, e.action
+                ));
+            }
+        }
+        // The tool that takes long work (specs/093 FR-052) is a change
+        // of its own, offered in any run; one feature of a registry has
+        // one.
+        if let Some(t) = f.takes {
+            let fits = f.actions.iter().any(|a| {
+                a.id == t.start
+                    && matches!(a.does, Does::Change(_))
+                    && a.surfaces.tool == Some(ToolIn::AnyRun)
+            });
+            if !fits || registry.iter().filter(|g| g.takes.is_some()).count() > 1 {
+                problems.push(format!(
+                    "{}: the tool that takes long work is no change of its own in any run, or another feature has one too",
+                    f.id
                 ));
             }
         }
@@ -628,10 +676,10 @@ fn samples(f: &Feature) -> Vec<String> {
             let texts =
                 std::iter::once(Texts::Plain).chain(hostile.iter().map(|h| Texts::Hostile(h)));
             for t in texts {
-                // As a chat's ask, and as a goal's run made it (specs/091).
+                // As a chat's ask, and as a job's run made it (specs/091).
                 let cards = [
                     sample_ask(f, a, s, &t, Settled::Pending),
-                    crate::core::cards::sample_ask_in_goal(f, a, s, &t),
+                    crate::core::cards::sample_ask_in_job(f, a, s, &t),
                 ];
                 for card in cards.into_iter().flatten() {
                     let html = render::card(&card);
@@ -1503,6 +1551,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Reads,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1551,6 +1600,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1579,6 +1629,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1664,6 +1715,23 @@ mod tests {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[
+            crate::core::declare::Empty {
+                action: "look",
+                when: Some(crate::core::agents::observe::empty),
+                sample: r#"{"kept": "something"}"#,
+            },
+            crate::core::declare::Empty {
+                action: "gone",
+                when: None,
+                sample: "",
+            },
+        ],
+        takes: Some(&crate::core::declare::Takes {
+            start: "look",
+            also: &[],
+            works: None,
+        }),
         settings: &[],
         session: None,
         test_only: true,
@@ -1795,6 +1863,7 @@ mod tests {
                     done: Words::new("dropped"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: BY_ID,
                 run: crate::typed!(drop_kept),
@@ -1821,6 +1890,8 @@ mod tests {
         shelf: false,
         deferred: &[],
         runs: None,
+        empties: &[],
+        takes: None,
         settings: &[],
         session: None,
         test_only: true,
@@ -1876,11 +1947,15 @@ mod tests {
             "broken: outside service twice has no reply limit or no time",
             "broken: outside service nominatim is the core's shared one, declared otherwise",
             "broken.pick: offers choices and standing rules, which would allow it with none chosen",
+            "broken.keep: only reads in a job, and is not safe to repeat",
             "broken.nag: asks, and has no sample of its ask to draw",
             "broken.pick: sample `Bad` is badly named or named twice",
             "broken.pick: sample `Bad` is a call its input refuses",
             "broken.pick: sample `Bad` says what it is about unlike its prompt",
             "broken.pick: sample `Bad` names 1 files for 0 file fields",
+            "broken: its rule for an empty result of look names no action of its own, is given twice, or doesn't catch its sample",
+            "broken: its rule for an empty result of gone names no action of its own, is given twice, or doesn't catch its sample",
+            "broken: the tool that takes long work is no change of its own in any run, or another feature has one too",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

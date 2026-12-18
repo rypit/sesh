@@ -68,6 +68,12 @@ and text (long articles are cut, and say so).",
     shelf: false,
     deferred: &[],
     runs: None,
+    empties: &[crate::core::declare::Empty {
+        action: "article",
+        when: Some(no_article),
+        sample: r#"{"title":"Pier","text":""}"#,
+    }],
+    takes: None,
     settings: &[],
     session: None,
     test_only: false,
@@ -117,4 +123,9 @@ fn article<'a>(cx: &'a mut Cx<'_>, args: Article) -> BoxFuture<'a, Result<Outcom
             client::article(cx, &path, &args.path).await?,
         ))
     })
+}
+
+/// An article with no text (specs/093 FR-004); its title is not it.
+fn no_article(v: &serde_json::Value) -> bool {
+    v.is_object() && crate::core::agents::observe::no_text(v, "text")
 }

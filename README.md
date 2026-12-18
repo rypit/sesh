@@ -50,7 +50,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | `files` | read files you attach in the chat, and hand files back as cards | |
 | `browser` | its own sandboxed Chromium: read pages, log in for you, download; you watch and take over in the chat | submitting a form, uploading a file |
 | `schedule` | do something again on a schedule, or when a page changes, while you're away | setting one up, cancelling one |
-| `goal` | carry on an errand that takes longer than one reply | |
+| `job` | do longer work as a list of steps, one at a time, and show each step as it is proven | starting one, with the plan on the card |
 | `google_calendar` | read your calendar | adding, changing or removing an event |
 | `google_mail` | read your mail and write drafts | a send, unless a rule of yours covers exactly its recipients; archiving, labelling or trashing a thread |
 | `google_contacts` | find your contacts | adding, changing or removing one, every time |
@@ -59,7 +59,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | `google_slides` | read a presentation, slide by slide | every change, with every word on the card |
 
 Google features act on your own account once you connect it; see
-[Google](#google) under Try it. Schedules and goals are tested on the
+[Google](#google) under Try it. Schedules and jobs are tested on the
 stub model only so far ([#70](https://github.com/rypit/sesh/issues/70)).
 
 ## Architecture
@@ -251,6 +251,13 @@ needs no internet and leaves the stack's gateway and audit log
 untouched. Results are kept under `~/.local/share/sesh/evals/`, for
 `sesh eval list`, `compare` and `show`. Run it whenever you change the
 model behind an alias.
+
+Twelve of the tasks are long cases: requests a person might make that
+take one run, two, or a job of several steps (a quote asked for by
+mail, a price watched for a day). Each is run three times, since a
+small model does not plan the same way twice, and scored from the
+gateway's own record, never by a model. `sesh eval --only long` runs
+them alone, `--only <task>` one task, and `--times <n>` sets how often.
 
 An agent acts by calling its features' tools. To let one also send a
 script that uses several tools in one turn, grant it scripts (`sesh

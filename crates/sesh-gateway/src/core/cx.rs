@@ -130,7 +130,7 @@ impl Chosen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOf {
     pub id: RunId,
-    /// A chat's, a schedule's or a goal's (an answer's run has its first
+    /// A chat's, a schedule's or a job's (an answer's run has its first
     /// run's kind).
     pub kind: super::runs::SourceKind,
     /// Whether the person started it with a message: a chat's run, not an
@@ -139,6 +139,19 @@ pub struct RunOf {
     /// The stored chat it is in or posts to, if it has one: a chat's own,
     /// or the one a background run's result goes to.
     pub chat: Option<String>,
+    /// What a feature keeps under where the call is made: `chat:<id>` in
+    /// a stored chat, `job:<id>` in every run of one job (specs/093
+    /// FR-067), `run:<id>` in any other run.
+    pub under: String,
+    /// The job whose run it is, if it is one's.
+    job: Option<String>,
+}
+
+impl RunOf {
+    /// The job whose run it is, if it is one's.
+    pub(in crate::core) fn job(&self) -> Option<&str> {
+        self.job.as_deref()
+    }
 }
 
 /// An agent of the owner: its id and its display name.
@@ -289,11 +302,21 @@ impl<'a> Cx<'a> {
 
     /// This `Cx`, in `run`.
     pub(in crate::core) fn in_run(mut self, run: &super::runs::Run) -> Self {
+        let chat = run.chat.clone().filter(|c| !c.is_empty());
+        let job = (run.source_kind == super::runs::SourceKind::Job && !run.source.is_empty())
+            .then(|| run.source.clone());
+        let under = match (&run.source_kind, &chat, &job) {
+            (super::runs::SourceKind::Chat, Some(chat), _) => format!("chat:{chat}"),
+            (_, _, Some(job)) => format!("job:{job}"),
+            _ => format!("run:{}", run.id.0),
+        };
         self.run = Some(RunOf {
             id: run.id,
             kind: run.source_kind,
             by_chat: run.is_chat(),
-            chat: run.chat.clone().filter(|c| !c.is_empty()),
+            chat,
+            under,
+            job,
         });
         if self.agent.is_none() {
             self.agent = self.k.agent_of(self.owner, &run.agent.0);
