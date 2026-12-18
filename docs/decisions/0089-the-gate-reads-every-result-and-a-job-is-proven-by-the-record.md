@@ -1,0 +1,129 @@
+# 0089. The gate reads every result, and a job is proven by the record
+
+- **Status**: Proposed
+- **Date**: 2026-12-18
+- **Feature**: specs/093-jobs-and-the-gate
+- **Supersedes / Amends**: ADR 0043 (the run kinds; what a feature may
+  declare; where a tool result is built), ADR 0060, 0069 and 0087 where
+  they say "goal" (a job's run takes its place). The number 0088 was
+  used by a draft that was closed and is skipped.
+
+## Context
+
+sesh has no reliable way to finish long work. A run is one sitting,
+limited inside the untrusted runtime. A goal is a string of sittings
+that ends when the agent stops saying it isn't finished, with a short
+agent-written note as its only memory between them. Nothing reads a
+tool result before the model does.
+
+sesh runs on a small local model. The research in
+`specs/093-jobs-and-the-gate/research.md` finds that such models handle
+short chains and fail long ones, loop, fill gaps with plausible things
+and report success that did not happen, and that a prompt telling them
+to plan and then execute makes them worse. The person asked for a loop
+of think, call and read with a strong gate on what is read; for quick
+and complex work to be told apart by complexity, not by trigger words
+or size; for one set of words; for a schedule to be only a time; and
+for work that succeeded to be reusable.
+
+This touches principle V (what a job may do without asking), principle
+VI (a plan and a recipe are agent-written), a component boundary (the
+runtime's step limit; what the core asks of a feature) and the threat
+model (a plan written after reading outside text).
+
+## Decision
+
+1. **The gate is the core's, and nothing skips it.** Every result an
+   agent receives is built through one module, `core/agents/observe.rs`,
+   which gives it one label in code (failed, empty, cut, repeat, asked
+   or none) and puts the gateway's fixed line for that label before the
+   untrusted header. No model decides a label and no outside word
+   enters a line. A read action may declare what empty looks like for
+   it; there is a default. The kernel's own word "gate", for the check
+   on a change, is unchanged.
+2. **The gateway owns the count of calls in a run.** It closes calls at
+   the budget and at the second repeat, by answering without making
+   them. The runtime keeps only a fixed ceiling; nothing it counts is
+   relied on.
+3. **Long work is a job, and `job` is a feature.** It takes the place of
+   `goal`, which is removed whole with no migration (ADR 0043 d30). The
+   core's run kinds are chat, schedule and job. Only what cannot be a
+   feature is in the core: the gate, the budget, the run kind, and the
+   guard of d5.
+4. **Progress is the gateway's.** A step is marked proven only from the
+   gateway's record of that step's runs, by a rule for its kind. No
+   action and no reply lets an agent mark, finish or skip a step; only
+   the person skips. Final Review is the gateway's check followed by a
+   run with no tools.
+5. **A job grants nothing.** A change in a job's run is authorised,
+   gated, asked and audited as the same change in a chat's run, under
+   the person's standing rules as they are. A plan, a recipe and a
+   press of Start are never a yes to a change. The guard against a
+   change made twice across runs, which main has for a goal, is the
+   job's.
+6. **The core names no feature when it hands work over.** A feature
+   that takes long work declares it (`Feature::takes`, in the pattern of
+   ADR 0084's `knows`). Through that declaration only, the core's
+   hand-over line names the feature's tool, a run that used up its
+   calls is offered to it, and a schedule starts saved work by name.
+   The core asks only a feature the agent is granted; with none, the
+   line names no tool and a schedule with a recipe pauses.
+7. **A plan and a recipe are agent-written content.** Their shape is
+   checked in code each time they are used. They reach a model only on
+   the job page, as untrusted content under the core's header, and a
+   card shows them only as `Outside`. A recipe is saved only on the
+   person's press, from a job whose every step was proven.
+8. **Quick and complex are told apart in code, with no model call.**
+   Once from the plan's shape when the model offers one, and once from
+   the gateway's count when it doesn't. No message is classified before
+   its run.
+9. **A wait is the gateway's.** It repeats one read the plan names, on
+   a timer no faster than a schedule may run, through the kernel as the
+   agent's own call, with no model run. What a look brings back goes on
+   the job page marked as outside data.
+10. **No new concept for outside text.** A result's content is marked
+    as untrusted data, as today. Because a job carries no approval
+    (d5), nothing new needs protecting from it.
+
+## Consequences
+
+- Every chat gets the gate, jobs or not: a failed call, an empty read
+  and a repeated call are each said plainly before the model answers.
+- A job is slower than a model working freely: one step a sitting, and
+  each sitting starts from the job page alone.
+- Proof is as strong as its kind. A `do`, an `ask` and a `wait` are
+  strongly proven. A `find` shows that something was read, and a
+  `write` only that a note exists; the card says which.
+- A plan handed over in the middle of a run is written after the model
+  has read outside results, so a page can shape a plan. What bounds it:
+  d5, the person's rules on every change, and the plan shown on a card
+  before it starts (the spec's decision 1).
+- Nothing checks the reply of a quick run. The gate tells the model
+  what happened; whether it says so is to be measured.
+- The goal feature, its tables, cards, tools and words are gone, and
+  the ADRs that name a goal's run are read as a job's.
+- The runtime's instructions lose their words about goals and gain
+  none about planning: the plan is a tool.
+
+## Alternatives considered
+
+- **Classify every message with a model call before its run.** Adds a
+  call and a wait to every quick question, and asks a small model for a
+  judgement before it has seen anything. The count in d8 catches what
+  the model does not offer.
+- **Let the agent report its own progress** (a tool that marks a step
+  done and names its evidence). Spends calls from a small budget, loses
+  the work when the report is forgotten, and trusts the party the
+  research says reports success that did not happen.
+- **Approve a job's changes once, on its start card.** Lets a change
+  run later without asking, on the strength of a plan a model wrote,
+  and then needs a rule to protect that approval from outside text.
+- **Jobs in the core.** Would let the core name its own hand-over tool
+  and skip d6. It also grows the core by a schema, cards and tools that
+  the feature contract already carries.
+- **Plan, then execute, inside one sitting.** The research found it
+  made every tested model worse.
+- **As many steps a sitting as fit.** Faster. It brings back the long
+  chain inside a sitting, and makes proof for one step depend on calls
+  made for another. Left until there are timings from a real model.
+- **A plan with no start card.** The spec's decision 1; the person's.

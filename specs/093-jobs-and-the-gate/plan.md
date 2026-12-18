@@ -1,0 +1,104 @@
+# Plan: Jobs and the gate
+
+Draft. Nothing here is built. The paths are main's as read at commit
+5ecf621; each is checked again when its phase starts.
+
+## Constitution Check
+
+- I (the control plane is the only trusted zone): the plan, the marks,
+  the proof and the call budget are kept and decided by the gateway.
+  The runtime stays stateless and loses the one count it kept (its
+  step limit becomes a ceiling). Strengthened.
+- II (one way out): no new way out. A wait's look is the agent's own
+  call through the kernel. Complies.
+- III (agents never see secrets): no secret is added, read or shown.
+  No change.
+- IV (per-user isolation): every job, step, note and recipe row has an
+  owner derived from the calling agent, under forced row-level
+  security; the conformance walk covers each action from each surface.
+  Complies.
+- V (side effects need approval): a job grants nothing and adds no way
+  to skip an ask (FR-036). The guard against a change made twice moves
+  from goals to jobs (FR-038). Complies; ADR 0089 d5.
+- VI (agent-authored content never becomes trusted implicitly): a plan,
+  a step's words, a note and a recipe are agent-written. Their shape is
+  checked in code each time, they reach the model only as untrusted
+  content, and a card shows them only as `Outside`. The model can never
+  mark its own work as done (FR-016). Strengthened.
+- VII (local-first), IX (swappable inference): no model call is added
+  to a quick question and none needs a hosted model. The numbers are
+  settings because they depend on the model. Complies.
+- VIII (adopt before build): no new component and no new dependency.
+  The component map in `crates/sesh-cli/tests/principles.rs` does not
+  change.
+- X (every guarantee is executable): each requirement has a test
+  written first (`tasks.md`): unit tests for the gate's labels, kernel
+  tests for the guard and the budget, feature tests for plans, proof
+  and movement, card fixtures, conformance, eval tasks with stub
+  scripts, and one stack test with the real runtime.
+
+No violation to justify.
+
+## Where it lands
+
+### The core
+
+- `core/agents/observe.rs` (new): the gate. `label(outcome, record)`,
+  the fixed lines, the repeat count and the budget for a run. Pure
+  functions over the outcome and the run's entries, so each label has a
+  unit test with no database.
+- `core/agents/mcp.rs` (`Surface::direct`, `execute`) and
+  `core/agents/call.rs`: build every result through `observe`, line
+  first, then the untrusted header and the body as today.
+- `core/declare.rs`: a read action may declare its rule for empty
+  (FR-004). `Feature::takes` (ADR 0089 d6).
+- `core/takes.rs` (new, in the shape of `core/known.rs`): what the core
+  asks the feature that takes long work: the tool its hand-over line
+  names, a run that used up its calls, and starting saved work by name
+  for a schedule.
+- `core/runs/`: `SourceKind::Job` and `Background::Job` in place of
+  `Goal`; the budget recorded with the run; `already_made` asks about a
+  job; `status.rs` keeps `so_far` for a follow-up run only.
+- `core/kernel/mod.rs`: `repeated` guards a job's run (FR-038).
+- `core/cards/model/`: `Block::Steps` takes a state for each step;
+  `render.rs` draws the marks; `style.css` gains the line, the circles
+  and the turning arc, with the reduced-motion rule. No script.
+- `runtime/src/agent.js`: `MAX_STEPS` becomes a ceiling above the
+  gateway's budgets. The runtime is told no budget: the gateway closes
+  calls itself (FR-008).
+
+### The feature `job`
+
+One folder, `features/job/`, in the shape of the others: `mod.rs` (the
+declaration), `actions.rs` (`start`, `run`, and the operator's `page`,
+`list`, `stop`), `plan.rs` (the shape check and the complexity check,
+pure), `proof.rs` (pure, over a step's entries), `moves.rs` (what
+happens when a run ends), `source.rs` (its `RunSource`), `store.rs`,
+`schema.sql`, `cards.rs` (start, tracker, continue, recipe), `tests.rs`.
+Its tools are `job_start` and `job_run`. Its fake is not needed (it
+reaches nothing outside); its eval tasks are FR-056's.
+
+### The feature `schedule`
+
+Its what gains a recipe's name. When one with a recipe fires, it asks
+the core (`cx.takes`) to start that saved work; it names no feature.
+
+### Removed
+
+`features/goal/`, its registry line, `SourceKind::Goal`,
+`Background::Goal`, `goal.checkpoint`, the goal's cards and fixtures and
+their screenshots, the goal's eval tasks, and the words about goals in
+the runtime's instructions, `AGENTS.md`, `README.md`,
+`docs/architecture/solutions-architecture.md` and the diagram.
+
+### Not touched
+
+How the kernel authorises, asks and audits; standing rules; the secret
+store; the link check; every other feature's code.
+
+## Order
+
+The phases in `tasks.md` are each useful alone and each tested with no
+real model: unit tests on pure functions, the stub's scripted
+conversations, and scenario files in the job page's shape. Phases 1
+and 2 are worth having whatever is decided about the rest.

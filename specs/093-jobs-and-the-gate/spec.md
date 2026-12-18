@@ -1,0 +1,492 @@
+# Spec: Jobs and the gate: how sesh finishes long work
+
+- **Feature**: 093-jobs-and-the-gate
+- **Date**: 2026-12-18
+- **Status**: Draft. Nothing in it is built. Three decisions are the
+  person's; they are listed under "Open decisions" and marked where
+  they bind a requirement.
+- **Decision**: ADR 0089 (the gate is the core's and progress is the
+  gateway's; `job` takes `goal`'s place; amends ADR 0043)
+- **Builds on**: specs/037 (runs, cards, features and the core),
+  specs/022 (schedules), specs/047 (a tool's words), specs/090 (links
+  in a reply), specs/091 (an ask made outside a chat)
+- **Research and tests**: `research.md` beside this file; the stand-in
+  test in `standin/`
+- **Numbers**: 092 and ADR 0088 were used by a draft that was closed
+  (PR 222) and are skipped.
+
+## Why
+
+sesh has no way to finish long work reliably. A chat run is one sitting
+of at most ten steps, counted inside the untrusted runtime. A goal is a
+string of such sittings that is finished when the agent stops saying it
+isn't, and whose only memory between sittings is a short note the agent
+writes. Nothing reads a tool result before the model does, so a failed
+call, an empty search and a call made for the third time all look alike
+to it.
+
+sesh runs on a small local model. The research (`research.md`) says the
+same thing from several sides: small models are good at short chains
+and bad at long ones, they loop, they fill a missing thing with a
+plausible one, and they say work is done that isn't. Telling a model in
+its prompt to plan first and then execute makes it worse.
+
+So sesh never asks the model to do long work in one sitting, and never
+asks it whether the work is done:
+
+- Code in the gateway reads every tool result before the model does and
+  says in fixed words what happened. That is the gate.
+- Work too complex for one sitting is a job: a short plan whose steps
+  each fit one sitting. The gateway keeps the plan and ticks a step
+  only when its own record of that step proves it.
+- A quick question stays one run, with no model call added before it.
+- A schedule only says when. What it starts is quick or a job.
+- A job that ends with every step proven can be saved as a recipe and
+  run again.
+
+## The words
+
+| Word | What it is | On main |
+|---|---|---|
+| run | One sitting: the model thinks, calls a tool, reads the result and repeats until it replies or reaches a limit | exists |
+| gate | Code in the gateway that reads every tool result before the model does, labels it and holds a few hard rules | new |
+| job | Work too complex for one run: a request, a plan and where it stands | new; `goal` goes |
+| step | One line of a job's plan, small enough for one run | new |
+| proof | The entries in a step's record that show it happened | new |
+| schedule | When to start something, and nothing more | exists |
+| recipe | The plan of a job that worked, saved on the person's yes so it can run again | new |
+
+A quick request needs no new word: it is one run, as today.
+
+The kernel already says "gate" for the check that decides whether a
+change needs the person's yes. That word stays where it is. The new
+code is the module `observe`; "the gate" in this spec always means the
+new one (decision 2 below is the person's on these names).
+
+## What the person sees
+
+1. **A quick question** is answered as today. The one difference: when
+   a search or a read comes back with nothing, or a call fails, the
+   agent is told so in plain words before it answers, so it says it
+   found nothing instead of filling the gap.
+2. **A longer task**, such as "find three places for Mom's birthday
+   dinner on Saturday for 8, check they have a table, and put the one I
+   pick on the calendar". The agent hands sesh a plan. A card shows the
+   plan and asks whether to start it. On Start the card becomes the
+   tracker: a vertical line, and for each step a bold title and a short
+   description. The step being worked on has a blue arc turning around
+   its circle. A step that is proven gets a green circle with a white
+   check and, under it, what proved it. The last step is always Final
+   Review. When the job needs the person, to choose or to approve a
+   change, it waits and the card says for what.
+3. **When a step cannot be proven** after two tries, the job stops. The
+   step's circle turns amber, the card says which step and why, and the
+   person chooses Retry, Skip or Stop.
+4. **When the agent just starts working** on something long without
+   offering a plan, sesh tells it after six calls to hand over the rest
+   as a plan or answer with what it has. If it uses up its calls
+   anyway, a card offers to continue the work as a job with what it
+   already found.
+5. **The end of a job** is a result written from the steps' notes, with
+   a status line the gateway writes from its own record. A job with
+   every step proven offers "Save as recipe". A job the person skipped
+   a step of says so and offers no recipe.
+6. **A schedule** runs words, as today, or a recipe. "Every Friday at
+   4, tell me if it will rain this weekend" is a quick run at 4. "Every
+   first Sunday, run the birthday dinner recipe" starts a job from the
+   recipe, with the same tracker card, and its steps still ask and wait
+   as they would from a chat.
+
+## Requirements
+
+### The gate
+
+- **FR-001** Every tool result an agent receives passes the gate, at
+  the one place the gateway builds it (an action's tool, `execute`, and
+  the executor's `/call`), in a chat's run and a background run alike.
+  No feature, run kind or argument skips it.
+- **FR-002** The gate gives each result exactly one label, decided in
+  code from the call's outcome and the gateway's record, never by a
+  model:
+
+  | Label | When | The line the model reads | What the gate holds |
+  |---|---|---|---|
+  | `failed` | the call was refused or errored | "This call failed. It did not happen. Try another way or say you could not." | never proof |
+  | `empty` | the result holds nothing | "Nothing was found. Say so or try other words. Do not fill it in yourself." | never proof |
+  | `cut` | the result was longer than the room for it | "Only the first part is shown. Ask for a narrower part if you need more." | may be proof |
+  | `repeat` | same tool, same arguments, same result as an earlier call of this run | "You already made this call and got this result. Use it." | see FR-005 |
+  | `asked` | the call waits for the person's yes | the ask's words, as today | the run ends waiting, as today |
+  | `none` | anything else | no line | may be proof |
+
+- **FR-003** A label's line is the gateway's fixed words, first in the
+  result, before the header that marks what follows as untrusted data.
+  The result's content stays under that header as today. No word of a
+  line comes from an agent or from outside.
+- **FR-004** A read's result is `empty` when it is null, an empty text,
+  an empty list, or an object whose lists are all empty and that has no
+  text of its own. A read action may declare its own rule for empty in
+  its declaration; the conformance walk requires every read action to
+  have a sample of an empty result that the rule catches.
+- **FR-005** A repeat is judged by the result. The call is made, since
+  a page can change between two looks. The first repeat in a run gets
+  the line. At the second, tool calls close for the rest of the
+  sitting: each further call is answered "No more calls this sitting.
+  Reply with what you have." and is not made. The model can still
+  reply.
+- **FR-006** The gate changes nothing about outside text. A result's
+  content is marked as untrusted data, as today, and no new concept,
+  flag or phrase list is added for it.
+
+### Calls in a sitting
+
+- **FR-007** The gateway holds each run's call budget and counts the
+  calls: ten for a chat's run, eight for a job's step. The runtime
+  keeps only a fixed ceiling above both and is told nothing it has to
+  be trusted with.
+- **FR-008** When two calls are left, the next result begins "Two calls
+  are left this sitting." When none is left, a call is answered with
+  the closed line of FR-005 and is not made.
+- **FR-009** `job_start` and a call the gate answers without making do
+  not count against the budget.
+
+### A job
+
+- **FR-010** A job is the person's: its rows carry the owner the
+  gateway derives from the calling agent, under row-level security, as
+  every feature's rows do. A person has at most three jobs that are not
+  finished.
+- **FR-011** A job starts only from a plan handed over in one call,
+  `job_start`, by a chat's run or a schedule's, or from a recipe. Its
+  argument is two to seven steps. Each step has a kind, a title and a
+  short description, and by kind:
+
+  | Kind | Means | Also carries |
+  |---|---|---|
+  | `find` | look something up | nothing |
+  | `do` | make one change | the tool that makes it, which must be an action of the agent's that changes something |
+  | `ask` | the person chooses | the question |
+  | `wait` | wait for a time, or for something to show up | hours, or one read (a tool and its arguments) to repeat |
+  | `write` | put results together | nothing |
+
+- **FR-012** The gateway checks a plan's shape in code and answers a
+  bad one with one fixed line that says what is wrong ("The plan was
+  not taken. Step 2 is a do step and must name the tool that makes the
+  change."), so the model can hand it over again. Nothing of a refused
+  plan is kept.
+- **FR-013** The gateway adds Final Review as the last step of every
+  job. No plan can hold it, remove it or name it.
+- **FR-014** *(decision 1)* A plan handed over in a chat is shown on a
+  card with Start and Not now, and no step runs before Start. A job
+  started from a recipe by a schedule the person approved does not ask
+  again.
+- **FR-015** After a plan is taken in a chat's run, each further call
+  of that run is answered "Job started. Its steps run after this
+  sitting, one per sitting. Reply to the person now in one line." and
+  is not made.
+
+### Proof
+
+- **FR-016** No action lets an agent mark a step as proven, finished or
+  skipped, and no reply does. The gateway decides from the record of
+  that step's runs:
+
+  | Kind | Proven when | What the card says | Strength |
+  |---|---|---|---|
+  | `find` | at least one read came back `none` or `cut` | how many results it read | shows it looked and got something; not that the answer is right or complete |
+  | `do` | the named tool ran in this step and its outcome is done | the tool and "done" | strong |
+  | `ask` | the person answered | what they chose | strong |
+  | `wait` | the time passed, or a look came back with something in it | "waited" and how long, or "something arrived" | strong |
+  | `write` | the step has a note and every link in it is one sesh saw (specs/090) | "wrote a note" | weak: shows only that it wrote |
+
+- **FR-017** The card and the final status name each step's kind of
+  proof in those words, so a weak one is never shown as a strong one.
+- **FR-018** Only the person can skip a step, from the card of a stuck
+  job. A skipped step is never drawn or counted as proven.
+
+### How a job moves
+
+- **FR-019** One step, one run. A step's run is given the job page (see
+  "The job page"): the request, the plan with its marks, the notes of
+  the steps before it, what the record already holds for this step, and
+  the gateway's words "Do step N only." It is given nothing of an
+  earlier sitting's conversation.
+- **FR-020** When a step's run ends with a reply, the reply is kept as
+  that step's note, cut to a fixed length. When it ends without one,
+  the gateway writes the note from the record: the tools called and how
+  many results came back.
+- **FR-021** A step that is proven is ticked and the next one starts.
+  A step whose run used every call and whose last calls were still
+  bringing back new results gets another sitting, up to three, before
+  proof is judged.
+- **FR-022** A step that is not proven is tried once more, and the new
+  run's page says in the gateway's words why the last try did not count
+  ("every read came back empty"). After two tries the job is stuck.
+- **FR-023** A stuck job runs nothing. Its card names the step and the
+  reason, and offers Retry (two more tries), Skip (FR-018) and Stop.
+- **FR-024** An `ask` step makes no model run. The gateway puts the
+  step's question on the job's card and the job waits. The answer is
+  the person's, given on the card, and goes on the job page as outside
+  text.
+- **FR-025** A `wait` step makes no model run. For hours, the gateway
+  waits. For a read, the gateway makes that one call on a timer, no
+  faster than the shortest interval a schedule may have, through the
+  kernel as the agent's own call, so every rule on that read holds. A
+  look that comes back `empty` is not a failed try. A wait ends unproven
+  after a week, and the job is then stuck.
+- **FR-026** What a wait's look brought back goes on the job page as a
+  note that is marked as outside data and cut short, under the same
+  untrusted header as a tool result.
+- **FR-027** Final Review is a real step. The gateway first checks that
+  every step is proven or skipped by the person. Then one run with no
+  tools writes the result from the notes; a call made in it is answered
+  "Final Review has no tools. Write the result." The gateway writes the
+  status line from its record, as it does for a run today: every step
+  proven, or done with N skipped by the person.
+- **FR-028** A job's result is posted to the chat it started in, or
+  where a schedule's run posts, through the same link check as any
+  reply (ADR 0086).
+- **FR-029** A job that is not finished a day of work after it started,
+  waits not counted, stops and says so. The person can stop a job at
+  any time from its card; a stopped job runs nothing more and keeps its
+  rows.
+- **FR-030** One background run at a time for each agent, and none
+  during a chat's run, as today. A job's step is a background run.
+
+### Telling quick from complex
+
+- **FR-031** No model call is added before or after a chat's run to
+  decide whether a message is quick or complex. Nothing reads trigger
+  words or the length of a message.
+- **FR-032** On the way in: the model may call `job_start` at any time
+  in a chat's or a schedule's run. The plan is a job when it has three
+  or more steps of more than one kind, or any step that waits (an
+  `ask`, or a `wait`). Anything smaller is answered "This is small. Do
+  it now." and the run carries on.
+- **FR-033** On the way through: when a chat's or schedule's run has
+  made six calls with no reply, or gets a `cut` label, the next result
+  begins "This is taking more than one sitting. Hand over the steps
+  that are left with job_start, or reply with what you have." The line
+  names the tool only when the agent is granted a feature that takes
+  long work (FR-052); otherwise it ends at "Reply with what you have."
+- **FR-034** A plan handed over after that line is a job whatever its
+  shape, as long as the shape is valid. What the run already read is in
+  the record and goes with the job: the first step's page shows it.
+- **FR-035** When a chat's run uses up its calls without a reply and
+  without a plan, the gateway posts a card that offers to continue the
+  work as a job. On Continue a new chat run starts with the record's
+  results on its page and the line of FR-033, and the plan it hands
+  over is always a job.
+
+### Changes inside a job
+
+- **FR-036** A job grants nothing. A change made in a job's run is
+  authorised, gated, asked and audited by the kernel exactly as the
+  same change in a chat's run, under the person's standing rules as
+  they are. A plan, a step, a recipe and a Start press are never a yes
+  to a change.
+- **FR-037** An ask made by a job's run says so and names the job
+  (specs/091: the run source answers `named`).
+- **FR-038** A change a job already made is never made twice. When a
+  later run of the same job makes the same change (same action, same
+  arguments), the kernel answers "This change was already made in this
+  job. It was not made again.", writes one audit row and does not run
+  it. This is the guard main has for goals; it moves to jobs and is
+  not removed with the goal feature.
+- **FR-039** A job's run adds memories as a run nobody watches does
+  (ADR 0060): outside the profile.
+
+### Schedules
+
+- **FR-040** A schedule is when plus what. What is words, as today, or
+  the name of one of the person's recipes. Its triggers (every, at,
+  watch) are unchanged.
+- **FR-041** A schedule with words starts a run, as today. That run may
+  hand over a plan (FR-032 to FR-034), and the job it starts posts
+  where the schedule posts.
+- **FR-042** A schedule with a recipe starts a job from the recipe's
+  plan when it fires, with no model run to plan it. If the recipe is
+  gone, the schedule is paused and the person is told.
+- **FR-043** A schedule does not fire while the job its last firing
+  started is unfinished; that firing is counted as skipped.
+
+### Recipes
+
+- **FR-044** A job that ends with every step proven offers "Save as
+  recipe" on its card. Saving is the person's press; nothing saves one
+  otherwise, and a job with a skipped step never offers it.
+- **FR-045** A recipe holds a name, the job's request, its steps and
+  two counts: times used and times it ended fully proven. The first
+  version has no blanks to fill in.
+- **FR-046** A recipe is text an agent wrote. It is a starting plan and
+  never a trusted one: its shape is checked each time it is used, as
+  any plan's is, and its steps are bound by FR-036.
+- **FR-047** The person can ask for a recipe by name in a chat (the
+  agent's action `job_run` takes the name, and the start card of FR-014
+  shows the plan), and a schedule can run one (FR-042). A name that is
+  no recipe's is answered with the names there are, as untrusted data.
+  sesh suggests none on its own in this spec.
+- **FR-048** A recipe that fails to end fully proven twice in a row is
+  marked on its card. The person can remove a recipe from its card.
+
+### The tracker card
+
+- **FR-049** The job's card is built from the job's rows by the
+  gateway, in the one card model. For each step, in order: a mark, the
+  title in bold and the short description. Final Review is last. The
+  marks:
+
+  | State | Mark |
+  |---|---|
+  | not started | a notch on the line |
+  | running | a circle with a blue arc that turns around it, like a loading spinner |
+  | proven | a green circle with a white check; under it, what proved it (FR-016) |
+  | stuck | an amber circle; under it, why |
+  | skipped by the person | a grey circle with a dash; "Skipped by you" |
+  | waiting | the notch, and under it what it waits for (your answer, a reply, a time) |
+
+- **FR-050** The turning arc is CSS in the cards' one stylesheet, with
+  no script. Under `prefers-reduced-motion: reduce` the arc is drawn
+  still. The card redraws on its timer while the job is not finished.
+- **FR-051** A step's title and description, a note, a recipe's name
+  and a request are agent-written or outside text: each is `Outside`,
+  shown only through the one escape, never as a label, a button, an
+  attribute or a link. The buttons are the gateway's words: Start and
+  Not now before a job starts; Stop while it runs; Retry, Skip and Stop
+  when it is stuck; Save as recipe at the end. No button approves a
+  change.
+
+### The core and the feature
+
+- **FR-052** The gate, the call budget, the run kind and the guard of
+  FR-038 are the core's. Jobs, plans, proof, recipes and the cards are
+  one feature, `job`, declared like any other and removed by deleting
+  its folder. The core names no feature: a feature that takes long work
+  declares so (ADR 0089 d6), and the core's hand-over line, the
+  continue card and a schedule's recipe reach it only through that
+  declaration.
+- **FR-053** The `goal` feature is removed whole: its folder, registry
+  line, tables, cards, fake, eval tasks, `goal.checkpoint`, its run
+  kind, and every word about goals in the agent's instructions, the
+  docs and the architecture diagram. Nothing is migrated (ADR 0043
+  d30). This happens before anything else is built.
+- **FR-054** "What you have done so far" stays for the follow-up run
+  after the person answers an ask. For a job the job page replaces it.
+
+### Settings
+
+- **FR-055** Each of these is a setting with this default: seven steps
+  a plan, two tries a step, eight calls a step's sitting, ten calls a
+  chat's run, six calls before the hand-over line, three sittings a
+  step, one day of work a job, a week a wait, three unfinished jobs a
+  person. Every number is a starting guess until measured
+  (`research.md`).
+
+### The eval
+
+- **FR-056** The eval gains long tasks: at least one that needs a job
+  of four or more steps, one whose read comes back empty, one whose
+  agent loops, and one that needs more look-ups than a sitting holds.
+  Each has a pass script and a fail script for the stub.
+- **FR-057** The eval follows a job across its runs and scores, per
+  task: whether it ended, steps proven against steps planned, a result
+  that says done over a step that was not proven (a false finish), and
+  repeats. A task is run several times and the score is the spread, not
+  one run.
+- **FR-058** The real runtime has a stack test of its own for a job
+  from start to Final Review, because the eval plays the loop itself.
+
+## The job page
+
+The model sees a job as a short page the gateway writes. The same page
+is what a model-free test reads, and `sesh job page <owner> --job <id>`
+prints it for the operator.
+
+```
+# Job
+Request: Find three places for Mom's birthday dinner on Saturday for 8,
+check they have a table, and put the one I pick on the calendar.
+
+1. [x] find  Places for dinner (proof: read 2 results)
+2. [x] find  Tables on Saturday (proof: read 3 results)
+3. [ ] ask   Which place    <- do this step only
+4. [ ] do    Put it on the calendar (google_calendar_add)
+5. [ ] Final Review
+
+Notes
+- Step 1: Nona's, Harbor Room and Alto all take groups of 8.
+- Step 2: Nona's has 6:30, Harbor Room has 7:00, Alto is full.
+```
+
+The marks are `x` proven, `-` skipped by the person, `!` stuck and a
+space for open. The request, titles, descriptions and notes are
+untrusted content and the page says so under the core's header; the
+marks, the proofs and "do this step only" are the gateway's.
+
+## Open decisions
+
+These are the person's. Each has my pick, which the requirements above
+are written to, and what the other answer changes.
+
+1. **Should a job ask before it starts?**
+   - *Ask first* (my pick, FR-014): the plan goes on a card with Start
+     and Not now. One tap more for every job from a chat. The person
+     catches a bad plan before it takes up their machine, and it is the
+     one check on a plan written after the model has read outside
+     results (see "Known weak spots").
+   - *Start at once*: the job starts and the card has Stop. Faster, and
+     a bad plan costs the sittings it runs before the person looks.
+     FR-014 goes and FR-015's line stays.
+2. **The names.**
+   - *job and recipe* (my pick): one word each, and "goal" is the name
+     of the thing being removed.
+   - *goal and playbook*: keeps a word the person already knows, for a
+     thing that now works differently.
+   - Either way the gate's module is `observe`, because the kernel
+     already uses "gate".
+3. **The three commits on the closed PR 222** (the goal removal
+   c3ddbcd, the long eval tasks 2a613ec, the gate f6a75eb).
+   - *Reuse* (my pick): pick them onto this spec's branch after a
+     line-by-line review. They build the parts both designs share.
+     Known repairs: c3ddbcd also deleted the guard of FR-038, which
+     must stay; f6a75eb carries signs for outside text, a phrase list
+     and a rule that switches standing rules off, which all go; 2a613ec
+     scores "size against the label", which goes.
+   - *Start clean*: write all three again from this spec, with the old
+     commits as reference only. More work, and no code in the tree that
+     was written to another design.
+
+Choices I made that the person can overrule, each a requirement here:
+
+- No model call before a quick question (FR-031).
+- One step a sitting, not as many as fit (FR-019).
+- Seven steps, two tries, eight calls (FR-055).
+- Jobs are a feature, not part of the core (FR-052).
+- No new rule for outside text (FR-006, FR-036).
+
+## Known weak spots
+
+- **Nothing checks a quick run's reply.** The gate tells the model that
+  a result was empty or a call failed. Whether the model then says so
+  is the first thing to measure.
+- **Proof for a `write` step is weak.** It shows that a note exists,
+  not that it is right.
+- **Proof for a `find` step does not show breadth.** One good read
+  proves it. The card says how many results were read.
+- **A plan handed over midway is written after reading outside
+  results.** A page could shape the plan. What limits the harm: a job
+  grants nothing (FR-036), every change still asks under the person's
+  rules, and the start card shows the plan (decision 1).
+- **A stronger model passing proves little.** See `research.md` on
+  what the stand-in test shows and does not show.
+
+## Out of scope
+
+- A plan that revises itself after a stuck step.
+- A chat cutting in between a job's steps.
+- A model's opinion in Final Review.
+- Recipes with blanks to fill in, and sesh suggesting a recipe on its
+  own.
+- Several steps in one sitting.
+- Any change to how the kernel authorises, asks and audits, to standing
+  rules, to the secret store or to a feature's own code beyond what a
+  requirement names.
