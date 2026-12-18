@@ -71,7 +71,8 @@ use sesh_gateway::core::kernel::{Clock, Kernel, Seams, Settings};
 use sesh_gateway::core::notify::{Limited, Links};
 use sesh_gateway::core::ports::{self, Gateway, Listeners, Where};
 use sesh_gateway::core::relay::Relay;
-use sesh_gateway::core::runs::scheduler::Scheduler;
+use sesh_gateway::core::runs::handed::Handed;
+use sesh_gateway::core::runs::scheduler::{Runtime, Scheduler};
 use sesh_gateway::core::seams::executor::Executors;
 use sesh_gateway::core::seams::keys::Keys;
 use sesh_gateway::core::seams::model::Channel;
@@ -336,6 +337,14 @@ async fn main() -> anyhow::Result<()> {
     );
     surface.logins =
         agents::auth::LoginLimiter::new(s.login_failures_per_minute, Duration::from_secs(60));
+    // A test stack's harness plays a background run's runtime
+    // (specs/093 FR-057); a household's runs go to the runtimes untouched.
+    let handed = (env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"))
+        .then(|| Arc::new(Handed::new(runtimes.clone())));
+    let background: Arc<dyn Runtime> = match &handed {
+        Some(h) => h.clone(),
+        None => runtimes.clone(),
+    };
     let gateway = Gateway {
         kernel: kernel.clone(),
         surface: Arc::new(surface),
@@ -344,7 +353,8 @@ async fn main() -> anyhow::Result<()> {
             runtimes.clone(),
             env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         )),
-        scheduler: Arc::new(Scheduler::new(kernel, runtimes, webui)),
+        scheduler: Arc::new(Scheduler::new(kernel, background, webui)),
+        handed,
         notifier: Some(notifier),
         origins: s.webui_origins.clone(),
         theme: Some(

@@ -819,6 +819,18 @@ async fn the_person_and_the_operator_stop_a_job_and_it_runs_nothing_more() {
             .await
             .unwrap();
     assert_eq!(all.result.as_array().unwrap().len(), 2);
+    // Where each step stands, for the eval's score (FR-062): its kind,
+    // state and proof's kind, and nothing it found.
+    for job in all.result.as_array().unwrap() {
+        let plan = job["plan"].as_array().unwrap();
+        assert_eq!(plan.len() as u64, job["steps"].as_u64().unwrap(), "{job}");
+        assert_eq!(plan.last().unwrap()["kind"], "final", "{job}");
+        assert!(
+            plan.iter()
+                .all(|s| s["state"].is_string() && s["n"].is_number() && s.get("note").is_none()),
+            "{job}"
+        );
+    }
     j.w.kernel
         .act(&op, "job", "stop", json!({"id": id2}))
         .await

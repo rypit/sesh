@@ -840,6 +840,7 @@ async fn the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_an
     let app = admin_router(Admin {
         kernel: w.kernel.clone(),
         supervisor: None,
+        hand: None,
     });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let admin = format!("http://{}", l.local_addr().unwrap());

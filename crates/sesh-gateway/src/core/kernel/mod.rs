@@ -171,35 +171,50 @@ impl Default for Settings {
     }
 }
 
-/// The kernel's clock, in seconds; a test may set it.
+/// The kernel's clock, in seconds; a test may set it, and a test stack's
+/// admin may move it forward (specs/093 FR-063).
 #[derive(Clone, Default)]
-pub struct Clock(Option<Arc<AtomicI64>>);
+pub struct Clock {
+    fixed: Option<Arc<AtomicI64>>,
+    /// Seconds ahead of the time it would tell otherwise.
+    ahead: Arc<AtomicI64>,
+}
 
 impl Clock {
     pub fn system() -> Clock {
-        Clock(None)
+        Clock::default()
     }
 
     /// A clock that stands at `at` until it is set.
     pub fn at(at: i64) -> Clock {
-        Clock(Some(Arc::new(AtomicI64::new(at))))
+        Clock {
+            fixed: Some(Arc::new(AtomicI64::new(at))),
+            ahead: Arc::default(),
+        }
     }
 
     pub fn set(&self, at: i64) {
-        self.0
+        self.fixed
             .as_ref()
             .expect("only a test's clock is set")
             .store(at, Ordering::SeqCst);
     }
 
+    /// Tells a time `secs` later from now on: only a test stack's admin
+    /// route calls it, so its eval need not wait out a job's wait.
+    pub fn forward(&self, secs: i64) {
+        self.ahead.fetch_add(secs.max(0), Ordering::SeqCst);
+    }
+
     pub fn now(&self) -> i64 {
-        match &self.0 {
+        let base = match &self.fixed {
             Some(t) => t.load(Ordering::SeqCst),
             None => std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
-        }
+        };
+        base + self.ahead.load(Ordering::SeqCst)
     }
 }
 

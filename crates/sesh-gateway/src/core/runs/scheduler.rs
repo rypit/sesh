@@ -100,6 +100,8 @@ pub struct Scheduler {
     pub(in crate::core) kernel: Arc<Kernel>,
     runtime: Arc<dyn Runtime>,
     pub(in crate::core) chats: Arc<dyn Chats>,
+    /// One pass at a time, whoever asks for it.
+    passing: tokio::sync::Mutex<()>,
 }
 
 impl Scheduler {
@@ -108,12 +110,20 @@ impl Scheduler {
             kernel,
             runtime,
             chats,
+            passing: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Resolves when no pass is under way: what it started has ended and
+    /// what it could post is posted.
+    pub async fn settled(&self) {
+        drop(self.passing.lock().await);
     }
 
     /// One pass: post what waits, start what is due (one run per agent,
     /// none for a busy agent), wait for those runs, and post again.
     pub async fn tick(&self) -> Tick {
+        let _one = self.passing.lock().await;
         let mut t = Tick {
             posted: self.post_pending().await,
             ..Tick::default()

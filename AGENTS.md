@@ -122,6 +122,12 @@ a run, one background run at a time and never during a chat's), the
 chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
 per offered action, named `<feature>_<action>`, and, for an agent
 granted scripts, `execute` and the executor's `/call`; ADR 0044),
+the gate every result passes on its way to the agent
+(`core/agents/observe.rs`: a label, the gateway's fixed lines, the
+count of calls in a sitting, the record; ADR 0089), the hand-over of
+long work (`core/takes.rs`: a feature that takes it declares `takes`,
+and the core asks it whether work is unfinished or saved by a name and
+begins it for a schedule, naming no feature),
 effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
 the index (`core/index/`), file references (`core/refs.rs`), hooks

@@ -13,6 +13,7 @@
 //!   ([`status`]), never from the agent's reply.
 //! - Posting a background run's result is the core's ([`post`]).
 
+pub mod handed;
 pub mod handle;
 pub mod post;
 pub mod scheduler;

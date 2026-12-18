@@ -677,6 +677,19 @@ pub fn page<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     })
 }
 
+/// A proof's kind, for the operator's list: never what was found.
+fn proof_kind(p: &Proof) -> &'static str {
+    match p {
+        Proof::Find { .. } => "find",
+        Proof::Do { .. } => "do",
+        Proof::Ask => "ask",
+        Proof::Waited { .. } => "waited",
+        Proof::Arrived => "arrived",
+        Proof::Wrote => "wrote",
+        Proof::Result => "result",
+    }
+}
+
 /// `list` (the operator's): the owner's jobs and where each stands.
 pub fn list<'a>(cx: &'a mut Cx<'_>, a: List) -> Run<'a> {
     Box::pin(async move {
@@ -690,6 +703,21 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, a: List) -> Run<'a> {
                 "ended_why": j.ended_why,
                 "step": j.step,
                 "steps": steps.len(),
+                // Where each step stands: its kind, state and proof's
+                // kind, never what it found.
+                "plan": steps
+                    .iter()
+                    .map(|s| json!({
+                        "n": s.n,
+                        "kind": s.kind.as_str(),
+                        "state": s.state,
+                        "proof": s.proof.as_ref().map(proof_kind),
+                        "tries": s.tries,
+                        "sittings": s.sittings,
+                        "waits": s.wake_at.is_some() || s.wait_run.is_some(),
+                        "began": s.began_at.is_some(),
+                    }))
+                    .collect::<Vec<_>>(),
                 "sittings": j.sittings,
                 // What the agent wrote and the person started: data.
                 "request": j.request,

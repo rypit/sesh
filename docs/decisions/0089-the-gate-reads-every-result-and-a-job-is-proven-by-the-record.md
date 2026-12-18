@@ -129,6 +129,15 @@ model (a plan written after reading outside text).
     background run does; before this a chat's run kept none (ADR 0069
     d3). It is the person's own data, under their owner, removed with
     the run.
+12. **The eval follows a job through a test stack's gateway only.** A
+    job's sittings are background runs the gateway starts, so the
+    eval's harness cannot start them as it starts a chat. A test
+    stack's gateway (ADR 0043 d32) hands its harness the run it would
+    send the agent's runtime and takes back the reply, and tells its
+    time later when asked, so a wait step's looks come without the
+    wait. A household's gateway has none of the three routes. Nothing
+    else about a job differs under the eval: the same scheduler, the
+    same gate, the same asks.
 
 ## Consequences
 

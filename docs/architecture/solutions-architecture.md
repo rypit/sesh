@@ -397,8 +397,14 @@ and the audit log.
   thirty days after the job ends. It is never written to the audit log,
   a log or a notification.
 - A job whose every step was proven can be saved as a recipe, only on
-  the person's press. A recipe is a plan with a name; a schedule can
-  run one.
+  the person's press. A recipe is a plan with a name. The agent
+  starts one only by its name, and the person is asked with the plan
+  on the card, every time. A schedule is approved with a request or
+  with a recipe's name; one with a recipe begins the job at its time
+  through the core (`core/takes.rs`), with no model run and no second
+  ask, never while its last job is unfinished, and pauses when the
+  recipe is gone. A recipe counts its runs and is marked after two
+  that failed in a row; the person removes one on its card.
 - In a chat turn, a call refused for a missing secret gets a card in
   the reply, added by the gateway and never by the agent: a website
   login is typed in it. The script's

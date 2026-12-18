@@ -221,9 +221,15 @@ it. A result that is only the first part says so with `cut`, `more` or
 `truncated: true` at its top, and the gate tells the agent it was cut.
 
 A feature that takes work too long for one sitting names its tool
-(`takes: Some(&Takes { start })`, a change of its own offered in any
-run; `job` is the one): the gate's lines name it, never count it, and
-never close it.
+(`takes: Some(&Takes { start, also, works })`, changes of its own
+offered in any run; `job` is the one): the gate's lines name `start`,
+never count it or a tool in `also` (one that starts saved work), and
+never close them. `works` is its `Works` (`core/takes.rs`), which the
+core alone calls, as the core, for the same owner: whether work it
+names is unfinished, whether the owner has saved work by a name, and
+to begin that work at a schedule's time. An approved call of `start`
+or of a tool in `also` is held for no time: the same call again is a
+new ask.
 
 ## 4c. A session
 

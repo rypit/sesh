@@ -1047,8 +1047,18 @@ The vector column names no size.
   (`Kernel::end_chat`). The eval's harness plays both the chat app and
   the runtime with them, so an agent's `execute` has its run in
   progress; the stack tier's test-stack groups call an agent's tools the
-  same way (`Stack::in_run`). A household's gateway answers 404 (ADR
-  0043 d32, ledger L-ISO-090; the strict stack proves it).
+  same way (`Stack::in_run`). For a job's sittings (specs/093 FR-057,
+  FR-063) the eval also takes an agent's background runs in the
+  runtime's place: `POST /admin/test/run` with `{agent}` makes one pass
+  of the scheduler and answers the run it would send that agent's
+  runtime, with its messages, or `{run: null}`; `POST
+  /admin/test/run/end` with `{agent, run, reply}` gives the run its
+  reply; `POST /admin/test/clock` with `{forward}` tells the gateway's
+  time that many seconds later (a week at most), so a wait need not be
+  waited out. Ending a test chat runs the features' after-turn hooks
+  and answers what the turn showed. A household's gateway answers 404
+  to all of them (ADR 0043 d32, ADR 0089, ledger L-ISO-090; the strict
+  stack proves it).
 - The core's own commands are listed and run in the same shape:
   `rules` (`list`, `allow`, `deny`, `revoke`; `sesh rules allow ana
   --action browser.submit --site shop.example --sends_to shop.example`), a person's standing
