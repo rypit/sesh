@@ -1599,7 +1599,8 @@ fn a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested() {
 /// request; it runs no Action and no code of the repository's, names no
 /// secret, gives its token only `contents: write` and `actions: read`,
 /// reads the date from the newest passing `vulnhunter` run on main, and
-/// pushes only to the `badges` branch.
+/// pushes only to the `badges` branch (whose other files it keeps:
+/// `every_badge_the_readme_reads_is_written_and_no_writer_drops_anothers`).
 fn vulnhunter_badge_breaks(workflow: &str) -> Vec<&'static str> {
     let mut found = vec![];
     if started_by_a_pull_request(workflow) || !workflow.contains("    workflows: [vulnhunter]\n") {
@@ -1708,6 +1709,268 @@ fn the_vulnhunter_badge_runs_no_code_and_writes_only_its_branch() {
     assert_eq!(
         vulnhunter_badge_breaks(&planted),
         vec!["pushes somewhere other than the badges branch"]
+    );
+}
+
+/// Where the `badges` workflow breaks its rules (ADR 0090): it runs on a
+/// push to main or by hand, never on a pull request, and both its jobs
+/// only on main; the job that runs the repository's code can only read;
+/// the job that writes runs no Action and no code of the repository's,
+/// takes the three numbers only as digits, never inside its script, and
+/// pushes only to the `badges` branch; nothing names a secret.
+fn badges_workflow_breaks(workflow: &str) -> Vec<&'static str> {
+    let mut found = vec![];
+    if started_by_a_pull_request(workflow)
+        || !workflow.contains("\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n")
+        || workflow.contains("workflow_run:")
+        || workflow.contains("schedule:")
+    {
+        found.push("isn't started only by a push to main or by hand");
+    }
+    if workflow.contains("secrets.") {
+        found.push("names a secret");
+    }
+    let jobs = jobs(workflow);
+    let job = |name: &str| {
+        jobs.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, body)| body.as_str())
+            .unwrap_or("")
+    };
+    let (measure, publish) = (job("measure"), job("publish"));
+    if jobs.len() != 2 || measure.is_empty() || publish.is_empty() {
+        found.push("isn't one job that measures and one that publishes");
+        return found;
+    }
+    if !measure.contains("    if: github.ref == 'refs/heads/main'\n")
+        || !publish.contains("    needs: measure\n")
+        || publish.contains("always()")
+    {
+        found.push("runs somewhere other than main");
+    }
+    if !workflow.contains("\npermissions: {}\n")
+        || workflow.contains("write-all")
+        || workflow.contains("read-all")
+        || granted(measure) != ["contents: read"]
+        || granted(publish) != ["contents: write"]
+    {
+        found.push("gives a token more than it needs");
+    }
+    if publish.contains("uses:")
+        || ["cargo ", "make ", "scripts/", "git clone", "npm ", "python"]
+            .iter()
+            .any(|w| publish.contains(w))
+    {
+        found.push("runs code where it can write");
+    }
+    // What `measure` hands on reaches `publish` only as three variables,
+    // each refused unless it is digits.
+    let handed: Vec<&str> = workflow
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.contains("needs.measure.outputs"))
+        .collect();
+    let mut sorted = handed.clone();
+    sorted.sort_unstable();
+    if sorted
+        != [
+            "COVERAGE: ${{ needs.measure.outputs.coverage }}",
+            "EVALS: ${{ needs.measure.outputs.evals }}",
+            "FEATURES: ${{ needs.measure.outputs.features }}",
+        ]
+        || !publish.contains(r#"[[ "$COVERAGE" =~ ^(100|[0-9]{1,2})$ ]] || refuse"#)
+        || !publish.contains(r#"[[ "$FEATURES" =~ ^[0-9]{1,4}$ ]] || refuse"#)
+        || !publish.contains(r#"[[ "$EVALS" =~ ^[0-9]{1,4}$ ]] || refuse"#)
+    {
+        found.push("writes something it didn't check is a number");
+    }
+    let pushes: Vec<&str> = workflow
+        .lines()
+        .filter(|l| l.contains("git ") && l.contains(" push"))
+        .collect();
+    if pushes.is_empty()
+        || measure.contains(" push")
+        || pushes
+            .iter()
+            .any(|l| !l.trim_end().ends_with(" HEAD:refs/heads/badges"))
+    {
+        found.push("pushes somewhere other than the badges branch");
+    }
+    found
+}
+
+/// The permissions a job's lines give its token, sorted.
+fn granted(job: &str) -> Vec<&str> {
+    let mut granted: Vec<&str> = job
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            [
+                "contents:",
+                "actions:",
+                "issues:",
+                "pull-requests:",
+                "id-token:",
+                "checks:",
+                "statuses:",
+                "packages:",
+                "deployments:",
+                "pages:",
+                "security-events:",
+                "attestations:",
+                "discussions:",
+            ]
+            .iter()
+            .any(|k| l.starts_with(k))
+        })
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .collect();
+    granted.sort_unstable();
+    granted
+}
+
+#[test]
+fn the_badges_are_measured_without_a_way_to_write_and_published_as_numbers() {
+    let workflow = workflow("badges.yml");
+    assert!(
+        badges_workflow_breaks(&workflow).is_empty(),
+        "{:#?}",
+        badges_workflow_breaks(&workflow)
+    );
+    // It fails on each one planted.
+    let planted = workflow.replace(
+        "  workflow_dispatch:\n",
+        "  workflow_dispatch:\n  pull_request:\n",
+    );
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["isn't started only by a push to main or by hand"]
+    );
+    let planted = workflow.replace("    branches: [main]\n", "");
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["isn't started only by a push to main or by hand"]
+    );
+    let planted = workflow.replace(
+        "GH_TOKEN: ${{ github.token }}",
+        "GH_TOKEN: ${{ secrets.PAT }}",
+    );
+    assert_eq!(badges_workflow_breaks(&planted), vec!["names a secret"]);
+    let planted = workflow.replace("    if: github.ref == 'refs/heads/main'\n", "");
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["runs somewhere other than main"]
+    );
+    let planted = workflow.replace("      contents: read", "      contents: write");
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["gives a token more than it needs"]
+    );
+    let planted = workflow.replace(
+        "      contents: write",
+        "      contents: write\n      actions: write",
+    );
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["gives a token more than it needs"]
+    );
+    let planted = workflow.replace(
+        "      - name: Write the badges\n",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - name: Write the badges\n",
+    );
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["runs code where it can write"]
+    );
+    let planted = workflow.replace(
+        "          dir=$(mktemp -d)\n",
+        "          echo \"${{ needs.measure.outputs.coverage }}\"\n          dir=$(mktemp -d)\n",
+    );
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["writes something it didn't check is a number"]
+    );
+    let planted = workflow.replace(r#"[[ "$EVALS" =~ ^[0-9]{1,4}$ ]] || refuse evals"#, "");
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["writes something it didn't check is a number"]
+    );
+    let planted = workflow.replace("HEAD:refs/heads/badges", "HEAD:refs/heads/main");
+    assert_eq!(
+        badges_workflow_breaks(&planted),
+        vec!["pushes somewhere other than the badges branch"]
+    );
+}
+
+/// The workflows that write the `badges` branch, and the files there the
+/// README's badges read.
+fn badge_writers() -> [(&'static str, String); 2] {
+    [
+        ("badges.yml", workflow("badges.yml")),
+        ("vulnhunter-badge.yml", workflow("vulnhunter-badge.yml")),
+    ]
+}
+
+/// The files on the `badges` branch a README names in a badge's address.
+fn badge_files(readme: &str) -> Vec<String> {
+    let mark = "raw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2F";
+    readme
+        .split(mark)
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn every_badge_the_readme_reads_is_written_and_no_writer_drops_anothers() {
+    // ADR 0090 d5: two workflows write the one branch. Each takes its
+    // turn, keeps what the branch holds and replaces only its own files.
+    for (name, text) in badge_writers() {
+        assert!(
+            text.contains("  group: badges-branch\n")
+                && text.contains("cancel-in-progress: false\n"),
+            "{name} doesn't take its turn at the branch"
+        );
+        assert!(
+            text.contains(r#" ls-remote --exit-code --heads "$url" badges"#)
+                && text.contains("git checkout -q FETCH_HEAD -- ."),
+            "{name} doesn't keep the branch's other badges"
+        );
+    }
+    let readme =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md"))
+            .unwrap();
+    let mut files = badge_files(&readme);
+    files.sort_unstable();
+    assert_eq!(
+        files,
+        [
+            "coverage.json",
+            "evals.json",
+            "features.json",
+            "vulnhunter.json"
+        ]
+    );
+    for file in &files {
+        assert!(
+            badge_writers()
+                .iter()
+                .any(|(_, text)| text.contains(&format!("> {file}\n"))),
+            "no workflow writes {file}"
+        );
+    }
+    // A badge whose file no workflow writes is found.
+    let planted =
+        "url=https%3A%2F%2Fraw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2Fmade-up.json)](x)";
+    assert_eq!(badge_files(planted), ["made-up.json"]);
+    assert!(
+        !badge_writers()
+            .iter()
+            .any(|(_, text)| text.contains("> made-up.json\n"))
     );
 }
 

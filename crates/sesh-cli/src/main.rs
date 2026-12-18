@@ -307,6 +307,8 @@ enum EvalCommand {
     },
     /// Show one task's transcript (untrusted model output).
     Show { run: String, task: String },
+    /// List the suite's tasks by id, one a line (what `--only` takes).
+    Tasks,
 }
 
 #[derive(Subcommand)]
@@ -888,6 +890,12 @@ fn eval_command(dir: &Path, command: Option<EvalCommand>, opts: eval::Options) -
             }
             Err(e) => Err(e),
         },
+        Some(EvalCommand::Tasks) => {
+            for id in eval::suite::ids() {
+                println!("{id}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Some(EvalCommand::List { json }) => {
             let runs = eval::store::list(dir)?;
             if json {
@@ -964,6 +972,19 @@ mod tests {
         assert_eq!(words, ["notes", "add", "ana", "--text", "x y", "--pinned"]);
         let c = Cli::try_parse_from(["sesh", "doctor", "--json"]).unwrap();
         assert!(matches!(c.command, Command::Doctor { json: true }));
+    }
+
+    #[test]
+    fn the_evals_tasks_are_listed_without_a_run() {
+        // specs/094 FR-003.
+        let c = Cli::try_parse_from(["sesh", "eval", "tasks"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Command::Eval {
+                command: Some(EvalCommand::Tasks),
+                ..
+            }
+        ));
     }
 
     #[test]

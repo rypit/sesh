@@ -8,9 +8,10 @@ name: vulnhunter-badge
 # no secret: it checks nothing out, and reads the day through GitHub's API
 # from the newest successful run of vulnhunter.yml on main, whatever
 # started this one. It writes one file, vulnhunter.json in shields.io's
-# endpoint format, as the only commit of the branch `badges`, which holds
-# nothing else and is replaced each time. main's rule doesn't cover that
-# branch, and a push by the workflow's token starts no workflow.
+# endpoint format, into the branch `badges`: the branch's one commit,
+# replaced each time, with whatever else the branch held kept as it was
+# (the `badges` workflow's files, ADR 0090 d5). main's rule doesn't cover
+# that branch, and a push by the workflow's token starts no workflow.
 on:
   workflow_run:
     workflows: [vulnhunter]
@@ -19,8 +20,9 @@ on:
 
 permissions: {}
 
+# The `badges` workflow writes the same branch: each takes its turn.
 concurrency:
-  group: vulnhunter-badge
+  group: badges-branch
   cancel-in-progress: false
 
 jobs:
@@ -51,12 +53,23 @@ jobs:
           dir=$(mktemp -d)
           cd "$dir"
           git init -q -b badges
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          url="https://github.com/$REPO.git"
+          # The branch's other badges stay as they are. No branch yet
+          # (2) is a first run; any other failure writes nothing.
+          there=0
+          git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote --exit-code --heads "$url" badges >/dev/null || there=$?
+          if [ "$there" -eq 0 ]; then
+            git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 "$url" badges
+            git checkout -q FETCH_HEAD -- .
+          elif [ "$there" -ne 2 ]; then
+            echo "::error::couldn't read the badges branch"; exit 1
+          fi
           printf '{"schemaVersion":1,"label":"VulnHunter passed","message":"%s","color":"brightgreen"}\n' "$day" > vulnhunter.json
           git add vulnhunter.json
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "VulnHunter last passed on $day"
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q --force "https://github.com/$REPO.git" HEAD:refs/heads/badges
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q --force "$url" HEAD:refs/heads/badges
           echo "VulnHunter last passed on $day." >> "$GITHUB_STEP_SUMMARY"
