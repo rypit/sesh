@@ -253,6 +253,16 @@ services:
       USER_PERMISSIONS_FEATURES_API_KEYS: "True"
       ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS: "True"
       API_KEYS_ALLOWED_ENDPOINTS: /api/v1/chats,/api/v1/files
+      # Voice (specs/095, ADR 0091). Realtime voice is a way from Open
+      # WebUI to a model that passes neither the relay nor the router's
+      # aliases: pinned off (`webui::PINS`). Hands-free calls are off for
+      # people, and a person's settings don't offer the browser's own
+      # recogniser or voices (`webui::voice::ALWAYS`). Dictate and Read
+      # Aloud stay; with a voice alias set, `sesh up` writes where they
+      # go to `compose/voice.yaml`.
+      AUDIO_REALTIME_ENABLED: "False"
+      USER_PERMISSIONS_CHAT_CALL: "False"
+      UI_VISIBILITY: '{"settings.speech_to_text_engine": false, "settings.text_to_speech_engine": false}'
       # A reply loads images and media only from Open WebUI, and frames
       # only from the gateway's pages; a script reaches only Open WebUI
       # (specs/018 R5, specs/031); `sesh up` computes it.

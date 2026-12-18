@@ -30,7 +30,23 @@ pub struct Config {
     /// sees every query.
     #[serde(default)]
     pub searxng: Searxng,
+    /// The voice replies are read in (specs/095 FR-003): needed with the
+    /// `voice-out` alias, and only with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
+
+/// `[voice]`: how the text-to-speech model behind `voice-out` is asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Voice {
+    /// A voice the model has, by the name the inference server knows it.
+    /// sesh names none of its own (principle IX).
+    pub name: String,
+}
+
+/// The most characters of `[voice] name`.
+pub const VOICE_NAME_MAX: usize = 60;
 
 /// `[searxng]`: the engines the web feature's searches go to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +348,7 @@ impl Config {
             ntfy: Ntfy::default(),
             context: BTreeMap::new(),
             searxng: Searxng::default(),
+            voice: None,
         }
     }
 
@@ -388,13 +405,31 @@ impl Config {
     }
 
     /// The aliases chats use: every one that isn't the gateway's own
-    /// (specs/026 research R2). Client keys are limited to these.
+    /// (specs/026 research R2) or a speech model's (specs/095 FR-002).
+    /// Client keys are limited to these.
     pub fn chat_aliases(&self) -> Vec<String> {
         self.aliases
             .keys()
-            .filter(|a| !sesh_core::is_channel_alias(a))
+            .filter(|a| !sesh_core::is_channel_alias(a) && !sesh_core::is_voice_alias(a))
             .cloned()
             .collect()
+    }
+
+    /// The voice aliases that are set, `voice-in` first (specs/095
+    /// FR-001): empty means voice is off.
+    pub fn voice_aliases(&self) -> Vec<&'static str> {
+        [sesh_core::VOICE_IN, sesh_core::VOICE_OUT]
+            .into_iter()
+            .filter(|a| self.aliases.contains_key(*a))
+            .collect()
+    }
+
+    /// The voice replies are read in, when `voice-out` is set.
+    pub fn voice_name(&self) -> Option<&str> {
+        self.aliases
+            .contains_key(sesh_core::VOICE_OUT)
+            .then(|| self.voice.as_ref().map(|v| v.name.as_str()))
+            .flatten()
     }
 
     /// The gateway's model channel's aliases and their models: those
@@ -530,6 +565,9 @@ impl Config {
             if !known {
                 bail!("context.{alias}: there is no alias {alias} under [aliases]");
             }
+            if sesh_core::is_voice_alias(alias) {
+                bail!("context.{alias}: a voice alias takes no context limit");
+            }
             if !sesh_core::CONTEXT_TOKENS.contains(tokens) {
                 bail!(
                     "context.{alias} must be {} to {} tokens",
@@ -590,6 +628,33 @@ impl Config {
                     sesh_core::CHANNEL_ALIASES.map(|(a, _)| a).join(", ")
                 );
             }
+        }
+        // specs/095 FR-003: one voice, named by the operator, with
+        // `voice-out` and only with it. It is written into a Compose
+        // file and a JSON value, so it is held to plain characters.
+        let out = self.aliases.contains_key(sesh_core::VOICE_OUT);
+        match (&self.voice, out) {
+            (None, true) => bail!(
+                "aliases.{} needs a voice: add [voice] with name = \"<a voice the model has>\"",
+                sesh_core::VOICE_OUT
+            ),
+            (Some(_), false) => bail!(
+                "[voice] is for the {} alias, which isn't set under [aliases]",
+                sesh_core::VOICE_OUT
+            ),
+            (Some(v), true) => {
+                let ok = !v.name.is_empty()
+                    && v.name.len() <= VOICE_NAME_MAX
+                    && v.name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+                if !ok {
+                    bail!(
+                        "voice.name must be 1-{VOICE_NAME_MAX} characters of letters, digits, _, - and ."
+                    );
+                }
+            }
+            (None, false) => {}
         }
         self.gateway.validate()?;
         self.searxng.validate()?;
@@ -702,6 +767,65 @@ agent-main = "qwen3"
         v.context.insert("agent-fast".into(), 8192);
         assert!(v.missing_inference().is_empty());
         assert_eq!(v.context_limits()["agent-fast"], 8192);
+    }
+
+    #[test]
+    fn the_voice_aliases_are_optional_and_are_not_chat_aliases() {
+        // specs/095 FR-001 to FR-003.
+        let c = Config::parse(GOOD).unwrap();
+        assert!(c.voice_aliases().is_empty() && c.voice_name().is_none());
+        assert!(!c.to_toml().unwrap().contains("voice"));
+        // Either alone, or both.
+        let only_in = Config::parse(&format!("{GOOD}voice-in = \"whisper\"\n")).unwrap();
+        assert_eq!(only_in.voice_aliases(), ["voice-in"]);
+        assert!(only_in.voice_name().is_none());
+        let both = format!(
+            "{GOOD}voice-in = \"whisper\"\nvoice-out = \"kokoro\"\n\n[voice]\nname = \"af_heart\"\n"
+        );
+        let c = Config::parse(&both).unwrap();
+        assert_eq!(c.voice_aliases(), ["voice-in", "voice-out"]);
+        assert_eq!(c.voice_name(), Some("af_heart"));
+        assert_eq!(Config::parse(&c.to_toml().unwrap()).unwrap(), c);
+        // No chat, agent or eval key names one, and none needs a limit.
+        assert_eq!(c.chat_aliases(), ["agent-main"]);
+        let before = Config::parse(GOOD).unwrap().missing_inference().len();
+        assert_eq!(c.missing_inference().len(), before);
+        assert!(!c.channel_aliases().contains_key("voice-in"));
+        // The voice is the operator's: needed with voice-out, refused
+        // without it, and held to plain characters.
+        for (bad, why) in [
+            (format!("{GOOD}voice-out = \"kokoro\"\n"), "needs a voice"),
+            (
+                format!("{GOOD}voice-in = \"whisper\"\n\n[voice]\nname = \"af_heart\"\n"),
+                "[voice] is for the voice-out alias",
+            ),
+            (
+                format!("{GOOD}voice-out = \"kokoro\"\n\n[voice]\nname = \"\"\n"),
+                "voice.name must be",
+            ),
+            (
+                format!("{GOOD}voice-out = \"kokoro\"\n\n[voice]\nname = \"a b\"\n"),
+                "voice.name must be",
+            ),
+            (
+                format!(
+                    "{GOOD}voice-out = \"kokoro\"\n\n[voice]\nname = \"{}\"\n",
+                    "a".repeat(VOICE_NAME_MAX + 1)
+                ),
+                "voice.name must be",
+            ),
+            (
+                format!("{both}\n[context]\nvoice-in = 4096\n"),
+                "a voice alias takes no context limit",
+            ),
+            (
+                format!("{GOOD}voice-out = \"kokoro\"\n\n[voice]\nname = \"x\"\nspeed = 2\n"),
+                "not valid",
+            ),
+        ] {
+            let e = format!("{:#}", Config::parse(&bad).unwrap_err());
+            assert!(e.contains(why), "{why}: {e}");
+        }
     }
 
     #[test]

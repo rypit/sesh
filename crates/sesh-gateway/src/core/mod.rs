@@ -43,6 +43,7 @@ pub mod runs;
 pub mod seams;
 pub mod sessions;
 pub mod shown;
+pub mod spoken;
 pub mod tables;
 pub mod takes;
 #[cfg(test)]

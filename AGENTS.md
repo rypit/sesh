@@ -85,6 +85,22 @@ sesh is developed spec-first. Before changing anything:
   is kept once a person and an authority, typed once; each feature's
   grant (its consent, scopes and refresh token) is its own, and one
   feature's gives another nothing (specs/042).
+- Speech is Open WebUI's, through the alias router to the inference
+  server; the gateway, the runtime and the executor handle no audio
+  (ADR 0091). The aliases `voice-in` and `voice-out` are optional and
+  are not chat aliases. Only `up/mod.rs` and `doctor/voice.rs` name the
+  router's audio routes, and only `webui/voice.rs` Open WebUI's audio
+  settings. Open WebUI's voice key (`VOICE_ROUTER_KEY`) reaches the
+  voice aliases and their audio routes and nothing else, and is deleted,
+  never emptied, when voice is off. Realtime voice is pinned off, calls
+  are off and a person's own speech engine controls are hidden, voice
+  or no voice.
+- Nothing said approves anything: an ask is decided only by a press on
+  its card (ADR 0068). Where a reply may be heard (`[gateway] spoken`,
+  which `sesh up` turns on with `voice-out`), the core's fixed words
+  (`core/spoken.rs`, `identity::spoken_line`) tell the agent to say
+  what a card is; they add nothing to what the agent knows of a card,
+  and no feature, agent or outside text supplies them.
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
 - The project name is always lowercase, **sesh**, even at the start of a
@@ -133,7 +149,9 @@ effects and notices
 the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
-(`core/commands.rs`), standing rules (`core/policy.rs`), who the
+(`core/commands.rs`), standing rules (`core/policy.rs`), what the
+core says of a card it delivered, written or where a reply may be
+heard (`core/spoken.rs`; ADR 0091), who the
 person knows (`core/known.rs`: a feature asks `cx.known`, a feature
 keeping contacts answers; ADR 0084), the links in a reply
 (`core/links/`: a link opens only if sesh saw its address that turn,
@@ -214,6 +232,13 @@ gateway writes no text beside a card: the card says what it is.
   `webui::PINS` (`crates/sesh-cli/src/webui.rs`, with
   `crates/sesh-cli/src/webui/switches.txt`), which `sesh doctor`'s
   `webui-features` checks. Add a new switch there on every upgrade.
+- Voice (specs/095, ADR 0091) is off until `sesh.toml` names
+  `voice-in` or `voice-out` under `[aliases]` (and `[voice] name` with
+  `voice-out`). `crates/sesh-cli/src/webui/voice.rs` holds every Open
+  WebUI speech setting; `sesh up` writes the ones that depend on the
+  aliases to `compose/voice.yaml` and makes the voice key; `sesh
+  doctor`'s `voice` sends a recording and a sentence through the
+  router. The stub server answers both audio routes.
 - Each agent with a runtime (`sesh agent add … --runtime agents-sdk`)
   runs the Agents SDK in workerd, configured only by
   `crates/sesh-cli/src/runtime.rs`; its `egress` worker reaches only the

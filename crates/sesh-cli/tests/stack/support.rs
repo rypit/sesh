@@ -854,6 +854,82 @@ pub(crate) fn status_of(checks: &Value, id: &str) -> String {
     check_of(checks, id).0
 }
 
+/// A quarter of a second of silence as a WAV file (16 kHz, mono,
+/// 16-bit): what stands for a recording (specs/095).
+pub(crate) fn silence() -> Vec<u8> {
+    const RATE: u32 = 16_000;
+    let data = vec![0u8; (RATE / 4 * 2) as usize];
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&RATE.to_le_bytes());
+    out.extend_from_slice(&(RATE * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+/// A recording posted to `url` as a form's `file`, as the chat's Dictate
+/// posts one: the status and the answer.
+pub(crate) fn post_recording(url: &str, token: &str, bytes: &[u8]) -> (u16, Value) {
+    const BOUNDARY: &str = "sesh-stack-test-form";
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let resp = agent()
+        .post(url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .send(&body[..]);
+    match resp {
+        Ok(mut r) => {
+            let status = r.status().as_u16();
+            let text = r.body_mut().read_to_string().unwrap_or_default();
+            (
+                status,
+                serde_json::from_str(&text).unwrap_or(Value::String(text)),
+            )
+        }
+        Err(e) => (0, Value::String(e.to_string())),
+    }
+}
+
+/// A JSON body posted to `url` whose answer is a file: the status, its
+/// content type and how many bytes came.
+pub(crate) fn post_for_file(url: &str, token: &str, body: Value) -> (u16, String, usize) {
+    let resp = agent()
+        .post(url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .send_json(body);
+    match resp {
+        Ok(mut r) => {
+            let status = r.status().as_u16();
+            let kind = r
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            let bytes = r.body_mut().read_to_vec().map(|b| b.len()).unwrap_or(0);
+            (status, kind, bytes)
+        }
+        Err(e) => (0, e.to_string(), 0),
+    }
+}
+
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(120)))

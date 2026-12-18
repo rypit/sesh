@@ -298,10 +298,14 @@ impl Compose for FakeCompose {
 }
 
 type Responder = Box<dyn Fn(&str, &str, Option<&Value>) -> (u16, Value)>;
+type KeyedResponder = Box<dyn Fn(&str, &str, Option<&str>, Option<&Value>) -> (u16, Value)>;
 
 /// Answers each request with a closure of (method, url, body).
 pub struct FakeHttp {
     pub respond: Responder,
+    /// In place of `respond`, for a fake that answers by the bearer too
+    /// ([`FakeHttp::keyed`]).
+    pub keyed: Option<KeyedResponder>,
     pub calls: RefCell<Vec<String>>,
     /// Headers on every reply.
     pub headers: Vec<(String, String)>,
@@ -311,8 +315,33 @@ impl FakeHttp {
     pub fn new(f: impl Fn(&str, &str, Option<&Value>) -> (u16, Value) + 'static) -> Self {
         FakeHttp {
             respond: Box::new(f),
+            keyed: None,
             calls: RefCell::default(),
             headers: vec![],
+        }
+    }
+
+    /// Answers each request with a closure of (method, url, bearer,
+    /// body): for what depends on which key asked (specs/095).
+    pub fn keyed(
+        f: impl Fn(&str, &str, Option<&str>, Option<&Value>) -> (u16, Value) + 'static,
+    ) -> Self {
+        FakeHttp {
+            keyed: Some(Box::new(f)),
+            ..FakeHttp::new(|_, _, _| (500, Value::Null))
+        }
+    }
+
+    fn answer(&self, method: &str, url: &str, bearer: Option<&str>, body: Option<&Value>) -> Reply {
+        self.calls.borrow_mut().push(format!("{method} {url}"));
+        let (status, body) = match &self.keyed {
+            Some(f) => f(method, url, bearer, body),
+            None => (self.respond)(method, url, body),
+        };
+        Reply {
+            status,
+            body,
+            headers: self.headers.clone(),
         }
     }
 
@@ -323,23 +352,28 @@ impl FakeHttp {
 }
 
 impl Http for FakeHttp {
-    fn get(&self, url: &str, _bearer: Option<&str>) -> Result<Reply> {
-        self.calls.borrow_mut().push(format!("GET {url}"));
-        let (status, body) = (self.respond)("GET", url, None);
-        Ok(Reply {
-            status,
-            body,
-            headers: self.headers.clone(),
-        })
+    fn get(&self, url: &str, bearer: Option<&str>) -> Result<Reply> {
+        Ok(self.answer("GET", url, bearer, None))
     }
-    fn post(&self, url: &str, _bearer: Option<&str>, body: &Value) -> Result<Reply> {
-        self.calls.borrow_mut().push(format!("POST {url}"));
-        let (status, body) = (self.respond)("POST", url, Some(body));
-        Ok(Reply {
-            status,
-            body,
-            headers: self.headers.clone(),
-        })
+    fn post(&self, url: &str, bearer: Option<&str>, body: &Value) -> Result<Reply> {
+        Ok(self.answer("POST", url, bearer, Some(body)))
+    }
+    /// The fake sees a form as its fields, with the file's name under
+    /// the file's field and its size under `bytes`.
+    fn post_form(
+        &self,
+        url: &str,
+        bearer: Option<&str>,
+        fields: &[(&str, &str)],
+        file: &super::http::FormFile<'_>,
+    ) -> Result<Reply> {
+        let mut form = serde_json::Map::new();
+        for (name, value) in fields {
+            form.insert(name.to_string(), Value::String(value.to_string()));
+        }
+        form.insert(file.field.to_string(), Value::String(file.name.to_string()));
+        form.insert("bytes".into(), Value::from(file.bytes.len()));
+        Ok(self.answer("POST", url, bearer, Some(&Value::Object(form))))
     }
 }
 

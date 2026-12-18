@@ -21,6 +21,7 @@ mod links;
 mod minimum;
 mod network;
 mod own_addresses;
+mod voice;
 mod webui;
 
 use agents::*;
@@ -33,6 +34,7 @@ use links::*;
 use minimum::minimum_versions_check;
 use network::*;
 use own_addresses::own_addresses_check;
+use voice::voice_check;
 use webui::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -193,6 +195,8 @@ pub fn run_with(
     // One sign-in for the whole run: Open WebUI limits them per account.
     let admin = crate::webui::AdminSession::default();
     checks.push(webui_check(config, secrets, http, &admin, &models));
+    // specs/095: where speech goes, when a voice alias is set.
+    checks.push(voice_check(config, secrets, http, &admin));
     if let Some(users) = users {
         checks.push(admin_check(config, secrets, http, &admin, users));
     }

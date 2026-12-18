@@ -284,7 +284,7 @@ jobs:
   # at a seam into two starts (runner minutes, not wall time). A pull
   # request rotates one secret per way of applying a value in each group;
   # pushes to main and manual runs (workflow_dispatch, on any branch)
-  # rotate all 31 (SESH_STACK_ROTATIONS, below). A new check joins a group
+  # rotate every one (SESH_STACK_ROTATIONS, below). A new check joins a group
   # whose stack it needs (`the_stack_jobs_are_the_groups`); a new group
   # gets its entry here (`every_stack_test_has_a_ci_job`).
   stack:

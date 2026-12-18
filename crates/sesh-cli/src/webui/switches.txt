@@ -52,6 +52,28 @@ USER_PERMISSIONS_FEATURES_API_KEYS                   set
 ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS                set
 API_KEYS_ALLOWED_ENDPOINTS                           set
 #
+# Speech (specs/095, ADR 0091), from env.py, config.py and
+# routers/audio. Realtime voice is pinned off. Calls are off for people
+# and the two engine controls in a person's settings are hidden, always
+# (webui::voice::ALWAYS). The engine, model, address, key and voice of
+# each side are written to compose/voice.yaml only while its voice alias
+# is set (webui::voice::VARIABLES).
+AUDIO_REALTIME_ENABLED                               pinned
+USER_PERMISSIONS_CHAT_CALL                           set
+UI_VISIBILITY                                        set
+AUDIO_STT_ENGINE                                     voice
+AUDIO_STT_MODEL                                      voice
+AUDIO_STT_OPENAI_API_BASE_URL                        voice
+AUDIO_STT_OPENAI_API_KEY                             voice
+AUDIO_TTS_ENGINE                                     voice
+AUDIO_TTS_MODEL                                      voice
+AUDIO_TTS_VOICE                                      voice
+AUDIO_TTS_OPENAI_API_BASE_URL                        voice
+AUDIO_TTS_OPENAI_API_KEY                             voice
+AUDIO_TTS_OPENAI_PARAMS                              voice
+USER_PERMISSIONS_CHAT_STT                            left  on by default: Dictate, which sends nothing until the person does
+USER_PERMISSIONS_CHAT_TTS                            left  on by default: Read Aloud
+#
 # Not switches either, but re-checked with them: the theme variables
 # sesh's cards rely on (webui::THEME_VARS, specs/035 FR-016), from Open
 # WebUI's tailwind.css. Check that each is still read by its colour scale

@@ -891,8 +891,10 @@ async fn a_card_is_on_a_chats_reply_once_and_within_the_limit() {
 #[tokio::test]
 async fn a_show_is_never_refused_where_it_is_made_and_rides_on_the_result() {
     // L-RUN-033, L-RUN-035 (informing never blocks), L-CRD-024 (the order of
-    // an ask's card and a shown one on a posted result)
-    let s = s().await;
+    // an ask's card and a shown one on a posted result). A posted result
+    // is no live reply: its words are these whether or not a chat's
+    // reply may be heard (specs/095 FR-021).
+    let s = s_with(|s| s.spoken = true).await;
     let w = &s.w;
     due(w, "ana", "s1", A1, "schedule", "Show.", None, true).await;
     let out = results();
