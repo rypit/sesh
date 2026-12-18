@@ -598,7 +598,11 @@ async fn chat(
         &user,
         k.now().max(0) as u64,
         k.settings.zone.as_deref(),
-        sesh_core::identity::Kind::Chat,
+        if k.settings.spoken {
+            sesh_core::identity::Kind::SpokenChat
+        } else {
+            sesh_core::identity::Kind::Chat
+        },
     );
     // Whether the person sent files or images, which never reach the
     // runtime: a hook may say what became of them.

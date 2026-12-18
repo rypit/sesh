@@ -21,9 +21,59 @@ impl Reply {
     }
 }
 
+/// The one file of a form ([`Http::post_form`]).
+pub struct FormFile<'a> {
+    /// The form field it is sent under.
+    pub field: &'a str,
+    pub name: &'a str,
+    pub content_type: &'a str,
+    pub bytes: &'a [u8],
+}
+
 pub trait Http {
     fn get(&self, url: &str, bearer: Option<&str>) -> Result<Reply>;
     fn post(&self, url: &str, bearer: Option<&str>, body: &Value) -> Result<Reply>;
+    /// A multipart form of plain fields and one file: how a recording
+    /// goes to the router's transcription route (specs/095; only `sesh
+    /// doctor`'s `voice` check sends one). A client that sends none
+    /// says so.
+    fn post_form(
+        &self,
+        url: &str,
+        bearer: Option<&str>,
+        fields: &[(&str, &str)],
+        file: &FormFile<'_>,
+    ) -> Result<Reply> {
+        let _ = (url, bearer, fields, file);
+        anyhow::bail!("this client posts no forms")
+    }
+}
+
+/// The line between a form's parts. A field's value and a file's name
+/// are sesh's own fixed words, so none holds it.
+const BOUNDARY: &str = "sesh-form-boundary-5f1c0e9a7b3d";
+
+/// A multipart body of `fields` and `file`.
+pub fn form_body(fields: &[(&str, &str)], file: &FormFile<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, value) in fields {
+        out.extend_from_slice(
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    out.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+            file.field, file.name, file.content_type
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(file.bytes);
+    out.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    out
 }
 
 pub struct UreqHttp {
@@ -72,5 +122,50 @@ impl Http for UreqHttp {
             req = req.header("Authorization", &format!("Bearer {key}"));
         }
         reply(req.send_json(body)?)
+    }
+
+    fn post_form(
+        &self,
+        url: &str,
+        bearer: Option<&str>,
+        fields: &[(&str, &str)],
+        file: &FormFile<'_>,
+    ) -> Result<Reply> {
+        let mut req = self.agent.post(url).header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={BOUNDARY}"),
+        );
+        if let Some(key) = bearer {
+            req = req.header("Authorization", &format!("Bearer {key}"));
+        }
+        reply(req.send(&form_body(fields, file)[..])?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_holds_each_field_then_the_file_between_its_boundaries() {
+        // specs/095 FR-016: the shape the router's transcription route reads.
+        let file = FormFile {
+            field: "file",
+            name: "sesh.wav",
+            content_type: "audio/wav",
+            bytes: &[0, 159, 255],
+        };
+        let body = form_body(&[("model", "voice-in")], &file);
+        let head = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nvoice-in\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sesh.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+        );
+        assert!(body.starts_with(head.as_bytes()));
+        let tail = format!("\r\n--{BOUNDARY}--\r\n");
+        assert!(body.ends_with(tail.as_bytes()));
+        assert_eq!(
+            &body[head.len()..body.len() - tail.len()],
+            &[0, 159, 255],
+            "the file's bytes, untouched"
+        );
     }
 }

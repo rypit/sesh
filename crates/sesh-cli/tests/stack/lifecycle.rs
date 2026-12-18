@@ -160,6 +160,8 @@ pub(crate) fn lifecycle_stack() {
     s.sesh_ok(&["init", "--stub"]);
     s.up(&ENV);
 
+    voice(&s, &people[0]);
+
     s.step(
         "L-ISO-027",
         "after `sesh user unlink` and `sesh up`, Open WebUI no longer shows ben his agent, nor lets him chat with it",
@@ -383,6 +385,193 @@ pub(crate) fn restore_stack() {
 
     s.step("L-SEC-032", "nothing sesh printed holds a secret value");
     assert_printed_no_secret(&s, &printed);
+}
+
+/// Voice in a running install (specs/095 FR-025): off until an alias
+/// names a model; on, a person's recording comes back as text and text
+/// as a clip in the install's voice, through Open WebUI and the router
+/// to the stub; the key rotates; off again, the key and the overlay go.
+fn voice(s: &Stack, person: &str) {
+    const HEARS: &str = "stub-hears";
+    const SPEAKS: &str = "stub-speaks";
+    const VOICE: &str = "stub-voice";
+    let overlay = s.dir.join("compose/voice.yaml");
+    let doctor_passes = |when: &str| -> String {
+        let (_, checks) = s.doctor();
+        let (status, pins) = check_of(&checks, "webui-features");
+        assert_eq!(status, "pass", "specs/095: webui-features {when}: {pins}");
+        let (status, detail) = check_of(&checks, "voice");
+        assert_eq!(
+            status, "pass",
+            "specs/095: the doctor's voice {when}: {detail}"
+        );
+        detail
+    };
+    // What the stub was asked to say or hear, newest last.
+    let asked = |kind: &str| -> Vec<Value> {
+        s.stub_requests()
+            .into_iter()
+            .filter_map(|r| r.get(kind).cloned())
+            .collect()
+    };
+    let dictate = |when: &str| {
+        let (st, v) = post_recording(
+            &format!("{WEBUI}/api/v1/audio/transcriptions"),
+            person,
+            &silence(),
+        );
+        assert_eq!(
+            (st, v["text"].as_str()),
+            (200, Some(format!("stub transcript from {HEARS}").as_str())),
+            "specs/095: a recording {when}: {v}"
+        );
+    };
+    let read_aloud = |text: &str, when: &str| {
+        // The person's own settings ask for another voice: the install's
+        // is the one the model hears.
+        let (st, kind, bytes) = post_for_file(
+            &format!("{WEBUI}/api/v1/audio/speech"),
+            person,
+            json!({"input": text, "voice": "another-voice"}),
+        );
+        assert!(
+            st == 200 && bytes > 0,
+            "specs/095: a reply read aloud {when}: {st} {kind} ({bytes} bytes)"
+        );
+        let last = asked("speech").pop().expect("the stub was asked to speak");
+        assert_eq!(
+            last,
+            json!({"model": SPEAKS, "voice": VOICE, "chars": text.chars().count()}),
+            "specs/095: the voice {when}"
+        );
+    };
+
+    s.step(
+        "specs/095 FR-003, FR-013, FR-014",
+        "voice is off until an alias names a model: no voice key, no overlay, the doctor says so, and nobody can start a call",
+    );
+    assert_eq!(s.secret_opt("VOICE_ROUTER_KEY"), None, "specs/095");
+    assert!(!overlay.exists(), "specs/095: an overlay with voice off");
+    let detail = doctor_passes("with voice off");
+    assert!(detail.contains("voice is off"), "specs/095: {detail}");
+    let (st, mine) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/users/permissions"),
+        Some(person),
+        None,
+    );
+    assert_eq!(
+        (st, &mine["chat"]["call"]),
+        (200, &json!(false)),
+        "specs/095 FR-013: a person may start a call: {mine}"
+    );
+
+    s.step(
+        "specs/095 FR-025",
+        "turned on, `sesh up` makes Open WebUI a voice key of its own; a recording posted as a signed-in person comes back as text, and text as a clip in the install's voice whatever voice was asked for",
+    );
+    let config = s.dir.join("sesh.toml");
+    let before = std::fs::read_to_string(&config).unwrap();
+    let on = format!(
+        "{}\n[voice]\nname = \"{VOICE}\"\n",
+        before.replacen(
+            "[aliases]\n",
+            &format!("[aliases]\nvoice-in = \"{HEARS}\"\nvoice-out = \"{SPEAKS}\"\n"),
+            1
+        )
+    );
+    assert!(
+        on.contains("voice-in"),
+        "specs/095: no [aliases] in {before}"
+    );
+    std::fs::write(&config, on).unwrap();
+    let out = s.up(&ENV);
+    assert!(
+        out.contains("created Open WebUI's voice router key"),
+        "specs/095: {out}"
+    );
+    let key = s.secret("VOICE_ROUTER_KEY");
+    let written = std::fs::read_to_string(&overlay).expect("specs/095: the overlay");
+    assert!(
+        written.contains("AUDIO_TTS_VOICE") && !written.contains(&key) && !out.contains(&key),
+        "specs/095: the overlay names the key's variable, never its value"
+    );
+    dictate("with voice on");
+    assert_eq!(
+        asked("transcription").pop().map(|t| t["model"].clone()),
+        Some(json!(HEARS)),
+        "specs/095: the model the router asked"
+    );
+    read_aloud("Read this aloud, the first time.", "with voice on");
+    let (st, mine) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/users/permissions"),
+        Some(person),
+        None,
+    );
+    assert_eq!(
+        (st, &mine["chat"]["call"]),
+        (200, &json!(false)),
+        "specs/095 FR-013: a person may start a call with voice on: {mine}"
+    );
+
+    s.step(
+        "specs/095 FR-016",
+        "the doctor's `voice` passes: both aliases answer with the voice key, which reaches no chat, the chat key reaches no audio route, and Open WebUI reports the router and the voice",
+    );
+    let detail = doctor_passes("with voice on");
+    assert!(
+        detail.contains("voice-in and voice-out")
+            && detail.contains(VOICE)
+            && !detail.contains(&key),
+        "specs/095: {detail}"
+    );
+
+    s.step(
+        "specs/095 FR-008, L-OPS-022",
+        "the voice key rotates: Open WebUI speaks and hears with the new one, and the old one is refused",
+    );
+    s.rotate_each(&ENV, &["VOICE_ROUTER_KEY"], |name| {
+        dictate(&format!("after rotating {name}"));
+        read_aloud(
+            "Read this aloud, after the rotation.",
+            &format!("after rotating {name}"),
+        );
+    });
+    let rotated = s.secret("VOICE_ROUTER_KEY");
+    assert_ne!(rotated, key, "specs/095: the key wasn't changed");
+    let speak = |with: &str| {
+        call(
+            "POST",
+            &format!("{ROUTER}/v1/audio/speech"),
+            Some(with),
+            Some(json!({"model": "voice-out", "input": "sesh", "voice": VOICE})),
+        )
+        .0
+    };
+    assert!(
+        (400..500).contains(&speak(&key)),
+        "specs/095: the old voice key still works"
+    );
+
+    s.step(
+        "specs/095 FR-003, FR-008",
+        "turned off, `sesh up` deletes the voice key and removes the overlay; the router refuses the key and the doctor says voice is off",
+    );
+    std::fs::write(&config, before).unwrap();
+    let out = s.up(&ENV);
+    assert!(
+        out.contains("voice is off: deleted Open WebUI's voice router key"),
+        "specs/095: {out}"
+    );
+    assert_eq!(s.secret_opt("VOICE_ROUTER_KEY"), None, "specs/095");
+    assert!(!overlay.exists(), "specs/095: the overlay is left");
+    assert!(
+        (400..500).contains(&speak(&rotated)),
+        "specs/095: the deleted voice key still works"
+    );
+    let detail = doctor_passes("with voice off again");
+    assert!(detail.contains("voice is off"), "specs/095: {detail}");
 }
 
 fn rotations(s: &Stack, password: &str) {

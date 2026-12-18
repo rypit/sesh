@@ -70,6 +70,7 @@ pub(super) fn problems(s: &crate::webui::Features, policy: &str) -> Vec<String> 
                 .permissions
                 .pointer(&format!("/{}", path.replace('.', "/"))),
             Source::Connections(_, key) => s.connections.get(key),
+            Source::Config(pointer) => s.config.pointer(pointer),
         };
         let off = match (p.value, value) {
             ("[]", Some(Value::Array(a))) => a.is_empty(),
@@ -112,6 +113,11 @@ pub(super) fn problems(s: &crate::webui::Features, policy: &str) -> Vec<String> 
             ));
         }
     }
+    // specs/095: calls off and the engine controls hidden, always.
+    out.extend(crate::webui::voice::always_problems(
+        &s.config,
+        &s.permissions,
+    ));
     match &s.tools {
         Some(Value::Array(t)) if t.is_empty() => {}
         Some(Value::Array(t)) => out.push(format!(
@@ -202,13 +208,29 @@ pub(crate) mod tests {
 
     const POLICY: &str = "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'";
 
+    /// Sets the value at a JSON pointer, making each object on the way.
+    fn set_at(root: &mut Value, pointer: &str, value: Value) {
+        let mut at = root;
+        for part in pointer.trim_start_matches('/').split('/') {
+            at = &mut at[part];
+        }
+        *at = value;
+    }
+
     /// What a correctly pinned Open WebUI reports.
     pub(crate) fn pinned() -> Features {
         let mut features = serde_json::Map::new();
-        let mut permissions = json!({"workspace": {}, "sharing": {}});
+        // specs/095: calls off for people.
+        let mut permissions = json!({"workspace": {}, "sharing": {}, "chat": {"call": false}});
         let mut connections = serde_json::Map::new();
+        // And the engine controls hidden.
+        let mut config = json!({"ui": {"iframe_csp": crate::webui::IFRAME_POLICY, "visibility": {
+            "settings.speech_to_text_engine": false,
+            "settings.text_to_speech_engine": false,
+        }}});
         for p in PINS {
             match p.source {
+                Source::Config(pointer) => set_at(&mut config, pointer, json!(false)),
                 Source::Feature(k) => {
                     features.insert(k.into(), json!(false));
                 }
@@ -241,9 +263,10 @@ pub(crate) mod tests {
                 }
             }
         }
+        config["features"] = Value::Object(features);
         Features {
             admin: Some(Value::Object(admin)),
-            config: json!({"features": features, "ui": {"iframe_csp": crate::webui::IFRAME_POLICY}}),
+            config,
             permissions,
             connections: Value::Object(connections),
             tools: Some(json!([])),
@@ -357,6 +380,7 @@ pub(crate) mod tests {
                 Source::Connections(_, key) => {
                     s.connections[key] = json!([{"url": "http://files.example", "id": "files"}])
                 }
+                Source::Config(pointer) => set_at(&mut s.config, pointer, json!(true)),
             }
             let got = problems(&s, POLICY);
             assert_eq!(got.len(), 1, "{}: {got:?}", p.env);

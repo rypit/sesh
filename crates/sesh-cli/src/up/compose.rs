@@ -379,6 +379,9 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
     g.channel.context = config.context_limits();
     // The embedding model's name marks each passage's vector (specs/027).
     g.search.embed_model = embed_model(config).unwrap_or_default();
+    // Replies may be read aloud (specs/095 FR-019): the agent says what
+    // a card shows. The operator's own `spoken = true` stands without it.
+    g.spoken |= config.voice_name().is_some();
     if is_stub(config) {
         for c in FAKED_SERVICES {
             g.outside.insert(c.to_string(), STUB_UPSTREAM.into());
@@ -504,6 +507,18 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
         crate::ways_out::overlay(config)?,
     )?;
     files.push(cdir.join(crate::ways_out::FILE));
+    // Where Open WebUI's speech goes (specs/095): written only while a
+    // voice alias is set, and removed otherwise.
+    let voice = cdir.join(crate::webui::voice::FILE);
+    match crate::webui::voice::overlay(config) {
+        Some(text) => {
+            std::fs::write(&voice, text)?;
+            files.push(voice);
+        }
+        None => {
+            let _ = std::fs::remove_file(&voice);
+        }
+    }
     Ok(files)
 }
 

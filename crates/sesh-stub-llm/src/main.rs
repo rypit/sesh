@@ -7,6 +7,9 @@
 //!   `{}`. `"stream": true` returns server-sent events. The gateway's own
 //!   file-reading purposes are answered in their form.
 //! - `POST /v1/embeddings` and `POST /v1/rerank`: deterministic stand-ins.
+//! - `POST /v1/audio/transcriptions` and `POST /v1/audio/speech`
+//!   (specs/095): a recording comes back as fixed text, text as a short
+//!   clip of silence, for any model name.
 //! - `GET /health` returns 200.
 //! - The fakes (`fakes/`, ADR 0043 d26): one module for each feature,
 //!   named for it, answering what that feature's seam asks, so tests never
@@ -1493,6 +1496,85 @@ fn stream(req: &Value, tools_enabled: bool, script: Option<&str>) -> String {
     out
 }
 
+/// What the stub writes back for any recording (specs/095): the stand-in
+/// for a speech-to-text model, naming the model the router asked for.
+fn transcript(model: &str) -> String {
+    format!("stub transcript from {model}")
+}
+
+/// A form field's value in a multipart body: what follows the part's
+/// header named `name`, up to the end of its line.
+fn form_field<'a>(body: &'a [u8], name: &str) -> Option<&'a [u8]> {
+    let head = format!("name=\"{name}\"");
+    let at = body
+        .windows(head.len())
+        .position(|w| w == head.as_bytes())?;
+    let rest = &body[at..];
+    let start = rest.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+    let end = rest[start..].windows(2).position(|w| w == b"\r\n")?;
+    Some(&rest[start..start + end])
+}
+
+/// `POST /v1/audio/transcriptions`: a multipart form with a model and a
+/// file comes back as text; anything else is refused. The second value
+/// is what `/stub/requests` records: the model and the form's size,
+/// never the recording.
+fn transcription(content_type: &str, body: &[u8]) -> (u16, Value, Option<Value>) {
+    let refuse = |why: &str| (400, json!({"error": {"message": why}}), None);
+    if !content_type.starts_with("multipart/form-data") {
+        return refuse("a transcription is a multipart form");
+    }
+    let Some(model) = form_field(body, "model").and_then(|m| std::str::from_utf8(m).ok()) else {
+        return refuse("the form names no model");
+    };
+    if form_field(body, "file").is_none() {
+        return refuse("the form holds no file");
+    }
+    (
+        200,
+        json!({"text": transcript(model)}),
+        Some(json!({"transcription": {"model": model, "bytes": body.len()}})),
+    )
+}
+
+/// The stand-in for a clip: a tenth of a second of silence in a WAV file
+/// (16 kHz, mono, 16-bit).
+fn clip() -> Vec<u8> {
+    const RATE: u32 = 16_000;
+    let data = vec![0u8; (RATE / 10 * 2) as usize];
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&RATE.to_le_bytes());
+    out.extend_from_slice(&(RATE * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+/// `POST /v1/audio/speech`: text with a model and a voice comes back as
+/// a clip; anything else is refused. The record holds the model, the
+/// voice and how long the text was, never the text.
+fn speech(req: &Value) -> Result<Value, Value> {
+    let text = |key: &str| {
+        req.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    match (text("model"), text("input"), text("voice")) {
+        (Some(model), Some(input), Some(voice)) => Ok(json!({"speech": {
+            "model": model, "voice": voice, "chars": input.chars().count()}})),
+        _ => Err(json!({"error": {"message": "speech needs a model, an input and a voice"}})),
+    }
+}
+
 fn header(name: &str, value: &str) -> tiny_http::Header {
     tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("static header")
 }
@@ -1570,6 +1652,30 @@ fn main() {
             ("POST", "/v1/rerank") => {
                 tiny_http::Response::from_string(rerank(&req).to_string()).with_header(json_ct)
             }
+            // specs/095: the two audio routes, for any model name.
+            ("POST", "/v1/audio/transcriptions") => {
+                let (status, answer, record) = transcription(&ctype, &body);
+                recent.extend(record);
+                if recent.len() > 50 {
+                    recent.pop_front();
+                }
+                tiny_http::Response::from_string(answer.to_string())
+                    .with_status_code(status)
+                    .with_header(json_ct)
+            }
+            ("POST", "/v1/audio/speech") => match speech(&req) {
+                Ok(record) => {
+                    recent.push_back(record);
+                    if recent.len() > 50 {
+                        recent.pop_front();
+                    }
+                    tiny_http::Response::from_data(clip())
+                        .with_header(header("Content-Type", "audio/wav"))
+                }
+                Err(e) => tiny_http::Response::from_string(e.to_string())
+                    .with_status_code(400)
+                    .with_header(json_ct),
+            },
             ("GET", "/v1/models") => {
                 tiny_http::Response::from_string(models().to_string()).with_header(json_ct)
             }
@@ -1597,6 +1703,44 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_comes_back_as_text_naming_the_model() {
+        // specs/095 FR-004.
+        let form = b"--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\na-whisper\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"r.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF\x00\xff\r\n--b--\r\n";
+        let (status, answer, record) = transcription("multipart/form-data; boundary=b", form);
+        assert_eq!(status, 200);
+        assert_eq!(answer["text"], "stub transcript from a-whisper");
+        let record = record.unwrap();
+        assert_eq!(record["transcription"]["model"], "a-whisper");
+        assert!(!record.to_string().contains("RIFF"), "never the recording");
+        // No file, no model, or not a form.
+        let no_file =
+            b"--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm\r\n--b--\r\n";
+        assert_eq!(
+            transcription("multipart/form-data; boundary=b", no_file).0,
+            400
+        );
+        assert_eq!(transcription("application/json", form).0, 400);
+        assert_eq!(transcription("multipart/form-data; boundary=b", b"").0, 400);
+    }
+
+    #[test]
+    fn text_comes_back_as_a_clip_only_with_a_model_and_a_voice() {
+        // specs/095 FR-004.
+        let record =
+            speech(&json!({"model": "a-kokoro", "input": "hello there", "voice": "af_heart"}))
+                .unwrap();
+        assert_eq!(
+            record,
+            json!({"speech": {"model": "a-kokoro", "voice": "af_heart", "chars": 11}})
+        );
+        assert!(speech(&json!({"model": "m", "input": "hi"})).is_err());
+        assert!(speech(&json!({"model": "m", "input": "", "voice": "v"})).is_err());
+        let wav = clip();
+        assert_eq!((&wav[..4], &wav[8..12]), (&b"RIFF"[..], &b"WAVE"[..]));
+        assert_eq!(wav.len(), 44 + 3200);
+    }
 
     #[test]
     fn lists_two_models() {

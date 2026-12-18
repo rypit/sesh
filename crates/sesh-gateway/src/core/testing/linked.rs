@@ -399,7 +399,16 @@ pub(crate) async fn linked_many() -> Linked {
     linked_with(REG_MANY).await
 }
 
+/// [`linked`] where a chat's reply may be heard (specs/095).
+pub(crate) async fn linked_heard() -> Linked {
+    linked_tuned(REG, true).await
+}
+
 async fn linked_with(reg: &'static [&'static Feature]) -> Linked {
+    linked_tuned(reg, false).await
+}
+
+async fn linked_tuned(reg: &'static [&'static Feature], spoken: bool) -> Linked {
     let n = AtomicUsize::new(0);
     let authority_svc = FakeService::start(move |a| authority(&n, a)).await;
     let asks = Arc::new(Mutex::new(Asks::Nothing));
@@ -412,6 +421,7 @@ async fn linked_with(reg: &'static [&'static Feature]) -> Linked {
         s.outside.insert(AUTHORITY.component.into(), au);
         s.outside.insert(SERVICE.component.into(), su);
         s.cards_base = "https://sesh.example".into();
+        s.spoken = spoken;
     })
     .await;
     Linked {

@@ -1099,6 +1099,16 @@ pub struct GatewaySettings {
     /// addresses are refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own_addresses: Vec<std::net::IpAddr>,
+    /// A person may be listening to a reply and not looking at it
+    /// (specs/095 FR-019): the core's words about a card then tell the
+    /// agent to say what it shows. `sesh up` turns it on when the
+    /// `voice-out` alias is set.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoken: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The most addresses `[gateway] own_addresses` may name.
@@ -1224,6 +1234,27 @@ impl ChannelKind {
             ChannelKind::Vectors => "/v1/embeddings",
             ChannelKind::Scores => "/v1/rerank",
         }
+    }
+}
+
+/// The alias Open WebUI's speech to text asks for (specs/095 FR-001).
+pub const VOICE_IN: &str = "voice-in";
+/// The alias Open WebUI's text to speech asks for.
+pub const VOICE_OUT: &str = "voice-out";
+
+/// Whether `alias` is one of the two voice aliases: a speech model's,
+/// which no chat, agent or eval may name (specs/095 FR-002).
+pub fn is_voice_alias(alias: &str) -> bool {
+    alias == VOICE_IN || alias == VOICE_OUT
+}
+
+/// The router's route a voice alias is called on, the only routes the
+/// voice key may call (specs/095 FR-006).
+pub fn voice_route(alias: &str) -> Option<&'static str> {
+    match alias {
+        VOICE_IN => Some("/v1/audio/transcriptions"),
+        VOICE_OUT => Some("/v1/audio/speech"),
+        _ => None,
     }
 }
 
@@ -1524,6 +1555,7 @@ impl Default for GatewaySettings {
             time_zone: None,
             identity: IdentitySettings::default(),
             own_addresses: vec![],
+            spoken: false,
         }
     }
 }

@@ -128,7 +128,8 @@ Planned, in no fixed order:
 - [ ] Operator skills
 - [ ] What the functional review lists ([#68](https://github.com/rypit/sesh/issues/68)): more mail and calendar actions, a way to connect outside apps, schedules that start on an event, and a page of your own for connections and logins
 
-Deferred (2026-12-03): a phone channel (Telegram or another) and voice.
+Deferred (2026-12-03): a phone channel (Telegram or another). Voice in
+the chat is built ([Voice](#voice)); hands-free calls are off.
 
 ## Try it
 
@@ -273,6 +274,38 @@ script that uses several tools in one turn, grant it scripts (`sesh
 agent set <id> --scripts on`, then `sesh up`): only then does it get an
 executor. `sesh eval --scripts` runs the eval that way, so `sesh eval
 compare` shows what scripts are worth for your model.
+
+### Voice
+
+Open WebUI can take dictation and read a reply aloud, with speech
+models on your own inference server (ADR 0091). Name them in
+`sesh.toml` and run `sesh up`:
+
+```toml
+[aliases]
+voice-in = "<a speech-to-text model on your server>"
+voice-out = "<a text-to-speech model on your server>"
+
+[voice]
+name = "<a voice that model has>"
+```
+
+Either alias works without the other; `[voice]` goes with `voice-out`.
+Recordings and replies go from Open WebUI through the alias router to
+your server, with a router key that reaches only those two aliases;
+the gateway handles no audio. `sesh doctor`'s `voice` check sends a
+short recording and a sentence through and says what failed. A phone's
+microphone needs the chat over HTTPS (`tailscale serve`).
+
+A card is never read aloud. With `voice-out` set, the agent is told to
+say in a sentence what a card shows, and to say when one is waiting for
+you and what for, never what you type into it. Nothing you say approves
+anything: an approval is still a press on its card. Hands-free calls
+and Open WebUI's realtime voice are off, and the browser's own speech
+engines are hidden, so speech goes nowhere but your server.
+
+This has been tested against the stub model server only, not yet with
+a real speech model.
 
 ## Repository
 

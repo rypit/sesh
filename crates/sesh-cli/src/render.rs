@@ -42,6 +42,10 @@ pub fn litellm_config_with(config: &Config, stack: &[crate::inference_stack::Mod
         let (provider, mode) = match sesh_core::channel_kind(alias) {
             Some(sesh_core::ChannelKind::Vectors) => ("openai", Some("embedding")),
             Some(sesh_core::ChannelKind::Scores) => ("hosted_vllm", Some("rerank")),
+            // The two speech models (specs/095 FR-005): the router's
+            // audio routes forward to the same server's.
+            _ if alias == sesh_core::VOICE_IN => ("openai", Some("audio_transcription")),
+            _ if alias == sesh_core::VOICE_OUT => ("openai", Some("audio_speech")),
             _ => ("openai", None),
         };
         out.push_str(&format!(
@@ -106,6 +110,37 @@ mod tests {
         assert!(y.contains(
             "model_name: \"sesh-vision\"\n    litellm_params:\n      model: \"openai/stub-model\""
         ));
+    }
+
+    #[test]
+    fn the_voice_aliases_get_their_audio_modes() {
+        // specs/095 FR-005: each that is set, at the one inference
+        // address; with none the file is what it was.
+        let mut c = Config::new("http://srv:8080/v1", "qwen3");
+        let plain = litellm_config(&c);
+        assert!(!plain.contains("audio"));
+        c.aliases.insert("voice-in".into(), "whisper-turbo".into());
+        let y = litellm_config(&c);
+        assert!(y.contains(
+            "model_name: \"voice-in\"\n    litellm_params:\n      model: \"openai/whisper-turbo\"\n      api_base: \"http://srv:8080/v1\"\n      api_key: \"none\"\n      timeout: 120\n    model_info:\n      mode: \"audio_transcription\""
+        ), "{y}");
+        assert!(!y.contains("audio_speech"));
+        c.aliases.insert("voice-out".into(), "kokoro".into());
+        c.voice = Some(crate::config::Voice {
+            name: "af_heart".into(),
+        });
+        c.validate().unwrap();
+        let y = litellm_config(&c);
+        assert!(y.contains(
+            "model: \"openai/kokoro\"\n      api_base: \"http://srv:8080/v1\"\n      api_key: \"none\"\n      timeout: 120\n    model_info:\n      mode: \"audio_speech\""
+        ), "{y}");
+        // The voice is Open WebUI's to send, not the router's to hold.
+        assert!(!y.contains("af_heart"));
+        // Taking both away gives the first file back.
+        c.aliases.remove("voice-in");
+        c.aliases.remove("voice-out");
+        c.voice = None;
+        assert_eq!(litellm_config(&c), plain);
     }
 
     #[test]

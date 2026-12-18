@@ -235,6 +235,15 @@ pub const SECRETS: &[Secret] = &[
     Secret {
         apply: Apply::RouterKey,
         generated: false,
+        ..rotate(
+            "VOICE_ROUTER_KEY",
+            &["open-webui"],
+            "Open WebUI's router key for the voice aliases, only while one is set",
+        )
+    },
+    Secret {
+        apply: Apply::RouterKey,
+        generated: false,
         ..rotate("EVAL_ROUTER_KEY", &[], "`sesh eval`'s router key")
     },
     Secret {
@@ -515,6 +524,10 @@ fn generate(key: &str) -> Result<String> {
 
 /// The restricted router key for Open WebUI, created by `sesh up`.
 pub const WEBUI_ROUTER_KEY: &str = "WEBUI_ROUTER_KEY";
+/// Open WebUI's router key for speech (specs/095): limited to the voice
+/// aliases and the two audio routes, made by `sesh up` only while a voice
+/// alias is set, and deleted when none is.
+pub const VOICE_ROUTER_KEY: &str = "VOICE_ROUTER_KEY";
 /// The secret Open WebUI signs its user header with, shared with the
 /// gateway's chat listener (specs/010 R2).
 pub const WEBUI_JWT_SECRET: &str = "WEBUI_JWT_SECRET";
@@ -1151,6 +1164,7 @@ mod tests {
         keys.extend(
             [
                 WEBUI_ROUTER_KEY,
+                VOICE_ROUTER_KEY,
                 EVAL_ROUTER_KEY,
                 GATEWAY_ROUTER_KEY,
                 WEBUI_ADMIN_EMAIL,

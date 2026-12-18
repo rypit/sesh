@@ -124,8 +124,9 @@ pub mod words {
     use super::Words;
 
     /// A card, in a chat's run.
-    pub const SHOWN: Words =
-        Words::new("Shown to the person with this reply. Don't describe or repeat it.");
+    pub const SHOWN: Words = Words::new(crate::core::spoken::SHOWN.written);
+    /// The same where the reply may be heard (specs/095).
+    pub const SHOWN_SPOKEN: Words = Words::new(crate::core::spoken::SHOWN.spoken);
     /// A card, in a background run: it rides on the result, if one is
     /// posted (d20).
     pub const SHOWN_WITH_RESULT: Words =
@@ -151,8 +152,7 @@ pub mod words {
     /// An ask, and a login asked for.
     pub const ASKED: Words =
         Words::new("The person has been asked. Don't describe what they are shown.");
-    pub const ASKED_LOGIN: &str =
-        "The person has been asked for a login for {}. Don't describe what they are shown.";
+    pub const ASKED_LOGIN: &str = crate::core::spoken::LOGIN.written;
 
     /// Notices: an ask's outcome, by its `feature.action`.
     pub const DONE: &str = "Your owner approved {}.{}, and it was done.";
@@ -354,10 +354,13 @@ impl Kernel {
             .find(|f| f.id == feature)
             .map(|f| f.cards.iter().map(|c| c.id).collect::<Vec<_>>())
             .unwrap_or_default();
-        let shown = if run.is_chat() {
-            words::SHOWN
-        } else {
-            words::SHOWN_WITH_RESULT
+        // Where a chat's reply may be heard, the agent says what a card
+        // shows and that one waits (specs/095 FR-021).
+        let spoken = self.settings.spoken && run.is_chat();
+        let shown = match (run.is_chat(), spoken) {
+            (true, true) => words::SHOWN_SPOKEN,
+            (true, false) => words::SHOWN,
+            (false, _) => words::SHOWN_WITH_RESULT,
         };
         let mut opened: Vec<super::cx::SessionRef> = vec![];
         for e in std::mem::take(&mut o.effects) {
@@ -425,9 +428,10 @@ impl Kernel {
                     opened.push(s.clone());
                     words::SESSION
                 }
-                (Added::New, Effect::NeedCredential(h)) => {
-                    Words::fill(words::ASKED_LOGIN, vec![Slot::Host(h.clone())])
-                }
+                (Added::New, Effect::NeedCredential(h)) => Words::fill(
+                    super::spoken::LOGIN.pick(spoken),
+                    vec![Slot::Host(h.clone())],
+                ),
 
                 // The hold's note already says the person is asked.
                 (Added::New, Effect::Ask(_)) => {

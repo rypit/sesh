@@ -1,6 +1,6 @@
 # 0025. Open WebUI gets plain replies, and its own ways out are pinned off
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by 0091
 - **Date**: 2026-11-30
 - **Feature**: specs/018-webui-hardening
 - **Supersedes / Amends**: ADR 0012 (Open WebUI's role next to the runtime); ADR 0014 (what the chat relay forwards)

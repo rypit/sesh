@@ -126,6 +126,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         calls: i64::from(s.sitting.calls),
         hand_over: i64::from(s.sitting.hand_over),
         zone: s.time_zone.clone(),
+        spoken: s.spoken,
         search: s.search.clone(),
         ref_ttl_secs: s.ref_ttl_secs as i64,
         login_card_secs: s.form_ttl_secs as i64,

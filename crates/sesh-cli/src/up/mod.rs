@@ -646,6 +646,14 @@ impl<'a> Up<'a> {
             compose.up(&["litellm"])?;
             self.webui_router_key()?;
         }
+        if !self.config.voice_aliases().is_empty()
+            && self.secrets.get(secrets::VOICE_ROUTER_KEY).is_none()
+        {
+            // Voice turned on (specs/095): its key too is made before
+            // Open WebUI starts with it in its environment.
+            compose.up(&["litellm"])?;
+            self.voice_router_key()?;
+        }
         compose.start(&["open-webui"])?;
         compose.up(&base)?;
         let cdir = dir.join("compose");
@@ -751,6 +759,57 @@ impl<'a> Up<'a> {
             "the eval's",
             &aliases,
         )?;
+        self.voice_router_key()?;
+        Ok(())
+    }
+
+    /// Open WebUI's key for speech (specs/095 FR-006 to FR-008): limited
+    /// to the voice aliases that are set and the audio route of each.
+    /// Made if missing, else brought in step; with no voice alias it is
+    /// deleted at the router and taken out of the secrets file. It is
+    /// never updated to an empty list of models, which the router reads
+    /// as every model.
+    fn voice_router_key(&mut self) -> Result<()> {
+        let (_, url, master) = self.router();
+        let aliases = self.config.voice_aliases();
+        let routes: Vec<&str> = aliases
+            .iter()
+            .filter_map(|a| sesh_core::voice_route(a))
+            .collect();
+        match (
+            self.secrets
+                .get(secrets::VOICE_ROUTER_KEY)
+                .map(str::to_string),
+            aliases.is_empty(),
+        ) {
+            (None, true) => {}
+            (Some(key), true) => {
+                delete_client_key(self.http, &url, &master, &key)?;
+                self.secrets.remove(secrets::VOICE_ROUTER_KEY);
+                self.secrets.save(self.dir)?;
+                self.report
+                    .push("voice is off: deleted Open WebUI's voice router key".into());
+            }
+            (None, false) => {
+                let key = create_client_key(
+                    self.http,
+                    &url,
+                    &master,
+                    crate::webui::voice::KEY_LABEL,
+                    &aliases,
+                    &routes,
+                )?;
+                self.secrets.set(secrets::VOICE_ROUTER_KEY, &key);
+                self.secrets.save(self.dir)?;
+                self.report.push(
+                    "created Open WebUI's voice router key (limited to the voice aliases and their audio routes)"
+                        .into(),
+                );
+            }
+            (Some(key), false) => {
+                update_client_key(self.http, &url, &master, &key, &aliases, &routes)?;
+            }
+        }
         Ok(())
     }
 
@@ -2181,6 +2240,148 @@ mod tests {
                 (200, json!({}))
             }
         })
+    }
+
+    #[test]
+    fn the_voice_key_follows_the_voice_aliases_and_goes_when_they_do() {
+        // specs/095 FR-006 to FR-008, FR-011, FR-019.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let dir = ready("voice-key");
+        let voice_file = dir.join("compose").join(crate::webui::voice::FILE);
+        let gateway_toml = dir.join("gateway/gateway.toml");
+        // Nothing set: no key, no overlay, and the agent isn't told
+        // that replies are heard.
+        run(&dir, &fake(), &router()).unwrap();
+        assert_eq!(Secrets::load(&dir).unwrap().get("VOICE_ROUTER_KEY"), None);
+        assert!(!voice_file.exists());
+        assert!(
+            !std::fs::read_to_string(&gateway_toml)
+                .unwrap()
+                .contains("spoken")
+        );
+
+        // Each call the router gets about the voice key.
+        let seen: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+        let http = {
+            let seen = seen.clone();
+            FakeHttp::new(move |_, url, body| {
+                if let Some(r) = crate::infisical::tests::reply(url) {
+                    return r;
+                }
+                let path = url.rsplit_once("/key/").map(|(_, p)| p.to_string());
+                let body = body.cloned().unwrap_or_default();
+                let voice = body["key_alias"] == "open-webui-voice"
+                    || body["key"] == "sk-voice"
+                    || body["keys"] == json!(["sk-voice"]);
+                match path.as_deref() {
+                    Some(path) if voice => {
+                        seen.borrow_mut().push((path.to_string(), body));
+                        (200, json!({"key": "sk-voice"}))
+                    }
+                    Some("generate") => (200, json!({"key": "sk-client"})),
+                    _ if url.ends_with("/api/v1/auths/signin") => {
+                        (200, json!({"token": "webui-admin"}))
+                    }
+                    _ if url.contains("/api/v1/users/") => (200, json!({"total": 0, "users": []})),
+                    _ => (200, json!({})),
+                }
+            })
+        };
+        let set = |voice_in: bool, voice_out: bool| {
+            let mut c = Config::load(&dir).unwrap();
+            c.aliases.remove("voice-in");
+            c.aliases.remove("voice-out");
+            c.voice = None;
+            if voice_in {
+                c.aliases.insert("voice-in".into(), "a-whisper".into());
+            }
+            if voice_out {
+                c.aliases.insert("voice-out".into(), "a-kokoro".into());
+                c.voice = Some(crate::config::Voice {
+                    name: "af_heart".into(),
+                });
+            }
+            c.save(&dir).unwrap();
+        };
+
+        // Voice on: the key is made before Open WebUI starts with it.
+        set(true, true);
+        let compose = fake();
+        let report = run(&dir, &compose, &http).unwrap();
+        assert_eq!(
+            Secrets::load(&dir).unwrap().get("VOICE_ROUTER_KEY"),
+            Some("sk-voice")
+        );
+        assert!(
+            report.iter().any(|l| l.contains("voice router key")),
+            "{report:?}"
+        );
+        assert!(!report.iter().any(|l| l.contains("sk-voice")), "{report:?}");
+        let both = json!(["voice-in", "voice-out"]);
+        let routes = json!(["/v1/audio/transcriptions", "/v1/audio/speech"]);
+        {
+            let seen = seen.borrow();
+            assert_eq!(seen[0].0, "generate");
+            assert_eq!(seen[0].1["models"], both);
+            assert_eq!(seen[0].1["allowed_routes"], routes);
+            // Then brought in step, with the other keys.
+            assert_eq!(seen[1].0, "update");
+            assert_eq!(seen[1].1["models"], both);
+        }
+        let calls = compose.calls.borrow().clone();
+        let made = calls.iter().rposition(|c| c == "up litellm").unwrap();
+        let started = calls.iter().position(|c| c == "start open-webui").unwrap();
+        assert!(made < started, "{calls:?}");
+        let overlay = std::fs::read_to_string(&voice_file).unwrap();
+        assert!(overlay.contains("AUDIO_TTS_VOICE: 'af_heart'"), "{overlay}");
+        assert!(!overlay.contains("sk-voice"), "only Compose's variable");
+        assert!(
+            std::fs::read_to_string(&gateway_toml)
+                .unwrap()
+                .contains("spoken = true")
+        );
+        let litellm = std::fs::read_to_string(dir.join(render::FILE_NAME)).unwrap();
+        assert!(litellm.contains("model_name: \"voice-in\""), "{litellm}");
+
+        // One alias: the key's models and routes are that one's.
+        seen.borrow_mut().clear();
+        set(true, false);
+        run(&dir, &fake(), &http).unwrap();
+        {
+            let seen = seen.borrow();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0].0, "update");
+            assert_eq!(seen[0].1["models"], json!(["voice-in"]));
+            assert_eq!(
+                seen[0].1["allowed_routes"],
+                json!(["/v1/audio/transcriptions"])
+            );
+        }
+        assert!(
+            !std::fs::read_to_string(&gateway_toml)
+                .unwrap()
+                .contains("spoken"),
+            "nothing is read aloud through voice-in"
+        );
+
+        // Voice off: the key is deleted, never emptied (an empty list of
+        // models is every model), and its file and line go.
+        seen.borrow_mut().clear();
+        set(false, false);
+        let report = run(&dir, &fake(), &http).unwrap();
+        {
+            let seen = seen.borrow();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0].0, "delete");
+            assert_eq!(seen[0].1["keys"], json!(["sk-voice"]));
+        }
+        assert!(
+            report.iter().any(|l| l.contains("voice is off")),
+            "{report:?}"
+        );
+        assert_eq!(Secrets::load(&dir).unwrap().get("VOICE_ROUTER_KEY"), None);
+        assert!(!voice_file.exists());
     }
 
     /// A fake with an address range for every database network.

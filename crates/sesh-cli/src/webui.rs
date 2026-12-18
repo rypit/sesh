@@ -9,6 +9,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sesh_core::{AgentsFile, UsersFile};
 
+pub mod voice;
+
 /// The router's chat alias, as Open WebUI lists it from the router. It has
 /// no tools and reaches no gateway, so it is no one's agent: Open WebUI
 /// uses it only for its own tasks (`TASK_MODEL_EXTERNAL`: a chat's title,
@@ -313,6 +315,8 @@ pub enum Source {
     Permission(&'static str),
     /// A connection list: the admin endpoint and its key.
     Connections(&'static str, &'static str),
+    /// A JSON pointer into `/api/config`, outside its `features`.
+    Config(&'static str),
 }
 
 /// One Open WebUI setting sesh pins (specs/018 data-model.md "Pin").
@@ -498,6 +502,14 @@ pub const PINS: &[Pin] = &[
         Source::Permission("sharing.public_skills"),
         "IV",
         "a public skill reaches everyone's agents",
+    ),
+    // specs/095 FR-012 (ADR 0091): whether or not voice is on.
+    pin(
+        "AUDIO_REALTIME_ENABLED",
+        "False",
+        Source::Config("/audio/realtime/enabled"),
+        "II",
+        "realtime voice reaches a model past the relay and the router's aliases",
     ),
 ];
 
@@ -1639,8 +1651,15 @@ pub(crate) mod tests {
                 ),
                 "left" => assert!(!rest.is_empty(), "{env} is left alone without a reason"),
                 "set" => assert!(
-                    CHAT_KEY_SETTINGS.iter().any(|s| s.env == env),
+                    CHAT_KEY_SETTINGS.iter().any(|s| s.env == env)
+                        || voice::ALWAYS.iter().any(|s| s.env == env),
                     "{env} is listed as set"
+                ),
+                // specs/095: written to compose/voice.yaml while a voice
+                // alias is set, and only then.
+                "voice" => assert!(
+                    voice::VARIABLES.contains(&env),
+                    "{env} is listed as a voice setting"
                 ),
                 "theme" => assert!(
                     THEME_VARS.contains(&env),
@@ -1660,6 +1679,13 @@ pub(crate) mod tests {
                 "{} isn't in webui/switches.txt",
                 s.env
             );
+        }
+        for env in voice::ALWAYS
+            .iter()
+            .map(|s| s.env)
+            .chain(voice::VARIABLES.iter().copied())
+        {
+            assert!(seen.contains(&env), "{env} isn't in webui/switches.txt");
         }
         for p in PINS {
             assert!(

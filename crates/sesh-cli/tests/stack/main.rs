@@ -13,7 +13,7 @@
 //! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a job from its plan to its Final Review, its plan saved as a recipe and begun again by a schedule, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 11 min |
 //! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | 4.5 min |
 //! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | 4.5 min |
-//! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, an owner unlinked, an agent removed, `sesh down` | 4 min |
+//! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, voice turned on and off (a recording and a sentence through Open WebUI and the router, its key rotated), an owner unlinked, an agent removed, `sesh down` | 5 min |
 //! | `secret_store_stack` | stub mode, one person's login | the secret store's and the admin's secrets rotated with a login kept, then the store rebuilt | 3 min |
 //! | `restore_stack` | stub mode, one person's things | backup, wipe and restore (a second start) | 6.5 min |
 //! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model, a change of embedding model | 4.5 min |
@@ -30,7 +30,7 @@
 //! rotate` recreates each secret's readers, so by default (and on a pull
 //! request) a group rotates only the first secret of each way of
 //! applying a value (`Stack::rotate_each`, `short_set`);
-//! `SESH_STACK_ROTATIONS=all` rotates all 31, as CI does on pushes to
+//! `SESH_STACK_ROTATIONS=all` rotates every one, as CI does on pushes to
 //! main and on manual runs (`gh workflow run ci.yml --ref <branch>`,
 //! beside a pull request's own run).
 //!

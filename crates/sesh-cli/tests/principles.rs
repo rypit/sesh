@@ -545,6 +545,74 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
     );
 }
 
+/// What names speech (specs/095): the router's audio routes and Open
+/// WebUI's audio settings.
+const SPEECH_ROUTES: &[&str] = &["/audio/transcriptions", "/audio/speech", "voice_route("];
+const SPEECH_SETTINGS: &[&str] = &["AUDIO_STT_", "AUDIO_TTS_"];
+/// Who may name a route: `sesh up` gives Open WebUI's voice key its
+/// routes and the doctor tries them. No file of the gateway does.
+const SPEECH_ROUTE_USERS: &[(&str, &[&str])] = &[("sesh-cli", &["up/mod.rs", "doctor/voice.rs"])];
+/// Who may name a setting: the one module that writes them.
+const SPEECH_SETTING_USERS: &[(&str, &[&str])] = &[("sesh-cli", &["webui/voice.rs"])];
+
+#[test]
+fn speech_goes_from_the_chat_app_to_the_router_and_never_through_the_gateway() {
+    // specs/095 FR-011, FR-017 (ADR 0091): the gateway and the runtimes
+    // name no audio route, and one module of the CLI writes Open WebUI's
+    // audio settings.
+    let all = [
+        ("sesh-gateway", sources("sesh-gateway")),
+        ("sesh-cli", sources("sesh-cli")),
+        (
+            "sesh-executor-supervisor",
+            sources("sesh-executor-supervisor"),
+        ),
+    ];
+    let found = stray_uses(SPEECH_ROUTES, SPEECH_ROUTE_USERS, &all);
+    assert!(found.is_empty(), "an audio route named: {found:#?}");
+    let found = stray_uses(SPEECH_SETTINGS, SPEECH_SETTING_USERS, &all);
+    assert!(found.is_empty(), "an audio setting named: {found:#?}");
+    // The untrusted side: an agent's runtime and its executor.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for dir in ["runtime/src", "executor"] {
+        for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "js") {
+                let code = std::fs::read_to_string(&p).unwrap();
+                assert!(
+                    !code.contains("/audio/"),
+                    "{} names an audio route",
+                    p.display()
+                );
+            }
+        }
+    }
+
+    // Each check fails on a planted violation.
+    let planted = [(
+        "sesh-gateway",
+        vec![(
+            "core/relay/mod.rs".to_string(),
+            r#"let url = format!("{router}/v1/audio/speech");"#.to_string(),
+        )],
+    )];
+    assert_eq!(
+        stray_uses(SPEECH_ROUTES, SPEECH_ROUTE_USERS, &planted),
+        vec!["/audio/speech in sesh-gateway/src/core/relay/mod.rs"]
+    );
+    let planted = [(
+        "sesh-cli",
+        vec![(
+            "up/compose.rs".to_string(),
+            r#"env.push(("AUDIO_TTS_VOICE", voice));"#.to_string(),
+        )],
+    )];
+    assert_eq!(
+        stray_uses(SPEECH_SETTINGS, SPEECH_SETTING_USERS, &planted),
+        vec!["AUDIO_TTS_ in sesh-cli/src/up/compose.rs"]
+    );
+}
+
 #[test]
 fn the_context_heading_is_one_text_everywhere() {
     // specs/037: the gateway writes the turn's context under it, and the

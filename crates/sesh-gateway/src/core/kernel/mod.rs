@@ -87,6 +87,9 @@ pub struct Settings {
     pub hand_over: i64,
     /// The household's time zone (an IANA name), for the identity block.
     pub zone: Option<String>,
+    /// Whether a chat's reply may be heard (`[gateway] spoken`,
+    /// specs/095): the agent is told to say what a card shows.
+    pub spoken: bool,
     /// How often a deferred item is tried before it is marked stuck.
     pub deferred_tries: i32,
     /// The first retry's wait; each next one waits twice as long.
@@ -150,6 +153,7 @@ impl Default for Settings {
             calls: 10,
             hand_over: 6,
             zone: None,
+            spoken: false,
             deferred_tries: 5,
             deferred_backoff_secs: 30,
             runs_keep_days: 30,
@@ -1373,10 +1377,11 @@ impl Kernel {
             }
         }
         let note = if again {
-            "This is still waiting for the person's answer. Don't make the call again, and don't describe what they are shown."
+            super::spoken::STILL_ASKED
         } else {
-            "The person has been asked. Don't make the call again, and don't describe what they are shown."
-        };
+            super::spoken::ASKED
+        }
+        .pick(self.settings.spoken);
         Ok(Pass::Answer(Outcome::with(
             json!({"asked": true, "ask": id, "note": note}),
             vec![Effect::Ask(AskRef { id: id.to_string() })],
@@ -1583,7 +1588,7 @@ impl Kernel {
             Err(Refusal::NeedGrant) if matches!(actor, Actor::Agent { .. }) => {
                 waits = true;
                 Ok(Outcome::with(
-                    json!({"connected": false, "note": ASKED_TO_CONNECT}),
+                    json!({"connected": false, "note": super::spoken::CONNECT.pick(self.settings.spoken)}),
                     vec![Effect::NeedGrant],
                 ))
             }
@@ -1616,7 +1621,7 @@ impl Kernel {
                 .map(|id| {
                     waits = true;
                     Outcome::with(
-                        json!({"confirming": true, "note": ASKED_TO_CONFIRM}),
+                        json!({"confirming": true, "note": super::spoken::CONFIRM.pick(self.settings.spoken)}),
                         vec![Effect::Confirm(id)],
                     )
                 }),
@@ -2541,14 +2546,12 @@ fn failure(why: Refusal) -> Failure {
 /// A service asked the person to confirm a call that isn't an agent's
 /// first try: there is no chat to ask them in, or they were asked already.
 const NOT_CONFIRMABLE: &str = "The service asks the person to confirm this itself, which they do on a card in a chat with their agent; nothing was done.";
-/// What an agent is told when a service asks the person to confirm.
-const ASKED_TO_CONFIRM: &str = "The service asks your owner to confirm this themselves. They have been asked; nothing is done until they answer. Don't make the call again, don't try another way, and don't describe what they are shown.";
 
 /// What anyone but an agent is told when a feature's grant is missing:
 /// only the person can connect it, on the card their agent's call shows.
+/// What an agent is told in its place is `core/spoken.rs`'s `CONNECT`,
+/// and for a service's confirmation its `CONFIRM`.
 const NOT_CONNECTED: &str = "Not connected: only the person can connect this, on the card their agent's call shows or the page this command gives.";
-/// What an agent is told in its place.
-const ASKED_TO_CONNECT: &str = "This needs your owner to connect their account first. They have been asked. Make the call again once you are told they connected; don't describe what they are shown.";
 
 /// Step 3's check of the arguments: against the schema derived from the
 /// action's type, then deserialised into that type.

@@ -456,6 +456,8 @@ async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
             identity.contains("Robin") && !identity.contains(A1),
             "{identity}"
         );
+        // Replies are read here, not heard (specs/095 FR-019).
+        assert!(!identity.contains("read aloud"), "{identity}");
         let context = m[1]["content"].as_str().unwrap();
         assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
         assert!(
@@ -539,6 +541,33 @@ async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
             "{kind}"
         );
     }
+}
+
+#[tokio::test]
+async fn where_a_reply_may_be_heard_the_chats_block_says_so() {
+    // specs/095 FR-020: the listening line, once, in a live chat's block.
+    let w = world(REG, |s| {
+        s.cards_base = CARDS.into();
+        s.spoken = true;
+    })
+    .await;
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let (status, sse) = send(&base, Some("webui-ana"), Some("chat-78"), chat_body()).await;
+    assert_eq!(status, 200, "{sse}");
+    let s = seen.lock().unwrap();
+    let identity = s.bodies[0]["messages"][0]["content"].as_str().unwrap();
+    let who = identity
+        .split("This is a live chat with ")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .expect("a live chat's block");
+    assert_eq!(
+        identity
+            .matches(&sesh_core::identity::spoken_line(who))
+            .count(),
+        1,
+        "{identity}"
+    );
 }
 
 #[tokio::test]
