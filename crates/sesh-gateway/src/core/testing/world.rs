@@ -41,6 +41,12 @@ pub(crate) const CLOSED: &str = "http://127.0.0.1:9";
 pub(crate) struct Recorder {
     sent: Mutex<Vec<Notification>>,
     pub down: AtomicBool,
+    /// While set, a notification is kept and then held until [`go`] is
+    /// told: a channel that is slow to answer.
+    ///
+    /// [`go`]: Recorder::go
+    pub slow: AtomicBool,
+    pub go: tokio::sync::Notify,
 }
 
 impl Recorder {
@@ -85,6 +91,9 @@ impl Notifier for Recorder {
                 return Err(NotifyDown);
             }
             self.sent.lock().unwrap().push(n.clone());
+            if self.slow.load(Ordering::SeqCst) {
+                self.go.notified().await;
+            }
             Ok(())
         })
     }

@@ -102,6 +102,8 @@ pub struct Scheduler {
     pub(in crate::core) chats: Arc<dyn Chats>,
     /// One pass at a time, whoever asks for it.
     passing: tokio::sync::Mutex<()>,
+    /// How many passes have ended.
+    passed: tokio::sync::watch::Sender<u64>,
 }
 
 impl Scheduler {
@@ -111,13 +113,23 @@ impl Scheduler {
             runtime,
             chats,
             passing: tokio::sync::Mutex::new(()),
+            passed: tokio::sync::watch::Sender::new(0),
         }
     }
 
-    /// Resolves when no pass is under way: what it started has ended and
-    /// what it could post is posted.
-    pub async fn settled(&self) {
-        drop(self.passing.lock().await);
+    /// How many passes have ended: taken while a pass is under way, it
+    /// names that pass to [`Scheduler::after`].
+    pub fn passes(&self) -> u64 {
+        *self.passed.borrow()
+    }
+
+    /// Resolves when more than `passes` passes have ended: the pass under
+    /// way when that count was taken is over, what it started has ended
+    /// and what it could post is posted. It waits for no later pass: the
+    /// next one may already be waiting on whoever asks.
+    pub async fn after(&self, passes: u64) {
+        let mut seen = self.passed.subscribe();
+        let _ = seen.wait_for(|n| *n > passes).await;
     }
 
     /// One pass: post what waits, start what is due (one run per agent,
@@ -132,6 +144,7 @@ impl Scheduler {
         t.started = work.len();
         join_all(work.into_iter().map(|w| self.start(w))).await;
         t.posted += self.post_pending().await;
+        self.passed.send_modify(|n| *n += 1);
         t
     }
 

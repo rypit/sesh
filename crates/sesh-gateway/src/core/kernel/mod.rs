@@ -1204,15 +1204,31 @@ impl Kernel {
         // Counted again where it is inserted, under the owner's lock: calls
         // made at once all passed the count above.
         let (pending_max, per_hour) = (self.settings.pending_max, self.settings.per_hour);
+        // The run's record: an entry waiting on the ask, its id only. It
+        // is written with the ask, before the person is told: their yes
+        // may come while they are still being told, and it settles this
+        // entry (a job's step is proven by it, and the guard against a
+        // change made twice reads it).
+        let waiting = rec.as_mut().map(|r| {
+            r.ask = Some(id.clone());
+            let e = r.entry("asked", false, None, now);
+            r.ask = None;
+            e
+        });
+        let o = owner.0.clone();
         let inserted = self
             .in_tx(owner, |rows| {
-                Box::pin(
-                    async move { asks::insert_within(&rows, &ask, pending_max, per_hour).await },
-                )
+                Box::pin(async move {
+                    let made = asks::insert_within(&rows, &ask, pending_max, per_hour).await?;
+                    if made && let Some(e) = &waiting {
+                        runs::add_entry(&rows, &o, e).await?;
+                    }
+                    Ok(made)
+                })
             })
             .await;
         match inserted {
-            Ok(true) => {}
+            Ok(true) => mark_written(rec),
             Ok(false) => return Err(stop_same(429, "too many approval requests")),
             // An identical call asked at the same moment: one ask a call
             // (threat model F29); this call holds on that one.
@@ -1263,20 +1279,7 @@ impl Kernel {
                 "approval channel unavailable",
             ));
         }
-        // The run's record: an entry waiting on the ask, its id only.
-        if let Some(r) = rec.as_mut() {
-            r.ask = Some(id.clone());
-            let at = self.now();
-            let mut e = r.entry("asked", false, None, at);
-            e.ask = Some(id.clone());
-            let o = owner.0.clone();
-            let _ = self
-                .in_tx(owner, |rows| {
-                    Box::pin(async move { runs::add_entry(&rows, &o, &e).await })
-                })
-                .await;
-            r.ask = None;
-            r.written = true;
+        if let Some(r) = rec.as_ref() {
             // The ask's card goes on the run now, not after the hold: in a
             // chat the person sees it while the call waits.
             let d = super::effects::Delivery {

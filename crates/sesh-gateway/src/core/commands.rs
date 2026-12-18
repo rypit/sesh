@@ -842,13 +842,15 @@ async fn test_run_end(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<V
         });
     };
     let reply = b["reply"].as_str().unwrap_or("").to_string();
+    // The pass that started this run is under way: it waits for the reply.
+    let pass = hand.scheduler.passes();
     if !hand.handed.end(run, reply) {
         return refused(Refused {
             status: 410,
             message: "that run is not waiting for a reply".into(),
         });
     }
-    hand.scheduler.settled().await;
+    hand.scheduler.after(pass).await;
     Json(json!({"ok": true})).into_response()
 }
 
@@ -1066,6 +1068,20 @@ mod tests {
     async fn handed_world(
         test_stack: bool,
     ) -> (World, String, Arc<crate::core::testing::fakes::FakeRuntime>) {
+        let (w, base, rt, _) = handed_world_with(test_stack).await;
+        (w, base, rt)
+    }
+
+    /// [`handed_world`], and its scheduler: the one the supervisor's
+    /// loop would tick.
+    async fn handed_world_with(
+        test_stack: bool,
+    ) -> (
+        World,
+        String,
+        Arc<crate::core::testing::fakes::FakeRuntime>,
+        Arc<Scheduler>,
+    ) {
         use crate::core::testing::fakes::{FakeChats, FakeRuntime};
         let w = world(REG, |s| s.test_stack = test_stack).await;
         w.db.admin(
@@ -1082,12 +1098,15 @@ mod tests {
         let app = router(Admin {
             kernel: w.kernel.clone(),
             supervisor: None,
-            hand: test_stack.then_some(Hand { scheduler, handed }),
+            hand: test_stack.then_some(Hand {
+                scheduler: scheduler.clone(),
+                handed,
+            }),
         });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await });
-        (w, base, rt)
+        (w, base, rt, scheduler)
     }
 
     async fn make_due(w: &World, id: &str) {
@@ -1176,6 +1195,50 @@ mod tests {
         )
         .await;
         assert_eq!(s, 410, "a run is answered once");
+    }
+
+    #[tokio::test]
+    async fn a_runs_end_is_answered_though_the_next_pass_already_waits_on_the_harness() {
+        // specs/093 FR-057: the scheduler's own loop passes too. Its next
+        // pass may start the agent's next run the moment this one ends,
+        // and that run waits for the harness: the end of the first is
+        // answered all the same, or neither could go on.
+        let (w, base, _, sched) = handed_world_with(true).await;
+        let run = format!("{base}/admin/test/run");
+        let end = format!("{base}/admin/test/run/end");
+        make_due(&w, "d1").await;
+        let (_, v) = post(&run, ADMIN, json!({"agent": A1})).await;
+        let first = v["run"].as_i64().expect("a run is handed over");
+        // The loop's pass, waiting its turn, with more work due by then.
+        make_due(&w, "d2").await;
+        let s = sched.clone();
+        let looped = tokio::spawn(async move { s.tick().await });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let ended = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            post(
+                &end,
+                ADMIN,
+                json!({"agent": A1, "run": first, "reply": "one"}),
+            ),
+        )
+        .await
+        .expect("the end of a run is answered while the next one waits");
+        assert_eq!(ended.0, 200, "{}", ended.1);
+        assert_eq!(due_state(&w, "d1").await.1.as_deref(), Some("finished"));
+        // The next run is the harness's to take and to end.
+        let (_, v) = post(&run, ADMIN, json!({"agent": A1})).await;
+        let second = v["run"].as_i64().expect("the next run is handed over");
+        assert_ne!(first, second);
+        let (s, v) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": second, "reply": "two"}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(due_state(&w, "d2").await.1.as_deref(), Some("finished"));
+        looped.await.unwrap();
     }
 
     #[tokio::test]

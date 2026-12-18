@@ -1033,6 +1033,72 @@ async fn a_change_in_a_jobs_run_asks_as_in_a_chat_and_waiting_is_not_a_try() {
     assert_eq!(step_col(&j.w, &id, 3, "state").await, "proven");
 }
 
+#[tokio::test]
+async fn a_yes_given_the_moment_a_step_asks_still_proves_the_step() {
+    // FR-022, FR-038: the run's record holds the ask before anyone can
+    // answer it, so a yes that comes while the person is still being
+    // told is the step's proof, and the change is not made twice.
+    let j = j().await;
+    item(&j.w, "ridge trail").await;
+    let id = started(
+        &j,
+        plan(vec![
+            step("find", "Trails"),
+            do_step("Clear it", "probe_remove"),
+            step("find", "Weather"),
+        ]),
+    )
+    .await;
+    sit(&j, vec![list()], "Found.").await;
+    let before = j.w.channel.all().len();
+    j.w.channel
+        .slow
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let yes = async {
+        let ask = loop {
+            let all = j.w.channel.all();
+            if all.len() > before {
+                break all[before].clone();
+            }
+            tokio::task::yield_now().await;
+        };
+        j.w.press(&ask_card(&j.w, &ask).await, "yes", json!({}))
+            .await
+            .unwrap();
+        j.w.channel
+            .slow
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        j.w.channel.go.notify_one();
+    };
+    let (got, ()) = tokio::join!(
+        sit(
+            &j,
+            vec![("probe_remove", json!({"text": "ridge trail"}))],
+            "Cleared.",
+        ),
+        yes
+    );
+    assert!(!got[0].1.contains("\"asked\":true"), "{got:?}");
+    assert_eq!(count(&j.w, "SELECT count(*) FROM probe_items").await, 0);
+    assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
+    assert_eq!(
+        count(
+            &j.w,
+            "SELECT count(*) FROM run_entries WHERE action = 'remove' AND outcome = 'done'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &j.w,
+            "SELECT count(*) FROM run_entries WHERE outcome = 'asked'"
+        )
+        .await,
+        0
+    );
+}
+
 // -- T031, T032: the second check ------------------------------------------------
 
 /// A plan of two things to find and a note: small work.
@@ -1492,6 +1558,24 @@ async fn a_timed_wait_makes_no_run_and_ends_at_its_time() {
     assert_eq!(col(&j.w, &id, "sittings").await, "2");
     // Nothing was posted for the wait.
     assert!(posts(&j).is_empty(), "{:?}", posts(&j));
+}
+
+#[test]
+fn no_install_sets_a_look_faster_than_once_a_minute() {
+    // FR-025, FR-063: the eval shortens a wait by its own stack's clock;
+    // an install's settings cannot go below the floor.
+    use crate::core::declare::check_settings;
+    let set = |v: Value| {
+        std::collections::BTreeMap::from([("job".to_string(), json!({"look_minutes": v}))])
+    };
+    assert!(check_settings(REG, &set(json!(1))).is_ok());
+    for bad in [json!(0), json!(0.5), json!(-1), json!("1")] {
+        assert_eq!(
+            check_settings(REG, &set(bad.clone())).unwrap_err(),
+            "job.look_minutes must be a number from 1 to 1440",
+            "{bad}"
+        );
+    }
 }
 
 #[tokio::test]
