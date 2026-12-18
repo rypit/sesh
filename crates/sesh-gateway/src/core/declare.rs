@@ -536,7 +536,9 @@ pub enum Shows {
     Until,
     /// When it runs, already in words (a stored schedule's).
     Runs,
-    /// A plan's steps, one a line, as they will run (a job's start).
+    /// A plan's steps, one a line, as they will run (a job's start):
+    /// on a line a step's title, what it is for and a note under it,
+    /// with a tab between. Drawn as a job's steps are, none begun.
     Steps,
     /// Only under "Exactly what will be done": an element's number, an
     /// id, a file's name given again beside its reference.

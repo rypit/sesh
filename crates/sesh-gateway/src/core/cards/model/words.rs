@@ -761,6 +761,14 @@ impl Line {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Every outside text in the line.
+    pub(crate) fn outsides(&self) -> impl Iterator<Item = &Outside> {
+        self.0.iter().filter_map(|p| match p {
+            Piece::Outside(o) => Some(o),
+            Piece::Words(_) => None,
+        })
+    }
 }
 
 impl From<Words> for Piece {

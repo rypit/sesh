@@ -100,26 +100,7 @@ fn block(b: &Block, ck: Ck) -> String {
                 .map(|l| format!("<li>{}</li>", l.html_at(ck)))
                 .collect::<String>()
         ),
-        Block::Track(stages) => format!(
-            "<ol class=track>{}</ol>",
-            stages
-                .iter()
-                .map(|s| {
-                    let p = |l: &Option<Line>| {
-                        l.as_ref()
-                            .map(|l| format!("<p>{}</p>", l.html_at(ck)))
-                            .unwrap_or_default()
-                    };
-                    format!(
-                        "<li class={}><span class=m></span><b>{}</b>{}{}</li>",
-                        s.mark.class(),
-                        s.title.html_at(ck),
-                        p(&s.about),
-                        p(&s.under)
-                    )
-                })
-                .collect::<String>()
-        ),
+        Block::Track(stages) => track(stages, ck),
         Block::Details {
             key,
             summary,
@@ -244,8 +225,33 @@ fn quote(o: &Outside, ck: Ck) -> String {
     )
 }
 
+/// Steps down one line, each with its mark: a job's, or a plan's.
+fn track(stages: &[Stage], ck: Ck) -> String {
+    format!(
+        "<ol class=track>{}</ol>",
+        stages
+            .iter()
+            .map(|s| {
+                let p = |l: &Option<Line>| {
+                    l.as_ref()
+                        .map(|l| format!("<p>{}</p>", l.html_at(ck)))
+                        .unwrap_or_default()
+                };
+                format!(
+                    "<li class={}><span class=m></span><b>{}</b>{}{}</li>",
+                    s.mark.class(),
+                    s.title.html_at(ck),
+                    p(&s.about),
+                    p(&s.under)
+                )
+            })
+            .collect::<String>()
+    )
+}
+
 fn value(v: &Value, ck: Ck) -> String {
     match v {
+        Value::Track(stages) => track(stages, ck),
         Value::Outside(o) => o.html(),
         Value::Lines(ls) => lines(ls),
         Value::Quote(o) => quote(o, ck),
@@ -725,6 +731,21 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
             "<ol class=track><li class=proven><span class=m></span><b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b>\
 <p><bdi dir=auto>Two options</bdi></p><p>2 reads brought back something new</p></li>\
 <li class=running><span class=m></span><b>Final Review</b></li></ol>"
+        );
+        // The same steps as a fact's value: a plan put to the person,
+        // drawn as the job will be.
+        assert_eq!(
+            one(Block::Fields(vec![Fact::new(
+                "The plan",
+                Value::Track(vec![Stage {
+                    mark: Mark::Open,
+                    title: Line::from(o("Find <b>flights</b>")),
+                    about: Some(Line::from(o("Two options"))),
+                    under: None,
+                }])
+            )])),
+            "<dl class=fields><div><dt>The plan</dt><dd><ol class=track><li class=open><span class=m></span>\
+<b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b><p><bdi dir=auto>Two options</bdi></p></li></ol></dd></div></dl>"
         );
         for m in [
             Mark::Open,

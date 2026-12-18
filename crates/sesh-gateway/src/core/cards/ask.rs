@@ -29,8 +29,8 @@
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
 use super::model::{
-    Action, Block, CallLabel, CallRow, Card, Fact, FileType, FileView, Pick, PickInput,
-    ScheduleView, SiteView, Style, Target, Value as Shown,
+    Action, Block, CallLabel, CallRow, Card, Fact, FileType, FileView, Mark, Pick, PickInput,
+    ScheduleView, SiteView, Stage, Style, Target, Value as Shown,
 };
 use super::{Opened, bad};
 use crate::core::data::AgentRef;
@@ -325,18 +325,37 @@ fn shown_as(kind: Shows, v: &Value) -> Shown {
     match (kind, v) {
         (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
         (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
-        (Shows::Steps, Value::String(s)) => Shown::Lines(
-            s.lines()
-                .map(|l| Outside::whole(l, FieldKind::Other))
-                .collect(),
-        ),
+        (Shows::Steps, Value::String(s)) => Shown::Track(s.lines().map(planned).collect()),
         _ => Shown::Lines(value_lines(v, kind.escape())),
+    }
+}
+
+/// One line of a plan as a step not yet begun: its title, what it is
+/// for and a note under it, with a tab between, each outside text.
+fn planned(line: &str) -> Stage {
+    let mut parts = line.split('\t');
+    let mut part = || {
+        parts
+            .next()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| Line::from(Outside::whole(p, FieldKind::Other)))
+    };
+    Stage {
+        mark: Mark::Open,
+        title: part().unwrap_or_default(),
+        about: part(),
+        under: part(),
     }
 }
 
 /// Every outside text a shown value holds, for the look-alike check.
 fn outsides(v: &Shown) -> Vec<&Outside> {
     match v {
+        Shown::Track(stages) => stages
+            .iter()
+            .flat_map(|s| std::iter::once(&s.title).chain(&s.about).chain(&s.under))
+            .flat_map(Line::outsides)
+            .collect(),
         Shown::Outside(o) | Shown::Quote(o) => vec![o],
         Shown::Lines(ls) => ls.iter().collect(),
         Shown::Site(s) => vec![&s.address],

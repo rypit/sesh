@@ -383,6 +383,14 @@ async fn a_plan_is_put_to_the_person_and_not_now_keeps_nothing() {
         "{html}"
     );
     assert!(html.contains("probe_add"), "{html}");
+    // The plan is drawn as the tracker draws a job: one step a mark on
+    // the line, none of them begun.
+    assert!(shown.contains("<ol class=track><li class=open>"), "{html}");
+    assert_eq!(
+        shown.matches("<li class=open>").count(),
+        shown.matches("<li class=").count(),
+        "{html}"
+    );
     assert!(
         html.contains(">Start<") && html.contains(">Not now<"),
         "{html}"

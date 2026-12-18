@@ -93,7 +93,9 @@ No violation to justify.
 - `core/kernel/` settings: the calls a sitting and the hand-over point
   (FR-055).
 - `core/cards/ask.rs`: an ask's card may show a plan's steps, each as
-  `Outside`; this is the start card (FR-014).
+  `Outside`, drawn down one line as the tracker draws a job's
+  (`Value::Track`, the model's `Stage`s, none begun); this is the start
+  card (FR-014).
 - `core/testing/`: the eval's way to play a background run, on a test
   stack only (FR-057).
 

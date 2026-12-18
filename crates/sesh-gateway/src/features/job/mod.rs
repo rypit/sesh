@@ -145,10 +145,10 @@ ask in your reply. Only a do step can change anything.",
                         // What `about_start` reads for it.
                         about: &[SampleAbout {
                             label: Words::new("The plan"),
-                            value: "Check the weather: Saturday's forecast for the hills\n\
-Check the ferry: The first sailing and the last one back\n\
-Choose the trail: asks you \"Which trail: the ridge or the lake?\"\n\
-Wait for the forecast: Friday evening's is the one that counts (waits 20 hours)\n\
+                            value: "Check the weather\tSaturday's forecast for the hills\n\
+Check the ferry\tThe first sailing and the last one back\n\
+Choose the trail\tYou pick between the two\tAsks you \"Which trail: the ridge or the lake?\"\n\
+Wait for the forecast\tFriday evening's is the one that counts\tWaits 20 hours\n\
 Final Review",
                             kind: Shows::Steps,
                         }],
@@ -208,10 +208,10 @@ ferry, and ask me which trail.",
                                 },
                                 SampleAbout {
                                     label: Words::new("The plan"),
-                                    value: "Check the weather: Saturday's forecast for the hills\n\
-Check the ferry: The first sailing and the last one back\n\
-Choose the trail: asks you \"Which trail: the ridge or the lake?\"\n\
-Wait for the forecast: Friday evening's is the one that counts (waits 20 hours)\n\
+                                    value: "Check the weather\tSaturday's forecast for the hills\n\
+Check the ferry\tThe first sailing and the last one back\n\
+Choose the trail\tYou pick between the two\tAsks you \"Which trail: the ridge or the lake?\"\n\
+Wait for the forecast\tFriday evening's is the one that counts\tWaits 20 hours\n\
 Final Review",
                                     kind: Shows::Steps,
                                 },

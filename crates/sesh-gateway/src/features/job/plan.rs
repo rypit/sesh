@@ -275,36 +275,40 @@ pub fn long(steps: &[Planned]) -> bool {
 }
 
 /// The plan as the person reads it on the start card: one step a line,
-/// the agent's own words (outside text on the card).
+/// its title, what it is for and what the step does beyond looking, with
+/// a tab between (`Shows::Steps`). The agent's own words, outside text
+/// on the card.
 pub fn lines(steps: &[Planned]) -> String {
     steps
         .iter()
-        .map(|s| match s.kind {
-            Kind::Final => FINAL_REVIEW.to_string(),
-            Kind::Do => format!(
-                "{}: {} (changes something with {})",
-                s.title,
-                s.about,
-                s.tool.as_deref().unwrap_or_default()
-            ),
-            Kind::Ask => format!(
-                "{}: asks you \"{}\"",
-                s.title,
-                s.question.as_deref().unwrap_or_default()
-            ),
-            Kind::Wait => match (s.hours, &s.tool) {
-                (Some(1), _) => format!("{}: {} (waits 1 hour)", s.title, s.about),
-                (Some(h), _) => format!("{}: {} (waits {h} hours)", s.title, s.about),
-                (None, tool) => format!(
-                    "{}: {} (waits until {} brings something)",
-                    s.title,
-                    s.about,
-                    tool.as_deref().unwrap_or_default()
-                ),
-            },
-            Kind::Find | Kind::Write => format!("{}: {}", s.title, s.about),
+        .map(|s| {
+            let under = match s.kind {
+                Kind::Final => return FINAL_REVIEW.to_string(),
+                Kind::Find | Kind::Write => None,
+                Kind::Do => Some(format!(
+                    "Changes something with {}",
+                    s.tool.as_deref().unwrap_or_default()
+                )),
+                Kind::Ask => Some(format!(
+                    "Asks you \"{}\"",
+                    s.question.as_deref().unwrap_or_default()
+                )),
+                Kind::Wait => Some(match (s.hours, &s.tool) {
+                    (Some(1), _) => "Waits 1 hour".to_string(),
+                    (Some(h), _) => format!("Waits {h} hours"),
+                    (None, tool) => format!(
+                        "Waits until {} brings something",
+                        tool.as_deref().unwrap_or_default()
+                    ),
+                }),
+            };
+            [Some(s.title.clone()), Some(s.about.clone()), under]
+                .into_iter()
+                .flatten()
+                .map(|p| p.replace(['\n', '\r', '\t'], " "))
+                .collect::<Vec<_>>()
+                .join("\t")
         })
-        .map(|l| l.replace(['\n', '\r'], " "))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -483,11 +487,11 @@ mod tests {
         assert_eq!(
             shown.lines().collect::<Vec<_>>(),
             vec![
-                "A title: What it is for.",
-                "A title: asks you \"Which one?\"",
-                "A title: What it is for. (waits 24 hours)",
-                "A title: What it is for. (waits until browser_read brings something)",
-                "A title: What it is for. (changes something with list_add)",
+                "A title\tWhat it is for.",
+                "A title\tWhat it is for.\tAsks you \"Which one?\"",
+                "A title\tWhat it is for.\tWaits 24 hours",
+                "A title\tWhat it is for.\tWaits until browser_read brings something",
+                "A title\tWhat it is for.\tChanges something with list_add",
                 "Final Review",
             ]
         );

@@ -233,7 +233,7 @@ pub enum Block {
     Pick(Vec<Pick>),
 }
 
-/// One step on a [`Block::Track`].
+/// One step on a [`Block::Track`] or in a [`Value::Track`].
 pub struct Stage {
     pub mark: Mark,
     pub title: Line,
@@ -310,6 +310,9 @@ pub enum Value {
     File(FileView),
     Site(SiteView),
     Schedule(ScheduleView),
+    /// A plan's steps down one line, as [`Block::Track`] draws a job's:
+    /// a plan put to the person reads as the job it becomes.
+    Track(Vec<Stage>),
 }
 
 /// A file, drawn as one: its type's icon, its name, its type and size.

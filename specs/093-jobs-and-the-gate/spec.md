@@ -213,7 +213,12 @@ new one.
 - **FR-014** A plan that passes the checks is put to the person before
   anything runs: `job_start` is a change that asks every time, with no
   standing rule, and its ask is the start card, with the plan on it
-  and the buttons Start and Not now. That holds wherever the plan was
+  and the buttons Start and Not now. The plan is drawn there as the
+  tracker card draws a job (FR-049): its steps down one line, each
+  with the mark of a step not begun, its title in bold, what it is for
+  and, under that, what the step does beyond looking (it asks, it
+  waits, it changes something with a named tool). That holds wherever
+  the plan was
   handed over: in a chat, and in a schedule's run or after Continue,
   where the ask is made outside a chat and names what asked
   (specs/091). The one start that does not ask is a recipe a schedule
