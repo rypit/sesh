@@ -360,7 +360,11 @@ new one.
   plan is (FR-014); if it replies instead, the reply is posted in the
   chat as the result. A schedule's run that uses up its calls posts
   its result with the same card. An agent with no feature that takes
-  long work gets no card: its run ends as today.
+  long work gets no card: its run ends as today. sesh keeps no
+  message, so the continued run's page holds what the run looked up
+  and found, not what the person wrote; a job that comes of it is the
+  same piece of work, and its first step's record is the run that ran
+  out. Continue works once, and the card then says what became of it.
 
 ### What the agent is told
 
@@ -450,7 +454,8 @@ new one.
   plan when it fires, with no model run to plan it. If the recipe is
   gone, the schedule is paused and the person is told.
 - **FR-043** A schedule does not fire while the job its last firing
-  started is unfinished; that firing is counted as skipped.
+  started is unfinished; that firing is counted as skipped. A stuck
+  job is unfinished: it waits for the person (FR-022).
 
 ### Recipes
 

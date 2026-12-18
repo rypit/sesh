@@ -15,18 +15,158 @@
 //!   the arguments a plan gives it.
 //! - [`Cx::sitting_spent`]: whether the calling run has passed the
 //!   hand-over point or closed.
+//! - [`Cx::ran_out`]: whether the run a turn's hook is told of used up
+//!   its calls with no plan handed over (FR-035), and [`Cx::sitting_of`]:
+//!   whose run a call is in, when it is one of the feature's own.
 //!
-//! Each is for a feature that declares `takes`, and reads the owner's
-//! rows only.
+//! Each of those is for a feature that declares `takes`, and reads the
+//! owner's rows only.
+//!
+//! The other way round, a feature with runs of its own (a schedule)
+//! asks about the work those runs handed over, without naming who
+//! holds it. The feature that takes long work answers through
+//! [`Works`], called only by the core, with a `Cx` of that feature, as
+//! `Actor::Core`, for the same owner and in the same transaction:
+//!
+//! - [`Cx::work_left_by`]: whether the last run the asking feature
+//!   started for one of its ids handed over work that is unfinished
+//!   (FR-043), and [`Cx::work_unfinished`] for work it began by name.
+//! - [`Cx::work_begin`]: begins the person's saved work of a name, for
+//!   an agent of theirs that is granted the feature that holds it
+//!   (FR-042). The asker's own card carried that name to the person.
 //!
 //! [`Takes`]: super::declare::Takes
 
 use super::agents::{resolve, tool_name};
-use super::cx::{AgentId, Cx, Refusal, RunId};
+use super::cx::{Actor, AgentId, Cx, Refusal, RunId};
 use super::data;
-use super::declare::Words;
+use super::declare::{Feature, Words};
 use super::runs::Stands;
+use futures_util::future::BoxFuture;
 use serde_json::Value;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+/// Saved work to begin by its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Begin {
+    /// The name the person gave it: untrusted text, looked up among
+    /// the owner's own.
+    pub name: String,
+    /// The agent that does it.
+    pub agent: AgentId,
+    /// The chat its results go to, if the asker keeps one.
+    pub chat: Option<String>,
+}
+
+/// What a feature that takes long work answers for the core.
+pub trait Works: Sync {
+    /// Whether the work `id` is the owner's and unfinished.
+    fn unfinished<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Refusal>>;
+
+    /// Begins the owner's saved work `b.name`; the id of what began.
+    /// `Refusal::NotFound` when no saved work has that name.
+    fn begin<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        b: &'a Begin,
+    ) -> BoxFuture<'a, Result<String, Refusal>>;
+}
+
+const NO_RUNS: Words = Words::new("Only a feature with runs of its own does that.");
+
+impl Cx<'_> {
+    /// The feature that takes long work and answers for it.
+    fn works(&self) -> Option<(&'static Feature, &'static dyn Works)> {
+        self.kernel()
+            .registry
+            .iter()
+            .copied()
+            .find_map(|f| f.takes.and_then(|t| t.works).map(|w| (f, w)))
+    }
+
+    fn has_runs(&self) -> Result<(), Refusal> {
+        match self.feature().runs {
+            Some(_) => Ok(()),
+            None => Err(Refusal::Invalid(NO_RUNS)),
+        }
+    }
+
+    /// Whether the work `id`, begun with [`Cx::work_begin`], is
+    /// unfinished. `false` when nothing holds long work.
+    pub async fn work_unfinished(&self, id: &str) -> Result<bool, Refusal> {
+        self.has_runs()?;
+        let Some((f, works)) = self.works() else {
+            return Ok(false);
+        };
+        let actor = Actor::Core {
+            owner: self.owner.clone(),
+        };
+        let mut cx = Cx::new(
+            self.kernel(),
+            f,
+            self.owner,
+            &actor,
+            self.rows,
+            self.now,
+            Arc::new(AtomicBool::new(false)),
+        );
+        works.unfinished(&mut cx, id).await
+    }
+
+    /// Whether the last run this feature's source started for its id
+    /// `source` handed over work that is unfinished (specs/093 FR-043).
+    pub async fn work_left_by(&self, source: &str) -> Result<bool, Refusal> {
+        self.has_runs()?;
+        let row = self
+            .rows
+            .query_opt(
+                "SELECT taken_by FROM runs WHERE feature = $1 AND source = $2 \
+                 AND source_kind <> 'chat' ORDER BY id DESC LIMIT 1",
+                &[&self.feature().id, &source],
+            )
+            .await?;
+        let taken: Option<String> = match row {
+            Some(r) => data::col(&r, "taken_by")?,
+            None => None,
+        };
+        match taken {
+            Some(id) => self.work_unfinished(&id).await,
+            None => Ok(false),
+        }
+    }
+
+    /// Begins the owner's saved work `b.name` for `b.agent`; the id of
+    /// what began. `Refusal::NotFound` when nothing holds saved work,
+    /// the agent is not the owner's or lacks the feature that holds it,
+    /// or no saved work has that name.
+    pub async fn work_begin(&self, b: &Begin) -> Result<String, Refusal> {
+        self.has_runs()?;
+        let (f, works) = self.works().ok_or(Refusal::NotFound)?;
+        let k = self.kernel();
+        let granted = k.directory.agent(&b.agent.0).ok_or(Refusal::NotFound)?;
+        if granted.owner != self.owner.as_str() || !granted.features.iter().any(|g| g == f.id) {
+            return Err(Refusal::NotFound);
+        }
+        let actor = Actor::Core {
+            owner: self.owner.clone(),
+        };
+        let mut cx = Cx::new(
+            k,
+            f,
+            self.owner,
+            &actor,
+            self.rows,
+            self.now,
+            Arc::new(AtomicBool::new(false)),
+        );
+        works.begin(&mut cx, b).await
+    }
+}
 
 /// One call of a job's runs, as the gate kept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +238,18 @@ impl Cx<'_> {
             None => None,
         })
     }
+}
+
+/// A run that used up its calls with nothing handed over (specs/093
+/// FR-035).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RanOut {
+    pub run: RunId,
+    pub agent: AgentId,
+    /// The stored chat it was in, if it was in one.
+    pub chat: Option<String>,
+    /// How many results its record holds.
+    pub results: i64,
 }
 
 const NOT_TAKING: Words = Words::new("Only a feature that takes long work does that.");
@@ -253,6 +405,58 @@ impl Cx<'_> {
         let (made, shut): (i64, bool) = (data::col(&r, "made")?, data::col(&r, "shut")?);
         let s = &self.kernel().settings;
         Ok(shut || made >= s.hand_over.min(s.calls))
+    }
+
+    /// The run this hook is told of, if it used up its calls and handed
+    /// nothing over: a chat's or a schedule's run, never one of a job's
+    /// own (specs/093 FR-035). A plan put to the person in it that
+    /// still waits for them counts as handed over.
+    pub async fn ran_out(&self) -> Result<Option<RanOut>, Refusal> {
+        self.taking()?;
+        let Some(run) = self.run.as_ref() else {
+            return Ok(None);
+        };
+        if run.job().is_some() {
+            return Ok(None);
+        }
+        let start = self.feature().takes.map(|t| t.start).unwrap_or_default();
+        let r = self
+            .rows
+            .query_one(
+                "SELECT r.agent::text AS agent, r.chat, r.taken_by, \
+                 (SELECT count(*) FILTER (WHERE counts) FROM run_calls WHERE run = r.id) AS made, \
+                 (SELECT coalesce(bool_or(shut), false) FROM run_calls WHERE run = r.id) AS shut, \
+                 (SELECT count(*) FROM run_calls WHERE run = r.id AND held IS NOT NULL) AS held, \
+                 EXISTS (SELECT 1 FROM asks a WHERE a.run = r.id AND a.feature = $2 \
+                 AND a.action = $3) AS asked \
+                 FROM runs r WHERE r.id = $1",
+                &[&run.id.0, &self.feature().id, &start],
+            )
+            .await?;
+        let taken: Option<String> = data::col(&r, "taken_by")?;
+        let (made, shut, asked): (i64, bool, bool) = (
+            data::col(&r, "made")?,
+            data::col(&r, "shut")?,
+            data::col(&r, "asked")?,
+        );
+        if taken.is_some() || asked || !(shut || made >= self.kernel().settings.calls) {
+            return Ok(None);
+        }
+        let chat: Option<String> = data::col(&r, "chat")?;
+        Ok(Some(RanOut {
+            run: run.id,
+            agent: AgentId(data::col(&r, "agent")?),
+            chat: chat.filter(|c| !c.is_empty()),
+            results: data::col(&r, "held")?,
+        }))
+    }
+
+    /// The feature's own id for the run this call is in, when the run
+    /// is one its source started (a job's sitting); `None` in a chat's
+    /// or a schedule's run.
+    pub fn sitting_of(&self) -> Option<String> {
+        self.taking().ok()?;
+        self.run.as_ref().and_then(|r| r.job()).map(str::to_string)
     }
 
     /// The calls a sitting may make.

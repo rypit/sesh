@@ -1427,3 +1427,109 @@ while you are away, until it ends or you cancel it.</p>"
         "{html}"
     );
 }
+
+// -- specs/093: a schedule's run and long work ----------------------------------
+
+/// Schedules beside the feature that takes long work.
+static REG_WORK: &[&Feature] = &[&SCHEDULE, &crate::features::job::JOB];
+
+#[tokio::test]
+async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job() {
+    // specs/093 FR-041, FR-043, FR-014
+    let w = world(REG_WORK, |_| {}).await;
+    end_chats(&w).await;
+    let rt = Arc::new(FakeRuntime::default());
+    let chats = Arc::new(FakeChats::default());
+    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let id = schedule(
+        &w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    w.db.admin(&format!(
+        "UPDATE schedules SET chat = 'c-ferry' WHERE id = '{id}'"
+    ))
+    .await;
+    // Its run hands a plan over.
+    w.clock.set(START + 60);
+    let k = w.kernel.clone();
+    rt.then(A1, move |req| {
+        Box::pin(async move {
+            let who = k
+                .agent(&crate::core::testing::world::token(A1), req.run)
+                .unwrap();
+            let o = k
+                .act(
+                    &who,
+                    "job",
+                    "start",
+                    json!({"request": "Compare this week's sailings.", "steps": [
+                        {"kind": "find", "title": "Morning", "about": "Morning sailings"},
+                        {"kind": "find", "title": "Evening", "about": "Evening sailings"},
+                        {"kind": "find", "title": "Prices", "about": "What each costs"},
+                    ]}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(o.result["asked"], json!(true), "{}", o.result);
+            Ok(Reply {
+                text: "I have a plan for this.".into(),
+            })
+        })
+    });
+    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(rt.seen()[0].words.text(), RUN_WORDS.text());
+    // The plan is put to the person outside a chat, naming the schedule.
+    let ask: String = w.db.admin_rows("SELECT id FROM asks").await[0].get("id");
+    let card = ask_card(&w, &ask).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("Start this job?"), "{html}");
+    assert!(html.contains("outside any chat"), "{html}");
+    assert!(
+        html.contains("Your schedule") && html.contains("Ferry"),
+        "{html}"
+    );
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 0);
+    // Until they answer, the schedule runs as it did.
+    assert!(matches!(
+        w.press(&card, "yes", json!({})).await.unwrap(),
+        Pressed::Said(_)
+    ));
+    // The job posts where the schedule posts.
+    let job = &w.db.admin_rows("SELECT id, chat, state FROM jobs").await[0];
+    let job_id: String = job.get("id");
+    assert_eq!(
+        job.get::<_, Option<String>>("chat").as_deref(),
+        Some("c-ferry")
+    );
+    assert_eq!(job.get::<_, String>("state"), "running");
+    // The schedule's next time comes while the job is unfinished: it
+    // does not fire, and that time is counted as skipped. The job's own
+    // sitting is what runs.
+    w.clock.set(START + 60 + 3600);
+    rt.reply(A1, "Nothing yet.");
+    assert_eq!(sched.tick().await.started, 1);
+    let seen = rt.seen();
+    assert_eq!(seen.len(), 2);
+    assert_ne!(seen[1].words.text(), RUN_WORDS.text());
+    assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
+    assert_eq!(
+        col(&w, &id, "next_run_at").await,
+        Some((START + 60 + 2 * 3600).to_string())
+    );
+    // The job over, the schedule fires again at its time.
+    w.db.admin(&format!(
+        "UPDATE jobs SET state = 'stopped' WHERE id = '{job_id}'"
+    ))
+    .await;
+    w.clock.set(START + 60 + 2 * 3600);
+    rt.reply(A1, "The 7:10 is first.");
+    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(rt.seen()[2].words.text(), RUN_WORDS.text());
+    assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
+    let _ = chats;
+}

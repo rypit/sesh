@@ -7,7 +7,7 @@
 
 use super::plan::Kind;
 use super::proof::Proof;
-use super::store::{self, Job, Step};
+use super::store::{self, Job, Rest, Step};
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
 use crate::core::cards::model::{
     Action, Block, Card, Field, Input, Mark, RowId, Stage, Style, Target,
@@ -255,6 +255,109 @@ pub fn draw_track<'a>(
         let steps = store::steps(&cx.rows, &job.id).await?;
         Ok(track(&job, &steps))
     })
+}
+
+// -- The continue card (FR-035) ---------------------------------------------------
+
+pub const REST_LABEL: Words = Words::new("Out of calls");
+
+fn holds(results: i32) -> Words {
+    match results {
+        0 => Words::new("Its record holds no results."),
+        1 => Words::new("Its record holds 1 result."),
+        n => Words::fill(
+            "Its record holds {} results.",
+            vec![Slot::Num(i64::from(n))],
+        ),
+    }
+}
+
+/// The card of a run that used up its calls: what happened, in the
+/// gateway's words, and the one button that takes the work up again.
+pub fn rest(r: &Rest) -> Card {
+    let c = Card::new(Icon::CheckCircle, REST_LABEL)
+        .touch()
+        .with(Block::Heading(
+            "Your agent used every call one sitting has".into(),
+        ))
+        .with(Block::Note(
+            Line::from("It stopped before it finished. ").then(holds(r.results)),
+        ));
+    match r.state.as_str() {
+        "offered" => c
+            .with(Block::Note(
+                "Continue lets it carry on in the background with what it found. If more steps are needed, it asks you first.".into(),
+            ))
+            .with(Block::Group {
+                id: RowId::new(&r.id),
+                blocks: vec![Block::Buttons {
+                    actions: vec![Action {
+                        verb: "continue",
+                        label: Words::new("Continue"),
+                        style: Style::Main,
+                        target: ACT,
+                    }],
+                    expires: None,
+                }],
+                edit: vec![],
+            }),
+        "due" => c
+            .with(Block::Note(
+                "Continuing in the background. What comes of it is posted in this chat.".into(),
+            ))
+            .poll(POLL),
+        _ => c.with(Block::Note(
+            "Continued. What came of it is in the chat.".into(),
+        )),
+    }
+}
+
+fn no_rest() -> Card {
+    Card::new(Icon::CheckCircle, REST_LABEL)
+        .touch()
+        .with(Block::Note("Nothing is waiting to be continued.".into()))
+}
+
+pub fn draw_rest<'a>(
+    cx: &'a mut Cx<'_>,
+    about: Option<String>,
+) -> BoxFuture<'a, Result<Card, Refusal>> {
+    Box::pin(async move {
+        let found = match &about {
+            Some(id) => store::rest(&cx.rows, id).await?,
+            None => None,
+        };
+        Ok(found.as_ref().map(rest).unwrap_or_else(no_rest))
+    })
+}
+
+pub fn rest_fixtures(_: &Texts) -> Vec<Fixture> {
+    let of = |state: &str, results| Rest {
+        id: "0123456789abcdef0123456789abcdef".into(),
+        agent: "robin".into(),
+        chat: None,
+        run: 1,
+        results,
+        state: state.into(),
+    };
+    vec![
+        Fixture {
+            state: None,
+            card: rest(&of("offered", 7)),
+        },
+        Fixture {
+            state: Some("continuing"),
+            card: rest(&of("due", 1)),
+        },
+        Fixture {
+            state: Some("continued"),
+            card: rest(&of("done", 0)),
+        },
+        Fixture {
+            state: Some("none"),
+            card: no_rest(),
+        },
+    ]
 }
 
 // -- Fixtures ------------------------------------------------------------------

@@ -71,3 +71,19 @@ CREATE TABLE job_runs (
     step  int NOT NULL,
     PRIMARY KEY (job, run)
 );
+
+-- A run that used up its calls with nothing handed over, which the
+-- person may continue (FR-035). Its id is the job's, if a plan comes of
+-- it. Nothing an agent wrote is kept here.
+CREATE TABLE job_rests (
+    id      text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+    owner   text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+    agent   uuid NOT NULL,
+    chat    text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
+    -- The run that used up its calls, and how many results it held.
+    run     bigint NOT NULL,
+    results int NOT NULL,
+    state   text NOT NULL DEFAULT 'offered' CHECK (state IN ('offered', 'due', 'done')),
+    made_at bigint NOT NULL
+);
+CREATE INDEX job_rests_by_owner ON job_rests (owner, made_at);

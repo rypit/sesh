@@ -1159,7 +1159,10 @@ static TAKER: Feature = Feature {
     deferred: &[],
     runs: None,
     empties: &[],
-    takes: Some(&crate::core::declare::Takes { start: "start" }),
+    takes: Some(&crate::core::declare::Takes {
+        start: "start",
+        works: None,
+    }),
     settings: &[],
     session: None,
     test_only: true,

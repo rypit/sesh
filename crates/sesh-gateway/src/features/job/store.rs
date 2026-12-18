@@ -407,3 +407,87 @@ pub async fn sweep(rows: &Rows<'_>, before: i64) -> Result<u64, Refusal> {
         )
         .await?)
 }
+
+// -- Rests: runs that used up their calls (FR-035) ------------------------------
+
+/// A run that used up its calls with nothing handed over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rest {
+    pub id: String,
+    pub agent: String,
+    pub chat: Option<String>,
+    pub run: i64,
+    pub results: i32,
+    /// `offered`, `due` (the person pressed Continue) or `done`.
+    pub state: String,
+}
+
+const REST: &str = "id, agent, chat, run, results, state";
+
+impl FromRow for Rest {
+    fn from_row(r: &Row) -> Result<Self, data::Error> {
+        Ok(Rest {
+            id: data::col(r, "id")?,
+            agent: data::agent_col(r, "agent")?,
+            chat: data::col(r, "chat")?,
+            run: data::col(r, "run")?,
+            results: data::col(r, "results")?,
+            state: data::col(r, "state")?,
+        })
+    }
+}
+
+pub async fn rested(
+    rows: &Rows<'_>,
+    id: &str,
+    agent: &str,
+    chat: Option<&str>,
+    run: i64,
+    results: i32,
+    now: i64,
+) -> Result<(), Refusal> {
+    rows.execute(
+        "INSERT INTO job_rests (id, agent, chat, run, results, made_at) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
+        &[&id, &AgentRef(agent), &chat, &run, &results, &now],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn rest(rows: &Rows<'_>, id: &str) -> Result<Option<Rest>, Refusal> {
+    Ok(rows
+        .opt(
+            &format!("SELECT {REST} FROM job_rests WHERE id = $1"),
+            &[&id],
+        )
+        .await?)
+}
+
+/// The rests the person continued, oldest first.
+pub async fn rests_due(rows: &Rows<'_>) -> Result<Vec<Rest>, Refusal> {
+    Ok(rows
+        .all(
+            &format!("SELECT {REST} FROM job_rests WHERE state = 'due' ORDER BY made_at, id"),
+            &[],
+        )
+        .await?)
+}
+
+/// Moves rest `id` from `from` to `to`; whether it was there.
+pub async fn rest_moved(rows: &Rows<'_>, id: &str, from: &str, to: &str) -> Result<bool, Refusal> {
+    Ok(rows
+        .execute(
+            "UPDATE job_rests SET state = $3 WHERE id = $1 AND state = $2",
+            &[&id, &from, &to],
+        )
+        .await?
+        == 1)
+}
+
+/// Removes the rests made before `before`.
+pub async fn rests_swept(rows: &Rows<'_>, before: i64) -> Result<u64, Refusal> {
+    Ok(rows
+        .execute("DELETE FROM job_rests WHERE made_at < $1", &[&before])
+        .await?)
+}

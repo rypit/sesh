@@ -1727,7 +1727,10 @@ mod tests {
                 sample: "",
             },
         ],
-        takes: Some(&crate::core::declare::Takes { start: "look" }),
+        takes: Some(&crate::core::declare::Takes {
+            start: "look",
+            works: None,
+        }),
         settings: &[],
         session: None,
         test_only: true,

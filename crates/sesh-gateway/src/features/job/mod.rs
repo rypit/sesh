@@ -34,14 +34,17 @@ mod tests;
 
 use crate::core::cx::Cx;
 use crate::core::declare::{
-    Action, Ask, Button, CardDecl, Change, Does, Feature, Hooks, Icon, InJob, KeyField, Lifetime,
-    Print, Prompt, Rights, Sample, SampleAbout, Schema, SchemaStep, Searches, Setting, Shows,
-    Surfaces, Takes, ToolIn, Words,
+    Action, AfterTurnFn, Ask, Button, CardDecl, Change, Does, Feature, Hooks, Icon, InJob,
+    KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleAbout, Schema, SchemaStep, Searches,
+    Setting, Shows, Surfaces, Takes, ToolIn, Words,
 };
 use serde_json::json;
 
 /// The card: one job's steps, each with its mark.
 pub const TRACK: &str = "track";
+
+/// The card of a run that used up its calls, with Continue on it.
+pub const REST: &str = "continue";
 
 /// The person's, on the card: never a tool, never a command.
 const CARD: Surfaces = Surfaces {
@@ -189,6 +192,15 @@ Final Review",
             run: crate::typed!(actions::skip),
         },
         Action {
+            id: "continue",
+            about: Words::new(
+                "Takes up, in one background run, what a sitting that used up its calls found.",
+            ),
+            does: theirs("continued"),
+            surfaces: CARD,
+            run: crate::typed!(actions::go_on),
+        },
+        Action {
             id: "page",
             about: Words::new(
                 "A job's page as its next run would read it: the plan with its marks, the \
@@ -209,46 +221,65 @@ also the finished and stopped ones.",
             run: crate::typed!(actions::list),
         },
     ],
-    cards: &[CardDecl {
-        id: TRACK,
-        icon: Icon::CheckCircle,
-        label: cards::LABEL,
-        // It lasts: a result's card stays readable.
-        lifetime: Lifetime(30 * 86_400),
-        draw: cards::draw_track,
-        buttons: &[
-            Button {
-                verb: "stop",
-                action: "stop",
-                confirm: true,
-            },
-            Button {
-                verb: "answer",
-                action: "answer",
+    cards: &[
+        CardDecl {
+            id: TRACK,
+            icon: Icon::CheckCircle,
+            label: cards::LABEL,
+            // It lasts: a result's card stays readable.
+            lifetime: Lifetime(30 * 86_400),
+            draw: cards::draw_track,
+            buttons: &[
+                Button {
+                    verb: "stop",
+                    action: "stop",
+                    confirm: true,
+                },
+                Button {
+                    verb: "answer",
+                    action: "answer",
+                    confirm: false,
+                },
+                Button {
+                    verb: "retry",
+                    action: "retry",
+                    confirm: false,
+                },
+                Button {
+                    verb: "skip",
+                    action: "skip",
+                    confirm: false,
+                },
+            ],
+            opens: &[],
+            fixtures: cards::track_fixtures,
+        },
+        CardDecl {
+            id: REST,
+            icon: Icon::CheckCircle,
+            label: cards::REST_LABEL,
+            lifetime: Lifetime(30 * 86_400),
+            draw: cards::draw_rest,
+            buttons: &[Button {
+                verb: "continue",
+                action: "continue",
                 confirm: false,
-            },
-            Button {
-                verb: "retry",
-                action: "retry",
-                confirm: false,
-            },
-            Button {
-                verb: "skip",
-                action: "skip",
-                confirm: false,
-            },
-        ],
-        opens: &[],
-        fixtures: cards::track_fixtures,
-    }],
-    hooks: Hooks::NONE,
+            }],
+            opens: &[],
+            fixtures: cards::rest_fixtures,
+        },
+    ],
+    hooks: Hooks {
+        after_turn: Some(actions::after_turn as AfterTurnFn),
+        ..Hooks::NONE
+    },
     knows: None,
     schema: Schema {
         steps: &[SchemaStep {
             n: 1,
             sql: include_str!("schema.sql"),
         }],
-        owner_tables: &["jobs", "job_steps", "job_runs"],
+        owner_tables: &["jobs", "job_steps", "job_runs", "job_rests"],
         grants: &[
             // What the person started never changes: its agent, request
             // and chat, and a step's plan.
@@ -266,6 +297,10 @@ wait_run, wake_at, began_at)",
                 on: "TABLE job_runs",
                 rights: "SELECT, INSERT",
             },
+            Rights {
+                on: "TABLE job_rests",
+                rights: "SELECT, INSERT, DELETE, UPDATE (state)",
+            },
         ],
     },
     outside: &[],
@@ -278,7 +313,10 @@ wait_run, wake_at, began_at)",
     deferred: &[],
     runs: Some(&source::SOURCE),
     empties: &[],
-    takes: Some(&Takes { start: "start" }),
+    takes: Some(&Takes {
+        start: "start",
+        works: Some(&source::SOURCE),
+    }),
     settings: &[
         Setting {
             key: "steps",

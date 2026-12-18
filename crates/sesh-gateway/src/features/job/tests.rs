@@ -1006,3 +1006,253 @@ async fn a_change_in_a_jobs_run_asks_as_in_a_chat_and_waiting_is_not_a_try() {
     assert_eq!(step_col(&j.w, &id, 2, "state").await, "proven");
     assert_eq!(step_col(&j.w, &id, 3, "state").await, "proven");
 }
+
+// -- T031, T032: the second check ------------------------------------------------
+
+/// A plan of two things to find and a note: small work.
+fn small_for(request: &str) -> Value {
+    json!({"request": request, "steps": [step("find", "Look"), step("write", "Write")]})
+}
+
+async fn rests(w: &World) -> Vec<(String, String, i64, i32)> {
+    w.db.admin_rows("SELECT id, state, run, results FROM job_rests ORDER BY made_at, id")
+        .await
+        .iter()
+        .map(|r| (r.get("id"), r.get("state"), r.get("run"), r.get("results")))
+        .collect()
+}
+
+async fn rest_card(w: &World, id: &str) -> TestCard {
+    w.card("ana", "job", "continue", Some(id), Some(A1)).await
+}
+
+#[tokio::test]
+async fn a_small_plan_handed_over_once_the_sitting_is_spent_is_a_job_whatever_its_shape() {
+    // FR-034
+    let j = j_with(|s| {
+        s.hand_over = 2;
+        s.calls = 4;
+    })
+    .await;
+    item(&j.w, "one").await;
+    // Before the hand-over point, small work is done now.
+    let (err, out) = in_chat(&j, 1, "job_start", small_for("Look once.")).await;
+    assert!(
+        err && out.contains(super::plan::SMALL.text().as_str()),
+        "{out}"
+    );
+    // After the line of FR-033, the same shape is taken.
+    in_chat(&j, 1, "probe_list", json!({})).await;
+    let (_, out) = in_chat(&j, 1, "probe_add", json!({"text": "a"})).await;
+    assert!(
+        out.contains(&observe::hand_over(Some("job_start"))),
+        "{out}"
+    );
+    let (err, out) = in_chat(&j, 1, "job_start", small_for("Look twice.")).await;
+    assert!(!err && out.contains("\"asked\":true"), "{out}");
+    // And after calls close.
+    in_chat(&j, 2, "probe_list", json!({})).await;
+    for t in ["b", "c", "d"] {
+        in_chat(&j, 2, "probe_add", json!({"text": t})).await;
+    }
+    let (err, _) = in_chat(&j, 2, "probe_list", json!({})).await;
+    assert!(err, "the sitting's calls are closed");
+    let (err, out) = in_chat(&j, 2, "job_start", small_for("Look again.")).await;
+    assert!(!err && out.contains("\"asked\":true"), "{out}");
+    // Started, what the run read before it is the first step's record.
+    let ask: String = j.w.db.admin_rows("SELECT id FROM asks WHERE run = 2").await[0].get("id");
+    j.w.press(&ask_card(&j.w, &ask).await, "yes", json!({}))
+        .await
+        .unwrap();
+    let id = took(&j.w, 2).await;
+    assert_eq!(step_col(&j.w, &id, 1, "kind").await, "find");
+    assert_eq!(col(&j.w, &id, "state").await, "running");
+}
+
+#[tokio::test]
+async fn a_run_that_used_up_its_calls_gets_the_continue_card() {
+    // FR-035
+    let j = j_with(|s| s.calls = 3).await;
+    let ana = crate::core::cx::Owner("ana".into());
+    item(&j.w, "one").await;
+    // A run that ends within its calls gets no card.
+    in_chat(&j, 2, "probe_list", json!({})).await;
+    j.w.kernel.after_turn(&ana, RunId(2)).await;
+    assert!(rests(&j.w).await.is_empty());
+    // One that used them up and handed a plan over gets none either.
+    in_chat(&j, 3, "probe_list", json!({})).await;
+    for t in ["x", "y"] {
+        in_chat(&j, 3, "probe_add", json!({"text": t})).await;
+    }
+    let (_, out) = in_chat(&j, 3, "job_start", finds_for("Plan the other hike.")).await;
+    assert!(out.contains("\"asked\":true"), "{out}");
+    j.w.kernel.after_turn(&ana, RunId(3)).await;
+    assert!(rests(&j.w).await.is_empty());
+    // One that used them up with nothing handed over gets the card.
+    in_chat(&j, 1, "probe_list", json!({})).await;
+    for t in ["a", "b"] {
+        in_chat(&j, 1, "probe_add", json!({"text": t})).await;
+    }
+    let (err, out) = in_chat(&j, 1, "probe_list", json!({})).await;
+    assert!(err && out.contains("calls"), "{out}");
+    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    let all = rests(&j.w).await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    let (id, state, run, results) = all[0].clone();
+    assert_eq!((state.as_str(), run), ("offered", 1));
+    let held = count(
+        &j.w,
+        "SELECT count(*) FROM run_calls WHERE run = 1 AND held IS NOT NULL",
+    )
+    .await;
+    assert!(
+        held >= 1 && i64::from(results) == held,
+        "{results} of {held}"
+    );
+    use crate::core::effects::DeliveryKind;
+    let shown: Vec<(String, String)> =
+        j.w.kernel
+            .deliveries(&ana, RunId(1))
+            .await
+            .into_iter()
+            .filter(|d| d.kind == DeliveryKind::Show)
+            .map(|d| (d.feature, d.key))
+            .collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].0, "job");
+    assert!(shown[0].1.contains(&id), "{shown:?}");
+    // The card says so in the gateway's words, and how much was found.
+    let card = rest_card(&j.w, &id).await;
+    let html = j.w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("used every call one sitting has") && html.contains("Its record holds"),
+        "{html}"
+    );
+    assert!(html.contains("Continue"), "{html}");
+    // The turn's end told twice offers it once.
+    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    assert_eq!(rests(&j.w).await.len(), 1);
+    // Ben can't continue ana's.
+    let bens =
+        j.w.card("ben", "job", "continue", Some(&id), Some(B1))
+            .await;
+    assert!(
+        j.w.press(&bens, "continue", json!({"id": id}))
+            .await
+            .is_err()
+    );
+    assert_eq!(rests(&j.w).await[0].1, "offered");
+}
+
+#[tokio::test]
+async fn continue_starts_one_run_with_the_record_and_its_reply_is_the_result() {
+    // FR-035
+    let j = j_with(|s| s.calls = 3).await;
+    let ana = crate::core::cx::Owner("ana".into());
+    item(&j.w, "ridge trail").await;
+    in_chat(&j, 1, "probe_list", json!({})).await;
+    for t in ["a", "b"] {
+        in_chat(&j, 1, "probe_add", json!({"text": t})).await;
+    }
+    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    let id = rests(&j.w).await[0].0.clone();
+    end_chats(&j.w).await;
+    // Nothing runs until the person presses Continue.
+    j.sched.tick().await;
+    assert!(j.rt.seen().is_empty());
+    let card = rest_card(&j.w, &id).await;
+    j.w.press(&card, "continue", json!({"id": id}))
+        .await
+        .unwrap();
+    assert!(
+        j.w.press(&card, "continue", json!({"id": id}))
+            .await
+            .is_err()
+    );
+    let html = j.w.draw(&card).await.unwrap();
+    assert!(html.contains("Continuing in the background"), "{html}");
+    sit(&j, vec![list()], "The ridge trail is the one.").await;
+    let seen = j.rt.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].words.text(), source::REST_WORDS.text());
+    assert!(
+        seen[0]
+            .words
+            .text()
+            .ends_with(&observe::hand_over(Some("job_start"))),
+        "FR-033's line"
+    );
+    let page = &seen[0].request;
+    assert!(page.starts_with("# Unfinished work\n"), "{page}");
+    assert!(
+        page.contains("Results the record already holds\n- probe_list {} -> ")
+            && page.contains("ridge trail"),
+        "{page}"
+    );
+    // Its reply is posted in the chat as the result, once.
+    let said = posts(&j);
+    assert!(
+        said.iter()
+            .any(|p| p.contains("The ridge trail is the one.")),
+        "{said:?}"
+    );
+    assert_eq!(rests(&j.w).await[0].1, "done");
+    j.sched.tick().await;
+    assert_eq!(j.rt.seen().len(), 1);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 0);
+}
+
+#[tokio::test]
+async fn a_plan_handed_over_after_continue_asks_and_is_a_job_with_what_was_found() {
+    // FR-035, FR-034, FR-014
+    let j = j_with(|s| s.calls = 3).await;
+    let ana = crate::core::cx::Owner("ana".into());
+    item(&j.w, "ridge trail").await;
+    in_chat(&j, 1, "probe_list", json!({})).await;
+    for t in ["a", "b"] {
+        in_chat(&j, 1, "probe_add", json!({"text": t})).await;
+    }
+    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    let id = rests(&j.w).await[0].0.clone();
+    end_chats(&j.w).await;
+    j.w.press(&rest_card(&j.w, &id).await, "continue", json!({"id": id}))
+        .await
+        .unwrap();
+    // The run hands over a small plan: it is a job whatever its shape,
+    // and is put to the person like any plan.
+    let back = sit(
+        &j,
+        vec![("job_start", small_for("Pick a trail."))],
+        "I have a plan for the rest.",
+    )
+    .await;
+    assert!(
+        !back[0].0 && back[0].1.contains("\"asked\":true"),
+        "{back:?}"
+    );
+    assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 0);
+    let ask: String = j.w.db.admin_rows("SELECT id FROM asks").await[0].get("id");
+    let html = j.w.draw(&ask_card(&j.w, &ask).await).await.unwrap();
+    assert!(html.contains("Start this job?"), "{html}");
+    j.w.press(&ask_card(&j.w, &ask).await, "yes", json!({}))
+        .await
+        .unwrap();
+    // The job is the rest's: what the sitting that ran out read is its
+    // first step's record.
+    assert_eq!(col(&j.w, &id, "state").await, "running");
+    assert_eq!(col(&j.w, &id, "taken_run").await, "1");
+    assert_eq!(col(&j.w, &id, "chat").await, "chat-a1-1");
+    // Its first step sits, and is proven by what was read before.
+    sit(&j, vec![], "Nothing more to look up.").await;
+    let page = &j.rt.seen()[1].request;
+    assert!(
+        page.starts_with("# Job\n") && page.contains("ridge trail"),
+        "{page}"
+    );
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "proven");
+    assert!(
+        step_col(&j.w, &id, 1, "proof").await.contains("\"before\""),
+        "{}",
+        step_col(&j.w, &id, 1, "proof").await
+    );
+}

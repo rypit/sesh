@@ -47,6 +47,43 @@ pub fn last_line(job: &Job, steps: &[Step], calls: i64) -> String {
     }
 }
 
+/// The newest `held` results the record holds, one a line under their
+/// heading; empty when it holds none.
+fn results(calls: &[Call], held: usize) -> String {
+    let kept: Vec<&Call> = calls.iter().filter(|c| c.held.is_some()).collect();
+    if kept.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\nResults the record already holds\n");
+    let from = kept.len().saturating_sub(held);
+    for c in &kept[from..] {
+        out.push_str(&format!(
+            "- {} {} -> {}\n",
+            c.tool,
+            one_line(c.args.as_deref().unwrap_or("{}"), HELD_MAX),
+            one_line(c.held.as_deref().unwrap_or_default(), HELD_MAX)
+        ));
+    }
+    out
+}
+
+/// The page of a run the person continued (FR-035): what the sitting
+/// that used up its calls looked up and found, and nothing else. The
+/// person's message is not kept, so the page does not have it.
+pub fn rest_page(calls: &[Call], held: usize) -> String {
+    let mut out = String::from("# Unfinished work\n");
+    out.push_str(
+        "The sitting before this one used every call it had. What it looked up shows what the work is.\n",
+    );
+    let found = results(calls, held);
+    if found.is_empty() {
+        out.push_str("\nIts record holds no results.\n");
+    } else {
+        out.push_str(&found);
+    }
+    out
+}
+
 /// The page of `job` as it stands: `calls` are the job's calls, oldest
 /// first; `held` is the most results shown; `sitting` is the calls a
 /// sitting may make.
@@ -101,19 +138,7 @@ pub fn page(job: &Job, steps: &[Step], calls: &[Call], held: usize, sitting: i64
             out.push_str(&format!("- Step {}: {said}\n", s.n));
         }
     }
-    let kept: Vec<&Call> = calls.iter().filter(|c| c.held.is_some()).collect();
-    if !kept.is_empty() {
-        out.push_str("\nResults the record already holds\n");
-        let from = kept.len().saturating_sub(held);
-        for c in &kept[from..] {
-            out.push_str(&format!(
-                "- {} {} -> {}\n",
-                c.tool,
-                one_line(c.args.as_deref().unwrap_or("{}"), HELD_MAX),
-                one_line(c.held.as_deref().unwrap_or_default(), HELD_MAX)
-            ));
-        }
-    }
+    out.push_str(&results(calls, held));
     let last = last_line(job, steps, sitting);
     if !last.is_empty() {
         out.push('\n');

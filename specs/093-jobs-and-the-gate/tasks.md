@@ -55,9 +55,9 @@ written here where their number puts them.
 
 ## Phase 5: the second check, and schedules
 
-- [ ] T031 Tests first (kernel): the sixth call's result carries the hand-over line once, and names the tool only when the agent has a feature that takes long work; a plan after it is always a job, and what the run read is the first step's record (FR-033, FR-034)
-- [ ] T032 Tests first (feature): a run that used up its calls with no plan posts the continue card, saying how many results the record holds; Continue starts a run with the record on its page; its plan asks, and its reply is posted as the result (FR-035)
-- [ ] T033 A schedule's run may hand over a plan; it asks outside a chat and the job posts where the schedule posts (FR-041, FR-043)
+- [X] T031 Tests first (kernel): the sixth call's result carries the hand-over line once, and names the tool only when the agent has a feature that takes long work; a plan after it is always a job, and what the run read is the first step's record (FR-033, FR-034)
+- [X] T032 Tests first (feature): a run that used up its calls with no plan posts the continue card, saying how many results the record holds; Continue starts a run with the record on its page; its plan asks, and its reply is posted as the result (FR-035)
+- [X] T033 A schedule's run may hand over a plan; it asks outside a chat and the job posts where the schedule posts (FR-041, FR-043)
 
 ## Phase 6: stuck, ask and wait
 

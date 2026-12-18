@@ -127,6 +127,10 @@ pub struct Takes {
     /// lines, is not counted against a sitting's calls and still works
     /// once they are closed (FR-008, FR-009).
     pub start: &'static str,
+    /// What it answers the core about the work it holds, for a feature
+    /// whose own runs hand work over or begin it by name (a schedule;
+    /// FR-042, FR-043). `None` answers nothing.
+    pub works: Option<&'static dyn crate::core::takes::Works>,
 }
 
 /// One owner's data for the conformance walk (test builds only): written

@@ -12,11 +12,11 @@
 use super::plan::{self, Planned, Start, Tools};
 use super::proof::Proof;
 use super::source;
-use super::store::{self, Job, New};
-use super::{Limits, TRACK, limits};
+use super::store::{self, Job, New, Rest};
+use super::{Limits, REST, TRACK, limits};
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Actor, AgentId, CardRef, Cx, Effect, Outcome, Refusal};
-use crate::core::declare::{Described, Shows, Words};
+use crate::core::declare::{Described, Shows, TurnEnded, Words};
 use crate::core::runs::{Background, Stands, Tell};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -69,6 +69,11 @@ const NO_QUESTION: Words = Words::new("That job isn't waiting for an answer; not
 const EMPTY: Words = Words::new("An answer needs some text; nothing was changed.");
 const YOURS: Words = Words::new("Only the person skips a step, on the job's card.");
 
+fn new_id() -> Result<String, Refusal> {
+    sesh_core::util::random_hex(16)
+        .map_err(|_| Refusal::Unavailable(Words::new("No id could be made; nothing was started.")))
+}
+
 fn full(n: i64) -> Refusal {
     Refusal::Conflict(Words::fill(
         "Your owner has {} jobs that are not finished, the most they may. Nothing was started. \
@@ -110,6 +115,14 @@ fn read(cx: &Cx<'_>, l: &Limits, a: &Start) -> Result<Vec<Planned>, Refusal> {
     plan::shape(&a.steps, l.steps, &Its { cx, agent }).map_err(Refusal::Invalid)
 }
 
+/// The rest whose run this call is in: the run the person continued.
+async fn continued(cx: &Cx<'_>) -> Result<Option<Rest>, Refusal> {
+    match cx.sitting_of() {
+        Some(id) => store::rest(&cx.rows, &id).await,
+        None => Ok(None),
+    }
+}
+
 /// `start`'s check, before anyone is asked: the plan's shape, that it
 /// is long work (unless the sitting has passed its hand-over point,
 /// FR-034), and how many unfinished jobs the person has.
@@ -117,7 +130,9 @@ pub fn check_start<'a>(cx: &'a mut Cx<'_>, a: Start) -> BoxFuture<'a, Result<(),
     Box::pin(async move {
         let l = limits(cx);
         let planned = read(cx, &l, &a)?;
-        if !plan::long(&planned) && !cx.sitting_spent().await? {
+        // A plan handed over once the sitting is spent, or in a run the
+        // person continued, is a job whatever its shape (FR-034, FR-035).
+        if !plan::long(&planned) && !cx.sitting_spent().await? && continued(cx).await?.is_none() {
             return Err(Refusal::Invalid(plan::SMALL));
         }
         if store::unfinished(&cx.rows).await? >= l.unfinished {
@@ -159,9 +174,13 @@ pub fn start<'a>(cx: &'a mut Cx<'_>, a: Start) -> Run<'a> {
         if store::unfinished(&cx.rows).await? >= l.unfinished {
             return Err(full(l.unfinished));
         }
-        let id = sesh_core::util::random_hex(16).map_err(|_| {
-            Refusal::Unavailable(Words::new("No id could be made; nothing was started."))
-        })?;
+        // A plan that comes of a run the person continued takes that
+        // rest's id: the run that used up its calls is the job's already.
+        let rest = continued(cx).await?;
+        let id = match &rest {
+            Some(r) => r.id.clone(),
+            None => new_id()?,
+        };
         let chat = cx.run.as_ref().and_then(|r| r.chat.clone());
         store::insert(
             &cx.rows,
@@ -176,8 +195,10 @@ pub fn start<'a>(cx: &'a mut Cx<'_>, a: Start) -> Run<'a> {
         )
         .await?;
         let took = cx.take_run(&id).await?;
-        if let Some(t) = took {
-            store::took(&cx.rows, &id, t.run.0).await?;
+        // What was read before the job is the first step's record: the
+        // run that handed over, or the one that used up its calls.
+        if let Some(run) = rest.as_ref().map(|r| r.run).or(took.map(|t| t.run.0)) {
+            store::took(&cx.rows, &id, run).await?;
         }
         let card = CardRef::about(TRACK, id.clone());
         if took.is_some_and(|t| t.running) {
@@ -197,6 +218,59 @@ pub fn start<'a>(cx: &'a mut Cx<'_>, a: Start) -> Run<'a> {
         })
         .await?;
         Ok(Outcome::result(json!({"id": id, "steps": planned.len()})))
+    })
+}
+
+// -- A run that used up its calls ----------------------------------------------
+
+const CONTINUED: Words = Words::new("That was continued already; nothing was changed.");
+const THEIRS: Words = Words::new("Only the person continues, on the card.");
+
+/// After a turn: a chat's or a schedule's run that used up its calls
+/// with no plan handed over gets the continue card (FR-035). The run's
+/// record is kept for what may come of it.
+pub fn after_turn<'a>(
+    cx: &'a mut Cx<'_>,
+    _: TurnEnded,
+) -> BoxFuture<'a, Result<Vec<Effect>, Refusal>> {
+    Box::pin(async move {
+        let Some(out) = cx.ran_out().await? else {
+            return Ok(vec![]);
+        };
+        let id = new_id()?;
+        if cx.take_run(&id).await?.is_none() {
+            return Ok(vec![]);
+        }
+        store::rested(
+            &cx.rows,
+            &id,
+            &out.agent.0,
+            out.chat.as_deref(),
+            out.run.0,
+            out.results.min(i64::from(i32::MAX)) as i32,
+            cx.now,
+        )
+        .await?;
+        Ok(vec![Effect::Show(CardRef::about(REST, id))])
+    })
+}
+
+/// `continue` (the person's, on the card): one background run takes up
+/// what the sitting that ran out found.
+pub fn go_on<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    Box::pin(async move {
+        if !matches!(cx.actor, Actor::Person { .. }) {
+            return Err(Refusal::Invalid(THEIRS));
+        }
+        if store::rest(&cx.rows, &a.id).await?.is_none() {
+            return Err(Refusal::NotFound);
+        }
+        if !store::rest_moved(&cx.rows, &a.id, "offered", "due").await? {
+            return Err(Refusal::Conflict(CONTINUED));
+        }
+        Ok(Outcome::result(json!({"id": a.id})).saying(Words::new(
+            "Continuing. What comes of it is posted in this chat.",
+        )))
     })
 }
 

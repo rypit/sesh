@@ -11,6 +11,8 @@
 //! - A due time the scheduler was told of and couldn't start before the
 //!   next one came is skipped and counted; missed times are not made up
 //!   one by one.
+//! - A time that comes while the work its last run handed over is
+//!   unfinished is skipped and counted (specs/093 FR-043).
 //! - Failures in a row pause it, said in its chat and by a notification.
 //! - Its agent gone, it pauses.
 
@@ -149,6 +151,16 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             seen_digest: &s.seen_digest,
             run_now: s.run_now,
         };
+        // The work its last run handed over is unfinished: this time is
+        // not fired, and is counted as skipped (specs/093 FR-043).
+        if cx.work_left_by(&s.id).await? {
+            r.next_run_at = Some(following(&trigger, next, now, &tz));
+            r.offered_at = None;
+            r.skipped += 1;
+            r.run_now = false;
+            store::ran(&cx.rows, &s.id, &r).await?;
+            continue;
+        }
         // Offered before and still not started when its next time came:
         // that time is skipped, and counted.
         if !s.run_now

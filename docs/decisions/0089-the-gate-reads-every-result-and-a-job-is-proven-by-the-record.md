@@ -84,7 +84,9 @@ model (a plan written after reading outside text).
    that takes long work declares it (`Feature::takes`, in the pattern of
    ADR 0084's `knows`). Through that declaration only, the core's
    hand-over line names the feature's tool, a run that used up its
-   calls is offered to it, and a schedule starts saved work by name.
+   calls is offered to it, and a schedule starts saved work by name
+   and asks whether the work its last run handed over is unfinished
+   (`Works`, called only by the core, as the core, for the same owner).
    The core asks only a feature the agent is granted; with none, the
    line names no tool and a schedule with a recipe pauses.
 7. **A plan and a recipe are agent-written content.** Their shape is
