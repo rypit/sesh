@@ -83,12 +83,24 @@ and what the job already holds), `moves.rs` (what
 happens when a run ends), `source.rs` (its `RunSource`), `store.rs`,
 `schema.sql`, `cards.rs` (start, tracker, continue, recipe), `tests.rs`.
 Its tools are `job_start` and `job_run`. Its fake is not needed (it
-reaches nothing outside); its eval tasks are FR-056's.
+reaches nothing outside); its eval tasks are the stand-in's twelve
+cases (FR-056), whose worlds are in the fakes of the features they
+call.
 
 ### The feature `schedule`
 
 Its what gains a recipe's name. When one with a recipe fires, it asks
 the core (`cx.takes`) to start that saved work; it names no feature.
+
+### The eval
+
+`crates/sesh-cli/src/eval/suite.rs` gains the stand-in's twelve cases
+as tasks, and `score.rs` what FR-057 and FR-062 score, read from the
+audit log and the job's rows. Each case's world goes into the fake of
+the feature it calls (`crates/sesh-stub-llm/src/fakes/`), with the
+stub's pass and fail scripts. The eval's own stack sets the short
+waits of FR-063; no install can. The script under `standin/` is not
+moved and nothing runs it (FR-064).
 
 ### Removed
 

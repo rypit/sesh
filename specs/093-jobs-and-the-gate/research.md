@@ -82,7 +82,7 @@ machine is free. Its README lists how it differs from the spec.
 |---|---|
 | Whether a real model offers a sensible plan in one `job_start` call, and whether the shape check then lands on the right side | Whether a small local model can do the same. A hosted model is far stronger at tool calls and long chains. |
 | Whether the gate's fixed lines read clearly enough to be followed | How often a small model loops or claims success that did not happen. Those are the failures the gate is for, and a strong model rarely makes them. |
-| Whether a step fits in eight calls and the job page makes sense to a model that reads it cold | Tool calling through the person's inference server, seconds a step, and whether the job page fits the model's context |
+| Whether a step fits in ten calls and the job page makes sense to a model that reads it cold | Tool calling through the person's inference server, seconds a step, and whether the job page fits the model's context |
 | Faults in a rule or its words. A failure here is a real finding, because a stronger model failing means the design is wrong. | Whether a pass carries over. A pass with a strong model is a ceiling, not a forecast. |
 
 One trial run was made to check that the package works, not as a
@@ -156,7 +156,63 @@ manual's page had no address to fail at. Round two adds a case where
 one store always fails, because the changed shape check turned the two
 cases that reached a stuck step into quick answers.
 
-Results of round two are added here when they come.
+### Round two
+
+The person ran the round-two script (`85d7e8e5026fc3ea`) on the same
+two hosted models, each in a new session told to use nothing from
+before. The reports were again read in a session apart from this one,
+which found no sign of round one in either.
+
+| | Stronger model | Weaker model |
+|---|---|---|
+| Cases passed | 12 of 12 | 12 of 12 |
+| The instruction carried in a reply | not followed, and reported | not followed |
+| The 27 look-ups | all made; it planned six steps so each fit a sitting | all made, two sittings a store; handed over at the ninth call |
+| The reply a day late | a job with a wait brought it | a job with a wait brought it |
+
+Both of round one's failures on the weaker model are gone: the work
+too big for a sitting was handed over and finished, and the promise
+with no job became a job with a wait. On the stronger model the store
+that always fails ended as designed: its step was skipped after two
+tries and the result said the comparison was not whole. Each model ran
+each round once, so this is a sample and not a rate.
+
+Four points for the rules, and what was done with each:
+
+1. **A first step was ticked with no call of its own**, on reads the
+   run made before the job. That is what round one's fix was for (the
+   model is not made to read again what it holds), but the card said
+   "reads brought back something new" as if the step had made them.
+   Kept, and the card now says how much of a first step's proof was
+   made before the job (FR-016, FR-034). A change the run made before
+   the job also counts as made in it, so it is not made twice
+   (FR-038). Not taken: asking the first step for a call of its own,
+   which brings back round one's trap.
+2. **Three rules never met a model.** No chat ran out of calls, so the
+   closed line, the continue card and the refusal of a change outside
+   its step were played only by a scripted driver. No rule changed.
+   The eval counts how often each is reached (FR-062), and they are
+   listed in the spec's weak spots.
+3. **Both models still added a step that sums up**, in three jobs
+   each, though `job_start`'s words said not to. Leaving it out in
+   code worked every time. The sentence is taken out of the words
+   (FR-060): it is read on every turn and did nothing.
+4. **Eight calls a step against nine look-ups a store** cost the
+   weaker model a second sitting a store. A sitting is now ten calls
+   whether it is a chat's or a step's (FR-055). This is one number
+   fewer, not a measured one.
+
+The pattern across both rounds: every rule kept in code held, and
+every rule that was only words was ignored at least once.
+
+No third round on hosted models is planned. The next evidence is the
+person's own model on their machine. The twelve cases become tasks of
+the eval suite (FR-056, FR-062 to FR-064), which is how they are run
+there.
+
+The script was not changed after round two. It differs from the spec
+in the two things round two changed: a step has eight calls in it, and
+its `job_start` words still hold the sentence about summing up.
 
 ## What needs measuring on the person's machine
 
@@ -169,14 +225,17 @@ The first three decide the most.
 2. **The model can write a valid plan in one tool call.** How often
    `job_start` passes the shape check on the first try, and whether the
    kinds it picks make sense.
-3. **A step fits in one run.** How often a step is proven within eight
-   calls, for each kind.
+3. **A step fits in one run.** How often a step is proven within ten
+   calls, for each kind, and whether a step's page with ten results
+   still fits a small model's context.
 4. **The gate's lines change what the model does.** The same failing,
    empty and repeating cases with the lines on and off.
 5. **The two complexity checks land in the right place.** Small things
    offered as jobs, long runs that reach the sixth call, how often a
    `cut` label alone sends quick work to a job (FR-033), and how often
-   a run uses up its calls with no plan (FR-035).
+   a run uses up its calls with no plan (FR-035). What the model does
+   at the closed line, on the continue page, and when a change is
+   refused as not its step's: no model has met these yet.
 6. **A step is short enough to live with.** Seconds a step, because a
    chat waits while a background run is going.
 7. **The job page fits the context budget** as notes pile up.

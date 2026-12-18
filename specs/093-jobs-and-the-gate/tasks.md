@@ -13,7 +13,7 @@ tests first.
 ## Phase 1: a yardstick
 
 - [ ] T005 Tests first (eval): a long task's pass script and fail script score as expected; a false finish and a repeat are counted (FR-056, FR-057)
-- [ ] T006 Long eval tasks: a four-step task, an empty read, a loop, more look-ups than a sitting holds, an answer that can only come later; each with its own limits
+- [ ] T006 The stand-in's twelve cases as eval tasks: each case's world in the features' fakes, its request as the task, its own limits, and which action plays each stand-in tool that sesh has no action for; the eight that need no job (weather, dinner, plumbers, electricians, store, send, pancakes, manual) with pass and fail scripts now, the four that need one (quote, visit, prices, parts) scored as failing until phase 3 (FR-056)
 - [ ] T007 Each task run several times; `sesh eval show` and `compare` give the spread (FR-057)
 
 ## Phase 2: the gate
@@ -28,7 +28,7 @@ tests first.
 ## Phase 3: the job core
 
 - [ ] T014 Tests first (feature, pure): the shape check answers each bad plan with its line; the complexity check takes or refuses each shape, and `ask` and `write` steps alone make no job; a last `write` step is left out (FR-011 to FR-013, FR-032)
-- [ ] T015 Tests first (feature, pure): proof for each kind from a step's entries; a failed or empty entry is never proof, and neither is a read whose result the job already holds, whatever its arguments (FR-016)
+- [ ] T015 Tests first (feature, pure): proof for each kind from a step's entries; a failed or empty entry is never proof, and neither is a read whose result the job already holds, whatever its arguments; a first step's proof counts what was made before the job and says so, and a change made before the plan was taken is not made again (FR-016, FR-034, FR-038)
 - [ ] T016 Tests first (scenario files): the twelve cases of the stand-in as job pages, with the held results on each page with scripted calls and the marks expected (FR-019 to FR-023, FR-027)
 - [ ] T017 Tests first (kernel, negative): another owner's job is refused from every surface; a change in a job's run asks as in a chat; the same change in a later run is not made again; a change outside a `do` step, or by another tool than the step names, is neither asked nor made (FR-010, FR-036, FR-038, FR-059)
 - [ ] T018 `features/job/`: declaration, schema, `job_start`, one step a run, the note, extra sittings, two tries, Final Review, the status line
@@ -68,3 +68,5 @@ tests first.
 - [ ] T037 `docs/architecture/solutions-architecture.md` and the diagram in the same change as each phase that changes what talks to what
 - [ ] T038 The measurements of `research.md` on the person's machine; the settings of FR-055 moved to what they show
 - [ ] T039 The words of `job_start` and the one line in the agent's instructions, by the tool-words contract; the eval task whose answer can only come later fails on a promise with no job (FR-056, FR-060, FR-061)
+- [ ] T040 Tests first (eval): the pass and fail scripts of quote, visit, prices and parts score as expected; the score counts runs that reached the closed line, the continue card and the refusal of a change outside its step (FR-056, FR-062)
+- [ ] T041 The eval's own stack shortens a wait (a look every few seconds, an hour a second); a test that an install's settings cannot go below the floor (FR-063)

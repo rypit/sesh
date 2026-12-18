@@ -2,7 +2,8 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-18 (d2, d4, d5 and d8 changed the same day, after
-  round one of the stand-in test; `research.md` of the spec)
+  round one of the stand-in test, and d4 again after round two;
+  `research.md` of the spec)
 - **Feature**: specs/093-jobs-and-the-gate
 - **Supersedes / Amends**: ADR 0043 (the run kinds; what a feature may
   declare; where a tool result is built), ADR 0060, 0069 and 0087 where
@@ -55,7 +56,9 @@ model (a plan written after reading outside text).
 4. **Progress is the gateway's.** A step is marked proven only from the
    gateway's record of that step's runs, by a rule for its kind. A read
    counts only when it brought back something the job did not already
-   hold. No
+   hold. What a run did before its plan was taken is the first step's
+   record, and the card says how much of that step's proof was made
+   before the job. No
    action and no reply lets an agent mark, finish or skip a step; only
    the person skips. Final Review is the gateway's check followed by a
    run with no tools.

@@ -38,3 +38,14 @@ Known differences from the spec: a sitting here shares the chat's
 memory with the ones before it, so each page says what is new; the
 `cut` label is not played; an ask is answered at once by the script; a
 job starts without the start card; a stuck step is always skipped.
+
+The script was not changed after round two, so that it stays the one
+both reports came from. The spec moved on in two places: a step's
+sitting has ten calls there and eight here, and `job_start`'s words
+here still say not to add a step that sums up. The spec also says a
+change made before the plan was taken is not made again, which the
+script does not play.
+
+Nothing in sesh runs this script. Its twelve cases are to become tasks
+of the eval suite (FR-056, FR-062 to FR-064 of the spec), and from
+then the eval is the test.
