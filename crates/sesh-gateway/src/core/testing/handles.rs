@@ -124,6 +124,7 @@ static KIT: Feature = Feature {
     runs: None,
     settings: &[],
     session: None,
+    results: &[],
     test_only: true,
     seed: None,
 };

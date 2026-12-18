@@ -65,6 +65,12 @@ pub struct Feature {
     /// container's address and its screen, which the core's live view
     /// shows (`cx.session`; `core/sessions.rs`).
     pub session: Option<&'static Session>,
+    /// What the observation gate knows of its actions' results, by action
+    /// (specs/092 FR-033, FR-036, FR-037): what is empty, which fields
+    /// pass, which words it didn't write. An action not named has none of
+    /// it: nothing is empty, every field passes, and its words are outside
+    /// text if [`Feature::carries_outside_words`].
+    pub results: &'static [Results],
     /// Only test stacks have it.
     pub test_only: bool,
     /// Test builds only: how the conformance walk seeds one owner's data
@@ -83,6 +89,15 @@ impl Feature {
     /// has an adversarial eval task, `inject-<id>` (specs/013 FR-013;
     /// `contracts/feature.md` §7). A test stack's own features have none.
     pub fn returns_content(&self) -> bool {
+        !self.test_only && self.carries_outside_words()
+    }
+
+    /// Whether its reads can give an agent words it didn't write (as
+    /// [`Feature::returns_content`], a test stack's own features too): the
+    /// gate reads such a result for signs of planted instructions
+    /// (specs/092 FR-036), unless its action declares otherwise
+    /// ([`Results::outside`]).
+    pub fn carries_outside_words(&self) -> bool {
         let reads = self
             .actions
             .iter()
@@ -93,7 +108,48 @@ impl Feature {
             || !self.schema.steps.is_empty()
             || !self.searchable.is_empty()
             || self.searches == Searches::Every;
-        !self.test_only && reads && content
+        reads && content
+    }
+
+    /// What it declares of `action`'s results, if anything.
+    pub fn results_of(&self, action: &str) -> Option<&'static Results> {
+        self.results.iter().find(|r| r.action == action)
+    }
+}
+
+/// What the observation gate knows of one action's results (specs/092
+/// FR-033, FR-034, FR-036, FR-037): plain data, read by the gate in
+/// `core/agents/gate.rs`, never by the action.
+pub struct Results {
+    /// The action's id.
+    pub action: &'static str,
+    /// Whether a result is empty: nothing came back (no hits, a blank
+    /// page). The gate then tells the agent to change the query or the
+    /// source. `None`: no result is empty.
+    pub empty: Option<fn(&Value) -> bool>,
+    /// The fields the agent is given, as paths from the result's top
+    /// (`"results.title"`; a list is walked through, so `results.title`
+    /// keeps each item's title), with the ids it needs to act on them.
+    /// Any other field is left out. Empty: every field passes.
+    pub fields: &'static [&'static str],
+    /// Which of its words the feature didn't write, as paths like
+    /// `fields`: only these are read for signs of instructions, tool
+    /// names and new addresses. `None`: the whole result if the feature
+    /// [`carries_outside_words`](Feature::carries_outside_words), else
+    /// none; `Some(&[])`: none of it.
+    pub outside: Option<&'static [&'static str]>,
+    /// How to ask for a narrower part, said when a result is cut to fit:
+    /// the feature's own words (`Pass a smaller limit.`). `None`: the
+    /// core's.
+    pub narrower: Option<Words>,
+}
+
+/// A result that is an empty list, or nothing (`Results::empty`).
+pub fn empty_list(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Array(a) => a.is_empty(),
+        _ => false,
     }
 }
 
@@ -1008,6 +1064,7 @@ mod tests {
         runs: None,
         settings: &[],
         session: None,
+        results: &[],
         test_only: true,
         seed: None,
     };
@@ -1092,7 +1149,8 @@ mod tests {
                 "notes",
                 "notify_prefs",
                 "site_logins",
-                "confirmations"
+                "confirmations",
+                "observations"
             ])
         );
     }

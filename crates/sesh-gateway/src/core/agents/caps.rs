@@ -56,6 +56,14 @@ impl Bad {
 pub struct Said {
     pub told: Vec<String>,
     pub notices: Vec<String>,
+    /// Each call's envelope line, in order (specs/092 FR-030): the
+    /// gateway's words, which a script's own result may leave out.
+    pub gates: Vec<String>,
+    /// The signs of outside text its calls' results showed, and whether
+    /// one of them stalled the run: the `execute` reply's envelope says
+    /// them too.
+    pub signs: Vec<super::gate::Sign>,
+    pub stalled: bool,
 }
 
 #[derive(Default)]
@@ -123,6 +131,19 @@ impl Capabilities {
                 .remove(&g.execution)
         })
         .unwrap_or_default()
+    }
+
+    /// Keeps a call's envelope in `execution`, for its `execute` reply.
+    pub fn saw(&self, execution: &str, env: &super::gate::Envelope) {
+        let mut m = self.said.lock().unwrap_or_else(|p| p.into_inner());
+        let s = m.entry(execution.to_string()).or_default();
+        s.gates.push(env.line());
+        for sign in &env.signs {
+            if !s.signs.contains(sign) {
+                s.signs.push(*sign);
+            }
+        }
+        s.stalled |= env.stalled;
     }
 
     /// Keeps what the core said of a call in `execution`.

@@ -11,7 +11,7 @@
 //! The script gets the result only; what the core said of the call's
 //! effects and the agent's notices are kept for the `execute` reply.
 
-use super::Surface;
+use super::{Surface, gate};
 use crate::core::audit::{Entry, Outcome as Logged, Who, summarize};
 use crate::core::kernel::Kernel;
 use axum::Json;
@@ -124,7 +124,41 @@ impl Surface {
         }
         let who = Kernel::agent_in(grant.agent.clone(), grant.run);
         let written = args.to_string();
-        match k.act(&who, feature, action, args).await {
+        // Every result passes the gate (specs/092 FR-030 to FR-038), in
+        // the run the capability is bound to, while it runs.
+        let Some(run) = k.running_run(&grant.agent, grant.run).await else {
+            // The kernel refuses and audits a call in a run that ended.
+            let (r, entry) = k.act_recorded(&who, feature, action, args).await;
+            return match r {
+                Ok(o) => {
+                    let env = gate::Envelope::new(entry, gate::Came::Done);
+                    Reply {
+                        status: 200,
+                        body: json!({"ok": true, "gate": env.line(), "entry": entry, "result": o.result}),
+                    }
+                }
+                Err(r) => {
+                    let env =
+                        gate::Envelope::new(entry, gate::Came::Failed(gate::Failed::of(r.status)));
+                    gated_refusal(r.status, &r.message, &env)
+                }
+            };
+        };
+        if let Some(why) = self
+            .stopped(
+                &run,
+                id_or_none(feature).as_deref(),
+                id_or_none(action).as_deref(),
+            )
+            .await
+        {
+            return refuse(409, &why);
+        }
+        let acted = k.act_recorded(&who, feature, action, args.clone()).await;
+        let gated = self.gate(&run, feature, action, &args, acted, None).await;
+        let line = gated.envelope.line();
+        self.caps.saw(&grant.execution, &gated.envelope);
+        match gated.result {
             Ok(o) => {
                 // What the script read this turn, but none it wrote in the
                 // call (specs/090 FR-003).
@@ -137,11 +171,24 @@ impl Surface {
                 );
                 Reply {
                     status: 200,
-                    body: json!({"ok": true, "result": o.result}),
+                    body: json!({
+                        "ok": true,
+                        "gate": line,
+                        "entry": gated.envelope.entry,
+                        "result": o.result,
+                    }),
                 }
             }
-            Err(r) => refuse(r.status, &r.message),
+            Err(r) => gated_refusal(r.status, &r.message, &gated.envelope),
         }
+    }
+}
+
+/// A refusal with the gate's envelope: its line in the gateway's words.
+fn gated_refusal(status: u16, why: &str, env: &gate::Envelope) -> Reply {
+    Reply {
+        status,
+        body: json!({"ok": false, "gate": env.line(), "entry": env.entry, "error": why}),
     }
 }
 

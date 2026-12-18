@@ -72,6 +72,7 @@ day's date, max/min, precipitation, summary.",
         max: 1.0,
     }],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: None,

@@ -669,6 +669,7 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
         },
     ],
     session: Some(&SESSION),
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

@@ -158,7 +158,9 @@ pub(super) fn note_person(k: &Kernel, run: RunId, body: &[u8]) {
     };
     for m in v["messages"].as_array().into_iter().flatten() {
         if m["role"] == "user" {
-            k.reads.note(run.0, &super::text_of(m));
+            let text = super::text_of(m);
+            k.reads.note(run.0, &text);
+            k.reads.asked(run.0, &text);
         }
     }
 }

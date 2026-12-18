@@ -475,6 +475,7 @@ last_end, run_now, rings)",
         },
     ],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

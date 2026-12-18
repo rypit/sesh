@@ -22,8 +22,8 @@ mod tests;
 
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Ask, Change, Does, Feature, Hooks, Kind, Print, Schema, Searches, Surfaces, ToolIn,
-    Words,
+    Action, Ask, Change, Does, Feature, Hooks, Kind, Print, Results, Schema, Searches, Surfaces,
+    ToolIn, Words,
 };
 use crate::core::index::{Found, Options};
 use crate::core::input::NoArgs;
@@ -131,6 +131,7 @@ questions, answers with numbers only and removes it again.",
     runs: None,
     settings: &[],
     session: None,
+    results: &[SEARCHED],
     test_only: false,
     #[cfg(test)]
     seed: None,
@@ -187,6 +188,36 @@ pub fn reply(found: &Found) -> Value {
         "reranked": found.reranked,
         "meaning": found.meaning,
     })
+}
+
+/// What `library.search` gives the agent (specs/092 FR-033, FR-036,
+/// FR-037): only the fields of [`reply`], so nothing the index adds to a
+/// hit reaches the agent until it is declared here; empty when no passage
+/// was found; its passages and titles are words its feature didn't write.
+pub const SEARCHED: Results = Results {
+    action: "search",
+    empty: Some(no_results),
+    fields: &[
+        "results.kind",
+        "results.ref",
+        "results.title",
+        "results.passage",
+        "results.matched",
+        "results.place",
+        "results.read",
+        "more",
+        "reranked",
+        "meaning",
+    ],
+    outside: Some(&["results.title", "results.passage"]),
+    narrower: Some(Words::new(
+        "Ask for fewer results, or search in one item with `in`.",
+    )),
+};
+
+/// A search that found no passage.
+fn no_results(v: &Value) -> bool {
+    v["results"].as_array().is_none_or(Vec::is_empty)
 }
 
 /// `library.search`: the owner's things of every kind but the check's.

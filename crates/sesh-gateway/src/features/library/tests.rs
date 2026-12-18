@@ -208,6 +208,23 @@ async fn a_reply_carries_the_place_only_where_there_is_more_to_read() {
         (&v["more"], &v["reranked"], &v["meaning"]),
         (&json!(false), &json!(false), &json!(false))
     );
+    // What the agent gets through the gate (specs/092 FR-037): every
+    // field of the reply, and nothing the index might add to it.
+    let shaped = crate::core::agents::gate::shape(&v, super::SEARCHED.fields);
+    assert_eq!(shaped, v, "the declared shape is the whole reply");
+    let mut more = v.clone();
+    more["score"] = json!(0.9);
+    for h in more["results"].as_array_mut().unwrap() {
+        h["chunk"] = json!(17);
+        h["embedding"] = json!([0.1, 0.2]);
+    }
+    assert_eq!(
+        crate::core::agents::gate::shape(&more, super::SEARCHED.fields),
+        v
+    );
+    let empty = super::SEARCHED.empty.unwrap();
+    assert!(!empty(&v));
+    assert!(empty(&json!({"results": [], "more": false})));
 }
 
 #[test]

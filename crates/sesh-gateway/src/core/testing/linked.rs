@@ -173,6 +173,7 @@ pub(crate) static LINKED: Feature = Feature {
     runs: None,
     settings: &[],
     session: None,
+    results: &[],
     test_only: true,
     seed: None,
 };
@@ -225,6 +226,7 @@ macro_rules! granted {
             runs: None,
             settings: &[],
             session: None,
+            results: &[],
             test_only: true,
             seed: None,
         }

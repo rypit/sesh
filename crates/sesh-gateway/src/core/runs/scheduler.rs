@@ -409,6 +409,9 @@ impl Scheduler {
                 .finish(run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         };
+        // What the person asked, for the gate's measure of what is new
+        // in a result (specs/092 FR-036); it opens no link.
+        k.reads.asked(run.id.0, &request);
         let kind = sesh_core::identity::Kind::ScheduledRun;
         let req = RunRequest {
             run: run.id,
@@ -487,11 +490,16 @@ impl Scheduler {
                 Box::pin(async move {
                     let moved = super::end(&rows, id, &e, why, now).await?;
                     let record = entries(&rows, id).await?;
-                    Ok((moved, record))
+                    // A why recorded while it ran (stalled), if none other.
+                    let why = match why {
+                        Some(w) => Some(w),
+                        None => super::get(&rows, id).await?.and_then(|r| r.why),
+                    };
+                    Ok((moved, record, why))
                 })
             })
             .await;
-        let Ok((true, record)) = ended else {
+        let Ok((true, record, why)) = ended else {
             // Cancelled meanwhile: it changes nothing afterwards.
             return;
         };

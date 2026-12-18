@@ -44,8 +44,9 @@ use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
     CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon,
-    KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Rights,
-    Sample, Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
+    KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Results,
+    Rights, Sample, Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose,
+    Words,
 };
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
@@ -496,6 +497,15 @@ pub(crate) static PROBE: Feature = Feature {
     runs: Some(&SOURCE),
     settings: &[],
     session: None,
+    // `list` is empty with no items, passes each item's id and text only,
+    // and its words are outside text (the probe keeps what agents write).
+    results: &[Results {
+        action: "list",
+        empty: Some(crate::core::declare::empty_list),
+        fields: &["id", "text"],
+        outside: None,
+        narrower: Some(Words::new("Ask for fewer items.")),
+    }],
     test_only: true,
     seed: Some(&SEED),
 };

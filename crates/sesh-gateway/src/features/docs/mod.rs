@@ -143,6 +143,7 @@ takes one; the file itself never comes back.",
         max: 100.0,
     }],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

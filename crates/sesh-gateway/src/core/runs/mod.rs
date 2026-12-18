@@ -280,7 +280,8 @@ pub(in crate::core) async fn busy_background(rows: &Rows<'_>, agent: &str) -> Re
 }
 
 /// Ends a run in progress (or queued): a compare-and-set, so a run that
-/// was cancelled meanwhile keeps its end. True if it moved.
+/// was cancelled meanwhile keeps its end. A why recorded while it ran
+/// (stalled) stays unless `why` gives another. True if it moved.
 pub(in crate::core) async fn end(
     rows: &Rows<'_>,
     run: RunId,
@@ -294,8 +295,8 @@ pub(in crate::core) async fn end(
     };
     Ok(rows
         .execute(
-            "UPDATE runs SET state = 'ended', end_state = $2, waiting_on = $3, why = $4, \
-             ended_at = $5 WHERE id = $1 AND state IN ('queued', 'running')",
+            "UPDATE runs SET state = 'ended', end_state = $2, waiting_on = $3, \
+             why = coalesce($4, why), ended_at = $5 WHERE id = $1 AND state IN ('queued', 'running')",
             &[&run.0, &end.as_str(), &waiting, &why.map(Why::as_str), &now],
         )
         .await?
@@ -361,30 +362,34 @@ pub fn digest(feature: &str, action: &str, args: &Value) -> String {
 
 const ENTRY_COLS: &str = "run, at, feature, action, does, outcome, confirms, digest, summary, ask";
 
+/// Adds an entry to a run's record: its id, which the gate's envelope
+/// shows the agent (specs/092 FR-030).
 pub(in crate::core) async fn add_entry(
     rows: &Rows<'_>,
     owner: &str,
     e: &Entry,
-) -> Result<(), Error> {
-    rows.execute(
-        "INSERT INTO run_entries (owner, run, at, feature, action, does, outcome, confirms, \
-         digest, summary, ask) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-        &[
-            &owner,
-            &e.run.0,
-            &e.at,
-            &e.feature,
-            &e.action,
-            &e.does,
-            &e.outcome,
-            &e.confirms,
-            &e.digest,
-            &e.summary.as_deref().map(bounded),
-            &e.ask,
-        ],
-    )
-    .await?;
-    Ok(())
+) -> Result<i64, Error> {
+    let r = rows
+        .query_one(
+            "INSERT INTO run_entries (owner, run, at, feature, action, does, outcome, confirms, \
+         digest, summary, ask) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+         RETURNING id",
+            &[
+                &owner,
+                &e.run.0,
+                &e.at,
+                &e.feature,
+                &e.action,
+                &e.does,
+                &e.outcome,
+                &e.confirms,
+                &e.digest,
+                &e.summary.as_deref().map(bounded),
+                &e.ask,
+            ],
+        )
+        .await?;
+    data::col(&r, "id")
 }
 
 /// An ask's entry gets its outcome: what the stored call came to, or
@@ -395,14 +400,30 @@ pub(in crate::core) async fn settle_ask(
     outcome: &str,
     confirms: bool,
     summary: Option<&str>,
-) -> Result<(), Error> {
-    rows.execute(
-        "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4 \
-         WHERE ask = $1 AND outcome = 'asked'",
-        &[&ask, &outcome, &confirms, &summary.map(bounded)],
-    )
-    .await?;
-    Ok(())
+) -> Result<Option<i64>, Error> {
+    let r = rows
+        .query_opt(
+            "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4 \
+             WHERE ask = $1 AND outcome = 'asked' RETURNING id",
+            &[&ask, &outcome, &confirms, &summary.map(bounded)],
+        )
+        .await?;
+    r.map(|r| data::col(&r, "id")).transpose()
+}
+
+/// The record entry an ask waits in, or waited in: the newest of `run`'s.
+pub(in crate::core) async fn entry_of_ask(
+    rows: &Rows<'_>,
+    run: RunId,
+    ask: &str,
+) -> Result<Option<i64>, Error> {
+    let r = rows
+        .query_opt(
+            "SELECT id FROM run_entries WHERE run = $1 AND ask = $2 ORDER BY id DESC LIMIT 1",
+            &[&run.0, &ask],
+        )
+        .await?;
+    r.map(|r| data::col(&r, "id")).transpose()
 }
 
 /// The entries of one run, in order.

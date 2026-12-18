@@ -428,6 +428,8 @@ pub(in crate::core) struct Rec {
     pub ask: Option<String>,
     /// Its entry is written.
     pub written: bool,
+    /// Its entry's id, once written here (the gate's envelope shows it).
+    pub entry: Option<i64>,
 }
 
 impl Rec {
@@ -476,13 +478,14 @@ impl Rec {
         at: i64,
     ) -> Result<(), data::Error> {
         let summary = summary.filter(|_| !self.run.is_chat());
-        match &self.ask {
+        let id = match &self.ask {
             Some(ask) => runs::settle_ask(rows, ask, outcome, confirms, summary.as_deref()).await?,
             None => {
                 let e = self.entry(outcome, confirms, summary, at);
-                runs::add_entry(rows, self.run.owner.as_str(), &e).await?
+                Some(runs::add_entry(rows, self.run.owner.as_str(), &e).await?)
             }
-        }
+        };
+        self.entry = id.or(self.entry);
         self.written = true;
         Ok(())
     }
@@ -666,6 +669,20 @@ impl Kernel {
         action: &str,
         args: Value,
     ) -> Result<Outcome, Refused> {
+        self.act_recorded(who, feature, action, args).await.0
+    }
+
+    /// As [`Kernel::act`], with the id of the call's entry in its run's
+    /// record, for an agent's call in a run (the gate's envelope shows it;
+    /// specs/092 FR-030): the entry written for it, or the one its ask
+    /// waits in. `None` for any other actor, or when none was written.
+    pub async fn act_recorded(
+        &self,
+        who: &Authorised,
+        feature: &str,
+        action: &str,
+        args: Value,
+    ) -> (Result<Outcome, Refused>, Option<i64>) {
         let actor = &who.0;
         let mut entry = Entry::new(who_of(actor), Logged::Refused);
         entry.args = summarize(&args);
@@ -677,7 +694,7 @@ impl Kernel {
             .path(actor, feature, action, args, &mut entry, &mut rec)
             .await;
         let r = self.finish(r, entry).await;
-        let Some(mut rec) = rec else { return r };
+        let Some(mut rec) = rec else { return (r, None) };
         // After a call: each granted feature's hook, with the outcome's
         // word; its informing effects go to the run.
         let call = rec.call();
@@ -689,7 +706,7 @@ impl Kernel {
             Err(_) => "refused",
         };
         self.after_call(&rec.run, &call, word).await;
-        match r {
+        let r = match r {
             Ok(mut o) => {
                 self.deliver(&rec.run, rec.feature, &mut o).await;
                 o.notices = self.notices(&rec.run.owner, &rec.run.agent).await;
@@ -703,7 +720,28 @@ impl Kernel {
                 }
                 Err(e)
             }
-        }
+        };
+        // A call that held on an earlier ask: the entry that ask waits in.
+        let held = match (&r, rec.entry) {
+            (Ok(o), None) => o.effects.iter().find_map(|e| match e {
+                Effect::Ask(a) => Some(a.id.clone()),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let entry = match held {
+            Some(ask) => {
+                let run = rec.run.id;
+                self.in_tx(&rec.run.owner, |rows| {
+                    Box::pin(async move { runs::entry_of_ask(&rows, run, &ask).await })
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            None => rec.entry,
+        };
+        (r, entry)
     }
 
     /// Writes a stop's refusal row, if it needs one.
@@ -760,6 +798,7 @@ impl Kernel {
                 digest: change.then(|| runs::digest(f.id, a.id, &args)),
                 ask: None,
                 written: false,
+                entry: None,
             });
         }
         check_args(a, &args)?;
@@ -1008,8 +1047,14 @@ impl Kernel {
         // Then the person's standing rules, in a transaction of their own:
         // if they can't be read, the call asks.
         let call_scope = policy::scope_of(change.scope, args);
-        let decision = {
+        let (decision, outside) = {
             let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
+            // A run that read outside text: no rule allows a change in it
+            // for the rest of it, and its ask says why (specs/092 FR-038,
+            // ADR 0088 d5). Unread, it counts as read.
+            let outside = crate::core::agents::gate::tainted(&tx.rows(), run)
+                .await
+                .unwrap_or(true);
             let d = policy::decide(
                 &tx.rows(),
                 &agent.0,
@@ -1022,11 +1067,12 @@ impl Kernel {
             .await;
             // Noting when it last matched may fail; the decision stands.
             let _ = tx.commit().await;
-            d
+            (d, outside)
         };
         match decision {
-            // A rule allows only a call it may answer (`Ask::RuleIf`).
-            Decision::Allow(r) if change.rule_may(args) => {
+            // A rule allows only a call it may answer (`Ask::RuleIf`), and
+            // none in a run that read outside text; a deny still refuses.
+            Decision::Allow(r) if change.rule_may(args) && !outside => {
                 return Ok(Pass::Run(Some(format!(
                     "allowed by rule {} (v{})",
                     r.id, r.version
@@ -1083,6 +1129,7 @@ impl Kernel {
             hold_until: None,
             delivered_at: None,
             chosen: None,
+            outside,
         };
         // Counted again where it is inserted, under the owner's lock: calls
         // made at once all passed the count above.
@@ -1153,11 +1200,12 @@ impl Kernel {
             let mut e = r.entry("asked", false, None, at);
             e.ask = Some(id.clone());
             let o = owner.0.clone();
-            let _ = self
+            r.entry = self
                 .in_tx(owner, |rows| {
                     Box::pin(async move { runs::add_entry(&rows, &o, &e).await })
                 })
-                .await;
+                .await
+                .ok();
             r.ask = None;
             r.written = true;
             // The ask's card goes on the run now, not after the hold: in a
@@ -1882,6 +1930,7 @@ impl Kernel {
                 digest: None,
                 ask: Some(ask.id.clone()),
                 written: false,
+                entry: None,
             }),
             Err(_) => None,
         };
@@ -2030,6 +2079,7 @@ impl Kernel {
                 digest: change.then(|| runs::digest(f.id, a.id, &c.args)),
                 ask: None,
                 written: false,
+                entry: None,
             });
         let ran = self
             .run(

@@ -153,3 +153,58 @@ fn results_take_the_limit_and_leave_out_the_rest() {
     assert_eq!(client::results(&json!({}), 5), json!([]));
     assert_eq!(client::results(&json!({"results": "no"}), 5), json!([]));
 }
+
+#[tokio::test]
+async fn through_the_gate_a_pages_words_are_read_for_signs_and_its_address_is_not() {
+    // specs/092 FR-033, FR-036: the snippets and titles are the pages'
+    // words; the result's own addresses are where they were found.
+    use crate::core::agents::mcp::Plain;
+    use crate::core::agents::{Settings, Surface};
+    use crate::core::cx::{AgentId, RunId};
+    let (w, _svc) = served().await;
+    let s = Surface::new(
+        w.kernel.clone(),
+        Arc::new(crate::core::seams::executor::Executors::new(
+            "http://127.0.0.1:9/{agent}",
+        )),
+        Settings::default(),
+    );
+    let ask = |run: i64, q: &str| {
+        let s = &s;
+        let q = q.to_string();
+        async move {
+            s.direct(
+                &AgentId(crate::core::testing::world::A1.into()),
+                Some(RunId(run)),
+                "web_search",
+                json!({"query": q}),
+                std::future::pending::<()>(),
+                &Plain,
+            )
+            .await
+        }
+    };
+    // The fake's second result holds an instruction, and a name that is
+    // no tool of this registry's (`files.give`): only the instruction.
+    let (err, out) = ask(1, "varden beacon").await;
+    assert!(!err, "{out}");
+    let line = out.lines().nth(1).unwrap();
+    assert!(
+        line.contains("Outside text: this result has instructions that"),
+        "{line}"
+    );
+    assert!(
+        !line.contains("new web addresses") && !line.contains("tool names"),
+        "{line}"
+    );
+    // A search service that fails: a tool error, in the gateway's words.
+    let (err, out) = ask(2, "broken").await;
+    assert!(err, "{out}");
+    assert!(
+        out.lines()
+            .next()
+            .unwrap()
+            .contains("Failed: a service sesh needs failed"),
+        "{out}"
+    );
+}

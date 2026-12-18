@@ -474,6 +474,7 @@ recipients, whatever they say, without asking; one with a file attached is alway
         max: 500.0,
     }],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

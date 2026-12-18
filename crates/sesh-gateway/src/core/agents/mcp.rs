@@ -28,7 +28,7 @@
 //! waiting at once.
 
 use super::caps::new_execution_id;
-use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, resolve, tools};
+use super::{EXECUTE, Surface, gate, resolve, tools};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
 use crate::core::cx::{AgentId, RunId};
 use crate::core::effects::DeliveryKind;
@@ -285,17 +285,27 @@ impl Surface {
                 .unwrap_or((name, ""))
         });
         let (feature, action) = (feature.to_string(), action.to_string());
+        // A run that stalled takes no further call (specs/092 FR-035).
+        if let Some(why) = self.stopped(&run, Some(&feature), Some(&action)).await {
+            return (true, why);
+        }
         let who = Kernel::agent_in(agent.clone(), run.id);
         let kernel = k.clone();
         let written = args.to_string();
-        let act = tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
+        let (f, a, given) = (feature.clone(), action.clone(), args.clone());
+        let act = tokio::spawn(async move { kernel.act_recorded(&who, &f, &a, given).await });
         let Some(done) = self.watching(&run, act, cancelled, courtesy).await else {
             return (true, "the request was cancelled".into());
         };
-        let outcome = match done {
-            Ok(Ok(o)) => o,
-            Ok(Err(refused)) => return (true, refused.message),
-            Err(_) => return (true, "the call failed".into()),
+        let Ok(acted) = done else {
+            return (true, "the call failed".into());
+        };
+        // Every result passes the gate (specs/092 FR-030 to FR-038).
+        let max = Some(self.settings.max_result_bytes);
+        let mut gated = self.gate(&run, &feature, &action, &args, acted, max).await;
+        let outcome = match gated.result {
+            Ok(o) => o,
+            Err(refused) => return (true, gate::refusal(&gated.envelope, &refused.message)),
         };
         let mut body = json!({"result": outcome.result});
         if !outcome.told.is_empty() {
@@ -310,8 +320,10 @@ impl Surface {
         if !outcome.notices.is_empty() {
             body["notices"] = json!(outcome.notices.iter().map(|w| w.text()).collect::<Vec<_>>());
         }
-        let text = cap_text(
-            format!("{UNTRUSTED_HEADER}\n{body}"),
+        let text = gate::compose(
+            &mut gated.envelope,
+            &body,
+            gated.narrower,
             self.settings.max_result_bytes,
         );
         // The addresses the agent read this turn, but none it wrote in the
@@ -347,6 +359,10 @@ impl Surface {
             Ok(r) => r,
             Err(why) => return (true, why.into()),
         };
+        // A run that stalled runs no script (specs/092 FR-035).
+        if let Some(why) = self.stopped(&run, None, None).await {
+            return (true, why);
+        }
         let features = self.offered(&record, Some(&run));
         let execution = new_execution_id();
         let deadline = self.settings.deadline + k.settings.hold;
@@ -374,17 +390,19 @@ impl Surface {
                 "the request was cancelled; the script was stopped".into(),
             );
         };
-        let (is_error, mut body) = match ran {
+        // The script's reply has an envelope too: each call in it had its
+        // own, through `/call` (specs/092 FR-030).
+        let (came, mut body) = match ran {
             Ran::Completed { result, logs } => (
-                false,
+                gate::Came::Done,
                 json!({"status": "completed", "result": result, "logs": logs}),
             ),
             Ran::Error { error, logs } => (
-                true,
+                gate::Came::Failed(gate::Failed::Script),
                 json!({"status": "error", "error": error, "logs": logs}),
             ),
             Ran::Timeout => (
-                true,
+                gate::Came::Failed(gate::Failed::TimedOut),
                 json!({"status": "timeout", "error": format!(
                     "the script ran past its {} s deadline and was stopped", deadline.as_secs())}),
             ),
@@ -392,15 +410,26 @@ impl Surface {
         if !said.told.is_empty() {
             body["told"] = json!(said.told);
         }
+        // Each call's envelope, in order: the script may have kept only
+        // its results.
+        if !said.gates.is_empty() {
+            body["gates"] = json!(said.gates);
+        }
         let mut notices = said.notices;
         notices.extend(k.notices(&run.owner, agent).await.iter().map(|w| w.text()));
         if !notices.is_empty() {
             body["notices"] = json!(notices);
         }
-        let text = cap_text(
-            format!("{UNTRUSTED_HEADER}\n{body}"),
+        let mut envelope = gate::Envelope::new(None, came);
+        envelope.signs = said.signs;
+        envelope.stalled = said.stalled;
+        let text = gate::compose(
+            &mut envelope,
+            &body,
+            gate::NARROWER,
             self.settings.max_result_bytes,
         );
+        let is_error = came != gate::Came::Done;
         // A script's output is the agent's own: what it read is noted as
         // each call returns (`agents/call.rs`).
         (is_error, text)

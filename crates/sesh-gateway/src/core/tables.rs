@@ -39,6 +39,12 @@
 //!   agent's call (`core/confirm.rs`): the call, the service's message
 //!   made plain, and its opaque state only while it waits (a check
 //!   constraint).
+//! - `observations` holds what the observation gate saw of each result an
+//!   agent got in a run (specs/092 FR-030 to FR-038): which call, the
+//!   record entry, a hash of its action, arguments and result, and the
+//!   gate's verdict in closed words; never the result. A run is tainted
+//!   when one of its rows is `outside`. The model's note (at most 300
+//!   characters, untrusted) comes with T031. They go with their run.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -67,6 +73,7 @@ pub static SCHEMA: Schema = Schema {
         "notify_prefs",
         "site_logins",
         "confirmations",
+        "observations",
     ],
     grants: &[
         Rights {
@@ -114,6 +121,7 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE site_logins"),
         Rights::all("TABLE confirmations"),
+        Rights::all("TABLE observations"),
     ],
 };
 
@@ -175,7 +183,10 @@ CREATE TABLE asks (
   hold_until    bigint,
   delivered_at  bigint,
   -- What the person chose with their yes (an ask's choices): never content.
-  chosen        jsonb
+  chosen        jsonb,
+  -- Its run had read outside text, so no standing rule decided it
+  -- (specs/092 FR-038).
+  outside       boolean NOT NULL DEFAULT false
 );
 CREATE INDEX asks_identity ON asks (agent, identity, seq);
 -- One pending ask a call: an identical call made at the same moment holds
@@ -433,4 +444,22 @@ CREATE TABLE confirmations (
 CREATE INDEX confirmations_waiting ON confirmations (agent, expires_at) WHERE status = 'pending';
 CREATE INDEX confirmations_allowed ON confirmations (agent) WHERE status = 'allowed' AND state IS NOT NULL;
 REVOKE ALL ON confirmations FROM PUBLIC;
+
+CREATE TABLE observations (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner    text NOT NULL,
+  run      bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  n        int NOT NULL CHECK (n >= 1),
+  -- The record entry the result came from, if one was written.
+  entry    bigint,
+  action   text NOT NULL CHECK (action ~ '^[a-z0-9_.]{1,200}$'),
+  hash     text NOT NULL CHECK (hash ~ '^[0-9a-f]{64}$'),
+  verdict  text NOT NULL CHECK (verdict IN ('ok', 'waiting', 'empty', 'cut', 'outside')
+    OR verdict ~ '^failed:(refused|arguments|rate|timeout|failed|script)$'
+    OR verdict ~ '^repeat:[0-9]{1,9}$'),
+  note     text CHECK (note IS NULL OR char_length(note) <= 300),
+  UNIQUE (run, n)
+);
+CREATE INDEX observations_hash ON observations (run, hash);
+REVOKE ALL ON observations FROM PUBLIC;
 "#;

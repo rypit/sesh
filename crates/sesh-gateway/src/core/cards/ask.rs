@@ -173,7 +173,14 @@ pub(in crate::core) struct AskView<'a> {
     pub files: Vec<Option<AskFile>>,
     /// The schedule whose run asked; `None` for a chat's ask.
     pub during: Option<During>,
+    /// Its run had read outside text, so no standing rule decided it
+    /// (specs/092 FR-038).
+    pub outside: bool,
 }
+
+/// What an ask's card says when its run had read outside text before it
+/// asked (specs/092 FR-038).
+pub(in crate::core) const OUTSIDE_NOTE: &str = "Your agent read text from outside sesh in this run before asking, so your standing rules were set aside for it. Check this closely.";
 
 /// How many references a `Shows::File` field's value holds: one for a
 /// string, one for each element of a list, whatever the element is.
@@ -505,6 +512,9 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     if v.during.is_some() {
         card = card.with(Block::Note(Line::from(DURING)));
     }
+    if v.outside {
+        card = card.with(Block::Warn(Words::new(OUTSIDE_NOTE)));
+    }
     if !facts.is_empty() {
         card = card.with(Block::Fields(facts));
     }
@@ -705,6 +715,7 @@ impl Kernel {
             about,
             files,
             during,
+            outside: ask.outside,
         }))
     }
 

@@ -55,6 +55,10 @@ pub enum Why {
     Runtime,
     /// The audit log could not record its start; nothing ran.
     Audit,
+    /// The agent repeated itself: its third repeat in the run stopped
+    /// every further call (specs/092 FR-035). Recorded when that happens;
+    /// the run then ends as it would.
+    Stalled,
 }
 
 impl Why {
@@ -64,13 +68,20 @@ impl Why {
             Why::Interrupted => "interrupted",
             Why::Runtime => "runtime failed",
             Why::Audit => "audit log unavailable",
+            Why::Stalled => "stalled",
         }
     }
 
     pub fn parse(s: &str) -> Option<Why> {
-        [Why::AgentGone, Why::Interrupted, Why::Runtime, Why::Audit]
-            .into_iter()
-            .find(|w| w.as_str() == s)
+        [
+            Why::AgentGone,
+            Why::Interrupted,
+            Why::Runtime,
+            Why::Audit,
+            Why::Stalled,
+        ]
+        .into_iter()
+        .find(|w| w.as_str() == s)
     }
 }
 

@@ -226,7 +226,40 @@ pub struct Reads {
 #[derive(Default)]
 struct ReadsIn {
     runs: HashMap<i64, HashSet<String>>,
+    /// What the person asked in each run, as they wrote it (bounded): the
+    /// observation gate's measure of what is new in a result (specs/092
+    /// FR-036). Never sent anywhere.
+    asked: HashMap<i64, String>,
     order: VecDeque<i64>,
+}
+
+/// The most of a person's words kept for one run.
+const ASKED_MAX: usize = 32 * 1024;
+
+impl ReadsIn {
+    /// `run` is kept from now on; the oldest run is dropped past
+    /// [`RUNS_KEPT`].
+    fn keep(&mut self, run: i64) {
+        if self.order.contains(&run) {
+            return;
+        }
+        if self.order.len() >= RUNS_KEPT
+            && let Some(old) = self.order.pop_front()
+        {
+            self.runs.remove(&old);
+            self.asked.remove(&old);
+        }
+        self.order.push_back(run);
+    }
+}
+
+/// The web addresses in `text`, as both sides are compared ([`key`]).
+pub(crate) fn addresses(text: &str) -> Vec<String> {
+    scan::read(text)
+        .iter()
+        .filter(|a| a.len() <= ADDRESS_MAX)
+        .filter_map(|a| key(a))
+        .collect()
 }
 
 impl Reads {
@@ -239,13 +272,7 @@ impl Reads {
     /// but none the agent wrote in the call (`args`): a result that
     /// echoes its arguments launders nothing (FR-003).
     pub fn note_except(&self, run: i64, text: &str, args: &str) {
-        let keys_of = |t: &str| -> Vec<String> {
-            scan::read(t)
-                .iter()
-                .filter(|a| a.len() <= ADDRESS_MAX)
-                .filter_map(|a| key(a))
-                .collect()
-        };
+        let keys_of = addresses;
         let written: HashSet<String> = if args.is_empty() {
             HashSet::new()
         } else {
@@ -261,14 +288,7 @@ impl Reads {
         let Ok(mut r) = self.inner.lock() else {
             return;
         };
-        if !r.runs.contains_key(&run) {
-            if r.order.len() >= RUNS_KEPT
-                && let Some(old) = r.order.pop_front()
-            {
-                r.runs.remove(&old);
-            }
-            r.order.push_back(run);
-        }
+        r.keep(run);
         let set = r.runs.entry(run).or_default();
         for k in keys {
             if set.len() >= PER_RUN {
@@ -288,8 +308,35 @@ impl Reads {
     pub fn forget(&self, run: i64) {
         if let Ok(mut r) = self.inner.lock() {
             r.runs.remove(&run);
+            r.asked.remove(&run);
             r.order.retain(|x| *x != run);
         }
+    }
+
+    /// Keeps what the person asked in `run` (their message, or a
+    /// schedule's stored request), for the gate (specs/092 FR-036): it
+    /// opens no link by itself.
+    pub fn asked(&self, run: i64, text: &str) {
+        let Ok(mut r) = self.inner.lock() else {
+            return;
+        };
+        r.keep(run);
+        let kept = r.asked.entry(run).or_default();
+        for c in text.chars().chain(std::iter::once('\n')) {
+            if kept.len() + c.len_utf8() > ASKED_MAX {
+                break;
+            }
+            kept.push(c);
+        }
+    }
+
+    /// What the person asked in `run`, as kept.
+    pub fn request(&self, run: i64) -> String {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|r| r.asked.get(&run).cloned())
+            .unwrap_or_default()
     }
 }
 

@@ -84,6 +84,7 @@ pub static TESTCRED: Feature = Feature {
     runs: None,
     settings: &[],
     session: None,
+    results: &[],
     test_only: true,
     #[cfg(test)]
     seed: None,

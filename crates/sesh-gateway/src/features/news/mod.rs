@@ -183,6 +183,7 @@ relaxation).",
         },
     ],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: None,

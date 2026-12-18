@@ -149,35 +149,44 @@ feature is removed.
 
 ### Planning and size
 
-- FR-010 Before a job's first run, the gateway makes one planning call on
-  its own model channel, under a core purpose (`PLAN`, beside
-  `CORE_PURPOSES`), with no tools. The call sees only the person's
+- FR-010 Before a job's first run, the gateway makes a size check on
+  its own model channel, under a core purpose (`SIZE`, beside
+  `CORE_PURPOSES`), with no tools. It sees only the person's request and
+  the agent's feature list, and returns one word from a closed set:
+  `quick`, `working` or `long`. Anything else, a failure, or no answer
+  within its budget (`jobs.size_budget_ms`, default 1000) makes the job
+  quick (the person's choice, 2026-12-17: a short check on every
+  message, a full plan only for bigger jobs).
+- FR-010a A job the size check calls working or long then gets one
+  planning call (`PLAN`, beside `SIZE`), with no tools. It sees only the
   request, the agent's feature list with each action's one-line words,
-  and matching playbooks (FR-072). It sees no tool result and no memory.
-- FR-011 The call returns a closed form: up to 12 steps, each with a
+  and matching playbooks (FR-072); no tool result and no memory. The
+  plan card shows "Planning" while it runs (FR-048).
+- FR-011 The plan is a closed form: up to 12 steps, each with a
   feature and action the agent is offered, whether it changes
   something, whether it needs an earlier step's result, whether it
   waits on someone or something outside, a title in at most 60
-  characters, a one-line description (`about`) in at most 120, and a check in at
-  most 120 characters. The gateway's parser keeps only steps whose
-  action the agent is offered (carried from #221), and drops the rest
-  with a count. A step whose action offers no standing rule is kept; it
-  can only ask each time (FR-050).
-- FR-012 Code reads the size from the plan's shape only (steps, distinct
-  features, changes that ask, dependent steps, outside waits). The
-  limits are settings (`jobs.quick_max`, `jobs.working_max`) whose
-  defaults come from the eval (FR-090). The model never states a size.
+  characters, a one-line description (`about`) in at most 120, and a
+  check in at most 120 characters. The gateway's parser keeps only
+  steps whose action the agent is offered (carried from #221), and
+  drops the rest with a count. A step whose action offers no standing
+  rule is kept; it can only ask each time (FR-050).
+- FR-012 Once there is a plan, code reads the size from its shape only
+  (steps, distinct features, changes that ask, dependent steps, outside
+  waits), and that size stands over the size check's word. The limits
+  are settings (`jobs.quick_max`, `jobs.working_max`) whose defaults
+  come from the eval (FR-090). A size check that said quick is final; a
+  job it under-sized meets the backstop (FR-047).
 - FR-013 A plan that fails to parse, or a planning call that fails or
-  takes longer than its budget, makes the job quick with no plan. Its
-  turn runs as today; a chat turn never waits on planning past the
-  budget.
+  takes longer than its budget (`jobs.plan_budget_ms`), makes the job
+  quick with no plan, and its turn runs as today.
 - FR-014 A schedule's template is planned once, when it is set up. A
   schedule's request never changes; a new request is a new schedule.
 
 ### Runs
 
-- FR-020 A quick job's run is today's chat turn. Its plan is kept for
-  FR-006 and not shown to the model.
+- FR-020 A quick job's run is today's chat turn. It has no plan; its
+  size and what it took are kept for FR-006.
 - FR-021 A working job's run is told, in the gateway's frame, its steps
   and their checks, at the top of its context. It reports steps as it
   goes (FR-040) and ends with the reply.
@@ -259,8 +268,8 @@ feature is removed.
 - FR-047 **Backstop**: a quick or working job that runs out of actions,
   or meets a wait it can't finish in its turn, ends its reply with the
   start card for the same job made long, its plan and facts kept.
-- FR-048 **The plan card.** Working and long jobs show it; a quick
-  job shows none. It is drawn from a new closed block in the card
+- FR-048 **The plan card.** Working and long jobs show it, first as
+  "Planning" while the planning call runs; a quick job shows none. It is drawn from a new closed block in the card
   model, `Tracker` (the existing `Steps` block stays a plain numbered
   list): one row per step with its state (`open`, `doing`,
   `done`, `skipped`, `stuck`), its title and its description, then
@@ -365,7 +374,7 @@ against the baseline (FR-092):
   under bound rules).
 - SC-005 Quick lookups never become long; long tasks are offered a
   start card before their first run or by the backstop.
-- SC-006 A quick job's added wait for planning stays under one second on
+- SC-006 A quick job's added wait for the size check stays under one second on
   the reference Mac.
 
 ## Out of scope
@@ -384,11 +393,8 @@ against the baseline (FR-092):
 - One step per run means more runs per long job. What should the
   default limits be (say 20 runs and 24 hours), or should the start card
   set them per job?
-- Planning before every chat turn costs a call. Should it run alongside
-  the turn's start (as written, within a budget), or be the turn's first
-  step, which costs no extra call but has the untrusted runtime write
-  the plan the gateway reads?
-- Should a quick job keep its plan row at all, or only a size and what
-  it took?
+- Settled 2026-12-17 (the person): a short size check on every message,
+  a full plan only for working and long jobs (FR-010, FR-010a). A quick
+  job has no plan; it keeps its size and what it took (FR-006).
 - Is "goal" the right word for the person, and "job" for the code, or
   should the person see "job" too?

@@ -16,7 +16,7 @@ mod tests;
 
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Does, Feature, Hooks, Schema, Searches, Surfaces, ToolIn, Words,
+    Action, Does, Feature, Hooks, Results, Schema, Searches, Surfaces, ToolIn, Words, empty_list,
 };
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -70,6 +70,23 @@ and text (long articles are cut, and say so).",
     runs: None,
     settings: &[],
     session: None,
+    // An article's words are its writers' (specs/092 FR-033, FR-036).
+    results: &[
+        Results {
+            action: "search",
+            empty: Some(empty_list),
+            fields: &["title", "path", "snippet"],
+            outside: Some(&["title", "snippet"]),
+            narrower: Some(Words::new("Ask for fewer results.")),
+        },
+        Results {
+            action: "article",
+            empty: None,
+            fields: &[],
+            outside: Some(&["title", "text"]),
+            narrower: None,
+        },
+    ],
     test_only: false,
     #[cfg(test)]
     seed: None,

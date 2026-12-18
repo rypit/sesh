@@ -803,7 +803,7 @@ pub(crate) fn sample_ask(
     t: &Texts,
     state: ask::Settled,
 ) -> Option<Card> {
-    sample_ask_during(f, a, s, t, state, None)
+    sample_ask_during(f, a, s, t, state, None, false)
 }
 
 /// As [`sample_ask`], made by a schedule's run, with the schedule's name
@@ -818,7 +818,18 @@ pub(crate) fn sample_ask_in_schedule(
         kind: super::runs::Background::Schedule,
         name: Some(t.t("Find a quiet table for Friday")),
     };
-    sample_ask_during(f, a, s, t, ask::Settled::Pending, Some(during))
+    sample_ask_during(f, a, s, t, ask::Settled::Pending, Some(during), false)
+}
+
+/// As [`sample_ask`], pending, made in a run that had read outside text,
+/// so no standing rule decided it (specs/092 FR-038).
+pub(crate) fn sample_ask_after_outside(
+    f: &Feature,
+    a: &super::declare::Action,
+    s: &super::declare::Sample,
+    t: &Texts,
+) -> Option<Card> {
+    sample_ask_during(f, a, s, t, ask::Settled::Pending, None, true)
 }
 
 fn sample_ask_during(
@@ -828,6 +839,7 @@ fn sample_ask_during(
     t: &Texts,
     state: ask::Settled,
     during: Option<ask::During>,
+    outside: bool,
 ) -> Option<Card> {
     let super::declare::Does::Change(change) = &a.does else {
         return None;
@@ -871,6 +883,7 @@ fn sample_ask_during(
             })
             .collect(),
         during,
+        outside,
     }))
 }
 
@@ -968,6 +981,10 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
         // An ask a schedule's run made, outside any chat (specs/091).
         if let Some(card) = sample_ask_in_schedule(f, a, s, t) {
             out.push(Shot::new(stem(CORE, ASK, Some("in-schedule")), card));
+        }
+        // An ask made after its run read outside text (specs/092).
+        if let Some(card) = sample_ask_after_outside(f, a, s, t) {
+            out.push(Shot::new(stem(CORE, ASK, Some("outside")), card));
         }
     }
     for (c, fx) in core_fixtures(t) {

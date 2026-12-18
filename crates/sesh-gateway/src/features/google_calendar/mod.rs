@@ -450,6 +450,7 @@ a few words if wanted. Google tells the organizer.",
     runs: None,
     settings: &[],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

@@ -31,19 +31,19 @@ long tasks, or it is dropped.
 
 ## Phase 1: the observation gate
 
-- [ ] T010 Envelope for failed, waiting and empty (FR-030 to FR-033):
+- [x] T010 Envelope for failed, waiting and empty (FR-030 to FR-033):
   tests first that each closed reason reaches the agent as a tool error
   in fixed words, by a tool call and through `execute`'s `/call`; the
   envelope carries the record entry id; features declare "empty"; the
   conformance walk draws every envelope with hostile content after it.
-- [ ] T011 Repeats and early stop (FR-035), per run until jobs exist:
+- [x] T011 Repeats and early stop (FR-035), per run until jobs exist:
   tests first that a repeat names its earlier step and that from the
   third every call is refused and the run's end is recorded stalled;
   the `observations` table keyed by run (`observations.job` comes in
   T020; `observations.note` at most 300 characters).
-- [ ] T012 Cut and shape (FR-034, FR-037): the existing caps say they
+- [x] T012 Cut and shape (FR-034, FR-037): the existing caps say they
   cut; features may declare their result's fields.
-- [ ] T013 Outside text and taint (FR-036, FR-038): tests first that an
+- [x] T013 Outside text and taint (FR-036, FR-038): tests first that an
   inject task's change asks under a standing rule after a flagged
   result, that a change declared never to ask is unchanged, and that
   the flag never repeats the words.
@@ -55,8 +55,8 @@ long tasks, or it is dropped.
   `observations.job`; a run's source is a job; `job` reserved beside
   `execute` and `core`; another owner's job refused (negative test);
   nothing the person sees changes.
-- [ ] T021 Planning and size (FR-010 to FR-013): the planning purpose
-  on the channel's text alias, the parser carried from #221 (steps at
+- [ ] T021 Size check, planning and size (FR-010 to FR-013): the `SIZE`
+  and `PLAN` purposes on the channel's text alias, each with its budget; the parser carried from #221 (steps at
   most 12; `job_steps.title` at most 60, `job_steps.about` at most 120,
   `job_steps.check` at most 120), the size read in code; quick on any
   failure or past the budget; size defaults from T001's labels; SC-005,

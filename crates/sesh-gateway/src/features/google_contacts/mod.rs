@@ -289,6 +289,7 @@ is Google's to say.",
     runs: None,
     settings: &[],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

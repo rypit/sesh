@@ -383,6 +383,7 @@ refreshes what is stale, removes what no memory stands behind.",
         },
     ],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

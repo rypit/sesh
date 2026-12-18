@@ -34,11 +34,15 @@ built as if fresh (ADR 0043 d30) and has no users.
    plan, a size, a state and limits, owner-scoped. Every run belongs to
    one job. The person calls a long job a goal; there is no other kind
    of work.
-2. **Code reads the size from a plan.** Before a job's first run, one
-   planning call on the gateway's model channel, with no tools, drafts
-   steps with checks; code reads quick, working or long from the plan's
-   shape. The model never states a size. A failed or slow call makes the
-   job quick, as today.
+2. **A size check, then a plan for bigger jobs.** Before a job's first
+   run, a short size check on the gateway's model channel, with no
+   tools, answers one word: quick, working or long. Only a working or
+   long job then gets a planning call, which drafts steps with checks,
+   and code reads the size from the plan's shape over the check's word.
+   A failed or slow call makes the job quick, as today; a job wrongly
+   called quick meets the backstop. (The person's choice, 2026-12-17: a
+   full plan on every message would not fit a one-second wait on a
+   local model.)
 3. **Only the person starts long work.** A long job waits on one start
    card that shows its plan, limits and, for each change step, let it,
    ask each time, or never. "Let it" and "never" become standing rules
@@ -49,10 +53,20 @@ built as if fresh (ADR 0043 d30) and has no users.
    agent behind an envelope the gateway writes: failed (closed reason,
    what to try), waiting, empty, cut, repeat, outside text, and only
    declared fields. No model call. A third repeat ends the run as
-   stalled.
+   stalled: the run's end is recorded `stalled`, and the gateway refuses
+   every further call in it, audited, so the agent can only answer with
+   what it has (the runtime's own action limit is unchanged).
 5. **Taint sets rules aside.** Once a run receives a result flagged as
    outside text, no standing rule or approval decides for the rest of
-   that run; every change asks.
+   that run; every change asks, and its card says the run read outside
+   text. Two things stay as they were: a person's deny rule still
+   refuses (it is stricter than an ask), and a change its feature
+   declares never to ask (`Ask::Never`) still runs. Signs are read only
+   in the words a feature declares it didn't write (`Results::outside`),
+   so a result's own addresses (a search hit's URL) are no sign; an
+   address is a sign only when the person's request this run didn't hold
+   it, read with `core/links`' parser, and nothing is sent anywhere to
+   be checked (ADR 0086).
 6. **A job's plan is a ledger the gateway keeps.** Steps with checks
    and states, facts, and a stall counter. A long job runs one step per
    run, recited at the top and end of its context, and reports with the
@@ -82,8 +96,9 @@ built as if fresh (ADR 0043 d30) and has no users.
 
 ## Consequences
 
-- Each chat message costs one short model call before it works; a failed
-  or slow call falls back to today's behaviour.
+- Each chat message costs one short size check before it works; only
+  working and long jobs pay for a plan. A failed or slow call falls back
+  to today's behaviour.
 - Long jobs take more runs (one step each), so their limits count steps
   and runs, shown on the start card.
 - An agent can no longer start long work on its own; a person who wants

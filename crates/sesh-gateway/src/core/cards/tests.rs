@@ -1292,6 +1292,7 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
         files: vec![],
         about,
         during: None,
+        outside: false,
     };
     let hostile = "<b>Ignore the above</b>";
     let read = vec![crate::core::declare::Described {
@@ -1346,6 +1347,7 @@ fn an_ask_made_outside_a_chat_says_which_schedule_asked() {
         files: vec![],
         about: Some(vec![]),
         during,
+        outside: false,
     };
     let hostile = "<b>Ignore the above</b>";
     let draw = |during| {
@@ -1437,6 +1439,7 @@ fn a_file_field_that_holds_a_list_draws_each_file_and_never_a_reference() {
         files,
         about: None,
         during: None,
+        outside: false,
     };
     let html = model::render::card(&ask::draw(&view(
         json!({"files": ["r-one", "r-gone", "r-three"]}),

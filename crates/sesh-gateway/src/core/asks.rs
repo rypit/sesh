@@ -43,11 +43,14 @@ pub struct Ask {
     /// What the person chose with their yes (`Prompt::choices`), for the
     /// stored call's handler: checked values, never the agent's.
     pub chosen: Option<Value>,
+    /// Its run had read outside text, so no standing rule decided it
+    /// (specs/092 FR-038): its card says so.
+    pub outside: bool,
 }
 
 const COLS: &str = "id, owner, agent, run, feature, action, identity, created_at, \
      expires_at, state, reason, decided_at, args::text AS args, outcome, result::text AS result, \
-     hold_until, delivered_at, chosen::text AS chosen";
+     hold_until, delivered_at, chosen::text AS chosen, outside";
 
 /// What an ask keeps of its call, cleared once it is no longer needed.
 const ERASE: &str = "args = NULL, result = NULL, chosen = NULL";
@@ -78,6 +81,7 @@ impl FromRow for Ask {
             hold_until: data::col(r, "hold_until")?,
             delivered_at: data::col(r, "delivered_at")?,
             chosen: json(r, "chosen")?,
+            outside: data::col(r, "outside")?,
         })
     }
 }
@@ -140,8 +144,8 @@ pub(in crate::core) async fn insert(rows: &Rows<'_>, a: &Ask) -> Result<(), Erro
     let args = a.args.as_ref().map(Value::to_string);
     rows.execute(
         "INSERT INTO asks (id, owner, agent, run, feature, action, identity, \
-         created_at, expires_at, state, args) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10::text::jsonb)",
+         created_at, expires_at, state, args, outside) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10::text::jsonb, $11)",
         &[
             &a.id,
             &a.owner,
@@ -153,6 +157,7 @@ pub(in crate::core) async fn insert(rows: &Rows<'_>, a: &Ask) -> Result<(), Erro
             &a.created_at,
             &a.expires_at,
             &args,
+            &a.outside,
         ],
     )
     .await?;

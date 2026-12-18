@@ -27,6 +27,7 @@
 pub mod auth;
 pub mod call;
 pub mod caps;
+pub mod gate;
 pub mod mcp;
 pub mod status;
 
@@ -213,19 +214,6 @@ pub fn tools(features: &[OfferedFeature]) -> Vec<ToolDecl> {
         }
     }
     out
-}
-
-/// Cuts a reply to `max` bytes on a character boundary, and says so.
-pub fn cap_text(mut s: String, max: usize) -> String {
-    if s.len() > max {
-        let mut end = max;
-        while !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        s.truncate(end);
-        s.push_str("\n[truncated: the result was larger than the limit]");
-    }
-    s
 }
 
 impl Kernel {

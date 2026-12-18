@@ -42,7 +42,8 @@ deleted with it.
   (where it was learned). At most 40 per job.
 
 **observations**: per run, for the gate.
-- `run`, `n`, `action`, `hash`; `job` from T020 on (the gate works
+- `run`, `n`, `entry` (the call's record entry, which a repeat's
+  envelope names), `action`, `hash`; `job` from T020 on (the gate works
   per run until jobs exist) (action, arguments and result),
   `verdict` (`ok` | `failed:<reason>` | `waiting` | `empty` | `cut` |
   `repeat:<n>` | `outside`), `note` (the model's note, at most 300

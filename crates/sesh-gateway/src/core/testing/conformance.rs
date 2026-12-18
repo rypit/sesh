@@ -33,7 +33,12 @@
 //!   notification;
 //! - nothing it does names a planted value in a notification;
 //! - every command is offered on the admin surface (`Kernel::commands`)
-//!   and audited as the operator's.
+//!   and audited as the operator's;
+//! - what it declares of its results (`Feature::results`, specs/092)
+//!   names its own actions, once each, by well-formed paths, and every
+//!   envelope the gate draws, before hostile content, keeps that content
+//!   under the untrusted header: the header, the gateway's one line, then
+//!   the content as one line of JSON, the line holding none of it.
 //!
 //! The walk returns the problems it found; the tests below run it on the
 //! test feature, on `REGISTRY`, and on a feature built to fail.
@@ -158,6 +163,11 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
     }
     for c in f.cards {
         out.push((format!("{}: card {}", f.id, c.id), &c.label));
+    }
+    for r in f.results {
+        if let Some(n) = &r.narrower {
+            out.push((format!("{}.{}: narrower", f.id, r.action), n));
+        }
     }
     out
 }
@@ -436,6 +446,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
             }
         }
         problems.extend(samples(f));
+        problems.extend(results_declared(f));
         // An ask's choices are the person's alone: a few, plainly named,
         // and never on an action a standing rule could allow unasked.
         for a in f.actions {
@@ -628,10 +639,12 @@ fn samples(f: &Feature) -> Vec<String> {
             let texts =
                 std::iter::once(Texts::Plain).chain(hostile.iter().map(|h| Texts::Hostile(h)));
             for t in texts {
-                // As a chat's ask, and as a schedule's run made it (specs/091).
+                // As a chat's ask, as a schedule's run made it (specs/091),
+                // and after its run read outside text (specs/092).
                 let cards = [
                     sample_ask(f, a, s, &t, Settled::Pending),
                     crate::core::cards::sample_ask_in_schedule(f, a, s, &t),
+                    crate::core::cards::sample_ask_after_outside(f, a, s, &t),
                 ];
                 for card in cards.into_iter().flatten() {
                     let html = render::card(&card);
@@ -649,6 +662,127 @@ fn samples(f: &Feature) -> Vec<String> {
             }
         }
     }
+    problems
+}
+
+/// What `f` declares of its results: each names an action of its own,
+/// once, by well-formed paths, and its empty test takes any value.
+fn results_declared(f: &Feature) -> Vec<String> {
+    let mut problems = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    let path = |p: &str| !p.is_empty() && p.split('.').all(|s| !s.is_empty());
+    for r in f.results {
+        if !f.actions.iter().any(|a| a.id == r.action) {
+            problems.push(format!(
+                "{}: results of `{}`, an action it doesn't declare",
+                f.id, r.action
+            ));
+        }
+        if !seen.insert(r.action) {
+            problems.push(format!(
+                "{}: results of `{}` declared twice",
+                f.id, r.action
+            ));
+        }
+        for p in r.fields.iter().chain(r.outside.unwrap_or(&[])) {
+            if !path(p) {
+                problems.push(format!(
+                    "{}.{}: result path `{p}` is badly formed",
+                    f.id, r.action
+                ));
+            }
+        }
+        if let Some(empty) = r.empty {
+            for v in [Value::Null, json!([]), json!({}), json!("x"), json!(1)] {
+                let _ = empty(&v);
+            }
+        }
+        if r.narrower
+            .as_ref()
+            .is_some_and(|w| w.text().trim().is_empty())
+        {
+            problems.push(format!(
+                "{}.{}: its narrower words are empty",
+                f.id, r.action
+            ));
+        }
+    }
+    problems
+}
+
+/// Every envelope the gate can draw, before each hostile text as a
+/// result's content (and as its keys): the content stays under the
+/// untrusted header, after the gateway's one line, which holds none of
+/// it (specs/092 FR-030; L-UNT-021).
+pub(crate) fn envelopes() -> Vec<String> {
+    use crate::core::agents::UNTRUSTED_HEADER;
+    use crate::core::agents::gate::{self, Came, Envelope, FAILED, Repeat, Sign};
+    let mut all = vec![];
+    let comes = [Came::Done, Came::Waiting, Came::Empty]
+        .into_iter()
+        .chain(FAILED.into_iter().map(Came::Failed));
+    for came in comes {
+        for entry in [None, Some(42)] {
+            let plain = Envelope::new(entry, came);
+            let mut repeat = plain.clone();
+            repeat.repeat = Some(Repeat {
+                before: 2,
+                earlier: Some(7),
+            });
+            let mut stalled = repeat.clone();
+            stalled.stalled = true;
+            let mut flagged = plain.clone();
+            flagged.signs = vec![Sign::Instructions, Sign::ToolNames, Sign::Addresses];
+            let mut one = plain.clone();
+            one.signs = vec![Sign::Addresses, Sign::Instructions];
+            all.extend([plain, repeat, stalled, flagged, one]);
+        }
+    }
+    let mut problems = vec![];
+    for env in all {
+        for h in hostile_texts() {
+            for (body, max) in [
+                (json!({"result": h}), 64 * 1024),
+                (
+                    json!({"result": {h.clone(): [h.clone()]}, "told": [h.clone()]}),
+                    64 * 1024,
+                ),
+                (
+                    json!({"result": h.repeat(200)}),
+                    UNTRUSTED_HEADER.len() + gate::ROOM + 100,
+                ),
+            ] {
+                let mut e = env.clone();
+                let text = gate::compose(&mut e, &body, gate::NARROWER, max);
+                let lines: Vec<&str> = text.split('\n').collect();
+                let line = e.line();
+                let fine = lines.len() == 3
+                    && lines[0] == UNTRUSTED_HEADER
+                    && lines[1] == line
+                    && line.starts_with("Gateway:")
+                    && !line.contains(&h)
+                    && !lines[2].starts_with(UNTRUSTED_HEADER)
+                    && !lines[2].starts_with("Gateway");
+                if !fine {
+                    problems.push(format!(
+                        "an envelope ({:?}) lets hostile content out from under the header: {}",
+                        e.came,
+                        lines.first().copied().unwrap_or("")
+                    ));
+                }
+            }
+        }
+        // A refusal: the line, then the kernel's own words.
+        let r = gate::refusal(&env, "no such action");
+        if r.lines().next() != Some(env.line().as_str()) || r.lines().count() != 2 {
+            problems.push(format!(
+                "a refusal's envelope ({:?}) is not its first line",
+                env.came
+            ));
+        }
+    }
+    problems.sort();
+    problems.dedup();
     problems
 }
 
@@ -686,6 +820,7 @@ fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
 /// The walk: every problem found in `registry`'s features.
 pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> {
     let mut problems = declarations(registry);
+    problems.extend(envelopes());
     let w = world(registry, |_| {}).await;
     let secrets = plant_secrets(&w, registry);
     let walk = Walk::default();
@@ -1663,6 +1798,22 @@ mod tests {
         runs: None,
         settings: &[],
         session: None,
+        results: &[
+            crate::core::declare::Results {
+                action: "ghost",
+                empty: None,
+                fields: &["a..b"],
+                outside: None,
+                narrower: None,
+            },
+            crate::core::declare::Results {
+                action: "keep",
+                empty: None,
+                fields: &[],
+                outside: Some(&[""]),
+                narrower: Some(Words::new(" ")),
+            },
+        ],
         test_only: true,
         seed: None,
     };
@@ -1819,6 +1970,7 @@ mod tests {
         runs: None,
         settings: &[],
         session: None,
+        results: &[],
         test_only: true,
         seed: Some(&LEAKY_SEED),
     };
@@ -1877,6 +2029,10 @@ mod tests {
             "broken.pick: sample `Bad` is a call its input refuses",
             "broken.pick: sample `Bad` says what it is about unlike its prompt",
             "broken.pick: sample `Bad` names 1 files for 0 file fields",
+            "broken: results of `ghost`, an action it doesn't declare",
+            "broken.ghost: result path `a..b` is badly formed",
+            "broken.keep: result path `` is badly formed",
+            "broken.keep: its narrower words are empty",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

@@ -91,6 +91,7 @@ found) and up to 10 places, each's name, coordinates and distance_km or distance
         max: 1.0,
     }],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: None,

@@ -83,11 +83,24 @@ pub struct Feature {
     pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
     pub settings: &'static [Setting],  // its own settings: key, words, default, bounds
     pub session: Option<&'static Session>, // the session it opens for an agent (§7a)
+    pub results: &'static [Results],   // what the gate makes of an action's result (§14, specs/092)
     pub test_only: bool,
     #[cfg(test)]
     pub seed: Option<&'static dyn Seed>, // test builds only: the walk's data and ids (§13)
 }
 ```
+
+`Results { action, empty, fields, outside, narrower }` is what the
+observation gate (§14) makes of one action's result, each part optional:
+`empty` (`fn(&Value) -> bool`, e.g. `declare::empty_list`) says when
+the result is empty, so its envelope says so; `fields` are the only
+fields passed to the agent (`a.b` goes through lists; none declared:
+all of it); `outside` names the fields holding words the feature didn't
+write, which the gate reads for signs (none declared: all of a result
+whose feature carries outside words, `Feature::carries_outside_words`;
+`Some(&[])`: none); `narrower` is how to ask for a narrower part when
+the result is cut (the core's words otherwise). The walk checks each
+names an action of its own, once, by well-formed paths.
 
 `Setting { key, about, default, min, max }` is a number;
 `cx.settings.given(key)` reads the operator's value alone (`None` when
@@ -344,7 +357,8 @@ order:
    arguments: an earlier identical ask
    (still waiting, running, or its outcome collected once), then the
    owner's standing rules (deny, then the most specific allow; asks if
-   they can't be read), then a new ask, within the agent's limits. The
+   they can't be read; no allow in a run that read outside text, §14),
+   then a new ask, within the agent's limits. The
    new ask is audited first, stored with the exact call and the hash of
    its secret, and handed to the approval channel (`AskChannel`, the
    only holder of the secret; delivering it as a card and a
@@ -542,6 +556,8 @@ pub struct Run {
     …
 }
 pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
+// Why a run ended as it did (`runs.why`), among them `Stalled`: its third
+// repeat (specs/092 FR-035), recorded while it runs and kept at its end.
 
 pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::runs`)
     fn due(&self, cx, now) -> Vec<Due>;                     // what is due for cx.owner
@@ -590,7 +606,8 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   tells the sources, and never runs one again; when only the
   scheduler's job restarts, only background runs are ended.
 - **The record** (`run_entries`): one entry per call of an agent in a
-  run: feature, action, read or change, outcome (`done`, `refused`,
+  run, by an id the gate's envelope shows the agent
+  (`Kernel::act_recorded`; specs/092 FR-030): feature, action, read or change, outcome (`done`, `refused`,
   `failed`, `asked`, `repeated`, `denied`, `expired`, `unknown`),
   whether it confirms, a digest of a change, the ask's id for an
   `asked` entry, and a summary of at most 500 characters for the
@@ -637,7 +654,14 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   owner is notified who posted where.
 - `Kernel::prune_runs` deletes ended runs past `runs_keep_days` with
   their records, never one in progress, queued, or waiting to post.
-- Tables: `runs` and `run_entries` are the core's; `schedules`
+- **Observations** (`observations`, the core's, owner-scoped): one row
+  per result an agent got in a run, `n` in order: the action, the call's
+  entry, a hash of action, arguments and result (never the result), a
+  closed verdict (`ok`, `waiting`, `empty`, `cut`, `outside`,
+  `failed:<reason>`, `repeat:<n>`) and a note of at most 300 characters
+  (specs/092 data-model). A run with an `outside` verdict is tainted
+  (§4's gate, §14).
+- Tables: `runs`, `run_entries` and `observations` are the core's; `schedules`
   belongs to its feature. They are defined fresh (d30):
   nothing is renamed or migrated.
 
@@ -1159,7 +1183,8 @@ owner-scoped tables under the policy and granted to
   (`agents::offered`: a `ChatRun` change only in a chat's run), named
   `<feature>_<action>`; a call is one `Kernel::act` in the agent's run
   in progress, and its reply is the result under the untrusted header
-  with `told` and `notices` (specs/038, ADR 0044, which removed
+  with `told` and `notices`, behind the gate's envelope (below)
+  (specs/038, ADR 0044, which removed
   `search` and `describe`). An agent granted scripts (`scripts = true`
   in the agents file) is also listed `execute`; from another it is
   refused and audited. `execute` runs in the agent's run in progress
@@ -1168,7 +1193,10 @@ owner-scoped tables under the policy and granted to
   `max_calls` calls, revoked at the end). The executor's deadline is
   the script's plus the kernel's hold. The reply is the script's outcome
   under the untrusted header, with `told` (the core's words about the
-  calls' effects) and `notices`. A client that takes URL elicitation is
+  calls' effects), `notices` and `gates` (each `/call`'s envelope line,
+  in order), behind an envelope of its own (done, failed with a script
+  error, or timed out; with the signs its calls' results showed, and the
+  stop if one stalled the run). A client that takes URL elicitation is
   pointed at each new ask's status page (`/status/<ask>` on the
   people's port: who waits for whom for which action, nothing else; GET
   only, no frame); its answer decides nothing. A cancelled request stops
@@ -1179,7 +1207,33 @@ owner-scoped tables under the policy and granted to
   `Kernel::act` as `Kernel::agent_in(agent, run)`. A missing, forged,
   expired, revoked or used-up capability, an agent's token, or another
   peer is refused and audited (no address, no capability). The script
-  gets `{ok, result}` only. The executor's wire format uses the
+  gets `{ok, gate, entry, result}` or `{ok: false, gate, entry, error}`:
+  the call through the gate, `gate` its envelope's line.
+- **The observation gate** (`agents/gate.rs`; specs/092 FR-030 to
+  FR-038, ADR 0088 d4, d5): every result an agent gets, by a tool call
+  or `/call`, passes it, with no model call. A reply is the untrusted
+  header, then one line of the gateway's `Words` (the envelope), then
+  the content as one line of JSON, which can't start a line of its own.
+  The envelope gives the call's record entry and what came of it:
+  done; failed (`Failed`: refused, bad arguments, rate limited, timed
+  out, a service failed, a script error; each with what to try next;
+  a tool error, the kernel's words on the next line, no header);
+  waiting (asked of the person: don't repeat it); empty (as the action
+  declares); a repeat (the same hash earlier in the run, naming its
+  entry); outside text (the signs found: instructions, tool names, or
+  web addresses not in what the person asked this run, read with
+  `core/links`' parser, named and never quoted); cut (with how to ask
+  for a narrower part, the content cut to leave the envelope room,
+  `gate::ROOM`). An action's declared `fields` are all that pass. At a
+  run's third repeat its `why` is set to `stalled`, and every later call
+  in it, and any script, is refused here with fixed words and audited,
+  before the kernel runs anything. A run that got a result flagged
+  outside is tainted: the kernel's gate lets no standing rule allow a
+  change for the rest of it (a deny still refuses; `Ask::Never` still
+  runs), and its ask is stored `outside`, whose card says the run read
+  outside text. The person's own messages in a run (the relay's, a
+  background run's request) are what the gate compares addresses,
+  tools and phrases with (`Reads::asked`); nothing is sent anywhere. The executor's wire format uses the
   vocabulary's words: a call is `{feature, action, args}`, and a script
   is sent with the agent's `features` (`sesh_core::OfferedFeature`,
   each with its `actions`).

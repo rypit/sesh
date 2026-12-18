@@ -1888,6 +1888,7 @@ mod reading {
         runs: None,
         settings: &[],
         session: None,
+        results: &[],
         test_only: true,
         seed: None,
     };
@@ -2116,6 +2117,7 @@ mod rule_if {
         runs: None,
         settings: &[],
         session: None,
+        results: &[],
         test_only: true,
         seed: None,
     };

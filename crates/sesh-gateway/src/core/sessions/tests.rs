@@ -143,6 +143,7 @@ static BENCH: Feature = Feature {
     runs: None,
     settings: &[],
     session: Some(&SESSION),
+    results: &[],
     test_only: true,
     seed: None,
 };

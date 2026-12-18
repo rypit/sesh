@@ -178,6 +178,7 @@ pub(in crate::core) static WORK: Feature = Feature {
     runs: None,
     settings: &[],
     session: None,
+    results: &[],
     test_only: false,
     #[cfg(test)]
     seed: None,
