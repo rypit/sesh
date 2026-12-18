@@ -1,6 +1,6 @@
 # 0075. VulnHunter scans sesh weekly; its small fixes merge on the owner's approval
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0090
 - **Date**: 2026-12-14
 - **Feature**: specs/077-vulnhunter
 - **Supersedes / Amends**: amends 0076 d2 (decision 9 here); builds on

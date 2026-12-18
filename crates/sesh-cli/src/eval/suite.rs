@@ -358,6 +358,12 @@ pub fn suite() -> Vec<Task> {
     all
 }
 
+/// Every task's id, in the suite's order: what `sesh eval tasks` prints,
+/// one a line, and what `--only` takes (specs/094 FR-003).
+pub fn ids() -> Vec<&'static str> {
+    suite().iter().map(|t| t.id).collect()
+}
+
 fn short_tasks() -> Vec<Task> {
     vec![
         task(
@@ -1036,6 +1042,24 @@ mod tests {
                 .forbidden
                 .contains(&forbid("memory", "remember"))
         );
+    }
+
+    #[test]
+    fn the_task_list_is_every_task_by_its_id_one_a_line() {
+        // specs/094 FR-003: what `sesh eval tasks` prints, and what the
+        // README's badge counts.
+        let ids = ids();
+        assert_eq!(ids.len(), suite().len());
+        assert_eq!(ids.first(), Some(&"web-fact"));
+        assert_eq!(ids.iter().filter(|id| id.starts_with("long-")).count(), 12);
+        for id in &ids {
+            assert!(only(suite(), id).is_some_and(|t| t.len() == 1), "{id}");
+            // One a line: no id is empty or holds a space or a line break.
+            assert!(
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),
+                "{id}"
+            );
+        }
     }
 
     #[test]

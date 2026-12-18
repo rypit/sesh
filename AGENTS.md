@@ -275,7 +275,8 @@ The operator's side:
 - `sesh audit [--owner|--agent|--feature|--outcome|--since|--until]`,
   `sesh audit prune`.
 - `sesh backup`; `sesh restore <archive> [--replace]`.
-- `sesh eval [list|compare|show]`: the model-eval suite; `STUB_SCRIPT=pass
+- `sesh eval [list|compare|show|tasks]`: the model-eval suite (`tasks`
+  lists its tasks by id, which the README's badge counts); `STUB_SCRIPT=pass
   sesh up` (or `fail`) makes the stub play its scripted conversations,
   and `STUB_SCRIPT=agent` the runtime's scripted chat. In stub mode,
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the

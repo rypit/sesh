@@ -1,0 +1,144 @@
+name: badges
+
+# Keeps three of the README's badges (ADR 0090, specs/094): the share of
+# the workspace's lines its tests run, how many features the gateway
+# serves, and how many tasks `sesh eval` holds. It runs on every push to
+# main, and by hand on main.
+#
+# `measure` runs the repository's code, so its token can only read. It
+# runs the workspace's tests under cargo-llvm-cov, asks the gateway for
+# its features and `sesh eval tasks` for the suite, and hands on three
+# numbers. `publish` runs no Action and no code of the repository's,
+# checks nothing out and names no secret. It takes the three only as
+# digits and writes coverage.json, features.json and evals.json, in
+# shields.io's endpoint format, into the branch `badges`: the branch's
+# one commit, replaced each time, with whatever else the branch held
+# kept as it was (the VulnHunter badge's file). main's rule doesn't
+# cover that branch, and a push by the workflow's token starts no
+# workflow.
+#
+# The share is of every line cargo-llvm-cov counts: test code written
+# beside the code it tests is counted too, and what only the stack
+# tests reach is not (they run the built images, ADR 0090 d2).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: badges
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    # A run by hand on another branch measures nothing.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      coverage: ${{ steps.numbers.outputs.coverage }}
+      features: ${{ steps.numbers.outputs.features }}
+      evals: ${{ steps.numbers.outputs.evals }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (from rust-toolchain.toml), with LLVM's tools
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add llvm-tools
+      # `check`'s cache, read and never saved: the two commands that
+      # count build as `check` does, and coverage builds apart.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: check
+          save-if: false
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      # The kernel, conformance and feature tests' Postgres (specs/037).
+      - name: make test-db
+        run: make test-db
+      - name: Run the workspace's tests and count the lines they ran
+        run: cargo llvm-cov --locked --workspace --json --summary-only --output-path target/coverage.json
+      - name: The three numbers
+        id: numbers
+        run: |
+          set -euo pipefail
+          # Whole percent, rounded down: the badge never says more than
+          # was measured.
+          coverage=$(jq -r '.data[0].totals.lines.percent | floor' target/coverage.json)
+          # The one list of features (`features::REGISTRY`), as the
+          # gateway prints it for the CLI and the eval.
+          features=$(cargo run --locked --quiet -p sesh-gateway -- features | jq -r '.features | length')
+          # The eval suite's tasks, one id a line.
+          evals=$(cargo run --locked --quiet -p sesh-cli -- eval tasks | grep -c .)
+          {
+            echo "coverage=$coverage"
+            echo "features=$features"
+            echo "evals=$evals"
+          } >> "$GITHUB_OUTPUT"
+          echo "Tests run $coverage% of lines; $features features; $evals eval tasks." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the `badges` branch
+    # The VulnHunter badge's workflow writes the same branch: each takes
+    # its turn.
+    concurrency:
+      group: badges-branch
+      cancel-in-progress: false
+    steps:
+      - name: Write the badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COVERAGE: ${{ needs.measure.outputs.coverage }}
+          FEATURES: ${{ needs.measure.outputs.features }}
+          EVALS: ${{ needs.measure.outputs.evals }}
+        run: |
+          set -euo pipefail
+          # The three come from a job that ran the repository's code: each
+          # is digits and nothing else, or nothing is written.
+          refuse() { echo "::error::$1 isn't a number"; exit 1; }
+          [[ "$COVERAGE" =~ ^(100|[0-9]{1,2})$ ]] || refuse coverage
+          [[ "$FEATURES" =~ ^[0-9]{1,4}$ ]] || refuse features
+          [[ "$EVALS" =~ ^[0-9]{1,4}$ ]] || refuse evals
+          color=red
+          if [ "$COVERAGE" -ge 90 ]; then color=brightgreen
+          elif [ "$COVERAGE" -ge 80 ]; then color=green
+          elif [ "$COVERAGE" -ge 70 ]; then color=yellowgreen
+          elif [ "$COVERAGE" -ge 60 ]; then color=yellow
+          fi
+          dir=$(mktemp -d)
+          cd "$dir"
+          git init -q -b badges
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          url="https://github.com/$REPO.git"
+          # The branch's other badges stay as they are. No branch yet
+          # (2) is a first run; any other failure writes nothing.
+          there=0
+          git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote --exit-code --heads "$url" badges >/dev/null || there=$?
+          if [ "$there" -eq 0 ]; then
+            git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 "$url" badges
+            git checkout -q FETCH_HEAD -- .
+          elif [ "$there" -ne 2 ]; then
+            echo "::error::couldn't read the badges branch"; exit 1
+          fi
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$COVERAGE" "$color" > coverage.json
+          printf '{"schemaVersion":1,"label":"features","message":"%s","color":"blue"}\n' "$FEATURES" > features.json
+          printf '{"schemaVersion":1,"label":"evals","message":"%s","color":"blue"}\n' "$EVALS" > evals.json
+          git add coverage.json features.json evals.json
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Tests run $COVERAGE% of lines; $FEATURES features; $EVALS eval tasks"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q --force "$url" HEAD:refs/heads/badges
+          echo "Tests run $COVERAGE% of lines; $FEATURES features; $EVALS eval tasks." >> "$GITHUB_STEP_SUMMARY"

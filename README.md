@@ -3,6 +3,9 @@
 <div align="center">
 
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2Fcoverage.json)](https://github.com/rypit/sesh/actions/workflows/badges.yml?query=branch%3Amain)
+[![features](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2Ffeatures.json)](#features)
+[![evals](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2Fevals.json)](#try-it)
 [![VulnHunter issues](https://img.shields.io/github/issues-search/rypit/sesh?query=is%3Aissue%20is%3Aopen%20label%3Avulnhunter&label=VulnHunter%20issues)](https://github.com/rypit/sesh/issues?q=is%3Aissue%20is%3Aopen%20label%3Avulnhunter)
 [![VulnHunter passed](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Frypit%2Fsesh%2Fbadges%2Fvulnhunter.json)](https://github.com/rypit/sesh/actions/workflows/vulnhunter.yml?query=branch%3Amain+is%3Asuccess)
 [![license](https://img.shields.io/github/license/rypit/sesh)](LICENSE)
@@ -255,8 +258,8 @@ Google's server for contacts cannot write).
 Each run uses its own short-lived gateway with fake resources, so it
 needs no internet and leaves the stack's gateway and audit log
 untouched. Results are kept under `~/.local/share/sesh/evals/`, for
-`sesh eval list`, `compare` and `show`. Run it whenever you change the
-model behind an alias.
+`sesh eval list`, `compare` and `show`; `sesh eval tasks` lists the
+tasks by id. Run it whenever you change the model behind an alias.
 
 Twelve of the tasks are long cases: requests a person might make that
 take one run, two, or a job of several steps (a quote asked for by
@@ -283,6 +286,13 @@ repositories, such as agents' skills repos; those live on the server
 Spec-driven, using [GitHub Spec Kit](https://github.github.com/spec-kit/):
 constitution → specify → clarify → plan → tasks → implement. The `/speckit-*`
 skills live in `.claude/skills/`, templates and scripts in `.specify/`.
+
+Three of the badges up top are measured on every merge to main by the
+[`badges`](.github/workflows/badges.yml) workflow (ADR 0090): the share
+of the Rust workspace's lines that `cargo test --workspace` runs, how
+many features the gateway serves, and how many tasks `sesh eval` holds.
+The share counts test code written beside the code it tests, and
+leaves out what only the stack tests reach, which run the built images.
 
 ## License
 
