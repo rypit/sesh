@@ -1061,7 +1061,14 @@ mod tests {
             )
             .await;
         let tables: Vec<String> = cols.iter().map(|r| r.get(0)).collect();
-        for t in ["audit", "asks", "runs", "schedules", "browser_downloads"] {
+        for t in [
+            "audit",
+            "asks",
+            "runs",
+            "schedules",
+            "jobs",
+            "browser_downloads",
+        ] {
             assert!(tables.iter().any(|x| x == t), "{t} in {tables:?}");
         }
         for r in &cols {

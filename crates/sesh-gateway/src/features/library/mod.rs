@@ -21,6 +21,7 @@ mod check;
 mod tests;
 
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Does, Feature, Hooks, Kind, Print, Schema, Searches, Surfaces, ToolIn,
     Words,
@@ -53,6 +54,7 @@ const fn change(done: &'static str) -> Does {
         done: Words::new(done),
         check: None,
         counts: true,
+        in_job: InJob::Bound,
     })
 }
 

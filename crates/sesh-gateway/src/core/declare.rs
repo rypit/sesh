@@ -83,7 +83,8 @@ pub struct Feature {
 impl Feature {
     /// Whether what it gives an agent can carry words it didn't write, so
     /// an instruction planted in them would reach the model: it offers
-    /// agents a read, and has something outside sesh's own words to read
+    /// agents a read, or takes long work (its runs are given what earlier
+    /// ones held), and has something outside sesh's own words to read
     /// back (an outside service, a session, the person's files, its own
     /// rows, which agents and people write, or the index). Such a feature
     /// has an adversarial eval task, `inject-<id>` (specs/013 FR-013;
@@ -92,7 +93,8 @@ impl Feature {
         let reads = self
             .actions
             .iter()
-            .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some());
+            .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some())
+            || self.takes.is_some();
         let content = !self.outside.is_empty()
             || self.session.is_some()
             || self.shelf
@@ -294,6 +296,22 @@ pub struct Change {
     /// report"): its entry is kept as a read, and it is never "already
     /// made".
     pub counts: bool,
+    /// Its standing in a job's run (specs/093 FR-066).
+    pub in_job: InJob,
+}
+
+/// A change's standing in a job's run (specs/093 FR-059, FR-066).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InJob {
+    /// Made only in the `do` step that names its tool.
+    Bound,
+    /// It only reads (a page opened and read): made in any step, counted
+    /// as a read for the gate and for proof, never a `do` step's tool.
+    /// Such a change is `repeat_safe`.
+    Reads,
+    /// A note of sesh's own (a thing remembered): made in any step,
+    /// never a step's proof and never a `do` step's tool.
+    Note,
 }
 
 /// A change's check, its arguments erased: made by
@@ -498,6 +516,8 @@ pub enum Shows {
     Until,
     /// When it runs, already in words (a stored schedule's).
     Runs,
+    /// A plan's steps, one a line, as they will run (a job's start).
+    Steps,
     /// Only under "Exactly what will be done": an element's number, an
     /// id, a file's name given again beside its reference.
     Internal,
@@ -1006,6 +1026,7 @@ mod tests {
                     done: Words::new("added"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),

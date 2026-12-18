@@ -35,23 +35,23 @@ written here where their number puts them.
 
 ## Phase 3: the job core
 
-- [ ] T017 A change's standing in a job in `core/declare.rs` (bound by default, only reads, a note of sesh's own); the browser's `read` and `open` and `memory.remember` declare theirs; the conformance walk checks that one which only reads is safe to repeat (FR-066)
-- [ ] T018 `Feature::takes` and `core/takes.rs` (ADR 0089 d6): the tool the gate's lines name, whether a change is the running step's, and the run a job took over (FR-034, FR-052, FR-059)
-- [ ] T019 Tests first (feature, pure): the shape check answers each bad plan with its line; the complexity check takes or refuses each shape, and `ask` and `write` steps alone make no job; a last `write` step is left out (FR-011 to FR-013, FR-032)
-- [ ] T020 Tests first (feature, pure): proof for each kind from a step's entries; a failed or empty entry is never proof, and neither is a read whose result the job already holds; a first step's proof counts what was made before the job and says so (FR-016, FR-034)
-- [ ] T021 Tests first (feature): a plan asks before it starts; Not now keeps nothing; a fourth unfinished job is refused before anyone is asked; after a plan is put to the person the run's further calls are answered and not made; `job_start` in a job's own run is refused (FR-010, FR-014, FR-015, FR-068)
-- [ ] T022 Tests first (feature): one step a run; the job page; a note; an extra sitting; two tries then stuck; Final Review with no tools, its status line, and the notes posted when no result is written; thirty sittings stop a job (FR-019 to FR-023, FR-027 to FR-031)
-- [ ] T023 Tests first (kernel, negative): another owner's job is refused from every surface; a change in a job's run asks as in a chat; the same change in a later run is not made again, nor one made before the plan was taken; a change outside a `do` step, or by another tool than the step names, is neither asked nor made; a change that only reads, and a note of sesh's own, are made in any step (FR-010, FR-036, FR-038, FR-059, FR-066)
-- [ ] T024 `features/job/`: declaration, schema, settings, `job_start`, its source, moves, the page, the operator's `page`, `list` and `stop`; the words of `job_start` by the tool-words contract and the one line in the identity block (FR-055, FR-060, FR-061)
-- [ ] T025 A job's opened sites are kept under the job, and a job started in a chat begins with that chat's sites (FR-067)
+- [X] T017 A change's standing in a job in `core/declare.rs` (bound by default, only reads, a note of sesh's own); the browser's `read` and `open` and `memory.remember` declare theirs; the conformance walk checks that one which only reads is safe to repeat (FR-066)
+- [X] T018 `Feature::takes` and `core/takes.rs` (ADR 0089 d6): the tool the gate's lines name, whether a change is the running step's, and the run a job took over (FR-034, FR-052, FR-059)
+- [X] T019 Tests first (feature, pure): the shape check answers each bad plan with its line; the complexity check takes or refuses each shape, and `ask` and `write` steps alone make no job; a last `write` step is left out (FR-011 to FR-013, FR-032)
+- [X] T020 Tests first (feature, pure): proof for each kind from a step's entries; a failed or empty entry is never proof, and neither is a read whose result the job already holds; a first step's proof counts what was made before the job and says so (FR-016, FR-034)
+- [X] T021 Tests first (feature): a plan asks before it starts; Not now keeps nothing; a fourth unfinished job is refused before anyone is asked; after a plan is put to the person the run's further calls are answered and not made; `job_start` in a job's own run is refused (FR-010, FR-014, FR-015, FR-068)
+- [X] T022 Tests first (feature): one step a run; the job page; a note; an extra sitting; two tries then stuck; Final Review with no tools, its status line, and the notes posted when no result is written; thirty sittings stop a job (FR-019 to FR-023, FR-027 to FR-031)
+- [X] T023 Tests first (kernel, negative): another owner's job is refused from every surface; a change in a job's run asks as in a chat; the same change in a later run is not made again, nor one made before the plan was taken; a change outside a `do` step, or by another tool than the step names, is neither asked nor made; a change that only reads, and a note of sesh's own, are made in any step (FR-010, FR-036, FR-038, FR-059, FR-066)
+- [X] T024 `features/job/`: declaration, schema, settings, `job_start`, its source, moves, the page, the operator's `page`, `list` and `stop`; the words of `job_start` by the tool-words contract and the one line in the identity block (FR-055, FR-060, FR-061)
+- [X] T025 A job's opened sites are kept under the job, and a job started in a chat begins with that chat's sites (FR-067)
 - [ ] T026 Stack test with the real runtime: a scripted job from `job_start` to Final Review (FR-058)
 
 ## Phase 4: the tracker card
 
-- [ ] T027 Tests first (card): fixtures for each state (running, proven, stuck, skipped, waiting, asking, finished, stopped); hostile titles and notes draw escaped; no button carries agent text (FR-049, FR-051)
-- [ ] T028 `Block::Steps` with a state for each step; the marks, the line and the turning blue arc in `style.css`, still under reduced motion (FR-050)
-- [ ] T029 The start card is the core's ask card with the plan on it; Stop while running (FR-014, FR-029)
-- [ ] T030 `make screenshots` for the cards this phase and each later one adds or changes; the pictures are committed with the change
+- [X] T027 Tests first (card): fixtures for each state (running, proven, stuck, skipped, waiting, asking, finished, stopped); hostile titles and notes draw escaped; no button carries agent text (FR-049, FR-051)
+- [X] T028 `Block::Track` with a mark for each step; the marks, the line and the turning blue arc in `style.css`, still under reduced motion (FR-050)
+- [X] T029 The start card is the core's ask card with the plan on it; Stop while running (FR-014, FR-029)
+- [X] T030 `make screenshots` for the cards this phase and each later one adds or changes; the pictures are committed with the change
 
 ## Phase 5: the second check, and schedules
 

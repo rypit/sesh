@@ -27,6 +27,7 @@ mod client;
 #[cfg(test)]
 mod tests;
 
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
     Prompt, Sample, SampleAbout, Schema, Searches, Shows, Surfaces, ToolIn, Whose, Words,
@@ -98,6 +99,7 @@ macro_rules! asked {
             done: Words::new($done),
             check: Some($check),
             counts: true,
+            in_job: InJob::Bound,
         })
     };
 }

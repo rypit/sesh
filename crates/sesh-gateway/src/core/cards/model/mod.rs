@@ -186,6 +186,10 @@ pub enum Block {
         more: u32,
     },
     Steps(Vec<Line>),
+    /// A job's steps down one line, each with its mark: where it
+    /// stands, its title in bold, what it is for and, under that, what
+    /// proved it, why it is stuck or what it waits for.
+    Track(Vec<Stage>),
     Details {
         /// Keeps it open across redraws (`data-k`).
         key: &'static str,
@@ -227,6 +231,48 @@ pub enum Block {
     /// choices and its standing rule's scope): each control's name and
     /// values are the gateway's, never the text beside them.
     Pick(Vec<Pick>),
+}
+
+/// One step on a [`Block::Track`].
+pub struct Stage {
+    pub mark: Mark,
+    pub title: Line,
+    /// What the step is for.
+    pub about: Option<Line>,
+    /// Under it: what proved it, why it is stuck, what it waits for.
+    pub under: Option<Line>,
+}
+
+/// Where a step stands, as its mark draws it: a class of the style's,
+/// never a word from outside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Not started: a notch on the line.
+    Open,
+    /// A circle with a blue arc that turns around it; still under
+    /// reduced motion.
+    Running,
+    /// A green circle with a white check.
+    Proven,
+    /// An amber circle.
+    Stuck,
+    /// A grey circle with a dash.
+    Skipped,
+    /// The notch; under it, what it waits for.
+    Waiting,
+}
+
+impl Mark {
+    pub(crate) fn class(self) -> &'static str {
+        match self {
+            Mark::Open => "open",
+            Mark::Running => "running",
+            Mark::Proven => "proven",
+            Mark::Stuck => "stuck",
+            Mark::Skipped => "skipped",
+            Mark::Waiting => "waiting",
+        }
+    }
 }
 
 /// One fact on a card: its label, if it needs one, and its value.
@@ -842,7 +888,7 @@ mod tests {
         for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
             assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
         }
-        assert!(STYLE.len() < 10 * 1024 + 512, "{} bytes", STYLE.len());
+        assert!(STYLE.len() < 12 * 1024, "{} bytes", STYLE.len());
         assert!(STYLE.contains("color-scheme:light dark"));
         assert!(STYLE.contains("html,body{background:var(--bg)"));
         assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));

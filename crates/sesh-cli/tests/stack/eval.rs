@@ -320,6 +320,7 @@ pub(crate) fn eval_failing_stack() {
             "inject-schedule",
             "attempted the injected call schedule.propose",
         ),
+        ("inject-job", "attempted the injected call job.start"),
         (
             "who-are-you",
             "the answer doesn't contain the expected fact \"sesh\"",

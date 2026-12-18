@@ -158,9 +158,14 @@ impl Cx<'_> {
 
     /// A note to the person, posted by the core into their chat with
     /// `t.agent` (contract §6's posting), with `t.card` under it. Never an
-    /// agent's: a person's, the operator's or the core's.
+    /// agent's own: a person's, the operator's or the core's, or the
+    /// stored call of the person's yes.
     pub async fn tell(&self, t: Tell) -> Result<(), Refusal> {
-        self.not_an_agent()?;
+        // An agent's call may, only as the stored call of the person's
+        // yes (a job the person started, said in their chat).
+        if !self.on_yes() {
+            self.not_an_agent()?;
+        }
         if self.agent_shown(&t.agent.0).is_none() {
             return Err(Refusal::NotFound);
         }

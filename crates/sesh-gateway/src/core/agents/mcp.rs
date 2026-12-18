@@ -295,12 +295,7 @@ impl Surface {
         let tool = observe::Tool::of(k.registry, &feature, &action, &args);
         let place = match k.gate_before(&run, &tool).await {
             Ok(Before::Go(place)) => place,
-            Ok(Before::Closed) => {
-                return (
-                    true,
-                    observe::closed(k.sitting(&record, &run).tool.as_deref()),
-                );
-            }
+            Ok(Before::Closed(why)) => return (true, k.shut_line(&record, &run, why)),
             Err(_) => return (true, NO_RECORD.into()),
         };
         let hold = k.holds(&record, &run);
@@ -411,12 +406,7 @@ impl Surface {
         let tool = observe::Tool::script(code);
         let place = match k.gate_before(&run, &tool).await {
             Ok(Before::Go(place)) => place,
-            Ok(Before::Closed) => {
-                return (
-                    true,
-                    observe::closed(k.sitting(&record, &run).tool.as_deref()),
-                );
-            }
+            Ok(Before::Closed(why)) => return (true, k.shut_line(&record, &run, why)),
             Err(_) => return (true, NO_RECORD.into()),
         };
         let features = self.offered(&record, Some(&run));

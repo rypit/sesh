@@ -29,7 +29,7 @@ use super::tool_name;
 use crate::core::asks::{canonical, sha256_hex};
 use crate::core::cx::RunId;
 use crate::core::data::{self, Error, Rows};
-use crate::core::declare::{Does, Feature};
+use crate::core::declare::{Does, Feature, InJob};
 use crate::core::kernel::Kernel;
 use crate::core::runs::{Run, SourceKind};
 use serde_json::Value;
@@ -77,6 +77,10 @@ pub const CUT: &str = "Only the first part is shown. Ask for a narrower part if 
 pub const REPEAT: &str = "You already made this call and got this result. Use it.";
 pub const TWO_LEFT: &str = "Two calls are left this sitting.";
 const CLOSED: &str = "No more calls this sitting. Reply with what you have.";
+/// Every further call of a run whose plan waits for the person (FR-015).
+pub const WITH: &str = "The plan is with your owner. Reply to them now in one line.";
+/// Every further call of a run a job has taken over (FR-015).
+pub const TAKEN: &str = "The job has started. Reply to your owner in one line.";
 const HAND_OVER: &str = "This is taking more than one sitting. Reply with what you have.";
 
 /// The closed line; with the tool that takes long work when the run may
@@ -256,6 +260,9 @@ pub fn with_lines(lines: &[String], rest: &str) -> String {
 /// The most of a result the gate keeps with its record.
 pub const HELD_MAX: usize = 600;
 
+/// The most of a call's arguments the gate keeps with its record.
+pub const ARGS_MAX: usize = 300;
+
 /// The first part of a result, as the gate keeps it.
 pub fn held(v: &Value) -> String {
     v.to_string().chars().take(HELD_MAX).collect()
@@ -277,6 +284,8 @@ pub struct Tool {
     script: bool,
     /// The hash of the tool and its arguments.
     pub call: String,
+    /// The first part of its arguments, kept with a held result.
+    args: String,
     found: Option<&'static Feature>,
 }
 
@@ -285,15 +294,22 @@ impl Tool {
     pub fn of(registry: &[&'static Feature], feature: &str, action: &str, args: &Value) -> Tool {
         let found = registry.iter().copied().find(|f| f.id == feature);
         let act = found.and_then(|f| f.actions.iter().find(|a| a.id == action));
-        let call = sha256_hex(&format!("{feature}.{action}\n{}", canonical(args)));
+        let written = canonical(args);
+        let call = sha256_hex(&format!("{feature}.{action}\n{written}"));
+        let args = written.chars().take(ARGS_MAX).collect();
         match (found, act) {
             (Some(f), Some(a)) => Tool {
                 feature: f.id,
                 action: a.id,
-                reads: matches!(a.does, Does::Read),
+                // A read, or a change that only reads (FR-066).
+                reads: match &a.does {
+                    Does::Read => true,
+                    Does::Change(c) => c.in_job == InJob::Reads,
+                },
                 takes: f.takes.is_some_and(|t| t.start == a.id),
                 script: false,
                 call,
+                args,
                 found: Some(f),
             },
             _ => Tool {
@@ -303,6 +319,7 @@ impl Tool {
                 takes: false,
                 script: false,
                 call,
+                args,
                 found: None,
             },
         }
@@ -317,6 +334,7 @@ impl Tool {
             takes: false,
             script: true,
             call: sha256_hex(&format!("{}\n{code}", super::EXECUTE)),
+            args: String::new(),
             found: None,
         }
     }
@@ -352,9 +370,20 @@ pub struct Place {
 /// What the gate says before a call.
 #[derive(Debug)]
 pub enum Before {
-    /// Calls are closed: the call is kept as closed and not made.
-    Closed,
+    /// The call is kept as closed and not made.
+    Closed(Shut),
     Go(Place),
+}
+
+/// Why a call is not made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shut {
+    /// The sitting's calls are used up, or one repeated too often.
+    Calls,
+    /// A plan of this run waits for the person's answer (FR-015).
+    With,
+    /// A job took this run's work over (FR-015).
+    Taken,
 }
 
 /// Takes `tool`'s place in `run`'s sitting, or finds calls closed. The
@@ -365,10 +394,35 @@ pub(in crate::core) async fn reserve(
     run: &Run,
     tool: &Tool,
     calls: i64,
+    taking: &[String],
     now: i64,
 ) -> Result<Before, Error> {
-    rows.query_opt("SELECT id FROM runs WHERE id = $1 FOR UPDATE", &[&run.id.0])
+    let locked = rows
+        .query_opt(
+            "SELECT taken_by FROM runs WHERE id = $1 FOR UPDATE",
+            &[&run.id.0],
+        )
         .await?;
+    let taken: Option<String> = match &locked {
+        Some(r) => data::col(r, "taken_by")?,
+        None => None,
+    };
+    // A plan put to the person in this run that still waits for them.
+    let with = rows
+        .query_opt(
+            "SELECT 1 FROM asks WHERE run = $1 AND state = 'pending' \
+             AND feature || '_' || action = ANY($2)",
+            &[&run.id.0, &taking],
+        )
+        .await?
+        .is_some();
+    let stop = if taken.is_some() {
+        Some(Shut::Taken)
+    } else if with {
+        Some(Shut::With)
+    } else {
+        None
+    };
     let r = rows
         .query_one(
             "SELECT count(*) FILTER (WHERE counts) AS made, coalesce(bool_or(shut), false) AS shut \
@@ -377,7 +431,8 @@ pub(in crate::core) async fn reserve(
         )
         .await?;
     let (made, shut): (i64, bool) = (data::col(&r, "made")?, data::col(&r, "shut")?);
-    let closed = !tool.takes && (shut || made >= calls);
+    let stop = stop.or((!tool.takes && (shut || made >= calls)).then_some(Shut::Calls));
+    let closed = stop.is_some();
     let counts = !tool.takes && !tool.script && !closed;
     let row = rows
         .query_one(
@@ -396,8 +451,8 @@ pub(in crate::core) async fn reserve(
             ],
         )
         .await?;
-    if closed {
-        return Ok(Before::Closed);
+    if let Some(why) = stop {
+        return Ok(Before::Closed(why));
     }
     Ok(Before::Go(Place {
         id: data::col(&row, "id")?,
@@ -455,10 +510,13 @@ pub(in crate::core) async fn settle(
     };
     // The tool that takes long work never closes a sitting.
     let shut = earlier >= 2 && !tool.takes;
-    let held = (back.hold && !back.failed).then(|| held(&back.result));
+    let keep = back.hold && !back.failed;
+    let held = keep.then(|| held(&back.result));
+    let args = keep.then_some(tool.args.as_str());
     rows.execute(
-        "UPDATE run_calls SET label = $2, result = $3, shut = $4, held = $5 WHERE id = $1",
-        &[&place.id, &label.as_str(), &result, &shut, &held],
+        "UPDATE run_calls SET label = $2, result = $3, shut = $4, held = $5, args = $6 \
+         WHERE id = $1",
+        &[&place.id, &label.as_str(), &result, &shut, &held, &args],
     )
     .await?;
     Ok((label, shut))
@@ -501,10 +559,29 @@ impl Kernel {
     ) -> Result<Before, Error> {
         let (calls, now) = (self.settings.calls, self.now());
         let (r, t) = (run.clone(), tool.clone());
+        let taking: Vec<String> = self
+            .registry
+            .iter()
+            .filter_map(|f| f.takes.map(|t| tool_name(f.id, t.start)))
+            .collect();
         self.in_tx(&run.owner, |rows| {
-            Box::pin(async move { reserve(&rows, &r, &t, calls, now).await })
+            Box::pin(async move { reserve(&rows, &r, &t, calls, &taking, now).await })
         })
         .await
+    }
+
+    /// The gateway's line for a call that is not made.
+    pub(in crate::core) fn shut_line(
+        &self,
+        agent: &sesh_core::Agent,
+        run: &Run,
+        why: Shut,
+    ) -> String {
+        match why {
+            Shut::Calls => closed(self.sitting(agent, run).tool.as_deref()),
+            Shut::With => WITH.into(),
+            Shut::Taken => TAKEN.into(),
+        }
     }
 
     /// The gate's lines for what came back from the call at `place`,

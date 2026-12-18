@@ -525,6 +525,8 @@ fn stop_same(status: u16, reason: &str) -> Stop {
 const DB_DOWN: &str = "the database is unavailable; nothing was done";
 const APPROVALS_DOWN: &str = "approvals unavailable; nothing was run";
 const AUDIT_DOWN: &str = "audit log unavailable; call not completed";
+/// What a change a job already made is answered with (specs/093 FR-038).
+pub const ALREADY_MADE: &str = "This change was already made in this job. It was not made again.";
 const TOO_MANY: &str = "too many calls at once; nothing was done";
 
 /// What the gate lets through.
@@ -784,6 +786,11 @@ impl Kernel {
                     "only in a chat's run",
                 ));
             }
+            // In a job's run, the job says what its step may call
+            // (specs/093 FR-059).
+            if r.run.source_kind == SourceKind::Job {
+                self.allowed(&d.owner, f, a, &r.run).await?;
+            }
             // Before a call: a hook may say it is already done, and
             // nothing else.
             if self.before_call(&r.run, &r.call()).await == Carry::AlreadyDone {
@@ -799,7 +806,7 @@ impl Kernel {
                     "note": format!("{}.{} was already done; it was not done again.", f.id, a.id),
                 })));
             }
-            if let Some(o) = self.repeated(f, a, r, entry).await? {
+            if let Some(o) = self.repeated(a, r, entry).await? {
                 return Ok(o);
             }
         }
@@ -855,11 +862,52 @@ impl Kernel {
         }
     }
 
+    /// Asks the source of a job's run whether its step may make this
+    /// call. A call it does not allow is neither asked nor run, with one
+    /// audit row; the source's words are the answer.
+    async fn allowed(
+        &self,
+        owner: &Owner,
+        f: &'static Feature,
+        a: &'static Action,
+        run: &Run,
+    ) -> Result<(), Stop> {
+        let source = run
+            .feature
+            .as_deref()
+            .and_then(|id| self.registry.iter().copied().find(|x| x.id == id))
+            .and_then(|jf| jf.runs.map(|s| (jf, s)));
+        let Some((jf, src)) = source else {
+            return Ok(());
+        };
+        let call = runs::Called {
+            tool: crate::core::agents::tool_name(f.id, a.id),
+            feature: f.id,
+            stands: runs::Stands::of(a),
+        };
+        let down = |_| stop(503, DB_DOWN, "database unavailable");
+        let mut conn = self.pool.conn().await.map_err(down)?;
+        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
+        let core = Actor::Core {
+            owner: owner.clone(),
+        };
+        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx::new(self, jf, owner, &core, tx.rows(), self.now(), added);
+            src.allows(&mut cx, run.source.clone(), call).await
+        };
+        let _ = tx.rollback().await;
+        match r {
+            Ok(None) => Ok(()),
+            Ok(Some(words)) => Err(stop(409, words.text(), "not this step's call")),
+            Err(_) => Err(stop(503, DB_DOWN, "the job could not be read")),
+        }
+    }
+
     /// A change an earlier run of the same job already made: answered
     /// as already done, with one audit row, never run again (L-RUN-027).
     async fn repeated(
         &self,
-        f: &'static Feature,
         a: &'static Action,
         rec: &mut Rec,
         entry: &mut Entry,
@@ -894,10 +942,7 @@ impl Kernel {
         let _ = self.write_rec(rec, "repeated", false, None).await;
         Ok(Some(Outcome::result(json!({
             "already_done": true,
-            "note": format!(
-                "An earlier run of this job already made this change ({}.{}); it was not made again.",
-                f.id, a.id
-            ),
+            "note": ALREADY_MADE,
         }))))
     }
 
@@ -2477,6 +2522,11 @@ const ASKED_TO_CONNECT: &str = "This needs your owner to connect their account f
 
 /// Step 3's check of the arguments: against the schema derived from the
 /// action's type, then deserialised into that type.
+/// Whether `a` takes `args`, as the kernel checks an agent's call.
+pub(in crate::core) fn takes_args(a: &Action, args: &Value) -> bool {
+    check_args(a, args).is_ok()
+}
+
 fn check_args(a: &Action, args: &Value) -> Result<(), Stop> {
     let schema = a
         .run

@@ -39,6 +39,7 @@ use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Ta
 use crate::core::cx::{
     AgentId, CardRef, Cx, Effect, FileRef, Notice, Outcome, Refusal, SessionRef,
 };
+use crate::core::declare::InJob;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
@@ -94,6 +95,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(add),
@@ -129,6 +131,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(remove),
@@ -174,6 +177,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("sent"),
                 check: Some(crate::checked!(send_check)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(send),
@@ -190,6 +194,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(touch),
@@ -206,6 +211,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(later),
@@ -229,6 +235,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("pinned"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::ChatRun),
@@ -267,6 +274,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("forgotten"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(forget),
@@ -283,6 +291,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(seen),
@@ -320,6 +329,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("kept"),
                 check: None,
                 counts: true,
+                in_job: InJob::Note,
             }),
             surfaces: BOTH,
             run: crate::typed!(note),
@@ -336,6 +346,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(unnote),

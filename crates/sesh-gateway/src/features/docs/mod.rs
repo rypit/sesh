@@ -23,6 +23,7 @@ mod tests;
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::data;
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Deferred, Does, Feature, FileSource, Hooks,
     Rights, Schema, SchemaStep, Searches, Setting, Surfaces, ToolIn, Whose, Words,
@@ -89,6 +90,7 @@ are cut, and say so).",
                 done: Words::new("filed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(upload),

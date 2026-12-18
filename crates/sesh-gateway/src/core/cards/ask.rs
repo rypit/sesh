@@ -325,6 +325,11 @@ fn shown_as(kind: Shows, v: &Value) -> Shown {
     match (kind, v) {
         (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
         (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
+        (Shows::Steps, Value::String(s)) => Shown::Lines(
+            s.lines()
+                .map(|l| Outside::whole(l, FieldKind::Other))
+                .collect(),
+        ),
         _ => Shown::Lines(value_lines(v, kind.escape())),
     }
 }

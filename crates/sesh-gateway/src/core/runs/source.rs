@@ -87,10 +87,64 @@ pub struct Ended {
     pub why: Option<Why>,
     /// The record's headline: what the run changed (`runs::Status`).
     pub changed: bool,
+    /// The agent's reply, its links checked: untrusted content. A job
+    /// keeps it as its step's note (specs/093 FR-020).
+    pub reply: String,
+}
+
+/// A source's own line over a run's result.
+#[derive(Clone, Debug)]
+pub struct Own {
+    /// The source's fixed words: the first line of what is posted.
+    pub line: Words,
+    /// What is posted under it in place of the agent's reply (text the
+    /// source kept from earlier replies, their links already checked);
+    /// `None` posts the reply.
+    pub body: Option<String>,
+    /// A card of the source's feature, first among what rides on it.
+    pub card: Option<crate::core::cx::CardRef>,
+}
+
+/// How an action stands in a job's run (specs/093 FR-059, FR-066).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// A read.
+    Read,
+    /// A change made only in the step that names its tool.
+    Bound,
+    /// A change that only reads.
+    Reads,
+    /// A note of sesh's own.
+    Note,
+}
+
+impl Stands {
+    pub fn of(a: &crate::core::declare::Action) -> Stands {
+        use crate::core::declare::{Does, InJob};
+        match &a.does {
+            Does::Read => Stands::Read,
+            Does::Change(c) => match c.in_job {
+                InJob::Bound => Stands::Bound,
+                InJob::Reads => Stands::Reads,
+                InJob::Note => Stands::Note,
+            },
+        }
+    }
+}
+
+/// A call an agent makes in a job's run, as the job's source is asked
+/// about it ([`RunSource::allows`]).
+#[derive(Clone, Debug)]
+pub struct Called {
+    /// The tool's name.
+    pub tool: String,
+    /// The feature it is an action of.
+    pub feature: &'static str,
+    pub stands: Stands,
 }
 
 /// Whether the core posts a run's result into the owner's chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Posting {
     /// Post the status line, the reply and the run's effects.
     Post,
@@ -102,6 +156,9 @@ pub enum Posting {
     /// let notify them then). The results switch and the daily limit
     /// still apply.
     PostRinging(crate::core::cx::CardRef),
+    /// Post the source's own line, then the record's status line, then
+    /// the reply or the source's text (a job's result, specs/093 FR-027).
+    Own(Own),
     /// Post nothing; the run's effects are dropped (d20).
     Nothing,
 }
@@ -140,4 +197,17 @@ pub trait RunSource: Sync {
         cx: &'a mut Cx<'_>,
         ended: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>>;
+
+    /// Whether the step job `id` is at may make `call`, asked before
+    /// every call an agent makes in one of the job's runs: `None` lets
+    /// it through to the kernel's own checks, words refuse it (specs/093
+    /// FR-059). Nothing it writes is kept.
+    fn allows<'a>(
+        &'a self,
+        _cx: &'a mut Cx<'_>,
+        _id: String,
+        _call: Called,
+    ) -> BoxFuture<'a, Result<Option<Words>, Refusal>> {
+        Box::pin(async { Ok(None) })
+    }
 }

@@ -23,6 +23,7 @@ pub mod google_docs;
 pub mod google_mail;
 pub mod google_sheets;
 pub mod google_slides;
+pub mod job;
 pub mod library;
 pub mod memory;
 pub mod news;
@@ -48,6 +49,7 @@ pub static REGISTRY: &[&Feature] = &[
     &files::FILES,
     &browser::BROWSER,
     &schedule::SCHEDULE,
+    &job::JOB,
     &google_calendar::GOOGLE_CALENDAR,
     &google_docs::GOOGLE_DOCS,
     &google_mail::GOOGLE_MAIL,

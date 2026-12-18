@@ -124,6 +124,20 @@ pub fn hostile_card(h: &str) -> Card {
             more: 1,
         })
         .with(Block::Steps(vec![l(), l()]))
+        .with(Block::Track(vec![
+            Stage {
+                mark: Mark::Stuck,
+                title: l(),
+                about: Some(l()),
+                under: Some(l()),
+            },
+            Stage {
+                mark: Mark::Running,
+                title: l(),
+                about: None,
+                under: None,
+            },
+        ]))
         .with(Block::Details {
             key: "d",
             summary: Words::new("Details"),

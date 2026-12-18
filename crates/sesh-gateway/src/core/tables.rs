@@ -227,6 +227,9 @@ CREATE TABLE runs (
   -- own choice): never content.
   rings       boolean NOT NULL DEFAULT false,
   effects     jsonb NOT NULL DEFAULT '[]'::jsonb,
+  -- The job that took this run's work over (specs/093 FR-034): its
+  -- record counts as the job's from then on. Never content.
+  taken_by    text,
   CHECK ((state = 'ended') = (end_state IS NOT NULL)),
   CHECK (posted_at IS NULL OR result IS NULL),
   CHECK (started_by = 'answer' OR (ask IS NULL AND follows IS NULL)),
@@ -260,7 +263,8 @@ REVOKE ALL ON run_entries FROM PUBLIC;
 -- d1, d2): its label, and hashes of the call and of its result, so a
 -- repeat and a sitting's count are read from here and a restart loses
 -- neither. `label` is null while the call is being made. `held` is the
--- first part of the result, kept only where a job may need it (FR-034).
+-- first part of the result and `args` the first part of the arguments,
+-- kept only where a job may need them (FR-034).
 CREATE TABLE run_calls (
   id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner   text NOT NULL,
@@ -275,7 +279,8 @@ CREATE TABLE run_calls (
     ('failed', 'empty', 'cut', 'repeat', 'asked', 'none', 'closed')),
   result  text,
   shut    boolean NOT NULL DEFAULT false,
-  held    text CHECK (held IS NULL OR char_length(held) <= 600)
+  held    text CHECK (held IS NULL OR char_length(held) <= 600),
+  args    text CHECK (args IS NULL OR char_length(args) <= 300)
 );
 CREATE INDEX run_calls_run ON run_calls (run, id);
 REVOKE ALL ON run_calls FROM PUBLIC;

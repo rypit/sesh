@@ -12,6 +12,7 @@ use super::fakes::{Asked, FakeService};
 use super::world::{World, world};
 use crate::core::credentials::{client_key, store_key};
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Authority, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, Hosts,
     Outside, Print, Schema, Searches, Surfaces, ToolIn, Whose, Words,
@@ -131,6 +132,7 @@ pub(crate) static LINKED: Feature = Feature {
                 done: Words::new("poked"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(poke),

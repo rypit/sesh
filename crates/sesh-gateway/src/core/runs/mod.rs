@@ -26,7 +26,7 @@ use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
 pub use handle::{Tell, Waits};
-pub use source::{Background, Due, Ended, Posting, RunSource, Why};
+pub use source::{Background, Called, Due, Ended, Own, Posting, RunSource, Stands, Why};
 pub use status::{Came, Status};
 
 /// What started a run (contract §6).
@@ -441,8 +441,9 @@ pub(in crate::core) async fn entries_of(
     .await
 }
 
-/// Whether an earlier run of the same job made this change and it went
-/// through (contract §6, L-RUN-027).
+/// Whether an earlier run of the same job, or the run the job took its
+/// work over from, made this change and it went through (contract §6,
+/// L-RUN-027; specs/093 FR-038).
 pub(in crate::core) async fn already_made(
     rows: &Rows<'_>,
     job: &str,
@@ -452,8 +453,8 @@ pub(in crate::core) async fn already_made(
     Ok(rows
         .query_opt(
             "SELECT 1 FROM run_entries e JOIN runs r ON r.id = e.run \
-             WHERE r.source_kind = 'job' AND r.source = $1 AND e.digest = $2 \
-               AND e.outcome = 'done' AND e.run <> $3 LIMIT 1",
+             WHERE ((r.source_kind = 'job' AND r.source = $1) OR r.taken_by = $1) \
+               AND e.digest = $2 AND e.outcome = 'done' AND e.run <> $3 LIMIT 1",
             &[&job, &digest, &run.0],
         )
         .await?
@@ -689,6 +690,15 @@ impl Kernel {
     /// finishes that run's work unless a later run of the same schedule
     /// has started since. A run still in progress sees the answer itself.
     pub(in crate::core) async fn follow_up(&self, owner: &Owner, ask: &Ask) {
+        // A plan the person started is the job's from here: its steps
+        // are the runs that follow (specs/093 FR-015).
+        let takes = self
+            .registry
+            .iter()
+            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.start == ask.action));
+        if takes {
+            return;
+        }
         self.follow(owner, RunId(ask.run), Some(ask.id.clone()))
             .await;
     }

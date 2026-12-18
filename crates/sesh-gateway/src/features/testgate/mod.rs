@@ -5,6 +5,7 @@
 //! (`features::registry`).
 
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::declare::InJob;
 use crate::core::declare::{
     Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Sample, Schema, Searches,
     Surfaces, ToolIn, Words,
@@ -66,6 +67,7 @@ pub static TESTGATE: Feature = Feature {
             done: Words::new("done"),
             check: None,
             counts: true,
+            in_job: InJob::Bound,
         }),
         surfaces: Surfaces {
             tool: Some(ToolIn::AnyRun),

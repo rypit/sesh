@@ -6,6 +6,7 @@
 use super::mcp::{Courtesy, Plain};
 use super::*;
 use crate::core::cx::{AgentId, Owner, RunId};
+use crate::core::declare::InJob;
 use crate::core::seams::executor::{Ran, Script};
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::{A1, A2};
@@ -1136,6 +1137,7 @@ static TAKER: Feature = Feature {
             done: crate::core::declare::Words::new("started"),
             check: None,
             counts: true,
+            in_job: InJob::Bound,
         }),
         surfaces: crate::core::declare::Surfaces {
             tool: Some(crate::core::declare::ToolIn::AnyRun),
@@ -1353,9 +1355,12 @@ async fn a_sitting_has_its_calls_counted_from_the_record() {
     assert!(err, "{out}");
     assert_eq!(out, PLAIN_CLOSED);
     assert_eq!(items(&w).await, 5);
-    // Calls made at once take their places one after another.
+    // Calls made at once take their places one after another (no more
+    // of them are let through than one agent may have at once).
+    let (err, out) = add(&s, Some(2), "before the rest").await;
+    assert!(!err, "{out}");
     let mut made = vec![];
-    for i in 0..9 {
+    for i in 0..8 {
         let s = s.clone();
         made.push(tokio::spawn(async move {
             add(&s, Some(2), &format!("at once {i}")).await

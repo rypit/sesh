@@ -19,6 +19,7 @@ mod client;
 mod tests;
 
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::declare::InJob;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Hooks, KeyField, Print, Prompt,
@@ -126,6 +127,7 @@ summary.",
                 done: Words::new("added"),
                 check: Some(crate::checked!(check_add)),
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: TOOL_AND_COMMAND,
             run: crate::typed!(add),
@@ -142,6 +144,7 @@ summary.",
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
+                in_job: InJob::Bound,
             }),
             surfaces: COMMAND,
             run: crate::typed!(remove),

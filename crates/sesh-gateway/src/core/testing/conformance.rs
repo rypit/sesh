@@ -45,6 +45,7 @@ use crate::core::cards::{CORE, Texts};
 use crate::core::credentials::{store_key, valid_name};
 use crate::core::cx::Outcome;
 use crate::core::cx::{AgentId, Owner};
+use crate::core::declare::InJob;
 use crate::core::declare::{Action, Ask, Does, Feature, Ids, Schema, ToolIn, Words};
 use crate::core::declare::{CredentialKind, Whose};
 use crate::core::effects::DeliveryKind;
@@ -461,6 +462,19 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
             if c.standing {
                 problems.push(format!(
                     "{}.{}: offers choices and standing rules, which would allow it with none chosen",
+                    f.id, a.id
+                ));
+            }
+        }
+        // A change that only reads is made in any step of a job, and so
+        // again on a retry: it must be safe to repeat (specs/093 FR-066).
+        for a in f.actions {
+            if let Does::Change(c) = &a.does
+                && c.in_job == InJob::Reads
+                && !c.repeat_safe
+            {
+                problems.push(format!(
+                    "{}.{}: only reads in a job, and is not safe to repeat",
                     f.id, a.id
                 ));
             }
@@ -1537,6 +1551,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Reads,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1585,6 +1600,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1613,6 +1629,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1842,6 +1859,7 @@ mod tests {
                     done: Words::new("dropped"),
                     check: None,
                     counts: true,
+                    in_job: InJob::Bound,
                 }),
                 surfaces: BY_ID,
                 run: crate::typed!(drop_kept),
@@ -1925,6 +1943,7 @@ mod tests {
             "broken: outside service twice has no reply limit or no time",
             "broken: outside service nominatim is the core's shared one, declared otherwise",
             "broken.pick: offers choices and standing rules, which would allow it with none chosen",
+            "broken.keep: only reads in a job, and is not safe to repeat",
             "broken.nag: asks, and has no sample of its ask to draw",
             "broken.pick: sample `Bad` is badly named or named twice",
             "broken.pick: sample `Bad` is a call its input refuses",

@@ -137,8 +137,8 @@ impl Surface {
                 let tool = Tool::of(k.registry, feature, action, &args);
                 match k.gate_before(run, &tool).await {
                     Ok(Before::Go(place)) => Some((record, run, tool, place)),
-                    Ok(Before::Closed) => {
-                        let line = observe::closed(k.sitting(record, run).tool.as_deref());
+                    Ok(Before::Closed(why)) => {
+                        let line = k.shut_line(record, run, why);
                         self.caps
                             .gate(&grant.execution, std::slice::from_ref(&line));
                         return Reply {
