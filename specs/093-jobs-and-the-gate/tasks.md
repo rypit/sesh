@@ -81,4 +81,4 @@ written here where their number puts them.
 
 ## Last
 
-- [ ] T045 Watch the pull request and address any test failures, each at its cause; no test is skipped to get green
+- [X] T045 Watch the pull request and address any test failures, each at its cause; no test is skipped to get green
