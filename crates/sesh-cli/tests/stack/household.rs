@@ -49,7 +49,7 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
+        "web,weather,news,docs,browser,memory,library,files,schedule,job,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
     stack.agent(
@@ -92,7 +92,7 @@ pub(crate) fn household_stack() {
 }
 
 /// A file through Open WebUI, a document through Paperless, a background
-/// run's post, a login through the secret store, a person's calendar
+/// run's post, a job from its plan to its Final Review, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
 /// nothing, an agent's name, and the household's rotations.
 #[test]
@@ -102,6 +102,7 @@ pub(crate) fn household_work_stack() {
     a_file_through_open_webui(&h);
     a_document_through_paperless(&h);
     a_background_run_posts_to_its_owner(&h);
+    a_job_from_its_plan_to_final_review(&h);
     a_login_through_the_secret_store(&h);
     a_calendar_through_a_grant(&h);
     drive_files_through_a_grant(&h);
@@ -1081,6 +1082,97 @@ fn a_background_run_posts_to_its_owner(h: &H) {
     );
     assert_eq!(st, 200, "L-RUN-016: sam's reply in that chat: {body}");
     assert!(body.contains("Found: "), "L-RUN-016: {body}");
+}
+
+/// specs/093 FR-058: one job on the real stack, with the real runtime
+/// and the scripted model. The agent hands a plan over, sam starts it on
+/// its card, the scheduler gives each step its own sitting, each step is
+/// proven by the read it made, and the Final Review's result reaches
+/// sam's chat with the job's card.
+fn a_job_from_its_plan_to_final_review(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/093 FR-058",
+        "a job runs from its plan to its Final Review: sam's yes starts it, each step is proven in a sitting of its own, and the result reaches sam's chat with the job's card",
+    );
+    let jobs = || -> Vec<Value> {
+        let out = s.sesh_ok(&["job", "list", "sam", "--all"]);
+        serde_json::from_str::<Value>(&out)
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_else(|| panic!("FR-058: the jobs: {out}"))
+    };
+    assert!(jobs().is_empty(), "FR-058: a job before any was asked for");
+    let calls = |feature: &str, action: &str| {
+        s.audit_count(&format!(
+            "actor = 'agent' AND feature = '{feature}' AND action = '{action}' AND outcome = 'allowed'"
+        ))
+    };
+    let (searches, forecasts) = (calls("web", "search"), calls("weather", "forecast"));
+    let before = s.notifications("sam").len();
+    let a = webui_chat(&h.sam, SAM, "[agent:job] look these up for me");
+    assert!(
+        a.contains("Job") && a.contains("card"),
+        "FR-058: the plan waits for sam: {a}"
+    );
+    assert!(jobs().is_empty(), "FR-058: a job began before sam's yes");
+    let ask = s.newest_ask("sam", before);
+    let (st, v) = ask.act("yes", json!({}));
+    assert_eq!(st, 200, "FR-058: starting the job: {v}");
+    let mut last = vec![];
+    wait_until(420, "FR-058: the job reaches its Final Review", || {
+        last = jobs();
+        last.len() == 1 && !matches!(last[0]["state"].as_str(), Some("running" | "waiting"))
+    });
+    let job = &last[0];
+    assert_eq!(job["state"], "done", "FR-058: the job ended: {job}");
+    assert_eq!(job["ended_why"], "", "FR-058: {job}");
+    let plan = job["plan"].as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        plan.len(),
+        4,
+        "FR-058: three steps and the Final Review: {job}"
+    );
+    for step in &plan[..3] {
+        assert_eq!(
+            (&step["kind"], &step["state"], &step["proof"]),
+            (&json!("find"), &json!("proven"), &json!("find")),
+            "FR-058: a step proven by its own read: {job}"
+        );
+        assert_eq!(step["sittings"], 1, "FR-058: one sitting a step: {job}");
+    }
+    assert_eq!(
+        (&plan[3]["kind"], &plan[3]["state"], &plan[3]["proof"]),
+        (&json!("final"), &json!("proven"), &json!("result")),
+        "FR-058: the Final Review's result: {job}"
+    );
+    // Each step's read was the agent's own call, audited as any is.
+    assert_eq!(
+        (calls("web", "search"), calls("weather", "forecast")),
+        (searches + 2, forecasts + 1),
+        "FR-058: the job's reads, one a step"
+    );
+    // The result is posted at the end of the scheduler's pass.
+    wait_until(60, "FR-058: the job's result is posted", || {
+        s.sql(
+            "SELECT (SELECT count(*) FROM runs WHERE state <> 'ended' \
+             OR (post AND posted_at IS NULL)) \
+             + (SELECT count(*) FROM notes WHERE posted_at IS NULL)",
+        ) == "0"
+    });
+    let msgs = chat_messages(&h.sam, SAM.0)
+        .map(|c| c.1)
+        .unwrap_or_default();
+    assert!(
+        msgs.iter()
+            .any(|(text, cards)| !text.trim().is_empty()
+                && cards.iter().any(|c| c.contains("/c/job/"))),
+        "FR-058: the result reaches sam's chat with the job's card: {msgs:?}"
+    );
+    assert!(
+        chat_messages(&h.ben, SAM.0).is_none(),
+        "FR-058: something in ben's account"
+    );
 }
 
 fn a_login_through_the_secret_store(h: &H) {

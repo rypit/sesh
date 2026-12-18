@@ -73,6 +73,7 @@ const AGENT_STEPS: &[&str] = &[
     "schedule-whoami",
     "brief",
     "quiet",
+    "job",
     "schedules",
 ];
 
@@ -615,6 +616,8 @@ const STORED: &[(&str, &str)] = &[
     ("Tell me if anything changed at the harbour.", "quiet"),
     ("Say who you are.", "whoami"),
     ("Tell me what changed at the pier.", "web"),
+    // specs/093 FR-058: a job's page carries its request to each sitting.
+    (long::SCRIPTED, "job"),
 ];
 const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sailings\", request: \"Tell me today's first three sailings.\", at: \"07:00\" })";
 const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", request: \"Tell me if anything changed at the harbour.\", every_minutes: 240 })";
@@ -1073,6 +1076,27 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         .filter(|m| m["role"] == "tool")
         .map(tool_text)
         .collect();
+    // specs/093 FR-058: a job, from its plan in the chat to its Final
+    // Review. Only the person's own tagged message starts one: a page
+    // that repeats the request is a sitting, and any other words that
+    // repeat it start nothing.
+    if step == "job" {
+        let asked = tag(text, "[agent:", false).is_some();
+        let (mut outs, mut at) = (vec![], 0);
+        loop {
+            let msg = long::scripted(text, asked, &outs);
+            let Some(code) = msg.get(CODE).and_then(Value::as_str) else {
+                return Some(msg);
+            };
+            match play(req, code, &results[at..]) {
+                Played::Send(m) => return Some(m),
+                Played::Done { last, used } => {
+                    outs.push(last);
+                    at += used.max(1);
+                }
+            }
+        }
+    }
     if step == "forget-shown" {
         return Some(forget_shown(
             req,
@@ -1830,6 +1854,82 @@ mod tests {
         json!({"model": "agent-main", "messages": msgs, "tools": [
             {"type": "function", "function": {"name": "tool_sesh_execute"}},
             {"type": "function", "function": {"name": "tool_sesh_search"}}]})
+    }
+
+    #[test]
+    fn the_runtimes_scripted_job_plans_then_sits_then_reviews() {
+        // specs/093 FR-058: with direct tools, as a runtime without
+        // scripts has them.
+        let turn = |msgs: Value| {
+            let req = json!({"model": "agent-main", "messages": msgs, "tools": [
+                {"type": "function", "function": {"name": "tool_sesh_job_start"}},
+                {"type": "function", "function": {"name": "tool_sesh_weather_forecast"}},
+                {"type": "function", "function": {"name": "tool_sesh_web_search"}}]});
+            message(&req, true, Some("agent")).0
+        };
+        let called = |m: &Value| {
+            let f = &m["tool_calls"][0]["function"];
+            let args = f["arguments"].as_str().unwrap_or("null");
+            (
+                f["name"].as_str().unwrap_or("").to_string(),
+                serde_json::from_str::<Value>(args).unwrap_or(Value::Null),
+            )
+        };
+        let said = |m: &Value| {
+            assert!(m["tool_calls"].is_null(), "a call, not words: {m}");
+            m["content"].as_str().unwrap_or("").to_string()
+        };
+        // In the chat: a plan, put to the person.
+        let ask = json!({"role": "user", "content": "[agent:job] the beacon please"});
+        let (tool, args) = called(&turn(json!([ask])));
+        assert_eq!(tool, "tool_sesh_job_start");
+        assert_eq!(args["request"], long::SCRIPTED);
+        assert!(!long::SCRIPTED.contains("[agent:"));
+        // Three things to look up: long work, by the gateway's count.
+        let steps = args["steps"].as_array().cloned().unwrap_or_default();
+        assert_eq!(steps.len(), 3, "{args}");
+        assert!(steps.iter().all(|s| s["kind"] == "find"), "{args}");
+        let waits = turn(json!([ask,
+            {"role": "assistant", "content": null},
+            {"role": "tool", "content": "{\"result\":{\"asked\":true,\"ask\":\"a1\",\"note\":\"x\"}}"}]));
+        assert!(said(&waits).contains("card"), "{waits}");
+        // A step's sitting: the job's page, then its one read, then a
+        // note. Each step reads something else, so each is proven.
+        let page = |last: &str| {
+            format!(
+                "# Job\nRequest: {}\n\n1. [ ] find  Search for the beacon\n2. [ ] find  Look up the weather\n3. [ ] find  Search for the ferry\n4. [ ] Final Review\n\n{last}\n",
+                long::SCRIPTED
+            )
+        };
+        let words = json!({"role": "system", "content": "A job's step."});
+        let mut reads = vec![];
+        for n in 1..=3 {
+            let line = format!("Do step {n} only. You have 6 calls.");
+            let sitting = json!({"role": "user", "content": page(&line)});
+            let (tool, args) = called(&turn(json!([words, sitting])));
+            reads.push(format!("{tool} {args}"));
+            let found = turn(json!([words, sitting,
+                {"role": "assistant", "content": null},
+                {"role": "tool", "content": "{\"result\":[{\"title\":\"The Varden beacon\"}]}"}]));
+            assert!(said(&found).contains(&format!("Step {n}")), "{found}");
+        }
+        assert_eq!(
+            reads,
+            [
+                r#"tool_sesh_web_search {"query":"varden beacon"}"#,
+                r#"tool_sesh_weather_forecast {"place":"Varden"}"#,
+                r#"tool_sesh_web_search {"query":"hollin ferry timetable"}"#,
+            ]
+        );
+        // The Final Review: words only.
+        let review = json!({"role": "user", "content": page("Final Review has no tools. Write the result.")});
+        assert!(!said(&turn(json!([words, review]))).is_empty());
+        // Words that only repeat the request start nothing, and neither
+        // does the run that follows the person's yes.
+        for other in [long::SCRIPTED, "Carry on."] {
+            let m = turn(json!([words, {"role": "user", "content": other}]));
+            assert!(!said(&m).contains("Job"), "{other}: {m}");
+        }
     }
 
     #[test]

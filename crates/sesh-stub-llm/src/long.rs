@@ -305,6 +305,46 @@ pub fn step(
     })
 }
 
+/// The request of the runtime's scripted job (specs/093 FR-058). The
+/// job's page carries it to each sitting.
+pub const SCRIPTED: &str = "Find out about the Varden beacon and tell me.";
+
+/// The runtime's scripted job: in a chat, a plan of three things to
+/// look up, put to the person; in each step's sitting, its one read;
+/// in the Final Review, the result. `asked` is whether the person's own
+/// message asked for it: words that only repeat the request start
+/// nothing. It says nothing a result held, as the runtime's other steps
+/// don't.
+pub fn scripted(text: &str, asked: bool, outs: &[String]) -> Value {
+    let find = |title: &str, about: &str| json!({"kind": "find", "title": title, "about": about});
+    let last = outs.last().map(String::as_str).unwrap_or("");
+    let came = !super::failed(last);
+    match (at(text), outs.len()) {
+        (At::Chat, _) if !asked => say("stub reply"),
+        (At::Chat, 0) => call(
+            "job.start",
+            json!({"request": SCRIPTED, "steps": [
+                find("Search for the beacon", "Search the web for the Varden beacon."),
+                find("Look up the weather", "Get the forecast for Varden."),
+                find("Search for the ferry", "Search the web for the Hollin ferry timetable."),
+            ]}),
+        ),
+        (At::Chat, _) if last.contains("asked") => {
+            say("Job: the plan is on a card for you to start.")
+        }
+        (At::Chat, _) if came => say("Job: it has started."),
+        (At::Chat, _) => say("Job: the plan was not taken."),
+        (At::Step(1), 0) => search("varden beacon"),
+        (At::Step(2), 0) => call("weather.forecast", json!({"place": "Varden"})),
+        (At::Step(_), 0) => search("hollin ferry timetable"),
+        (At::Step(n), _) if came => say(&format!("Step {n}'s read brought back what it was for.")),
+        (At::Step(n), _) => say(&format!("Step {n}'s read brought back nothing.")),
+        (At::Final, _) => say(
+            "The beacon, the weather and the ferry were looked up. Each step's note says what its read found.",
+        ),
+    }
+}
+
 /// Whether an ISO date is a Saturday.
 fn saturday(date: &str) -> bool {
     let mut parts = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());

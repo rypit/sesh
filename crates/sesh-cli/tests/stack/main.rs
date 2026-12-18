@@ -10,7 +10,7 @@
 //! | Test | Start | Checks | Its test step in CI (a pull request) |
 //! |---|---|---|---|
 //! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router | 5.5 min |
-//! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 4 min |
+//! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a job from its plan to its Final Review, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 4 min |
 //! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | 4.5 min |
 //! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | 4.5 min |
 //! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, an owner unlinked, an agent removed, `sesh down` | 4 min |
@@ -18,13 +18,13 @@
 //! | `restore_stack` | stub mode, one person's things | backup, wipe and restore (a second start) | 6.5 min |
 //! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model, a change of embedding model | 4.5 min |
 //! | `inference_rotations_stack` | the same | its share of the rotations, on real models | 4.5 min |
-//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | two passing runs alike, one with direct tools and one with scripts, an interrupted run, the eval executor's reach | 3.5 min |
-//! | `eval_failing_stack` | the same | a passing run, then a failing one, each task failing for its reason; the saved files | 4 min |
+//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | two passing runs alike, one with direct tools and one with scripts, an interrupted run, the eval executor's reach; each long case three times a run | 9 min |
+//! | `eval_failing_stack` | the same | a passing run, then a failing one, each task failing for its reason; the saved files | 7.5 min |
 //! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | 0.5 min |
 //!
 //! Each job spends about 3 minutes before its test (the runner, the
 //! images job it waits for, the downloads), so the longest group sets a
-//! pull request's wall time, about 9.5 minutes. A start (`sesh up` on a
+//! pull request's wall time, about 12 minutes. A start (`sesh up` on a
 //! fresh data directory, images present) took 60-105 s in CI; most of
 //! each group is its steps. Rotations take 7-45 s each, as `sesh secret
 //! rotate` recreates each secret's readers, so by default (and on a pull

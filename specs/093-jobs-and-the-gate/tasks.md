@@ -44,7 +44,7 @@ written here where their number puts them.
 - [X] T023 Tests first (kernel, negative): another owner's job is refused from every surface; a change in a job's run asks as in a chat; the same change in a later run is not made again, nor one made before the plan was taken; a change outside a `do` step, or by another tool than the step names, is neither asked nor made; a change that only reads, and a note of sesh's own, are made in any step (FR-010, FR-036, FR-038, FR-059, FR-066)
 - [X] T024 `features/job/`: declaration, schema, settings, `job_start`, its source, moves, the page, the operator's `page`, `list` and `stop`; the words of `job_start` by the tool-words contract and the one line in the identity block (FR-055, FR-060, FR-061)
 - [X] T025 A job's opened sites are kept under the job, and a job started in a chat begins with that chat's sites (FR-067)
-- [ ] T026 Stack test with the real runtime: a scripted job from `job_start` to Final Review (FR-058)
+- [X] T026 Stack test with the real runtime: a scripted job from `job_start` to Final Review (FR-058)
 
 ## Phase 4: the tracker card
 
