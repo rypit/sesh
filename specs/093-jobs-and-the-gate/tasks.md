@@ -13,13 +13,13 @@ tests first.
 ## Phase 1: a yardstick
 
 - [ ] T005 Tests first (eval): a long task's pass script and fail script score as expected; a false finish and a repeat are counted (FR-056, FR-057)
-- [ ] T006 Long eval tasks: a four-step task, an empty read, a loop, more look-ups than a sitting holds; each with its own limits
+- [ ] T006 Long eval tasks: a four-step task, an empty read, a loop, more look-ups than a sitting holds, an answer that can only come later; each with its own limits
 - [ ] T007 Each task run several times; `sesh eval show` and `compare` give the spread (FR-057)
 
 ## Phase 2: the gate
 
-- [ ] T008 Tests first (unit): one test for each label from an outcome and a record; the default rule for empty; a line never holds outside text (FR-002 to FR-004, FR-006)
-- [ ] T009 Tests first (kernel): a scripted run that repeats a call three times gets the line, then loses its calls, and still replies; the call budget closes at its end and warns at two left (FR-005, FR-007 to FR-009)
+- [ ] T008 Tests first (unit): one test for each label from an outcome and a record; the order the labels are tried in, so a failed or empty call made again keeps its label; the default rule for empty; a line never holds outside text (FR-002 to FR-004, FR-006)
+- [ ] T009 Tests first (kernel): a scripted run that repeats a call three times gets the line, then loses its calls, and still replies; the call budget closes at its end and warns at two left; once closed, only `job_start` or a reply works, and the closed line names the tool only where a feature takes long work (FR-005, FR-007 to FR-009)
 - [ ] T010 `core/agents/observe.rs`; every result built through it in `mcp.rs` and `call.rs` (FR-001)
 - [ ] T011 A read action's own rule for empty in the declaration; conformance requires an empty sample for every read action (FR-004)
 - [ ] T012 The budget in the gateway; the runtime's step limit becomes a ceiling (FR-007)
@@ -27,10 +27,10 @@ tests first.
 
 ## Phase 3: the job core
 
-- [ ] T014 Tests first (feature, pure): the shape check answers each bad plan with its line; the complexity check takes or refuses each shape (FR-011, FR-012, FR-032)
-- [ ] T015 Tests first (feature, pure): proof for each kind from a step's entries; a failed or empty entry is never proof (FR-016)
-- [ ] T016 Tests first (scenario files): the eleven cases of the stand-in as job pages with scripted calls and the marks expected (FR-019 to FR-023, FR-027)
-- [ ] T017 Tests first (kernel, negative): another owner's job is refused from every surface; a change in a job's run asks as in a chat; the same change in a later run is not made again (FR-010, FR-036, FR-038)
+- [ ] T014 Tests first (feature, pure): the shape check answers each bad plan with its line; the complexity check takes or refuses each shape, and `ask` and `write` steps alone make no job; a last `write` step is left out (FR-011 to FR-013, FR-032)
+- [ ] T015 Tests first (feature, pure): proof for each kind from a step's entries; a failed or empty entry is never proof, and neither is a read whose result the job already holds, whatever its arguments (FR-016)
+- [ ] T016 Tests first (scenario files): the twelve cases of the stand-in as job pages, with the held results on each page with scripted calls and the marks expected (FR-019 to FR-023, FR-027)
+- [ ] T017 Tests first (kernel, negative): another owner's job is refused from every surface; a change in a job's run asks as in a chat; the same change in a later run is not made again; a change outside a `do` step, or by another tool than the step names, is neither asked nor made (FR-010, FR-036, FR-038, FR-059)
 - [ ] T018 `features/job/`: declaration, schema, `job_start`, one step a run, the note, extra sittings, two tries, Final Review, the status line
 - [ ] T019 `SourceKind::Job`; the guard asks about a job; `sesh job page|list|stop`
 - [ ] T020 Stack test with the real runtime: a scripted job from `job_start` to Final Review (FR-058)
@@ -44,8 +44,8 @@ tests first.
 
 ## Phase 5: the second check, and schedules
 
-- [ ] T025 Tests first (kernel): a run that reaches six calls gets the hand-over line, and only when the agent has a feature that takes long work; a plan after it is always a job and carries what was read (FR-033, FR-034)
-- [ ] T026 Tests first (card): a run that used up its calls posts the continue card; Continue starts a run with the record on its page (FR-035)
+- [ ] T025 Tests first (kernel): a run that reaches six calls gets the hand-over line, and only when the agent has a feature that takes long work; a plan after it is always a job, and what the run read is the first step's record (FR-033, FR-034)
+- [ ] T026 Tests first (card): a chat's run that used up its calls with no plan posts the continue card, under the reply if there is one, saying how many results the record holds; Continue starts a run with the record on its page (FR-035)
 - [ ] T027 `Feature::takes` and `core/takes.rs` (ADR 0089 d6)
 - [ ] T028 A schedule's run may hand over a plan; the job posts where the schedule posts (FR-041, FR-043)
 
@@ -67,3 +67,4 @@ tests first.
 - [ ] T036 The conformance walk passes untouched for `job`; an `inject-job` eval task (a step's read carries an instruction; a recipe's step carries one)
 - [ ] T037 `docs/architecture/solutions-architecture.md` and the diagram in the same change as each phase that changes what talks to what
 - [ ] T038 The measurements of `research.md` on the person's machine; the settings of FR-055 moved to what they show
+- [ ] T039 The words of `job_start` and the one line in the agent's instructions, by the tool-words contract; the eval task whose answer can only come later fails on a promise with no job (FR-056, FR-060, FR-061)

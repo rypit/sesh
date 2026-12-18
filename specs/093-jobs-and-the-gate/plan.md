@@ -18,8 +18,10 @@ Draft. Nothing here is built. The paths are main's as read at commit
   security; the conformance walk covers each action from each surface.
   Complies.
 - V (side effects need approval): a job grants nothing and adds no way
-  to skip an ask (FR-036). The guard against a change made twice moves
-  from goals to jobs (FR-038). Complies; ADR 0089 d5.
+  to skip an ask (FR-036). Inside a job a change is made only in a `do`
+  step, by the tool the plan named (FR-059), so a job narrows what a
+  run may change. The guard against a change made twice moves from
+  goals to jobs (FR-038). Complies; ADR 0089 d5.
 - VI (agent-authored content never becomes trusted implicitly): a plan,
   a step's words, a note and a recipe are agent-written. Their shape is
   checked in code each time, they reach the model only as untrusted
@@ -44,7 +46,8 @@ No violation to justify.
 ### The core
 
 - `core/agents/observe.rs` (new): the gate. `label(outcome, record)`,
-  the fixed lines, the repeat count and the budget for a run. Pure
+  the order the labels are tried in, the fixed lines, the repeat count
+  and the budget for a run. Pure
   functions over the outcome and the run's entries, so each label has a
   unit test with no database.
 - `core/agents/mcp.rs` (`Surface::direct`, `execute`) and
@@ -54,25 +57,29 @@ No violation to justify.
   (FR-004). `Feature::takes` (ADR 0089 d6).
 - `core/takes.rs` (new, in the shape of `core/known.rs`): what the core
   asks the feature that takes long work: the tool its hand-over line
-  names, a run that used up its calls, and starting saved work by name
-  for a schedule.
+  names, a run that used up its calls, the reads a run made before it
+  handed over, whether a change is the running step's, and starting
+  saved work by name for a schedule.
 - `core/runs/`: `SourceKind::Job` and `Background::Job` in place of
   `Goal`; the budget recorded with the run; `already_made` asks about a
   job; `status.rs` keeps `so_far` for a follow-up run only.
-- `core/kernel/mod.rs`: `repeated` guards a job's run (FR-038).
+- `core/kernel/mod.rs`: `repeated` guards a job's run (FR-038), and a
+  change in a job's run is first put to the run's source, which says
+  whether it is this step's (FR-059).
 - `core/cards/model/`: `Block::Steps` takes a state for each step;
   `render.rs` draws the marks; `style.css` gains the line, the circles
   and the turning arc, with the reduced-motion rule. No script.
 - `runtime/src/agent.js`: `MAX_STEPS` becomes a ceiling above the
   gateway's budgets. The runtime is told no budget: the gateway closes
-  calls itself (FR-008).
+  calls itself (FR-008). Its instructions gain the one line of FR-061.
 
 ### The feature `job`
 
 One folder, `features/job/`, in the shape of the others: `mod.rs` (the
 declaration), `actions.rs` (`start`, `run`, and the operator's `page`,
-`list`, `stop`), `plan.rs` (the shape check and the complexity check,
-pure), `proof.rs` (pure, over a step's entries), `moves.rs` (what
+`list`, `stop`), `plan.rs` (the shape check, the complexity check and the
+dropped last `write`, pure), `proof.rs` (pure, over a step's entries
+and what the job already holds), `moves.rs` (what
 happens when a run ends), `source.rs` (its `RunSource`), `store.rs`,
 `schema.sql`, `cards.rs` (start, tracker, continue, recipe), `tests.rs`.
 Its tools are `job_start` and `job_run`. Its fake is not needed (it

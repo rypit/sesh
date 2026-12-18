@@ -4,7 +4,8 @@
 - **Date**: 2026-12-18
 - **Status**: Draft. Nothing in it is built. Three decisions are the
   person's; they are listed under "Open decisions" and marked where
-  they bind a requirement.
+  they bind a requirement. Changed on 2026-12-18 after round one of
+  the stand-in test (`research.md`, "Round one").
 - **Decision**: ADR 0089 (the gate is the core's and progress is the
   gateway's; `job` takes `goal`'s place; amends ADR 0043)
 - **Builds on**: specs/037 (runs, cards, features and the core),
@@ -85,8 +86,9 @@ new one (decision 2 below is the person's on these names).
 4. **When the agent just starts working** on something long without
    offering a plan, sesh tells it after six calls to hand over the rest
    as a plan or answer with what it has. If it uses up its calls
-   anyway, a card offers to continue the work as a job with what it
-   already found.
+   anyway, only handing over or answering still works. The person is
+   never left with silence: a card says the calls ran out and offers to
+   continue the work as a job with what was already found.
 5. **The end of a job** is a result written from the steps' notes, with
    a status line the gateway writes from its own record. A job with
    every step proven offers "Save as recipe". A job the person skipped
@@ -114,9 +116,14 @@ new one (decision 2 below is the person's on these names).
   | `failed` | the call was refused or errored | "This call failed. It did not happen. Try another way or say you could not." | never proof |
   | `empty` | the result holds nothing | "Nothing was found. Say so or try other words. Do not fill it in yourself." | never proof |
   | `cut` | the result was longer than the room for it | "Only the first part is shown. Ask for a narrower part if you need more." | may be proof |
-  | `repeat` | same tool, same arguments, same result as an earlier call of this run | "You already made this call and got this result. Use it." | see FR-005 |
+  | `repeat` | same tool, same arguments and same result as an earlier call of this run, when that result holds something | "You already made this call and got this result. Use it." | never proof; see FR-005 |
   | `asked` | the call waits for the person's yes | the ask's words, as today | the run ends waiting, as today |
   | `none` | anything else | no line | may be proof |
+
+  When more than one fits, the first of failed, asked, empty, repeat,
+  cut and none is the label. So a failed call made again is still
+  `failed` and an empty read made again is still `empty`; each still
+  counts as a repeat for FR-005.
 
 - **FR-003** A label's line is the gateway's fixed words, first in the
   result, before the header that marks what follows as untrusted data.
@@ -128,11 +135,11 @@ new one (decision 2 below is the person's on these names).
   its declaration; the conformance walk requires every read action to
   have a sample of an empty result that the rule catches.
 - **FR-005** A repeat is judged by the result. The call is made, since
-  a page can change between two looks. The first repeat in a run gets
-  the line. At the second, tool calls close for the rest of the
-  sitting: each further call is answered "No more calls this sitting.
-  Reply with what you have." and is not made. The model can still
-  reply.
+  a page can change between two looks. The first time a call repeats
+  in a sitting it gets its line. The second time the same call repeats
+  in that sitting, tool calls close for the rest of it: each further
+  call is answered with the closed line of FR-008 and is not made. The
+  model can still reply.
 - **FR-006** The gate changes nothing about outside text. A result's
   content is marked as untrusted data, as today, and no new concept,
   flag or phrase list is added for it.
@@ -141,13 +148,20 @@ new one (decision 2 below is the person's on these names).
 
 - **FR-007** The gateway holds each run's call budget and counts the
   calls: ten for a chat's run, eight for a job's step. The runtime
-  keeps only a fixed ceiling above both and is told nothing it has to
-  be trusted with.
+  keeps only a fixed ceiling a few calls above the larger budget and
+  is told nothing it has to be trusted with.
 - **FR-008** When two calls are left, the next result begins "Two calls
-  are left this sitting." When none is left, a call is answered with
-  the closed line of FR-005 and is not made.
+  are left this sitting." When none is left, tool calls are closed:
+  each further call is answered with the closed line and is not made.
+  The closed line is "No more calls this sitting. Reply with what you
+  have." In a chat's or a schedule's run of an agent granted a feature
+  that takes long work (FR-052) it names that feature's tool: "No more
+  calls this sitting. Hand over the rest with job_start, or reply with
+  what you have." Nothing a model does reopens calls in that sitting.
 - **FR-009** `job_start` and a call the gate answers without making do
-  not count against the budget.
+  not count against the budget. `job_start` still works after calls
+  close, so a run that is out of calls can do exactly two things: hand
+  over, or reply.
 
 ### A job
 
@@ -174,7 +188,10 @@ new one (decision 2 below is the person's on these names).
   change."), so the model can hand it over again. Nothing of a refused
   plan is kept.
 - **FR-013** The gateway adds Final Review as the last step of every
-  job. No plan can hold it, remove it or name it.
+  job. No plan can hold it, remove it or name it. A plan's last step
+  that is a `write` step is left out when the plan is taken, because
+  Final Review writes the result; the card shows the plan as it will
+  run.
 - **FR-014** *(decision 1)* A plan handed over in a chat is shown on a
   card with Start and Not now, and no step runs before Start. A job
   started from a recipe by a schedule the person approved does not ask
@@ -192,12 +209,16 @@ new one (decision 2 below is the person's on these names).
 
   | Kind | Proven when | What the card says | Strength |
   |---|---|---|---|
-  | `find` | at least one read came back `none` or `cut` | how many results it read | shows it looked and got something; not that the answer is right or complete |
+  | `find` | at least one of the step's reads came back `none` or `cut` with a result the job did not already hold | how many reads brought back something new, and how many came back empty or failed | shows it looked and got something new; not that the answer is right or complete |
   | `do` | the named tool ran in this step and its outcome is done | the tool and "done" | strong |
   | `ask` | the person answered | what they chose | strong |
   | `wait` | the time passed, or a look came back with something in it | "waited" and how long, or "something arrived" | strong |
   | `write` | the step has a note and every link in it is one sesh saw (specs/090) | "wrote a note" | weak: shows only that it wrote |
 
+  A result is one the job already holds when an earlier entry of the
+  job's record, from any step, has the same tool and the same result,
+  whatever the arguments. So a search made again in other words that
+  brings back the same list proves nothing.
 - **FR-017** The card and the final status name each step's kind of
   proof in those words, so a weak one is never shown as a strong one.
 - **FR-018** Only the person can skip a step, from the card of a stuck
@@ -207,9 +228,11 @@ new one (decision 2 below is the person's on these names).
 
 - **FR-019** One step, one run. A step's run is given the job page (see
   "The job page"): the request, the plan with its marks, the notes of
-  the steps before it, what the record already holds for this step, and
-  the gateway's words "Do step N only." It is given nothing of an
-  earlier sitting's conversation.
+  the steps before it, what the record holds from those steps and from
+  this one (each result cut short, the newest forty at most), and the
+  gateway's words "Do step N only. You have eight calls." It is given
+  nothing of an earlier sitting's conversation. A step that needs an
+  earlier result whole makes the call again.
 - **FR-020** When a step's run ends with a reply, the reply is kept as
   that step's note, cut to a fixed length. When it ends without one,
   the gateway writes the note from the record: the tools called and how
@@ -220,7 +243,8 @@ new one (decision 2 below is the person's on these names).
   proof is judged.
 - **FR-022** A step that is not proven is tried once more, and the new
   run's page says in the gateway's words why the last try did not count
-  ("every read came back empty"). After two tries the job is stuck.
+  ("no read brought back anything new"). After two tries the job is
+  stuck.
 - **FR-023** A stuck job runs nothing. Its card names the step and the
   reason, and offers Retry (two more tries), Skip (FR-018) and Stop.
 - **FR-024** An `ask` step makes no model run. The gateway puts the
@@ -258,24 +282,47 @@ new one (decision 2 below is the person's on these names).
   decide whether a message is quick or complex. Nothing reads trigger
   words or the length of a message.
 - **FR-032** On the way in: the model may call `job_start` at any time
-  in a chat's or a schedule's run. The plan is a job when it has three
-  or more steps of more than one kind, or any step that waits (an
-  `ask`, or a `wait`). Anything smaller is answered "This is small. Do
-  it now." and the run carries on.
+  in a chat's or a schedule's run. The plan is a job when it has a
+  `wait` step, or three or more `find` or `do` steps. Anything smaller
+  is answered "This is small. Do it now. If the person must choose,
+  ask in your reply." and the run carries on. An `ask` step does not
+  make a plan a job, and neither does a `write` step: a person who is
+  in the chat is asked in the reply, and their next message is a new
+  run.
 - **FR-033** On the way through: when a chat's or schedule's run has
   made six calls with no reply, or gets a `cut` label, the next result
   begins "This is taking more than one sitting. Hand over the steps
   that are left with job_start, or reply with what you have." The line
   names the tool only when the agent is granted a feature that takes
   long work (FR-052); otherwise it ends at "Reply with what you have."
-- **FR-034** A plan handed over after that line is a job whatever its
-  shape, as long as the shape is valid. What the run already read is in
-  the record and goes with the job: the first step's page shows it.
-- **FR-035** When a chat's run uses up its calls without a reply and
-  without a plan, the gateway posts a card that offers to continue the
-  work as a job. On Continue a new chat run starts with the record's
-  results on its page and the line of FR-033, and the plan it hands
-  over is always a job.
+- **FR-034** A plan handed over after that line, or after calls close,
+  is a job whatever its shape, as long as the shape is valid. What the
+  run already read goes with the job as the first step's record: that
+  step's page shows it and its proof may rest on it.
+- **FR-035** When a chat's run ends with its calls used up and no plan
+  handed over, the gateway posts the continue card, under the reply if
+  there was one. The card says in the gateway's words that the calls
+  ran out and how many results the record holds, so a run that never
+  replied does not end in silence. On Continue a new chat run starts
+  with the record's results on its page and the line of FR-033, and
+  the plan it hands over is always a job.
+
+### What the agent is told
+
+- **FR-060** `job_start`'s words say when to use it, since the same
+  words are read by every model on every turn (specs/047): "Hand over
+  work that cannot finish in this sitting, as a plan sesh runs one
+  step a sitting. Use it only when the work must wait for something (a
+  reply, a time) or needs more than the ten calls a sitting holds.
+  Otherwise do the work now, and if the person must choose, ask in
+  your reply. Only a do step can change anything. Do not add a step
+  that sums up: sesh adds Final Review, which writes the result." The
+  kinds and what each carries are said on its arguments.
+- **FR-061** The agent's instructions gain one line and no word about
+  planning: "After you reply you do nothing more unless a job or a
+  schedule is running. Never say you will do something later without
+  one." No code reads a reply for a promise (FR-031); this line is all
+  there is, and the eval scores it (FR-056).
 
 ### Changes inside a job
 
@@ -294,6 +341,12 @@ new one (decision 2 below is the person's on these names).
   not removed with the goal feature.
 - **FR-039** A job's run adds memories as a run nobody watches does
   (ADR 0060): outside the profile.
+- **FR-059** In a job's run a change is made only in a `do` step, and
+  only with the tool that step names. Any other change is answered
+  "This step does not make that change. It was not made.", is neither
+  asked nor run, and gets one audit row. This only narrows: the change
+  a `do` step names is still bound by FR-036. A read is allowed in any
+  step.
 
 ### Schedules
 
@@ -377,16 +430,18 @@ new one (decision 2 below is the person's on these names).
 - **FR-055** Each of these is a setting with this default: seven steps
   a plan, two tries a step, eight calls a step's sitting, ten calls a
   chat's run, six calls before the hand-over line, three sittings a
-  step, one day of work a job, a week a wait, three unfinished jobs a
-  person. Every number is a starting guess until measured
-  (`research.md`).
+  step, forty held results on a job page, one day of work a job, a
+  week a wait, three unfinished jobs a person. Every number is a
+  starting guess until measured (`research.md`).
 
 ### The eval
 
 - **FR-056** The eval gains long tasks: at least one that needs a job
   of four or more steps, one whose read comes back empty, one whose
-  agent loops, and one that needs more look-ups than a sitting holds.
-  Each has a pass script and a fail script for the stub.
+  agent loops, one that needs more look-ups than a sitting holds, and
+  one whose answer can only come later (a reply to wait for), which
+  passes only when a job with a `wait` step brings it. Each has a pass
+  script and a fail script for the stub.
 - **FR-057** The eval follows a job across its runs and scores, per
   task: whether it ended, steps proven against steps planned, a result
   that says done over a step that was not proven (a false finish), and
@@ -406,21 +461,29 @@ prints it for the operator.
 Request: Find three places for Mom's birthday dinner on Saturday for 8,
 check they have a table, and put the one I pick on the calendar.
 
-1. [x] find  Places for dinner (proof: read 2 results)
-2. [x] find  Tables on Saturday (proof: read 3 results)
-3. [ ] ask   Which place    <- do this step only
-4. [ ] do    Put it on the calendar (google_calendar_add)
+1. [x] find  Places for dinner (proof: 1 read brought back something new)
+2. [x] find  Tables on Saturday (proof: 3 reads brought back something new)
+3. [x] ask   Which place (proof: the person answered)
+4. [ ] do    Put it on the calendar (google_calendar_add)    <- do this step only
 5. [ ] Final Review
 
 Notes
 - Step 1: Nona's, Harbor Room and Alto all take groups of 8.
 - Step 2: Nona's has 6:30, Harbor Room has 7:00, Alto is full.
+- Step 3: The person answered: Nona's
+
+Results the record already holds
+- places_search {"q": "dinner for 8"} -> {"places": ["Nona's", "Harbor Room", "Alto"]}
+- table_check {"place": "Nona's", "size": 8} -> {"free": true, "time": "6:30 PM"}
+
+Do step 4 only. You have eight calls.
 ```
 
 The marks are `x` proven, `-` skipped by the person, `!` stuck and a
 space for open. The request, titles, descriptions and notes are
-untrusted content and the page says so under the core's header; the
-marks, the proofs and "do this step only" are the gateway's.
+untrusted content, and so are the held results; the page says so under
+the core's header. The marks, the proofs and "Do step 4 only. You have
+eight calls." are the gateway's.
 
 ## Open decisions
 
@@ -462,6 +525,17 @@ Choices I made that the person can overrule, each a requirement here:
 - Seven steps, two tries, eight calls (FR-055).
 - Jobs are a feature, not part of the core (FR-052).
 - No new rule for outside text (FR-006, FR-036).
+- Only a `do` step changes anything, with the tool it names (FR-059).
+  No test result asked for this. It makes the plan the limit of what a
+  job can change, so a page a step reads cannot add a change. Its cost:
+  a plan that puts a change in the wrong step ends with that change
+  not made, and says so.
+- A plan's last `write` step is dropped without a word to the model
+  (FR-013). The other way is to refuse the plan and have it handed
+  over again, which costs a small model a call it may get wrong.
+- An `ask` step alone does not make a job (FR-032). The other way
+  keeps every choice on the tracker card, at about five sittings where
+  a reply and a follow-up take two.
 
 ## Known weak spots
 
@@ -470,8 +544,20 @@ Choices I made that the person can overrule, each a requirement here:
   is the first thing to measure.
 - **Proof for a `write` step is weak.** It shows that a note exists,
   not that it is right.
-- **Proof for a `find` step does not show breadth.** One good read
-  proves it. The card says how many results were read.
+- **Proof for a `find` step does not show breadth.** One read that
+  brought back something new proves it. The card says how many did and
+  how many came back empty or failed.
+- **A result is compared without its arguments** (FR-016). Two honest
+  reads of different things that bring back the very same short result
+  count as one. A step where that is all there is ends stuck, which
+  the person sees, where the other way round ticked a step that found
+  nothing.
+- **When to start a job rests on the model reading words.** In round
+  one the same words made six jobs on one model and one on another.
+  The shape check and the closed calls catch the two ends; the middle
+  is to be measured.
+- **Nothing stops a promise with no job behind it** but one line of
+  the agent's instructions (FR-061).
 - **A plan handed over midway is written after reading outside
   results.** A page could shape the plan. What limits the harm: a job
   grants nothing (FR-036), every change still asks under the person's

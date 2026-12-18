@@ -1,7 +1,8 @@
 # 0089. The gate reads every result, and a job is proven by the record
 
 - **Status**: Proposed
-- **Date**: 2026-12-18
+- **Date**: 2026-12-18 (d2, d4, d5 and d8 changed the same day, after
+  round one of the stand-in test; `research.md` of the spec)
 - **Feature**: specs/093-jobs-and-the-gate
 - **Supersedes / Amends**: ADR 0043 (the run kinds; what a feature may
   declare; where a tool result is built), ADR 0060, 0069 and 0087 where
@@ -43,7 +44,8 @@ model (a plan written after reading outside text).
    on a change, is unchanged.
 2. **The gateway owns the count of calls in a run.** It closes calls at
    the budget and at the second repeat, by answering without making
-   them. The runtime keeps only a fixed ceiling; nothing it counts is
+   them. Once closed, only a hand-over or a reply works; a line that
+   asks the model to stop is advice, and one model ignored it. The runtime keeps only a fixed ceiling; nothing it counts is
    relied on.
 3. **Long work is a job, and `job` is a feature.** It takes the place of
    `goal`, which is removed whole with no migration (ADR 0043 d30). The
@@ -51,14 +53,18 @@ model (a plan written after reading outside text).
    feature is in the core: the gate, the budget, the run kind, and the
    guard of d5.
 4. **Progress is the gateway's.** A step is marked proven only from the
-   gateway's record of that step's runs, by a rule for its kind. No
+   gateway's record of that step's runs, by a rule for its kind. A read
+   counts only when it brought back something the job did not already
+   hold. No
    action and no reply lets an agent mark, finish or skip a step; only
    the person skips. Final Review is the gateway's check followed by a
    run with no tools.
 5. **A job grants nothing.** A change in a job's run is authorised,
    gated, asked and audited as the same change in a chat's run, under
    the person's standing rules as they are. A plan, a recipe and a
-   press of Start are never a yes to a change. The guard against a
+   press of Start are never a yes to a change. Inside a job a change is
+   made only in a `do` step, by the tool the plan named for it, so a
+   job narrows what a run may change and never widens it. The guard against a
    change made twice across runs, which main has for a goal, is the
    job's.
 6. **The core names no feature when it hands work over.** A feature
@@ -74,7 +80,8 @@ model (a plan written after reading outside text).
    card shows them only as `Outside`. A recipe is saved only on the
    person's press, from a job whose every step was proven.
 8. **Quick and complex are told apart in code, with no model call.**
-   Once from the plan's shape when the model offers one, and once from
+   Once from the plan's shape when the model offers one (a job has a
+   wait, or three or more steps that read or change), and once from
    the gateway's count when it doesn't. No message is classified before
    its run.
 9. **A wait is the gateway's.** It repeats one read the plan names, on
@@ -99,11 +106,13 @@ model (a plan written after reading outside text).
   d5, the person's rules on every change, and the plan shown on a card
   before it starts (the spec's decision 1).
 - Nothing checks the reply of a quick run. The gate tells the model
-  what happened; whether it says so is to be measured.
+  what happened; whether it says so is to be measured. A promise of
+  later work with no job behind it is the same weakness.
 - The goal feature, its tables, cards, tools and words are gone, and
   the ADRs that name a goal's run are read as a job's.
-- The runtime's instructions lose their words about goals and gain
-  none about planning: the plan is a tool.
+- The runtime's instructions lose their words about goals and gain one
+  line: nothing happens after a reply unless a job or a schedule is
+  running. They gain none about planning: the plan is a tool.
 
 ## Alternatives considered
 

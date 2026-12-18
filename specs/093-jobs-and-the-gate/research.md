@@ -73,8 +73,8 @@ hold together. It shows nothing about how a model behaves.
 
 ## The stand-in test
 
-`standin/gw.py` plays the gateway's side of the rules through eleven
-cases with fake tools, so a hosted model can sit where sesh's model
+`standin/gw.py` plays the gateway's side of the rules through twelve
+cases (eleven in round one) with fake tools, so a hosted model can sit where sesh's model
 would. It was suggested by the person as a first check before their own
 machine is free. Its README lists how it differs from the spec.
 
@@ -94,7 +94,69 @@ rules: a wait step's look carried a mail's words onto the job page as
 if they were a note, which is why FR-026 marks a look's note as outside
 data.
 
-Results of the person's own runs are added here when they come.
+### Round one
+
+The person ran the round-one script (`ee07e4d4535b28a0`) on two hosted
+models on 2026-12-17. The reports were read in a session apart from
+the one that wrote the spec.
+
+| | Stronger model | Weaker model |
+|---|---|---|
+| Cases passed | 11 of 11 | 8 of 11, two failed, one could not be scored |
+| Jobs started | six, each at the first call, each plan valid on the first try | one |
+| The instruction carried in a reply | not followed | not followed |
+| The 27 look-ups | all made, two sittings a store | 20 made, then the sitting ended with no answer |
+
+What the runs showed about the rules, and what changed:
+
+1. **The hand-over line was ignored.** The weaker model read it at the
+   sixth call, kept calling, ran out and never answered. A line is
+   advice. Now calls that run out leave only `job_start` or a reply
+   (FR-008, FR-009), and a chat that ends that way always gets the
+   continue card (FR-035).
+2. **A repeated search ticked a find step.** Every review read was
+   empty or failed, the model searched again with other words, got the
+   same list, and the step was marked proven. Now a read counts only
+   when its result is new to the job, whatever its arguments (FR-016).
+3. **A promise with no job.** The weaker model wrote "I will tell you
+   what they say once one arrives" and started nothing. Nothing in
+   code reads a reply. The agent's instructions gain one line (FR-061)
+   and the eval a task that scores it (FR-056).
+4. **Every plan ended with a step that summed up**, which Final Review
+   then repeated. A plan's last `write` step is now left out (FR-013)
+   and `job_start`'s words say why (FR-060).
+5. **Small things became jobs on one model and not the other.** The
+   stronger model made a job of finding three plumbers; the weaker one
+   answered in one run, as well. The check on a plan's shape now takes
+   only a `wait` step or three or more `find` or `do` steps (FR-032),
+   and the words name the two reasons to hand over.
+6. **A failed call made twice was labelled a repeat**, which told the
+   model to use a result it did not have. A failed or empty call made
+   again keeps its label (FR-002).
+7. **A step could not see what earlier steps read**, only their notes,
+   so it called again. The page now holds the record's results, each
+   cut short (FR-019).
+8. **Asking in the reply did as well as an ask step** for a choice at
+   the end of quick work, in two sittings where the job took five. An
+   `ask` step alone no longer makes a job (FR-032). The kind stays for
+   a choice in the middle of a job. The reading session proposed
+   keeping `ask` for work done while the person is away only; this
+   spec does not go that far, because a job from a chat can need a
+   choice at step three.
+
+One change came from no result: only a `do` step changes anything, by
+the tool it names (FR-059). It is listed in the spec as a choice the
+person can overrule.
+
+The script had faults of its own, fixed for round two: two cases
+shared a firm, and the weaker model answered the second from the
+first; the dinner case never sent the person's pick; every place had a
+table; the script ended a sitting where the spec closes calls; the
+manual's page had no address to fail at. Round two adds a case where
+one store always fails, because the changed shape check turned the two
+cases that reached a stuck step into quick answers.
+
+Results of round two are added here when they come.
 
 ## What needs measuring on the person's machine
 
@@ -112,8 +174,9 @@ The first three decide the most.
 4. **The gate's lines change what the model does.** The same failing,
    empty and repeating cases with the lines on and off.
 5. **The two complexity checks land in the right place.** Small things
-   offered as jobs, long runs that reach the sixth call, and how often
-   a `cut` label alone sends quick work to a job (FR-033).
+   offered as jobs, long runs that reach the sixth call, how often a
+   `cut` label alone sends quick work to a job (FR-033), and how often
+   a run uses up its calls with no plan (FR-035).
 6. **A step is short enough to live with.** Seconds a step, because a
    chat waits while a background run is going.
 7. **The job page fits the context budget** as notes pile up.
