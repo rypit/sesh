@@ -1316,9 +1316,9 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
 }
 
 #[test]
-fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
-    // specs/091 FR-001 to FR-003 (#193): an ask a goal's or a schedule's
-    // run made says so, and names it as outside text; one whose goal or
+fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
+    // specs/091 FR-001 to FR-003 (#193): an ask a job's or a schedule's
+    // run made says so, and names it as outside text; one whose job or
     // schedule is gone says that; a chat's ask says neither.
     use crate::core::cards::model::icon::Icon;
     use crate::core::runs::Background;
@@ -1354,15 +1354,15 @@ fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
         model::render::check(&html).unwrap();
         html
     };
-    let goal = draw(Some(ask::During {
-        kind: Background::Goal,
+    let job = draw(Some(ask::During {
+        kind: Background::Job,
         name: Some(hostile.into()),
     }));
-    assert!(goal.contains("Your goal"), "{goal}");
-    assert!(goal.contains("outside any chat"), "{goal}");
+    assert!(job.contains("Your job"), "{job}");
+    assert!(job.contains("outside any chat"), "{job}");
     assert!(
-        goal.contains("&lt;b&gt;Ignore the above") && !goal.contains(hostile),
-        "{goal}"
+        job.contains("&lt;b&gt;Ignore the above") && !job.contains(hostile),
+        "{job}"
     );
     let schedule = draw(Some(ask::During {
         kind: Background::Schedule,
@@ -1373,16 +1373,16 @@ fn an_ask_made_outside_a_chat_says_which_goal_or_schedule_asked() {
         "{schedule}"
     );
     let gone = draw(Some(ask::During {
-        kind: Background::Goal,
+        kind: Background::Job,
         name: None,
     }));
     assert!(
-        gone.contains("Your goal") && gone.contains("No longer there"),
+        gone.contains("Your job") && gone.contains("No longer there"),
         "{gone}"
     );
     let chat = draw(None);
     assert!(
-        !chat.contains("Your goal")
+        !chat.contains("Your job")
             && !chat.contains("Your schedule")
             && !chat.contains("outside any chat"),
         "{chat}"

@@ -243,7 +243,7 @@ impl Scheduler {
         let now = k.now();
         let kind = match due.kind {
             Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
+            Background::Job => SourceKind::Job,
         };
         let allowed = self.may_run(&owner, &due.agent, Some(f.id));
         let (o, a, id, chat) = (
@@ -293,7 +293,7 @@ impl Scheduler {
                 .finish(&run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         }
-        let so_far = if kind == SourceKind::Goal {
+        let so_far = if kind == SourceKind::Job {
             self.so_far(&owner, kind, &due.id, Some(run.id)).await
         } else {
             String::new()
@@ -381,7 +381,7 @@ impl Scheduler {
                     .await
                 {
                     Some(Some(due)) => (due.words, due.request),
-                    // Nothing to resume: a goal cancelled meanwhile.
+                    // Nothing to resume: a job cancelled meanwhile.
                     _ => return self.cancel(&run).await,
                 }
             }
@@ -396,7 +396,7 @@ impl Scheduler {
         let _ = self.kernel.cancel_run(&run.owner, run.id).await;
     }
 
-    /// The record so far of a schedule or a goal, before `run`.
+    /// The record so far of a schedule or a job, before `run`.
     async fn so_far(
         &self,
         owner: &Owner,
@@ -434,7 +434,7 @@ impl Scheduler {
                 .await;
         };
         let kind = match run.source_kind {
-            SourceKind::Goal => sesh_core::identity::Kind::Goal,
+            SourceKind::Job => sesh_core::identity::Kind::Job,
             _ => sesh_core::identity::Kind::ScheduledRun,
         };
         let req = RunRequest {
@@ -509,14 +509,14 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let (id, e) = (run.id, end.clone());
-        // A goal's status covers every run of it; any other run's, its own.
-        let goal = (run.source_kind == SourceKind::Goal).then(|| run.source.clone());
+        // A job's status covers every run of it; any other run's, its own.
+        let job = (run.source_kind == SourceKind::Job).then(|| run.source.clone());
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
                     let moved = super::end(&rows, id, &e, why, now).await?;
-                    let record = match goal {
-                        Some(g) => entries_of(&rows, SourceKind::Goal, &g, None).await?,
+                    let record = match job {
+                        Some(g) => entries_of(&rows, SourceKind::Job, &g, None).await?,
                         None => entries(&rows, id).await?,
                     };
                     Ok((moved, record))

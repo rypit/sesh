@@ -610,7 +610,7 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
 /// - the chat app's own words: Open WebUI names a message's attached
 ///   files, and the event that shows them, `files` (the seam to Open WebUI
 ///   and the chat relay, which sends that event);
-/// - what starts a run (ADR 0043 d7: a chat, a schedule or a goal), the
+/// - what starts a run (ADR 0043 d7: a chat, a schedule or a job), the
 ///   core's own vocabulary for its runs, in `core/runs/`;
 /// - the icon font's own name for an icon (`schedule`, a clock).
 ///
@@ -632,7 +632,7 @@ const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
             "core/cards/model/icon.rs",
         ],
     ),
-    ("\"goal\"", &["core/runs/mod.rs", "core/runs/source.rs"]),
+    ("\"job\"", &["core/runs/mod.rs", "core/runs/source.rs"]),
 ];
 
 /// Every break of the gateway's layers (ADR 0043 d1, d17):

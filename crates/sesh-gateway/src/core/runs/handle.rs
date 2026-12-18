@@ -9,7 +9,7 @@
 //!   d19), or settled without one (declined, expired, given up), so the
 //!   source may carry on by itself.
 //! - [`Cx::cancel_runs`]: ends every queued or running run of one of the
-//!   feature's schedules or goals and withdraws the asks its runs wait on;
+//!   feature's schedules or jobs and withdraws the asks its runs wait on;
 //!   nothing it was doing changes anything afterwards, and no run follows.
 //! - [`Cx::tell`]: a note in the person's chat with an agent, in the
 //!   feature's fixed words and with one of its cards, posted by the core
@@ -111,7 +111,7 @@ impl Cx<'_> {
     }
 
     /// Cancels every queued or running run of this feature's schedule or
-    /// goal `id`, and withdraws every ask its runs still wait on: nothing
+    /// job `id`, and withdraws every ask its runs still wait on: nothing
     /// they did changes anything afterwards, and no run follows them. How
     /// many runs it ended. An agent's call may, only as the stored call of
     /// the person's yes (a schedule cancelled on the person's answer).
@@ -121,7 +121,7 @@ impl Cx<'_> {
         }
         let source_kind = match kind {
             Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
+            Background::Job => SourceKind::Job,
         };
         let (k, f) = (source_kind.as_str(), self.feature().id);
         let n = self
@@ -192,8 +192,8 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// What every run of this feature's schedule or goal `id` came to,
-    /// from their record alone (a goal's status line on its card and in
+    /// What every run of this feature's schedule or job `id` came to,
+    /// from their record alone (a job's status line on its card and in
     /// its status): never from an agent's reply.
     pub async fn record_status(
         &self,
@@ -202,7 +202,7 @@ impl Cx<'_> {
     ) -> Result<super::Status, Refusal> {
         let source_kind = match kind {
             Background::Schedule => SourceKind::Schedule,
-            Background::Goal => SourceKind::Goal,
+            Background::Job => SourceKind::Job,
         };
         let entries = self
             .rows

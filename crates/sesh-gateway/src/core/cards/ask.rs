@@ -48,7 +48,7 @@ const RULE_NOTE: Words = Words::new(
     "A rule covers every call of this action within that scope, whatever else the call says, for 90 days.",
 );
 
-/// Under the question of an ask a goal's or schedule's run made: the
+/// Under the question of an ask a job's or schedule's run made: the
 /// person is answering away from the chat the work started in.
 const DURING: Words =
     Words::new("Your agent asked this while working on its own, outside any chat.");
@@ -143,7 +143,7 @@ pub(in crate::core) struct AskFile {
     pub size: i64,
 }
 
-/// The goal or schedule whose run made an ask, outside any chat
+/// The job or schedule whose run made an ask, outside any chat
 /// (specs/091).
 #[derive(Clone, Debug)]
 pub(in crate::core) struct During {
@@ -171,7 +171,7 @@ pub(in crate::core) struct AskView<'a> {
     /// reference a field holds (a field may hold a list of them); `None`
     /// for a reference that names none (gone, expired, another's).
     pub files: Vec<Option<AskFile>>,
-    /// The goal or schedule whose run asked; `None` for a chat's ask.
+    /// The job or schedule whose run asked; `None` for a chat's ask.
     pub during: Option<During>,
 }
 
@@ -395,10 +395,10 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         let shown = shown_as(d.kind, &Value::String(d.value.clone()));
         facts.push(Fact::new(d.label.clone(), shown));
     }
-    // Which goal or schedule asked, before anything else (specs/091).
+    // Which job or schedule asked, before anything else (specs/091).
     if let Some(d) = &v.during {
         let label = match d.kind {
-            crate::core::runs::Background::Goal => Words::new("Your goal"),
+            crate::core::runs::Background::Job => Words::new("Your job"),
             crate::core::runs::Background::Schedule => Words::new("Your schedule"),
         };
         let value = match &d.name {
@@ -722,7 +722,7 @@ impl Kernel {
         .flatten()
     }
 
-    /// Which goal or schedule a run is one of, named by the feature whose
+    /// Which job or schedule a run is one of, named by the feature whose
     /// source made it due, read as the person in a transaction of theirs
     /// that is always rolled back; `None` for a chat's run (specs/091).
     async fn during_of(&self, o: &Opened, run: &crate::core::runs::Run) -> Option<During> {

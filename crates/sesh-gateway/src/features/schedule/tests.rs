@@ -301,7 +301,7 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
         !html.contains("holds more than the summary shows"),
         "{html}"
     );
-    // A chat's ask names no goal or schedule (specs/091 FR-003).
+    // A chat's ask names no job or schedule (specs/091 FR-003).
     assert!(!html.contains("outside any chat"), "{html}");
     assert_eq!(count(&w, "SELECT count(*) FROM schedules").await, 0);
     // No standing rule can allow it, and nobody makes one without the yes.

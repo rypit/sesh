@@ -1030,8 +1030,8 @@ const RUN_WORDS: Words = Words::new("This is a probe run. Do what the request sa
 
 fn due_of(r: &crate::core::data::Row) -> Due {
     Due {
-        kind: if r.get::<_, String>("kind") == "goal" {
-            Background::Goal
+        kind: if r.get::<_, String>("kind") == "job" {
+            Background::Job
         } else {
             Background::Schedule
         },
@@ -1101,11 +1101,11 @@ impl RunSource for Runs {
         e: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>> {
         Box::pin(async move {
-            // A goal waits on its ask, and is due again after a failure;
+            // A job waits on its ask, and is due again after a failure;
             // anything else has run.
             let state = match (&e.kind, &e.end) {
-                (Background::Goal, End::Waiting(_)) => "waiting",
-                (Background::Goal, End::Failed) => "due",
+                (Background::Job, End::Waiting(_)) => "waiting",
+                (Background::Job, End::Failed) => "due",
                 _ => "ran",
             };
             let r = cx

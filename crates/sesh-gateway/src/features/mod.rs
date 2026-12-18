@@ -17,7 +17,6 @@ use crate::core::declare::Feature;
 pub mod browser;
 pub mod docs;
 pub mod files;
-pub mod goal;
 pub mod google_calendar;
 pub mod google_contacts;
 pub mod google_docs;
@@ -49,7 +48,6 @@ pub static REGISTRY: &[&Feature] = &[
     &files::FILES,
     &browser::BROWSER,
     &schedule::SCHEDULE,
-    &goal::GOAL,
     &google_calendar::GOOGLE_CALENDAR,
     &google_docs::GOOGLE_DOCS,
     &google_mail::GOOGLE_MAIL,
@@ -248,8 +246,7 @@ mod tests {
                     Does::Read => None,
                 })
         };
-        assert_eq!(confirms("goal", "start"), Some(true));
         assert_eq!(confirms("schedule", "propose"), Some(true));
-        assert_eq!(confirms("goal", "status"), None, "a read says nothing");
+        assert_eq!(confirms("schedule", "list"), None, "a read says nothing");
     }
 }

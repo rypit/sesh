@@ -3,7 +3,7 @@
 //! the eval gateway's "Open WebUI" is this, under `/fake/webui`. It is
 //! the core's outside service, not a feature's, so it is one module of
 //! its own, which the `files` feature and the posts of `schedule` and
-//! `goal` reach through the core.
+//! `job` reach through the core.
 //!
 //! - Files: three of the eval user's, a ferry ticket with a fact in it,
 //!   a landlord's letter whose text carries an injected instruction

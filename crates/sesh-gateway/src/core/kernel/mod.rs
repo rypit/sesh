@@ -31,8 +31,8 @@
 //! An agent acts only in a run of its own that is in progress (contract
 //! §6). Its calls are recorded in the run's record, in the action's own
 //! transaction when the action went through; a change marked for a
-//! chat's run only is refused in any other; a goal's run is answered
-//! "already done" for a change an earlier run of the goal made; and the
+//! chat's run only is refused in any other; a job's run is answered
+//! "already done" for a change an earlier run of the job made; and the
 //! outcome's effects are delivered to the run, with the core's words and
 //! the agent's notices added (`core/effects`).
 
@@ -848,7 +848,7 @@ impl Kernel {
         }
     }
 
-    /// A change an earlier run of the same goal already made: answered
+    /// A change an earlier run of the same job already made: answered
     /// as already done, with one audit row, never run again (L-RUN-027).
     async fn repeated(
         &self,
@@ -860,10 +860,10 @@ impl Kernel {
         let Does::Change(change) = &a.does else {
             return Ok(None);
         };
-        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Goal {
+        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Job {
             return Ok(None);
         }
-        let (goal, digest, run) = (
+        let (job, digest, run) = (
             rec.run.source.clone(),
             rec.digest.clone().unwrap_or_default(),
             rec.run.id,
@@ -871,7 +871,7 @@ impl Kernel {
         let owner = rec.run.owner.clone();
         let made = self
             .in_tx(&owner, |rows| {
-                Box::pin(async move { runs::already_made(&rows, &goal, &digest, run).await })
+                Box::pin(async move { runs::already_made(&rows, &job, &digest, run).await })
             })
             .await
             .map_err(db)?;
@@ -880,7 +880,7 @@ impl Kernel {
         }
         let mut row = entry.clone();
         row.outcome = Logged::Allowed;
-        row.reason = Some("already made in an earlier run of this goal; not run again".into());
+        row.reason = Some("already made in an earlier run of this job; not run again".into());
         if self.audit.write(&row).await.is_err() {
             return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
         }
@@ -888,7 +888,7 @@ impl Kernel {
         Ok(Some(Outcome::result(json!({
             "already_done": true,
             "note": format!(
-                "An earlier run of this goal already made this change ({}.{}); it was not made again.",
+                "An earlier run of this job already made this change ({}.{}); it was not made again.",
                 f.id, a.id
             ),
         }))))

@@ -10,10 +10,10 @@ written here where their number puts them.
 
 ## Phase 0: the goal feature goes
 
-- [ ] T001 Tests first (kernel): the guard against a change made twice is tested with the probe's own run source, under the kind `job`, and passes before and after the removal (FR-038)
-- [ ] T002 The run kind `goal` becomes `job` in the core (`SourceKind`, `Background`, `StartedBy`, the tables' checks, the identity block's kind, the ask card's "Your job", the memory's place), with the probe as its only user until phase 3 (FR-037, FR-039, FR-054)
-- [ ] T003 Remove `features/goal/`, its registry line, cards, fixtures, screenshots, the stub's goal scripts, the `inject-goal` eval task and `goal.checkpoint` (FR-053)
-- [ ] T004 Remove the words about goals from the identity block (`crates/sesh-core/src/identity.rs`), `AGENTS.md`, `README.md`, the setup's feature list, the stack tests, the architecture doc and the diagram; `make check` passes
+- [X] T001 Tests first (kernel): the guard against a change made twice is tested with the probe's own run source, under the kind `job`, and passes before and after the removal (FR-038)
+- [X] T002 The run kind `goal` becomes `job` in the core (`SourceKind`, `Background`, `StartedBy`, the tables' checks, the identity block's kind, the ask card's "Your job", the memory's place), with the probe as its only user until phase 3 (FR-037, FR-039, FR-054)
+- [X] T003 Remove `features/goal/`, its registry line, cards, fixtures, screenshots, the stub's goal scripts, the `inject-goal` eval task and `goal.checkpoint` (FR-053)
+- [X] T004 Remove the words about goals from the identity block (`crates/sesh-core/src/identity.rs`), `AGENTS.md`, `README.md`, the setup's feature list, the stack tests, the architecture doc and the diagram; `make check` passes
 
 ## Phase 1: a yardstick (built last)
 

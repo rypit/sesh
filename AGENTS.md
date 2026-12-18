@@ -117,7 +117,7 @@ core), derives the owner, applies a gate only to an agent's change,
 audits a change before it acts, executes in one transaction bound to the
 owner and records. Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
-scheduler (`core/runs/`; a chat, a schedule, a goal or an answer starts
+scheduler (`core/runs/`; a chat, a schedule, a job or an answer starts
 a run, one background run at a time and never during a chat's), the
 chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
 per offered action, named `<feature>_<action>`, and, for an agent
@@ -152,7 +152,7 @@ runtimes, the executor, OAuth, and the map lookup (Nominatim) that
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule`, `goal`, `google_calendar`,
+`files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder

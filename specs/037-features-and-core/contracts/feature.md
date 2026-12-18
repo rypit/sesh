@@ -190,19 +190,18 @@ it on and says whether the core posts the result (`Posting::Post`,
 person let it notify them in quiet hours, `Nothing`); `resume` gives a
 follow-up run its request again (d19). It never starts, posts or
 cancels a run itself: `cx.cancel_runs(kind, id)` asks the core to end
-its runs of one schedule or goal, `cx.waiting(run)` says what a run that
+its runs of one schedule or job, `cx.waiting(run)` says what a run that
 ended waiting waits on now, and `cx.tell(Tell { … })` leaves the person
 a note in its own fixed words with one of its cards. `schedule` is the
-first (a watched page read in `due`, before any write); `goal` the
-second (a run that ends without its checkpoint finishes it; one that
+first (a watched page read in `due`, before any write); `job` the
+second (specs/093: a run is one sitting of one step; one that
 ends waiting waits, and `cx.waiting` says when to carry on). An action that runs only on the person's yes and needs
 their decision (where results go, whether they ring in quiet hours)
 declares `Prompt::choices` and reads `cx.chosen`, never an argument;
 such an action offers no standing rule. A change that names a thing by
 its id declares `Prompt::about`, so the person is asked about the thing
 as stored (`schedule.cancel`).
-A change to the run's own record (`schedule.nothing`,
-`goal.checkpoint`) declares `counts: false`.
+A change to the run's own record (`schedule.nothing`) declares `counts: false`.
 
 ## 4c. A session
 

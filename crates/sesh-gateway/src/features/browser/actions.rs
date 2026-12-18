@@ -388,7 +388,7 @@ async fn snapshot_of(p: &Page) -> Result<Value, Refusal> {
 /// `browser.read`: a page's main text, in a fresh browser with none of
 /// the agent's logins, through the egress port.
 /// What the sites opened are kept under: the agent and its chat, or its
-/// run when it isn't a chat's (a schedule's, a goal's), so a yes in one
+/// run when it isn't a chat's (a schedule's, a job's), so a yes in one
 /// chat opens nothing in another (threat model F2).
 fn chat_key(cx: &Cx<'_>) -> Option<String> {
     let agent = cx.agent.as_ref().map(|a| a.id.0.clone())?;

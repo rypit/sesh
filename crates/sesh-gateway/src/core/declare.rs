@@ -55,7 +55,7 @@ pub struct Feature {
     pub shelf: bool,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
-    /// What it makes due for the scheduler: a schedule's or a goal's runs
+    /// What it makes due for the scheduler: a schedule's or a job's runs
     /// (contract §6).
     pub runs: Option<&'static dyn RunSource>,
     /// Its own settings, which the operator may set within their bounds
@@ -260,7 +260,7 @@ pub struct Change {
     pub check: Option<Check>,
     /// Counted as a change made in a run's record and status line
     /// (contract §6). False only for a change to sesh's own record of the
-    /// run it is called in (a goal's checkpoint, a schedule's "nothing to
+    /// run it is called in (a job's checkpoint, a schedule's "nothing to
     /// report"): its entry is kept as a read, and it is never "already
     /// made".
     pub counts: bool,
@@ -732,7 +732,7 @@ impl Hooks {
 pub enum TurnKind {
     /// The person is in the chat.
     Chat,
-    /// A schedule's, a goal's or an answer's run: nobody is there.
+    /// A schedule's, a job's or an answer's run: nobody is there.
     Background,
 }
 

@@ -628,10 +628,10 @@ fn samples(f: &Feature) -> Vec<String> {
             let texts =
                 std::iter::once(Texts::Plain).chain(hostile.iter().map(|h| Texts::Hostile(h)));
             for t in texts {
-                // As a chat's ask, and as a goal's run made it (specs/091).
+                // As a chat's ask, and as a job's run made it (specs/091).
                 let cards = [
                     sample_ask(f, a, s, &t, Settled::Pending),
-                    crate::core::cards::sample_ask_in_goal(f, a, s, &t),
+                    crate::core::cards::sample_ask_in_job(f, a, s, &t),
                 ];
                 for card in cards.into_iter().flatten() {
                     let html = render::card(&card);

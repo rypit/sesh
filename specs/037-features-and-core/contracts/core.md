@@ -242,8 +242,7 @@ the prompt offers none) for every stored call of the person's yes, and
 `cx.on_yes()` says so. An action with choices offers no
 standing rule (the walk refuses it): a rule would allow it with nothing
 chosen. `schedule.propose` is the first. `counts: false` marks a change
-to sesh's own record of the run it is called in (`goal.checkpoint`,
-`schedule.nothing`): its entry is kept as a read, so a status line never
+to sesh's own record of the run it is called in (`schedule.nothing`): its entry is kept as a read, so a status line never
 lists it as a change made and it is never "already made".
 
 An action's arguments are a Rust type (`core::input::Args`:
@@ -338,8 +337,8 @@ order:
    run; a read never is (d20), and the conformance walk refuses a read
    declared `ChatRun`. The granted features' before-a-call hooks (§12)
    may answer a call "already done" here, with one audit row, an entry
-   `repeated` and no attempt. In a goal's run, a change an earlier run
-   of the goal made is answered "already done" the same way (§6).
+   `repeated` and no attempt. In a job's run, a change an earlier run
+   of the job made is answered "already done" the same way (§6).
 4. **Gate**, only when the actor is an agent and the action is a
    change (d5), after its `check` if it declares one (a refusal there is
    audited and nobody is asked), and only if it asks for these
@@ -535,9 +534,9 @@ call (`cx::not_holding`). Make the call first, then write.
 ```rust
 pub struct Run {
     pub id: RunId, pub owner: Owner, pub agent: AgentId,
-    pub started_by: StartedBy,   // Chat{chat: Option<_>} | Schedule{id} | Goal{id} | Answer{ask}
-    pub source_kind: SourceKind, // Chat | Schedule | Goal: an answer's run has its first run's
-    pub source: String,          // the chat's, schedule's or goal's id
+    pub started_by: StartedBy,   // Chat{chat: Option<_>} | Schedule{id} | Job{id} | Answer{ask}
+    pub source_kind: SourceKind, // Chat | Schedule | Job: an answer's run has its first run's
+    pub source: String,          // the chat's, schedule's or job's id
     pub feature: Option<String>, // the feature whose source made it due
     pub chat: Option<String>, pub follows: Option<RunId>,
     pub state: RunState,         // Queued | Running | Ended(End)
@@ -553,7 +552,7 @@ pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::r
 }
 // What a source may ask of the core through its Cx (never an agent's):
 //   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now
-//   cx.cancel_runs(kind, id)        // its runs of that schedule or goal end cancelled, their asks withdrawn
+//   cx.cancel_runs(kind, id)        // its runs of that schedule or job end cancelled, their asks withdrawn
 //                                   // (an agent's call only as the stored call of the person's yes)
 //   cx.tell(Tell { agent, chat, words, card, notify })  // a note in the person's chat, posted by the core
 //   cx.record_status(kind, id) -> Status  // every run of it, from the record alone
@@ -601,9 +600,9 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   owner's activity. Never in the audit log, a log or a notification.
 - A chat's run is recorded like any other. Its entries carry no
   summary: the person saw the chat.
-- The check that a goal already made a change reads the record
+- The check that a job already made a change reads the record
   (kernel, step 3; never for a read or a `repeat_safe` change). A
-  goal's next run and an answer's run are told what was done so far,
+  job's next run and an answer's run are told what was done so far,
   from the record (`status::so_far`), bounded, under the core's
   untrusted header.
 - A background run that ends with an unanswered ask ends
@@ -612,14 +611,14 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   saving that login on its card queues the run's follow-up as a yes
   does (d19); declining it settles the run (`waiting_on = 'declined'`)
   and starts nothing. A source learns which with `cx.waiting(run)`: a
-  goal waiting on a declined or expired ask carries on by itself.
+  job waiting on a declined or expired ask carries on by itself.
 - A source's notes (`cx.tell`): its fixed words and one of its cards, in
   the core's `notes` table, posted after the results by the same path
   (the chat, else the main chat; in order; held while the chat can't be
   reached), the text erased once posted, and `Notification::Noted` (who
   and where, nothing else) when asked. A schedule's end, its extension's
-  offer and its pause are notes; a goal stopped at a limit is one.
-- A goal's posted status covers every run of the goal (the record of
+  offer and its pause are notes; a job stopped at a limit is one.
+- A job's posted status covers every run of the job (the record of
   all its runs); any other run's, that run's.
 - `Posting::PostWith(card)` puts the source's card first among what
   rides on the result (a schedule's card about that schedule).
@@ -646,7 +645,7 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   owner is notified who posted where.
 - `Kernel::prune_runs` deletes ended runs past `runs_keep_days` with
   their records, never one in progress, queued, or waiting to post.
-- Tables: `runs` and `run_entries` are the core's; `goals` and
+- Tables: `runs` and `run_entries` are the core's; `jobs` and
   `schedules` belong to their features. They are defined fresh (d30):
   nothing is renamed or migrated.
 
@@ -729,7 +728,7 @@ pub enum Effect {
   the run ends `Waiting`. Answered later with yes, the core runs the
   stored call and starts one follow-up run `StartedBy::Answer`, begun
   by what began the first and told what that run did from its record:
-  a chat's posts in that chat; a goal's is its next run; a schedule's
+  a chat's posts in that chat; a job's is its next run; a schedule's
   finishes that run's work, unless a later run of the same schedule
   has started since, in which case nothing starts and the next run is
   told the outcome. A declined or expired ask starts nothing (d19).
