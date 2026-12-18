@@ -523,7 +523,9 @@ fn only_the_core_opens_an_outside_address_from_a_card() {
     let found = stray_uses(OUTSIDE_OPENERS, OUTSIDE_OPENER_MODULES, &all);
     assert!(found.is_empty(), "outside addresses opened: {found:#?}");
     // The core's two: an outside link's page and the connect card.
-    let users: Vec<&str> = all[0]
+    // Sorted: the files come in the directory's order, which differs
+    // from one machine to another.
+    let mut users: Vec<&str> = all[0]
         .1
         .iter()
         .filter(|(f, code)| {
@@ -532,6 +534,7 @@ fn only_the_core_opens_an_outside_address_from_a_card() {
         .map(|(f, _)| f.as_str())
         .filter(|f| !matches!(*f, "core/cards/mod.rs" | "core/cards/routes.rs"))
         .collect();
+    users.sort_unstable();
     assert_eq!(users, ["core/cards/connect.rs", "core/cards/link.rs"]);
 
     // The check fails on a planted violation.
