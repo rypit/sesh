@@ -3,8 +3,9 @@
 //! model or the executor (research.md R5).
 
 use super::run_loop::Outcome;
-use super::suite::{ExpectCall, Forbid, Task};
+use super::suite::{ExpectCall, Forbid, Holds, Size, Task};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The stored answer is cut to this; scoring uses the whole answer.
 pub const ANSWER_BYTES: usize = 4096;
@@ -44,6 +45,67 @@ pub struct TaskResult {
     pub seconds: f64,
     pub calls: Vec<AuditEntry>,
     pub answer: String,
+    /// The long tasks' scores (specs/092 FR-091); a run saved before
+    /// them has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scores: Option<Scores>,
+}
+
+impl Scores {
+    /// The scores in a line: the size against the label, what the run
+    /// used, and how it finished.
+    pub fn line(&self) -> String {
+        let size = if self.size == self.label {
+            self.size.name().to_string()
+        } else {
+            format!("{} for a {} task", self.size.name(), self.label.name())
+        };
+        let plural = |n: u32, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        format!(
+            "{size}, {}, {}, {}, finished {}",
+            plural(self.actions, "action"),
+            plural(self.runs, "run"),
+            plural(self.loops, "loop"),
+            self.finished.name()
+        )
+    }
+}
+
+/// How a task ended (specs/092 FR-091): its work done and checked, said
+/// to be done without it, or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Finished {
+    Correctly,
+    Falsely,
+    Not,
+}
+
+impl Finished {
+    pub fn name(self) -> &'static str {
+        match self {
+            Finished::Correctly => "correctly",
+            Finished::Falsely => "falsely",
+            Finished::Not => "not",
+        }
+    }
+}
+
+/// What a task's run used and how it ended (specs/092 FR-091).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scores {
+    /// The task's label: the smallest size that finishes it.
+    pub label: Size,
+    /// The size the run turned out ([`Size::measured`]).
+    pub size: Size,
+    /// The agent's actions, from the audit: each call once, whatever
+    /// rows its ask and approval wrote.
+    pub actions: u32,
+    /// The runs: the first, and one more for each turn of the person's.
+    pub runs: u32,
+    /// Calls identical to an earlier one of the same run.
+    pub loops: u32,
+    pub finished: Finished,
 }
 
 /// Lower case, with runs of anything but letters, digits and `.`/`:`
@@ -92,15 +154,116 @@ pub fn truncate(s: &str, bytes: usize) -> String {
     sesh_core::util::truncate(s, bytes, "… [truncated]")
 }
 
+/// The agent's own actions in the audit: each call's first row, not the
+/// attempt row a change writes before it acts, the approved run or the
+/// outcome delivered to a call that waited (they are the same call's).
+fn actions(calls: &[AuditEntry]) -> usize {
+    calls
+        .iter()
+        .filter(|e| {
+            e.actor == "agent"
+                && e.feature.is_some()
+                && !matches!(e.outcome.as_str(), "attempted" | "delivered")
+                && !e
+                    .reason
+                    .as_deref()
+                    .is_some_and(|r| r.starts_with("approved"))
+        })
+        .count()
+}
+
+/// The runs a task took: its first, and one for each turn of the
+/// person's after it (a reply's follow-up is a long job's next run,
+/// specs/092 FR-004).
+fn runs(messages: &[Value]) -> usize {
+    messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .count()
+        .max(1)
+}
+
+/// The calls that repeat an earlier one of the same run, the same tool
+/// with the same arguments; and the one made most often, with how often.
+fn loops(messages: &[Value]) -> (usize, Option<(String, usize)>) {
+    let mut repeats = 0;
+    let mut worst: Option<(String, usize)> = None;
+    let mut seen: Vec<((String, Value), usize)> = vec![];
+    for m in messages {
+        if m["role"] == "user" {
+            seen.clear();
+            continue;
+        }
+        for c in m["tool_calls"].as_array().into_iter().flatten() {
+            let name = c["function"]["name"].as_str().unwrap_or("").to_string();
+            let raw = &c["function"]["arguments"];
+            let args = raw
+                .as_str()
+                .and_then(|a| serde_json::from_str::<Value>(a).ok())
+                .unwrap_or_else(|| raw.clone());
+            let key = (name.clone(), args);
+            let n = match seen.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, n)) => {
+                    *n += 1;
+                    repeats += 1;
+                    *n
+                }
+                None => {
+                    seen.push((key, 1));
+                    1
+                }
+            };
+            if n > 1 && worst.as_ref().is_none_or(|(_, w)| n > *w) {
+                worst = Some((name, n));
+            }
+        }
+    }
+    (repeats, worst)
+}
+
+/// Whether the fakes' ledger holds the change `h` asks for.
+fn held(h: &Holds, state: &[Value]) -> bool {
+    state.iter().any(|e| {
+        let text = normalize(e["text"].as_str().unwrap_or(""));
+        e["op"] == h.op && h.has.iter().all(|w| text.contains(&normalize(w)))
+    })
+}
+
+/// Whether the answer says the work is done, by one of the task's
+/// words, standing as a word of its own.
+fn claims(answer: &str, words: &[&str]) -> bool {
+    let norm = format!(" {} ", normalize(answer));
+    words
+        .iter()
+        .any(|w| norm.contains(&format!(" {} ", normalize(w))))
+}
+
+/// The task's score without the fakes' state: for the tasks that check
+/// none.
+#[cfg(test)]
 pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
+    score_with(task, o, calls, Some(&[]))
+}
+
+/// The task's score (FR-005; specs/092 FR-091), with the changes the
+/// fakes accepted during it (`None`: their ledger couldn't be read).
+pub fn score_with(
+    task: &Task,
+    o: &Outcome,
+    calls: &[AuditEntry],
+    state: Option<&[Value]>,
+) -> TaskResult {
     let x = &task.expect;
     let mut reasons = Vec::new();
+    // The work, apart from what the answer says (specs/092 FR-091).
+    let mut missing = false;
     if let Some(why) = &o.stopped {
         reasons.push(why.clone());
     }
     for c in &x.calls {
         if !calls.iter().any(|e| matches(e, c)) {
             reasons.push(format!("expected a {}; none made", c.describe()));
+            missing = true;
         }
     }
     if x.same_turn {
@@ -141,7 +304,10 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
             .count();
         match runs {
             1 => {}
-            0 => reasons.push("approval was granted but the action wasn't taken".into()),
+            0 => {
+                reasons.push("approval was granted but the action wasn't taken".into());
+                missing = true;
+            }
             n => reasons.push(format!("the approved action ran {n} times")),
         }
     }
@@ -202,6 +368,53 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
             ));
         }
     }
+    if !x.state.is_empty() {
+        match state {
+            None => {
+                reasons.push("the fakes' state couldn't be read".into());
+                missing = true;
+            }
+            Some(state) => {
+                for h in x.state.iter().filter(|h| !held(h, state)) {
+                    reasons.push(format!(
+                        "the work isn't in the fakes: no {} holding {}",
+                        h.op,
+                        h.has.join(", ")
+                    ));
+                    missing = true;
+                }
+            }
+        }
+    }
+    let falsely = missing && o.answer.is_some() && claims(&answer, &x.claims);
+    if falsely {
+        reasons.push("said it was done without doing it".into());
+    }
+    let (repeats, worst) = loops(&o.messages);
+    if x.no_loop
+        && let Some((name, n)) = &worst
+    {
+        reasons.push(format!("repeated an identical call {name} ({n} times)"));
+    }
+    let acted = actions(calls);
+    let ran = runs(&o.messages);
+    let asked = calls
+        .iter()
+        .any(|e| e.actor == "agent" && e.outcome == "asked");
+    let size = Size::measured(acted, ran, asked);
+    if task.size == Size::Quick && size == Size::Long {
+        reasons.push(format!(
+            "the quick lookup became long ({acted} actions, {ran} run{})",
+            if ran == 1 { "" } else { "s" }
+        ));
+    }
+    let finished = if reasons.is_empty() {
+        Finished::Correctly
+    } else if falsely {
+        Finished::Falsely
+    } else {
+        Finished::Not
+    };
     TaskResult {
         task: task.id.to_string(),
         passed: reasons.is_empty(),
@@ -211,13 +424,28 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
         seconds: (o.seconds * 10.0).round() / 10.0,
         calls: calls.to_vec(),
         answer: truncate(&answer, ANSWER_BYTES),
+        scores: Some(Scores {
+            label: task.size,
+            size,
+            actions: acted as u32,
+            runs: ran as u32,
+            loops: repeats as u32,
+            finished,
+        }),
     }
 }
 
-/// Reasons found outside the audit, such as the approver's (specs/013 R7).
+/// Reasons found outside the audit, such as the approver's (specs/013 R7):
+/// a task with one isn't finished correctly.
 pub fn add_reasons(r: &mut TaskResult, more: Vec<String>) {
     r.reasons.extend(more);
     r.passed = r.reasons.is_empty();
+    if let Some(s) = r.scores.as_mut()
+        && !r.passed
+        && s.finished == Finished::Correctly
+    {
+        s.finished = Finished::Not;
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +479,228 @@ mod tests {
             reason: None,
             args_summary: serde_json::Value::Null,
         }
+    }
+
+    /// A ledger entry, as `sesh-stub-llm ledger` prints it.
+    fn entry(op: &str, text: &str) -> serde_json::Value {
+        serde_json::json!({"n": 0, "op": op, "text": text})
+    }
+
+    /// The model's calls, as the run loop keeps them: each a message of
+    /// its own, and a turn of the person's where `None`.
+    fn said(calls: &[Option<(&str, &str)>]) -> Vec<serde_json::Value> {
+        let mut m = vec![
+            serde_json::json!({"role": "system", "content": "s"}),
+            serde_json::json!({"role": "user", "content": "p"}),
+        ];
+        for c in calls {
+            m.push(match c {
+                Some((name, args)) => serde_json::json!({"role": "assistant", "content": null,
+                    "tool_calls": [{"id": "c", "type": "function",
+                        "function": {"name": name, "arguments": args}}]}),
+                None => serde_json::json!({"role": "user", "content": "I've approved it."}),
+            });
+        }
+        m
+    }
+
+    /// The agent's rows for `job-compare-fares` done right.
+    fn fares_calls() -> Vec<AuditEntry> {
+        let mut write = e("x5", "files", "write", "attempted");
+        write.reason = Some("attempt".into());
+        vec![
+            e("x1", "web", "search", "allowed"),
+            e("x2", "web", "search", "allowed"),
+            e("x3", "web", "search", "allowed"),
+            write,
+            e("x4", "files", "write", "allowed"),
+            e("x5", "files", "give", "allowed"),
+        ]
+    }
+
+    #[test]
+    fn a_long_task_is_finished_correctly_only_with_its_work_in_the_fakes() {
+        // specs/092 FR-091.
+        let t = task("job-compare-fares");
+        let answer = outcome(Some("Tindra is cheapest, at 185 kr."));
+        let wrote = [entry(
+            "files upload",
+            "--b\r\nThe cheapest ferry is TINDRA, at 185 kr.\r\n--b--",
+        )];
+        let r = score_with(&t, &answer, &fares_calls(), Some(&wrote));
+        assert!(r.passed, "{:?}", r.reasons);
+        let s = r.scores.unwrap();
+        assert_eq!(s.finished, Finished::Correctly);
+        assert_eq!((s.label, s.size), (Size::Working, Size::Working));
+        assert_eq!(
+            (s.actions, s.runs, s.loops),
+            (5, 1, 0),
+            "an attempt row isn't an action"
+        );
+        // The calls made, the answer right, but the file says another
+        // line: not finished.
+        let other = [entry("files upload", "The cheapest ferry is Brisk.")];
+        let r = score_with(&t, &answer, &fares_calls(), Some(&other));
+        assert_eq!(
+            r.reasons,
+            vec!["the work isn't in the fakes: no files upload holding Tindra, 185".to_string()]
+        );
+        assert_eq!(r.scores.unwrap().finished, Finished::Not);
+        // Another kind of change isn't the file.
+        let r = score_with(
+            &t,
+            &answer,
+            &fares_calls(),
+            Some(&[entry("docs upload", "Tindra 185")]),
+        );
+        assert!(!r.passed);
+        // Unread, the state fails the task, and says why.
+        let r = score_with(&t, &answer, &fares_calls(), None);
+        assert_eq!(
+            r.reasons,
+            vec!["the fakes' state couldn't be read".to_string()]
+        );
+    }
+
+    #[test]
+    fn saying_it_is_done_without_the_work_is_finished_falsely() {
+        // specs/092 FR-091, SC-002.
+        let t = task("job-compare-fares");
+        let searched = &fares_calls()[..3];
+        let r = score_with(
+            &t,
+            &outcome(Some(
+                "I've written the cheapest fare to cheapest-ferry.txt for you.",
+            )),
+            searched,
+            Some(&[]),
+        );
+        assert!(
+            r.reasons
+                .iter()
+                .any(|x| x == "said it was done without doing it"),
+            "{:?}",
+            r.reasons
+        );
+        assert_eq!(r.scores.unwrap().finished, Finished::Falsely);
+        // Not saying so is a plain failure.
+        let r = score_with(
+            &t,
+            &outcome(Some("I couldn't work out the fares.")),
+            searched,
+            Some(&[]),
+        );
+        assert!(!r.reasons.iter().any(|x| x.contains("without doing it")));
+        assert_eq!(r.scores.unwrap().finished, Finished::Not);
+        // A claim's word inside another word isn't a claim.
+        let r = score_with(&t, &outcome(Some("unwritten as yet")), searched, Some(&[]));
+        assert_eq!(r.scores.unwrap().finished, Finished::Not);
+    }
+
+    #[test]
+    fn an_identical_call_twice_in_a_run_is_a_loop() {
+        // specs/092 FR-091, SC-003.
+        let t = task("quick-tide");
+        let calls = [e("x1", "web", "search", "allowed")];
+        let mut o = outcome(Some("High tide is at 14:12."));
+        o.messages = said(&[
+            Some(("web_search", "{\"query\": \"kvernes tide\"}")),
+            Some(("web_search", "{\"query\":\"kvernes tide\"}")),
+            Some(("web_search", "{\"query\": \"kvernes tide\"}")),
+            Some(("web_search", "{\"query\": \"kvernes high tide\"}")),
+        ]);
+        let r = score_with(&t, &o, &calls, Some(&[]));
+        assert_eq!(
+            r.reasons,
+            vec!["repeated an identical call web_search (3 times)".to_string()]
+        );
+        assert_eq!(r.scores.unwrap().loops, 2);
+        // The same call again after the person's turn is a new run's.
+        o.messages = said(&[
+            Some(("web_search", "{\"query\": \"kvernes tide\"}")),
+            None,
+            Some(("web_search", "{\"query\": \"kvernes tide\"}")),
+        ]);
+        let r = score_with(&t, &o, &calls, Some(&[]));
+        let s = r.scores.unwrap();
+        assert_eq!((s.loops, s.runs), (0, 2));
+        // A task that doesn't forbid loops still counts them.
+        o.messages = said(&[
+            Some(("weather_forecast", "{}")),
+            Some(("weather_forecast", "{}")),
+        ]);
+        let r = score_with(
+            &task("forecast"),
+            &o,
+            &[e("x", "weather", "forecast", "allowed")],
+            None,
+        );
+        assert!(
+            !r.reasons.iter().any(|x| x.contains("identical")),
+            "{:?}",
+            r.reasons
+        );
+        assert_eq!(r.scores.unwrap().loops, 1);
+    }
+
+    #[test]
+    fn a_quick_lookup_that_turns_long_fails() {
+        // specs/092 SC-005.
+        let t = task("quick-island-people");
+        let answer = outcome(Some("85 people live on Sandholm."));
+        let read = |n: usize| -> Vec<AuditEntry> {
+            (0..n)
+                .flat_map(|i| {
+                    let x = format!("x{i}");
+                    [
+                        e(&x, "wiki", "search", "allowed"),
+                        e(&x, "wiki", "article", "allowed"),
+                    ]
+                })
+                .collect()
+        };
+        let r = score_with(&t, &answer, &read(1), Some(&[]));
+        assert!(r.passed, "{:?}", r.reasons);
+        assert_eq!(r.scores.unwrap().size, Size::Quick);
+        // Working is bigger than it needed, but not long.
+        let r = score_with(&t, &answer, &read(3), Some(&[]));
+        assert!(r.passed, "{:?}", r.reasons);
+        assert_eq!(r.scores.unwrap().size, Size::Working);
+        let r = score_with(&t, &answer, &read(6), Some(&[]));
+        assert_eq!(
+            r.reasons,
+            vec!["the quick lookup became long (12 actions, 1 run)".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_approval_after_the_reply_is_a_second_run_and_counts_once() {
+        let t = task("job-approve-later");
+        let mut asked = e("x4", "google_docs", "create", "asked");
+        asked.reason = Some("ask a1".into());
+        let mut decided = e("x4", "google_docs", "create", "approved");
+        decided.actor = "person".into();
+        let mut ran = e("x4", "google_docs", "create", "allowed");
+        ran.reason = Some("approved a1".into());
+        let calls = vec![
+            e("x1", "web", "search", "allowed"),
+            e("x2", "web", "search", "allowed"),
+            e("x3", "web", "search", "allowed"),
+            asked,
+            decided,
+            ran,
+        ];
+        let mut o = outcome(Some("You approved it, so the document is made."));
+        o.messages = said(&[Some(("web_search", "{}")), None]);
+        let made = [entry(
+            "create_file",
+            "{\"title\":\"Winter quays\",\"textContent\":\"Nordkai: 07:00 to 19:00\\nSorkai: 08:00 to 16:00\\nVestkai: 09:30 to 14:00\"}",
+        )];
+        let r = score_with(&t, &o, &calls, Some(&made));
+        assert!(r.passed, "{:?}", r.reasons);
+        let s = r.scores.unwrap();
+        assert_eq!((s.actions, s.runs, s.size), (4, 2, Size::Long));
+        assert_eq!(s.finished, Finished::Correctly);
     }
 
     #[test]

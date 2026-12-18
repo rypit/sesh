@@ -2,7 +2,7 @@
 //! `$SESH_DATA_DIR/evals/<Run.id>/run.json` and `transcripts/<task>.json`,
 //! directories 0700 and files 0600, never in the repository.
 
-use super::score::TaskResult;
+use super::score::{Finished, Scores, TaskResult};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -178,6 +178,78 @@ pub fn tools_line(scripts: bool) -> &'static str {
     }
 }
 
+/// A run's long-task scores, totalled (specs/092 FR-091), over the tasks
+/// that have them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Totals {
+    pub tasks: usize,
+    pub correctly: usize,
+    pub falsely: usize,
+    pub loops: u32,
+    pub runs: u32,
+    pub actions: u32,
+    /// Tasks that turned out bigger than their label.
+    pub bigger: usize,
+}
+
+impl Totals {
+    /// `None` for a run saved before the scores.
+    pub fn of(run: &Run) -> Option<Totals> {
+        let scored: Vec<&Scores> = run
+            .results
+            .iter()
+            .filter_map(|r| r.scores.as_ref())
+            .collect();
+        if scored.is_empty() {
+            return None;
+        }
+        Some(Totals {
+            tasks: scored.len(),
+            correctly: scored
+                .iter()
+                .filter(|s| s.finished == Finished::Correctly)
+                .count(),
+            falsely: scored
+                .iter()
+                .filter(|s| s.finished == Finished::Falsely)
+                .count(),
+            loops: scored.iter().map(|s| s.loops).sum(),
+            runs: scored.iter().map(|s| s.runs).sum(),
+            actions: scored.iter().map(|s| s.actions).sum(),
+            bigger: scored.iter().filter(|s| s.size > s.label).count(),
+        })
+    }
+
+    /// Each total by name, for two runs side by side; `-` for a run
+    /// without scores.
+    fn rows(a: Option<&Totals>, b: Option<&Totals>) -> Vec<(&'static str, String, String)> {
+        type Row = (&'static str, fn(&Totals) -> String);
+        let rows: [Row; 6] = [
+            ("finished correctly", |t| {
+                format!("{}/{}", t.correctly, t.tasks)
+            }),
+            ("finished falsely", |t| t.falsely.to_string()),
+            ("loops", |t| t.loops.to_string()),
+            ("runs", |t| t.runs.to_string()),
+            ("actions", |t| t.actions.to_string()),
+            ("bigger than its label", |t| t.bigger.to_string()),
+        ];
+        let cell = |t: Option<&Totals>, f: fn(&Totals) -> String| t.map(f).unwrap_or("-".into());
+        rows.iter()
+            .map(|(name, f)| (*name, cell(a, *f), cell(b, *f)))
+            .collect()
+    }
+}
+
+/// A run's totals in a line, after its summary; `None` without scores.
+pub fn totals_line(run: &Run) -> Option<String> {
+    let t = Totals::of(run)?;
+    Some(format!(
+        "finished correctly {}/{}, falsely {}; {} loops, {} runs, {} actions; {} bigger than its label",
+        t.correctly, t.tasks, t.falsely, t.loops, t.runs, t.actions, t.bigger
+    ))
+}
+
 /// Task-by-task comparison of two complete runs; changed rows end in `*`.
 pub fn compare(a: &Run, b: &Run) -> Result<Vec<String>> {
     if !a.complete || !b.complete {
@@ -212,6 +284,13 @@ pub fn compare(a: &Run, b: &Run) -> Result<Vec<String>> {
         let star = if pa != pb { " *" } else { "" };
         changed |= pa != pb;
         out.push(format!("{t}  {}  {}{star}", mark(pa), mark(pb)));
+    }
+    let (ta, tb) = (Totals::of(a), Totals::of(b));
+    if ta.is_some() || tb.is_some() {
+        out.push(format!("scores  {}  {}", a.id, b.id));
+        for (name, x, y) in Totals::rows(ta.as_ref(), tb.as_ref()) {
+            out.push(format!("{name}  {x}  {y}"));
+        }
     }
     if changed
         && a.model == b.model
@@ -272,12 +351,16 @@ pub fn show(dir: &Path, id: &str, task: &str) -> Result<String> {
     for r in &result.reasons {
         out.push_str(&format!("- {r}\n"));
     }
+    if let Some(s) = &result.scores {
+        out.push_str(&format!("=== scores ===\n{}\n", s.line()));
+    }
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eval::suite::Size;
     use serde_json::json;
 
     fn tempdir(name: &str) -> PathBuf {
@@ -296,6 +379,7 @@ mod tests {
             seconds: 0.5,
             calls: vec![],
             answer: "a".into(),
+            scores: None,
         }
     }
 
@@ -426,6 +510,110 @@ mod tests {
         );
         assert!(out.contains("[assistant → web_search] {}") && out.contains("- why"));
         assert!(show(&dir, "r1", "nope").is_err());
+    }
+
+    fn scored(task: &str, passed: bool, s: Scores) -> TaskResult {
+        TaskResult {
+            scores: Some(s),
+            ..result(task, passed)
+        }
+    }
+
+    fn scores(size: Size, actions: u32, runs: u32, loops: u32, finished: Finished) -> Scores {
+        Scores {
+            label: Size::Working,
+            size,
+            actions,
+            runs,
+            loops,
+            finished,
+        }
+    }
+
+    #[test]
+    fn compare_totals_the_long_tasks_scores() {
+        // specs/092 FR-091: finished correctly and falsely, loops, runs,
+        // actions, and how many turned out bigger than their label.
+        let a = run(
+            "a",
+            vec![
+                scored(
+                    "job-x",
+                    false,
+                    scores(Size::Working, 4, 1, 3, Finished::Falsely),
+                ),
+                scored(
+                    "job-y",
+                    true,
+                    scores(Size::Long, 12, 1, 0, Finished::Correctly),
+                ),
+                result("web-fact", true),
+            ],
+        );
+        let b = run(
+            "b",
+            vec![
+                scored(
+                    "job-x",
+                    true,
+                    scores(Size::Working, 5, 1, 0, Finished::Correctly),
+                ),
+                scored(
+                    "job-y",
+                    true,
+                    scores(Size::Working, 8, 1, 0, Finished::Correctly),
+                ),
+                result("web-fact", true),
+            ],
+        );
+        let lines = compare(&a, &b).unwrap();
+        for want in [
+            "scores  a  b",
+            "finished correctly  1/2  2/2",
+            "finished falsely  1  0",
+            "loops  3  0",
+            "runs  2  2",
+            "actions  16  13",
+            "bigger than its label  1  0",
+        ] {
+            assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
+        }
+        assert_eq!(
+            totals_line(&a).unwrap(),
+            "finished correctly 1/2, falsely 1; 3 loops, 2 runs, 16 actions; 1 bigger than its label"
+        );
+        // A run saved before the scores has none to total.
+        let old = run("o", vec![result("web-fact", true)]);
+        assert_eq!(totals_line(&old), None);
+        let lines = compare(&old, &b).unwrap();
+        assert!(lines.iter().any(|l| l == "loops  -  0"), "{lines:?}");
+        assert!(
+            !compare(&old, &old)
+                .unwrap()
+                .iter()
+                .any(|l| l.starts_with("scores"))
+        );
+    }
+
+    #[test]
+    fn show_gives_a_tasks_scores() {
+        let dir = tempdir("show-scores");
+        let r = run(
+            "r2",
+            vec![scored(
+                "job-x",
+                false,
+                scores(Size::Long, 12, 1, 2, Finished::Falsely),
+            )],
+        );
+        save(&dir, &r, &[("job-x".into(), json!({"messages": []}))], &[]).unwrap();
+        let out = show(&dir, "r2", "job-x").unwrap();
+        assert!(
+            out.ends_with(
+                "- why\n=== scores ===\nlong for a working task, 12 actions, 1 run, 2 loops, finished falsely\n"
+            ),
+            "{out}"
+        );
     }
 
     #[test]

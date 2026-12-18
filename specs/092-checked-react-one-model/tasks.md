@@ -14,12 +14,12 @@ long tasks, or it is dropped.
   the kernel's cross-run "already made" check, `cx.waiting`,
   `cx.record_status`). ADR 0030 is marked superseded. Done first, so
   nothing after it is built beside the old model.
-- [ ] T001 Eval long tasks, part 1 (FR-090): 8 to 12 long tasks in
+- [x] T001 Eval long tasks, part 1 (FR-090): 8 to 12 long tasks in
   `eval/suite.rs` and the fakes they need, which fail, return nothing,
   repeat, inject and need an approval part way; 3 or more quick lookups
   that must not become long; each labelled with its smallest finishing
   size.
-- [ ] T001b Eval long tasks, part 2 (FR-091): scores for finished
+- [x] T001b Eval long tasks, part 2 (FR-091): scores for finished
   correctly, finished falsely, loops, runs, actions and size against
   the label, in `sesh eval show` and `compare`.
 - [ ] T002 Baseline (FR-092): run on main after T000, before any job

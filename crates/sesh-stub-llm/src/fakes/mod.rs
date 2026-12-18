@@ -28,6 +28,12 @@
 //! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
 //! | `testcred` | the test credential's upstream | `GET /testcred` |
 //! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
+//!
+//! The eval reads what the fakes were asked to change (specs/092
+//! FR-090): every change a fake accepts is noted in its [`Ledger`],
+//! which `GET /fake/eval/ledger?since=<n>` lists and `sesh-stub-llm
+//! ledger <n>` prints, so a task's check tests the work in the fakes'
+//! state, not the model's word for it.
 
 pub mod browser;
 pub mod docs;
@@ -121,12 +127,106 @@ pub struct Fakes {
     pub docs: docs::Fake,
     pub browser: browser::Fake,
     pub webui: webui::Fake,
+    pub ledger: Ledger,
+}
+
+/// Where the ledger is read.
+pub const LEDGER: &str = "/fake/eval/ledger";
+
+/// The most of a change's text the ledger keeps.
+const LEDGER_TEXT: usize = 8000;
+
+/// The tools of the fake MCP servers that change the person's things.
+const MCP_CHANGES: [&str; 18] = [
+    "create_file",
+    "update_doc",
+    "create_draft",
+    "send_message",
+    "label_thread",
+    "unlabel_thread",
+    "trash_thread",
+    "create_event",
+    "update_event",
+    "delete_event",
+    "respond_to_event",
+    "update_values",
+    "update_formulas",
+    "append_values",
+    "batch_clear_values",
+    "insert_dimension",
+    "update_spreadsheet",
+    "update_presentation",
+];
+
+/// Every change the fakes accepted, in order: what it was (an MCP
+/// tool's name, or the fake's own words) and what it carried (a tool's
+/// arguments, or the request's body), cut to [`LEDGER_TEXT`]. The fakes'
+/// content is invented, so the ledger holds nothing of anyone's.
+#[derive(Default)]
+pub struct Ledger {
+    entries: Vec<serde_json::Value>,
+}
+
+impl Ledger {
+    fn note(&mut self, op: &str, text: &str) {
+        let mut text = text.to_string();
+        if let Some((i, _)) = text.char_indices().nth(LEDGER_TEXT) {
+            text.truncate(i);
+        }
+        let n = self.entries.len();
+        self.entries
+            .push(serde_json::json!({"n": n, "op": op, "text": text}));
+    }
+
+    /// The changes from the `since`th on, and the count to ask from next.
+    pub fn since(&self, since: usize) -> serde_json::Value {
+        let from = since.min(self.entries.len());
+        serde_json::json!({"entries": self.entries[from..], "next": self.entries.len()})
+    }
+}
+
+/// The change `r` asks of a fake, as the ledger names it, and the text
+/// it carries; `None` for a read.
+pub fn change_of(r: &Req) -> Option<(String, String)> {
+    let path = r.path();
+    if r.method == "POST" && path == "/mcp/v1" {
+        let b: serde_json::Value = serde_json::from_slice(r.body).ok()?;
+        let name = b["params"]["name"].as_str()?;
+        if b["method"] != "tools/call" || !MCP_CHANGES.contains(&name) {
+            return None;
+        }
+        return Some((name.to_string(), b["params"]["arguments"].to_string()));
+    }
+    let op = match (r.method, path) {
+        ("POST", "/fake/webui/api/v1/files/" | "/fake/webui/api/v1/files") => "files upload",
+        ("POST", "/api/documents/post_document/") => "docs upload",
+        ("POST", "/v1/feeds") => "news feed",
+        (m, p) if m != "GET" && p.starts_with("/v1/people") => "contacts change",
+        _ => return None,
+    };
+    Some((op.to_string(), r.text()))
 }
 
 impl Fakes {
     /// The answer of the fake `r` is for, or `None` when it is for none of
-    /// them (the model's routes).
+    /// them (the model's routes). A change the fake accepted is noted in
+    /// the ledger; one the fake's own service still asks about is not.
     pub fn handle(&mut self, r: &Req) -> Option<Reply> {
+        if r.method == "GET" && r.path() == LEDGER {
+            let since = r.query("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            return Some(Reply::json(200, &self.ledger.since(since)));
+        }
+        let reply = self.answer(r)?;
+        if let Some((op, text)) = change_of(r)
+            && reply.status < 300
+            && !String::from_utf8_lossy(&reply.body).contains("input_required")
+        {
+            self.ledger.note(&op, &text);
+        }
+        Some(reply)
+    }
+
+    fn answer(&mut self, r: &Req) -> Option<Reply> {
         if let Some(a) = self.browser.handle(r) {
             return Some(a);
         }
@@ -292,6 +392,76 @@ mod tests {
         ] {
             assert!(text(model).is_none(), "{model}");
         }
+    }
+
+    #[test]
+    fn the_ledger_holds_each_change_a_fake_accepted_and_no_read() {
+        // specs/092 FR-090: the eval reads the work in the fakes' state.
+        let mut f = Fakes::default();
+        let mcp = |name: &str, args: serde_json::Value| {
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": name, "arguments": args}})
+            .to_string()
+        };
+        let mut post = |url: &str, body: &str, name: &str| {
+            f.handle(&Req {
+                method: "POST",
+                body: body.as_bytes(),
+                authorization: "Bearer stub-access",
+                mcp_method: if url == "/mcp/v1" { "tools/call" } else { "" },
+                mcp_name: name,
+                ..get(url)
+            })
+            .unwrap()
+            .status
+        };
+        let made = mcp(
+            "create_file",
+            serde_json::json!({"title": "Winter quays", "textContent": "Vestkai 09:30"}),
+        );
+        assert_eq!(post("/mcp/v1", &made, "create_file"), 200);
+        let read = mcp("search_files", serde_json::json!({"query": "boiler"}));
+        assert_eq!(post("/mcp/v1", &read, "search_files"), 200);
+        // Google's own question isn't a change made.
+        let asked = mcp(
+            "update_doc",
+            serde_json::json!({"documentId": google_docs::ASKS_EDIT, "requests": []}),
+        );
+        assert_eq!(post("/mcp/v1", &asked, "update_doc"), 200);
+        let upload = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"islands.md\"\r\n\r\nFjelloy: Bakkevik\r\n--b--";
+        assert_eq!(
+            post("/fake/webui/api/v1/files/?process=true", upload, ""),
+            200
+        );
+        let all = f.handle(&get("/fake/eval/ledger")).unwrap().text();
+        let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+        let ops: Vec<&str> = all["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["op"].as_str().unwrap())
+            .collect();
+        assert_eq!(ops, ["create_file", "files upload"]);
+        assert!(
+            all["entries"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Vestkai 09:30")
+        );
+        assert!(
+            all["entries"][1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Bakkevik")
+        );
+        assert_eq!(all["next"], 2);
+        // From a count on: only what came after it.
+        let later = f.handle(&get("/fake/eval/ledger?since=1")).unwrap().text();
+        let later: serde_json::Value = serde_json::from_str(&later).unwrap();
+        assert_eq!(later["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(later["entries"][0]["n"], 1);
+        let none = f.handle(&get("/fake/eval/ledger?since=9")).unwrap().text();
+        assert!(none.contains("\"entries\":[]"), "{none}");
     }
 
     #[test]

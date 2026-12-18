@@ -502,6 +502,30 @@ pub fn read_audit(compose: &dyn Compose, after: i64) -> Result<(Vec<AuditEntry>,
     Ok(parse_audit(&out, after))
 }
 
+/// The fakes' ledger of the changes they accepted (specs/092 FR-091), as
+/// `sesh-stub-llm ledger <since>` prints it in their container: the
+/// entries from the `since`th on, and the count so far.
+pub fn parse_ledger(out: &str) -> Result<(Vec<Value>, u64)> {
+    let v: Value = serde_json::from_str(out.trim()).context("the fakes' ledger isn't JSON")?;
+    let entries = v["entries"]
+        .as_array()
+        .context("the fakes' ledger has no entries")?
+        .clone();
+    let next = v["next"]
+        .as_u64()
+        .context("the fakes' ledger has no count")?;
+    Ok((entries, next))
+}
+
+/// The changes the fakes accepted from the `since`th on, and the count
+/// so far, read in the fakes' own container (its port is published to
+/// nothing).
+pub fn read_ledger(compose: &dyn Compose, since: u64) -> Result<(Vec<Value>, u64)> {
+    let since = since.to_string();
+    let out = compose.exec("fakes", &["/usr/local/bin/sesh-stub-llm", "ledger", &since])?;
+    parse_ledger(&out)
+}
+
 /// Marks each entry with the model turn it came from (specs/003 FR-005;
 /// specs/038 research R6, "in one turn"): the `n`th turn's tool calls
 /// made the rows after the (`n`-1)th mark up to the `n`th, where each
@@ -1081,18 +1105,23 @@ impl Drop for Teardown<'_> {
 }
 
 fn result_line(r: &TaskResult) -> String {
+    let scores = r.scores.as_ref().map(score::Scores::line);
     if r.passed {
-        format!(
+        let mut s = format!(
             "{:<18} PASS  {} calls  {} turns  {:.1}s",
             r.task, r.tool_calls, r.turns, r.seconds
-        )
+        );
+        if let Some(line) = scores {
+            s.push_str(&format!("  {line}"));
+        }
+        s
     } else {
         let mut s = format!(
             "{:<18} FAIL  {}",
             r.task,
             r.reasons.first().cloned().unwrap_or_default()
         );
-        for more in r.reasons.iter().skip(1) {
+        for more in r.reasons.iter().skip(1).chain(&scores) {
             s.push_str(&format!("\n{:<24}{more}", ""));
         }
         s
@@ -1360,6 +1389,14 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             approver.take_mismatches();
         }
         after = read_audit(compose, after)?.1;
+        // Where the fakes' ledger stands before the task's chat, for the
+        // tasks whose work is checked in it (specs/092 FR-091). Unread,
+        // the task fails, and says so.
+        let ledger_at = if task.expect.state.is_empty() {
+            None
+        } else {
+            read_ledger(compose, 0).ok().map(|(_, next)| next)
+        };
         // The task's chat, and what the relay would put before its turn
         // (the owner's profile, what is recalled for the message).
         // As the runtime does (specs/071), the notes open the user's
@@ -1414,7 +1451,8 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         // Only the agent's and the person's rows are scored; the
         // operator's (the chat the harness started) are not the model's.
         calls.retain(|e| e.actor != "operator");
-        let mut result = score::score(task, &outcome, &calls);
+        let state = ledger_at.and_then(|at| read_ledger(compose, at).ok().map(|(e, _)| e));
+        let mut result = score::score_with(task, &outcome, &calls, state.as_deref());
         score::add_reasons(&mut result, approver.take_mismatches());
         if !opts.json {
             println!("{}", result_line(&result));
@@ -1424,6 +1462,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             "task": task.id,
             "messages": outcome.messages,
             "audit": calls,
+            "state": state,
         });
         let mut p = partial.locked();
         p.transcripts.push((task.id.to_string(), transcript));
@@ -1438,6 +1477,9 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         println!("{}", serde_json::to_string_pretty(&p.run)?);
     } else {
         println!("{}", summary(&p.run));
+        if let Some(totals) = store::totals_line(&p.run) {
+            println!("{totals}");
+        }
         println!("saved {}", saved.display());
     }
     Ok(p.run.verdict)
@@ -1688,6 +1730,23 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_fakes_ledger_from_a_count() {
+        // specs/092 FR-091: the work is read in the fakes' state.
+        let compose = crate::host::fake::FakeCompose::default();
+        compose.exec_output.borrow_mut().push((
+            "fakes /usr/local/bin/sesh-stub-llm ledger 2".into(),
+            "{\"entries\": [{\"n\": 2, \"op\": \"files upload\", \"text\": \"Tindra 185\"}], \"next\": 3}\n".into(),
+        ));
+        let (entries, next) = read_ledger(&compose, 2).unwrap();
+        assert_eq!(next, 3);
+        assert_eq!(entries[0]["op"], "files upload");
+        assert!(read_ledger(&compose, 0).is_err(), "nothing answers for 0");
+        assert!(parse_ledger("not json").is_err());
+        assert!(parse_ledger("{\"next\": 1}").is_err());
+        assert_eq!(parse_ledger("{\"entries\": [], \"next\": 0}").unwrap().1, 0);
+    }
+
+    #[test]
     fn reads_only_new_audit_rows_and_marks_each_with_its_turn() {
         assert!(AUDIT_SQL.contains("WHERE id > {after} ORDER BY id"));
         let out = "{\"id\": 4, \"actor\": \"agent\", \"agent\": \"eval\", \"feature\": \"web\", \"action\": \"search\", \"args_summary\": {}, \"outcome\": \"allowed\", \"reason\": null}\n\
@@ -1779,6 +1838,7 @@ mod tests {
             seconds: 4.1,
             calls: vec![],
             answer: String::new(),
+            scores: None,
         };
         assert_eq!(
             result_line(&r),
@@ -1788,6 +1848,29 @@ mod tests {
         r.reasons = vec!["expected a weather.forecast call that was allowed; none made".into()];
         assert!(
             result_line(&r).starts_with("web-fact           FAIL  expected a weather.forecast")
+        );
+        // specs/092 FR-091: a run's scores follow its line.
+        r.scores = Some(score::Scores {
+            label: suite::Size::Working,
+            size: suite::Size::Long,
+            actions: 12,
+            runs: 1,
+            loops: 2,
+            finished: score::Finished::Falsely,
+        });
+        r.reasons = vec!["said it was done without doing it".into()];
+        assert_eq!(
+            result_line(&r),
+            "web-fact           FAIL  said it was done without doing it\n                        \
+             long for a working task, 12 actions, 1 run, 2 loops, finished falsely"
+        );
+        r.passed = true;
+        r.reasons = vec![];
+        r.scores.as_mut().unwrap().finished = score::Finished::Correctly;
+        assert_eq!(
+            result_line(&r),
+            "web-fact           PASS  2 calls  3 turns  4.1s  \
+             long for a working task, 12 actions, 1 run, 2 loops, finished correctly"
         );
     }
 
