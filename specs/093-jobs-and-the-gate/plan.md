@@ -20,7 +20,10 @@ Draft. Nothing here is built. The paths are main's as read at commit
 - V (side effects need approval): a job grants nothing and adds no way
   to skip an ask (FR-036). Inside a job a change is made only in a `do`
   step, by the tool the plan named (FR-059), so a job narrows what a
-  run may change. The guard against a change made twice moves from
+  run may change. A change that only reads, and a note of sesh's own,
+  are not bound to a step, and each still asks as it does today
+  (FR-066). A job asks about a site once for all its sittings and
+  takes nothing from another chat (FR-067). The guard against a change made twice moves from
   goals to jobs (FR-038). Complies; ADR 0089 d5.
 - VI (agent-authored content never becomes trusted implicitly): a plan,
   a step's words, a note and a recipe are agent-written. Their shape is
@@ -65,7 +68,16 @@ No violation to justify.
   job; `status.rs` keeps `so_far` for a follow-up run only.
 - `core/kernel/mod.rs`: `repeated` guards a job's run (FR-038), and a
   change in a job's run is first put to the run's source, which says
-  whether it is this step's (FR-059).
+  whether it is this step's (FR-059). A change declared as only
+  reading, or as a note of sesh's own, is not put to it (FR-066).
+- `core/declare.rs`: `Change` gains how it stands in a job (bound by
+  default, only reads, a note of sesh's own). The browser's `read` and
+  `open` declare that they only read, and `memory.remember` that it is
+  a note. The conformance walk checks that a change which only reads
+  is safe to repeat.
+- `features/browser/actions.rs`: the key its opened sites are kept
+  under is the job for a job's run, and a job started in a chat
+  begins with that chat's sites (FR-067).
 - `core/cards/model/`: `Block::Steps` takes a state for each step;
   `render.rs` draws the marks; `style.css` gains the line, the circles
   and the turning arc, with the reduced-motion rule. No script.
@@ -101,7 +113,12 @@ the feature it calls (`crates/sesh-stub-llm/src/fakes/`), with the
 stub's pass and fail scripts. The eval's own stack sets the short
 waits of FR-063; no install can. `sesh eval` gains `--only` (FR-065);
 the person runs the cases with it on their own model, and the model
-is given only the eval gateway's tools. The script under `standin/` is not
+is given only the eval gateway's tools. The eval's agent is granted
+`web`, `browser`, `places`, `weather`, `google_mail`,
+`google_calendar`, `google_docs` and `job` (FR-056), and the harness
+answers each ask as the case says. `store.rs` keeps plans refused
+before one was taken, seconds a sitting and how full each job page
+made the context (FR-062). The script under `standin/` is not
 moved and nothing runs it (FR-064).
 
 ### Removed

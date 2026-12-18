@@ -212,6 +212,37 @@ with `sesh eval`. No program is written to drive the script with that
 model before the build: its first run is the eval, through sesh's own
 gateway.
 
+### What sesh's own tools showed
+
+The person asked for the cases to be in the spec as evals, written
+against the tools sesh has. All twelve fit (FR-056). Writing them
+showed two faults in the spec that the stand-in could not, because its
+tools were made up:
+
+1. **Reading a page is a change in sesh.** `browser.read` asks before
+   a new site, so it is declared a change. The spec proved a `find`
+   step by its reads and refused any change outside a `do` step. Read
+   as written, seven of the twelve cases would have been refused. A
+   change now declares how it stands in a job, and one that only reads
+   counts as a read (FR-066).
+2. **Each sitting is a new run**, and the browser keeps the sites a
+   run has opened under the run. A job would have asked about the same
+   site at every sitting. The sites are now kept under the job
+   (FR-067).
+
+Three things the stand-in played have no like in sesh and moved: its
+page read, table check and price look-up are all `browser_read`; its
+shopping list is a Google Doc, the person's choice; and its standing
+rule moved from that case to the plain send, because adding to a
+Google Doc takes no standing rule.
+
+The reading session also checked the eval against what a run on the
+person's model has to show, and found three things not kept: plans
+refused before one was taken, seconds a sitting, and how full a job
+page makes the context. FR-062 now keeps them. Thinking on or off is
+set where the model is served, and FR-065 says how the two are
+compared.
+
 The script was not changed after round two. It differs from the spec
 in the two things round two changed: a step has eight calls in it, and
 its `job_start` words still hold the sentence about summing up.

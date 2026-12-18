@@ -2,7 +2,8 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-18 (d2, d4, d5 and d8 changed the same day, after
-  round one of the stand-in test, and d4 again after round two;
+  round one of the stand-in test, d4 again after round two, and d5
+  when the eval's cases were written against sesh's tools;
   `research.md` of the spec)
 - **Feature**: specs/093-jobs-and-the-gate
 - **Supersedes / Amends**: ADR 0043 (the run kinds; what a feature may
@@ -67,7 +68,12 @@ model (a plan written after reading outside text).
    the person's standing rules as they are. A plan, a recipe and a
    press of Start are never a yes to a change. Inside a job a change is
    made only in a `do` step, by the tool the plan named for it, so a
-   job narrows what a run may change and never widens it. The guard against a
+   job narrows what a run may change and never widens it. A change
+   declares how it stands in a job: bound to its step unless it says
+   that it only reads (the browser reading a page, which asks before a
+   new site) or is a note of sesh's own. The sites a job has opened are
+   kept under the job, so the person is asked once a site for all its
+   sittings, and a job started in a chat begins with that chat's. The guard against a
    change made twice across runs, which main has for a goal, is the
    job's.
 6. **The core names no feature when it hands work over.** A feature
