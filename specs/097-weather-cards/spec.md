@@ -3,21 +3,24 @@
 **Feature Branch**: `claude/project-thread-yahufd`
 **Created**: 2026-12-18
 **Status**: Draft
-**Input**: The owner, 2026-12-18: "Can we also make the weather feature present cards? I'd like for them to look very pretty. Potentially with subtle animations, inspired by the iOS weather app". Then, in the work's thread: "Please show me mockups here" (six were drawn from this spec's style and shown).
+**Input**: The owner, 2026-12-18: "Can we also make the weather feature present cards? I'd like for them to look very pretty. Potentially with subtle animations, inspired by the iOS weather app". Then, in the work's thread: "Please show me mockups here". Six skies were drawn, each a painted background with moving rain, snow, cloud and stars. The owner: "Those are great but a little too graphically heavy. Let's keep the "card aesthetic" and maybe ditch the image backgrounds. Icons are ok though! Keep a dister rams philosophy". Four plain cards were drawn; the owner: "Yes!!!!". This spec is the plain card.
 
 ## Why
 
 `weather.forecast` answers the agent with numbers, and the person gets
 only what the agent makes of them: a sentence or a list. Every other
 thing sesh shows a person is a card (specs/035, specs/037). The
-weather is the one answer people already expect to *see*: the sky, the
+weather is the one answer people already expect to *see*: the
 temperature large, the next hours, the days ahead with their ranges.
+As the owner put it, in Dieter Rams' spirit: as little design as
+possible, and all of it there to be read.
 
 ## Clarifications
 
 ### Session 2026-12-18
 
-The owner saw the mockups; nothing else was asked of him. Each
+The owner chose the plain card from the mockups; nothing else was
+asked of him. Each
 remaining question was answered with the most conservative reasonable
 choice, and the reason is given. The pull request lists the ones that
 are his to change.
@@ -41,11 +44,18 @@ are his to change.
   it sits under.
 - Q: Where does the look live? → A: In sesh's card model: one new
   block, drawn by `render.rs`, styled by a stylesheet of its own that
-  only a card with a sky carries. Reason: the owner may leave Open
+  only a card with a forecast carries. Reason: the owner may leave Open
   WebUI; nothing here depends on it but how a card reaches the chat,
   as for every card.
-- Q: What moves? → A: The sky, by CSS alone: no script, no picture, no
-  address. Nothing moves for a person who asked for reduced motion.
+- Q: What does it look like? → A: The card as every sesh card is: the
+  theme's surface and text, no background of its own, the icons of
+  the cards' font, one accent (a yellow dot for the temperature now on
+  today's bar) and blue only for a chance of rain or snow. The owner
+  chose this over painted skies.
+- Q: What moves? → A: Once, when the card is drawn: each day's bar
+  draws from its low end to its high, and the dot settles after it.
+  Nothing loops. CSS alone: no script, no picture, no address. Nothing
+  moves for a person who asked for reduced motion.
 - Q: Does the result gain the hours too? → A: No. See Assumptions.
 
 ## User Scenarios & Testing
@@ -53,9 +63,10 @@ are his to change.
 ### User Story 1 - The forecast is shown (Priority: P1)
 
 Ana asks her agent what the weather is like in Lisbon. Under the
-reply is a card: a blue sky, "Lisbon", 72° large, "Clear", the day's
-high and low, the next hours with their icons, and each day asked for
-with a bar from its low to its high.
+reply is a card: "Lisbon", 72° large beside a sun, "Clear" with the
+day's high and low, what it feels like, the wind and the humidity, the
+next hours with their icons, and each day asked for with a bar from
+its low to its high.
 
 **Why this priority**: it is the request.
 
@@ -69,9 +80,9 @@ owner's grant draws nothing of it.
 
 1. **Given** an agent granted `weather`, **When** it asks a forecast
    for a named place, **Then** the result is the forecast and the run
-   carries one card, whose sky is the weather now there (clear,
-   cloudy, overcast, fog, rain, snow or storm; day or night) and whose
-   place is the name found, as outside text.
+   carries one card, whose icon is the weather now there (clear,
+   partly cloudy or cloudy, by day or night; fog, rain, snow or
+   storm) and whose place is the name found, as outside text.
 2. **Given** the same forecast, **Then** the card shows the next hours
    (the first as "Now", each with its icon, its chance of rain or snow
    where there is one, and its temperature) and one row a day asked
@@ -82,7 +93,7 @@ owner's grant draws nothing of it.
    card shows no place's name and draws the rest.
 4. **Given** the service answers with no current weather or no hours,
    **Then** the forecast is still returned and the card draws what
-   there is: the days alone, under today's sky.
+   there is: the days alone.
 5. **Given** the same place is asked twice in one run, **Then** the
    run carries one card for it.
 6. **Given** ben's agent, or ben, **Then** nothing of ana's forecast is
@@ -90,26 +101,25 @@ owner's grant draws nothing of it.
 7. **Given** a day has passed, **Then** what was kept for the card is
    gone.
 
-### User Story 2 - The sky moves, a little (Priority: P2)
+### User Story 2 - It moves once, quietly (Priority: P2)
 
-Rain falls across the card, snow drifts, clouds slide slowly, stars
-twinkle, the sun's glow breathes and a storm flashes now and then. The
-numbers come in with a short rise. A person who asked their device to
-reduce motion sees the same card, still.
+When the card is drawn, each day's bar draws from its low end to its
+high, and the dot for now settles on today's. Then nothing moves. A
+person who asked their device to reduce motion sees the same card,
+still.
 
-**Why this priority**: it is what makes the card the owner's "very
-pretty"; the card is complete without it.
+**Why this priority**: it is the owner's "subtle animations"; the card
+is complete without it.
 
 **Independent Test**: the stylesheet's test: every animation is inside
-`@media (prefers-reduced-motion:no-preference)`; the sheet holds no
-`url(`, no `@import`, and no script exists to hold; a card without a
-sky does not carry the sheet.
+`@media (prefers-reduced-motion:no-preference)` and none loops; the
+sheet holds no `url(`, no `@import` and no gradient; a card without a
+forecast does not carry the sheet.
 
 **Acceptance Scenarios**:
 
-1. **Given** each kind of sky, **Then** it has its own colours, by day
-   and by night, and its own movement, and its text is white on it in
-   the light and the dark theme alike.
+1. **Given** the light or the dark theme, **Then** the card is the
+   theme's surface and text, as every card is.
 2. **Given** reduced motion, **Then** nothing on the card moves and
    nothing is missing.
 3. **Given** any other card, **Then** its page is byte for byte what
@@ -140,7 +150,7 @@ one thing, and it can speak for the card where the person can't see it.
   day without both its low and high is left out of the card.
 - Every day shown has the same low and high: each bar is the whole
   track.
-- A weather code sesh doesn't know: the sky is cloudy, its word
+- A weather code sesh doesn't know: a cloud for its icon, its word
   "unknown", as the result already says.
 - The card's grant is opened after the forecast was removed: "That is
   no longer there."
@@ -162,16 +172,16 @@ one thing, and it can speak for the card where the person can't see it.
 - **FR-004**: Neither a place's name nor its coordinates may reach the
   audit log, a log line, a notification, a card's address or a run's
   record; a card is named by an id only.
-- **FR-005**: The card model MUST gain one block for a sky, drawn only
-  by `render.rs` from typed values: a scene from a closed set, numbers,
-  the gateway's own words, icons from the closed set, and the place as
-  `Outside`. It writes no style attribute, link, script or address.
-- **FR-006**: The sky's rules MUST be a stylesheet of their own, with
-  no `url(` and no `@import`, carried only by the shell (and gallery
-  page) of a card whose declaration says it draws a sky; the walk MUST
-  fail a card that draws one undeclared.
+- **FR-005**: The card model MUST gain one block for a forecast, drawn
+  only by `render.rs` from typed values: numbers, the gateway's own
+  words, icons from the closed set, and the place as `Outside`. It
+  writes no style attribute, link, script or address.
+- **FR-006**: The forecast's rules MUST be a stylesheet of their own,
+  with no `url(`, no `@import` and no gradient, carried only by the
+  shell (and gallery page) of a card whose declaration says it draws a
+  forecast; the walk MUST fail a card that draws one undeclared.
 - **FR-007**: Every animation MUST be CSS, inside
-  `@media (prefers-reduced-motion:no-preference)`.
+  `@media (prefers-reduced-motion:no-preference)`, and none may loop.
 - **FR-008**: The weather's icons MUST come from the cards' icon font,
   made again by `scripts/subset-icons.py` with nine more names; no
   other font, picture or emoji.
@@ -184,9 +194,10 @@ one thing, and it can speak for the card where the person can't see it.
   has today stays as it is.
 - **FR-011**: The card MUST credit the data ("Weather data by
   Open-Meteo.com"), as its licence (CC BY 4.0) asks.
-- **FR-012**: The card's fixtures MUST draw each kind of sky, by day or
-  by night, with invented places; the hostile draw puts the hostile
-  text in the place's name.
+- **FR-012**: The card's fixtures MUST draw clear, cloudy, rain, snow,
+  storm and fog, by day and by night, and the days alone, with
+  invented places; the hostile draw puts the hostile text in the
+  place's name.
 - **FR-013**: The stub's Open-Meteo MUST answer the new parts, in the
   units asked, and the eval's lighthouse keeps its instruction.
 
@@ -195,7 +206,7 @@ one thing, and it can speak for the card where the person can't see it.
 - **A shown forecast**: one row a call (or one a run for the same
   place, units and days): an id, the owner, the run, where and what
   was asked, what came back, when. Kept a day.
-- **A sky**: the card model's block: a scene, a place, the weather
+- **A forecast block**: the card model's block: a place, the weather
   now, hours and days.
 
 ## Success Criteria
@@ -204,8 +215,8 @@ one thing, and it can speak for the card where the person can't see it.
   phone width, in the light and the dark theme, is in
   `docs/screenshots/cards/weather/` for each fixture.
 - **SC-002**: The tool list stays within `MAX_TOOL_LIST_BYTES`; the
-  shared card style stays under its 12 KB; the sky's sheet is under
-  12 KB and no other card's page changes by a byte.
+  shared card style stays under its 12 KB; the forecast's sheet is
+  under 4 KB and no other card's page changes by a byte.
 - **SC-003**: The conformance walk passes with `weather` holding a
   table and a card: another owner's call, grant and read show nothing
   of the first's.
@@ -218,7 +229,7 @@ one thing, and it can speak for the card where the person can't see it.
   alternative): the card with every forecast, and not only when asked
   for; a day's keep; what was asked, not live; the days the agent
   asked for, not always a week; the hours on the card but not in the
-  result; the colours and movement of each sky.
+  result; the yellow dot and the blue chance of rain; the one movement.
 - Open-Meteo's `current`, `hourly`, `forecast_hours`, `is_day`,
   `precipitation_probability` and `wind_speed_unit` are as its
   documentation says (read 2026-12-18). The service itself could not

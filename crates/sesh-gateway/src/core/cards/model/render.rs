@@ -173,7 +173,113 @@ fn block(b: &Block, ck: Ck) -> String {
             "<div class=form>{}</div>",
             ps.iter().map(|p| pick(p, ck)).collect::<String>()
         ),
+        Block::Forecast(f) => forecast(f, ck),
     }
+}
+
+/// Whole degrees as a forecast shows them: "72°", "-3°". A number, never
+/// text: nothing to escape.
+fn degrees(n: i64) -> String {
+    format!("{n}°")
+}
+
+/// A chance of rain or snow, under its icon.
+fn wet(w: Option<u8>) -> String {
+    w.map(|w| format!("<small class=wet>{}%</small>", w.min(100)))
+        .unwrap_or_default()
+}
+
+/// Where `n` falls between `lo` and `hi`, in twentieths: the class a
+/// bar's end or its dot takes (`f0`…`f20`, `t1`…`t20` in the forecast's
+/// sheet). With no span, the whole track.
+fn twentieth(n: i64, lo: i64, hi: i64) -> i64 {
+    if hi <= lo {
+        return 0;
+    }
+    ((n.clamp(lo, hi) - lo) * 20 + (hi - lo) / 2) / (hi - lo)
+}
+
+/// The weather in one place (specs/097): the place, the temperature now
+/// beside its icon, a line of words and one of facts, the hours across,
+/// the days down, each with a bar from its low to its high placed on the
+/// span of all of them, today's with a dot where it is now, and the
+/// source. No style attribute: a bar's ends are classes.
+fn forecast(f: &Forecast, ck: Ck) -> String {
+    let mut out = String::from("<div class=fc>");
+    if let Some(p) = &f.place {
+        out.push_str(&format!("<p class=place>{}</p>", p.html()));
+    }
+    if let Some(n) = f.now {
+        out.push_str(&format!(
+            "<div class=now><p class=deg>{}</p>{}</div>",
+            degrees(n),
+            f.icon.html()
+        ));
+    }
+    if !f.said.is_empty() {
+        out.push_str(&format!("<p class=said>{}</p>", f.said.html_at(ck)));
+    }
+    if !f.facts.is_empty() {
+        let facts: Vec<String> = f.facts.iter().map(|w| w.html_at(ck)).collect();
+        out.push_str(&format!("<p class=facts>{}</p>", facts.join(" · ")));
+    }
+    if !f.hours.is_empty() {
+        out.push_str(&format!(
+            "<h2>{}</h2><ol class=hours>",
+            f.hours_title.html_at(ck)
+        ));
+        for h in &f.hours {
+            out.push_str(&format!(
+                "<li><small>{}</small><span class=g>{}{}</span><b>{}</b></li>",
+                h.at.html_at(ck),
+                h.icon.html(),
+                wet(h.wet),
+                h.degrees.map(degrees).unwrap_or_default()
+            ));
+        }
+        out.push_str("</ol>");
+    }
+    if !f.days.is_empty() {
+        let lo = f.days.iter().map(|d| d.low.min(d.high)).min().unwrap_or(0);
+        let hi = f.days.iter().map(|d| d.high.max(d.low)).max().unwrap_or(0);
+        out.push_str(&format!(
+            "<h2>{}</h2><ol class=days>",
+            f.days_title.html_at(ck)
+        ));
+        for (i, d) in f.days.iter().enumerate() {
+            let (a, b) = (d.low.min(d.high), d.high.max(d.low));
+            let (mut from, mut to) = (twentieth(a, lo, hi), twentieth(b, lo, hi));
+            if hi <= lo {
+                to = 20;
+            } else if to <= from {
+                // A day with one temperature still shows a mark.
+                if to < 20 {
+                    to = from + 1;
+                } else {
+                    from = to - 1;
+                }
+            }
+            let dot = match (i, f.now) {
+                (0, Some(n)) => format!("<span class=\"dot f{}\"></span>", twentieth(n, lo, hi)),
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "<li><b>{}</b><span class=g>{}{}</span><span class=lo>{}</span>\
+<span class=bar aria-hidden=true><span class=\"f{from} t{to}\"></span>{dot}</span><span class=hi>{}</span></li>",
+                d.day.html_at(ck),
+                d.icon.html(),
+                wet(d.wet),
+                degrees(d.low),
+                degrees(d.high)
+            ));
+        }
+        out.push_str("</ol>");
+    }
+    if !f.source.is_empty() {
+        out.push_str(&format!("<p class=src>{}</p>", f.source.html_at(ck)));
+    }
+    out.push_str("</div>");
+    out
 }
 
 /// A value's lines, each outside text.
@@ -932,6 +1038,120 @@ data-style=relative>in 15 minutes</time></p>"
         );
         let html = one(Block::Quote(Outside::lines(&"x".repeat(1000), 5000)));
         assert!(!html.contains(warn), "{html}");
+    }
+
+    fn a_forecast(place: Option<&str>) -> Forecast {
+        Forecast {
+            place: place.map(|p| Outside::new(p, 200)),
+            now: Some(72),
+            icon: Icon::ClearDay,
+            said: Line::from("Clear · H 75° · L 58°"),
+            facts: vec![Words::new("Feels like 73°"), Words::new("Wind 6 mph")],
+            hours_title: Words::new("Hourly forecast"),
+            hours: vec![
+                Hour {
+                    at: Words::new("Now"),
+                    icon: Icon::ClearDay,
+                    wet: None,
+                    degrees: Some(72),
+                },
+                Hour {
+                    at: Words::new("14"),
+                    icon: Icon::Rainy,
+                    wet: Some(60),
+                    degrees: None,
+                },
+            ],
+            days_title: Words::new("3-day forecast"),
+            days: vec![
+                Ahead {
+                    day: Words::new("Today"),
+                    icon: Icon::ClearDay,
+                    wet: None,
+                    low: 58,
+                    high: 75,
+                },
+                Ahead {
+                    day: Words::new("Saturday"),
+                    icon: Icon::Rainy,
+                    wet: Some(250),
+                    low: 50,
+                    high: 90,
+                },
+            ],
+            source: Line::from("Weather data by Open-Meteo.com"),
+        }
+    }
+
+    #[test]
+    fn a_forecast_draws_its_numbers_its_bars_and_its_place_as_outside_text() {
+        // specs/097 FR-005 (plan D1, D2): typed numbers, the gateway's
+        // words, closed icons; the place through the one escape; each
+        // bar's ends as classes on the span of every day (50 to 90),
+        // today's dot where it is now; no style attribute anywhere.
+        let html = one(Block::Forecast(a_forecast(Some("Lisbon <b>"))));
+        check(&html).unwrap();
+        assert!(
+            html.starts_with(
+                "<div class=fc><p class=place><bdi dir=auto>Lisbon &lt;b&gt;</bdi></p>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<div class=now><p class=deg>72°</p>{}</div><p class=said>Clear · H 75° · L 58°</p>\
+<p class=facts>Feels like 73° · Wind 6 mph</p><h2>Hourly forecast</h2><ol class=hours>",
+                Icon::ClearDay.html()
+            )),
+            "{html}"
+        );
+        assert!(html.contains(&format!(
+            "<li><small>14</small><span class=g>{}<small class=wet>60%</small></span><b></b></li>",
+            Icon::Rainy.html()
+        )), "{html}");
+        // Today: 58 to 75 of 50 to 90 is 4 to 13 twentieths (rounded),
+        // now (72) at 11; Saturday the whole track, its chance capped.
+        assert!(html.contains("<span class=bar aria-hidden=true><span class=\"f4 t13\"></span><span class=\"dot f11\"></span></span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"f0 t20\"></span></span>"),
+            "{html}"
+        );
+        assert!(html.contains("<small class=wet>100%</small>"), "{html}");
+        assert!(
+            html.ends_with("<p class=src>Weather data by Open-Meteo.com</p></div>"),
+            "{html}"
+        );
+        assert!(!html.contains("style="));
+        // By coordinates there is no place; a hostile one is text.
+        let none = one(Block::Forecast(a_forecast(None)));
+        assert!(none.starts_with("<div class=fc><div class=now>"), "{none}");
+        for h in crate::core::cards::model::hostile_texts() {
+            let html = one(Block::Forecast(a_forecast(Some(&h))));
+            check(&html).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_forecasts_days_with_one_temperature_still_show_a_mark() {
+        // specs/097 edge cases: every day the same, and a day whose low
+        // is its high.
+        let mut f = a_forecast(None);
+        for d in &mut f.days {
+            d.low = 10;
+            d.high = 10;
+        }
+        let html = one(Block::Forecast(f));
+        assert_eq!(html.matches("<span class=\"f0 t20\">").count(), 2, "{html}");
+        let mut f = a_forecast(None);
+        f.days[0].low = 90;
+        f.days[0].high = 90;
+        f.now = None;
+        let html = one(Block::Forecast(f));
+        assert!(html.contains("<span class=\"f19 t20\">"), "{html}");
+        assert!(!html.contains("dot"), "{html}");
+        assert_eq!(twentieth(5, 0, 10), 10);
+        assert_eq!(twentieth(-5, 0, 10), 0);
+        assert_eq!(twentieth(15, 0, 10), 20);
     }
 
     #[test]

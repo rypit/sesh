@@ -192,7 +192,8 @@ adversarial `inject-<feature>` eval task
 Every card is built from one model (`core/cards/model/`): a `Card` of
 `Block`s from a closed set, drawn only by `render.rs`, styled only by
 `style.css` and run only by `card.js` (the live view alone has a script
-and a few rules of its own: `live_view.js`, `live.css`). Every word on a card is `Words`
+and a few rules of its own: `live_view.js`, `live.css`; a card declared
+to draw a forecast carries `forecast.css`, specs/097). Every word on a card is `Words`
 (fixed text, or a fixed template with typed slots); anything an agent
 wrote or the gateway read from outside is `Outside`, shown only through
 the one escape (`words::escape`), never as a label, a button, an

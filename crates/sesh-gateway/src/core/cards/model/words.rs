@@ -266,6 +266,22 @@ pub mod human {
         }
     }
 
+    /// An hour alone, in the person's style: "14", or "2 pm" where
+    /// dates are written month first.
+    pub fn hour(hour: u8, dates: Dates) -> String {
+        let h = hour.min(23);
+        match dates {
+            Dates::Mdy => {
+                let twelve = match h % 12 {
+                    0 => 12,
+                    x => x,
+                };
+                format!("{twelve} {}", if h < 12 { "am" } else { "pm" })
+            }
+            Dates::Dmy | Dates::Ymd => format!("{h:02}"),
+        }
+    }
+
     /// A whole date in the person's order: "31 December 2026",
     /// "December 31, 2026" or "2026-12-31".
     pub fn full_date(d: Date, dates: Dates) -> String {
@@ -509,6 +525,8 @@ pub enum Slot {
     Words(Words),
     /// A time of day: "07:30" (or "7:30 am", by the person's style).
     Clock(u8, u8),
+    /// An hour alone, as a forecast's hours are headed: "14" (or "2 pm").
+    Hour(u8),
     /// A calendar day, read against the card's clock: "tomorrow",
     /// "31 December 2026".
     Date(jiff::civil::Date),
@@ -564,6 +582,7 @@ impl Words {
                             Slot::Host(h) => h.as_str().to_string(),
                             Slot::Words(w) => w.text(),
                             Slot::Clock(h, m) => human::clock(*h, *m, sesh_core::Dates::Dmy),
+                            Slot::Hour(h) => human::hour(*h, sesh_core::Dates::Dmy),
                             Slot::Date(d) => d.to_string(),
                             Slot::Bytes(n) => human::bytes(*n),
                         });
@@ -597,6 +616,7 @@ impl Words {
                             Slot::Host(h) => escape(h.as_str(), FieldKind::Other),
                             Slot::Words(w) => w.html_at(c),
                             Slot::Clock(h, m) => human::clock(*h, *m, dates),
+                            Slot::Hour(h) => human::hour(*h, dates),
                             Slot::Date(d) => escape(
                                 &match c {
                                     Some(c) => human::date(*d, c.today(), dates),
@@ -636,6 +656,7 @@ impl Words {
                             Slot::Host(h) => escape_value(h.as_str()),
                             Slot::Words(w) => w.attr(),
                             Slot::Clock(h, m) => human::clock(*h, *m, sesh_core::Dates::Dmy),
+                            Slot::Hour(h) => human::hour(*h, sesh_core::Dates::Dmy),
                             Slot::Date(d) => human::full_date(*d, sesh_core::Dates::Dmy),
                             Slot::Bytes(n) => human::bytes(*n),
                         });
@@ -1055,6 +1076,11 @@ data-style=date>15 January 2026</time>"
         assert_eq!(human::clock(7, 30, Mdy), "7:30 am");
         assert_eq!(human::clock(12, 0, Mdy), "12:00 pm");
         assert_eq!(human::clock(99, 99, Dmy), "23:59");
+        // A forecast's hours (specs/097).
+        assert_eq!(human::hour(7, Dmy), "07");
+        assert_eq!(human::hour(14, Mdy), "2 pm");
+        assert_eq!(human::hour(0, Mdy), "12 am");
+        assert_eq!(human::hour(99, Ymd), "23");
         for (d, said) in [
             (0, "now"),
             (30, "now"),

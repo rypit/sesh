@@ -5,7 +5,10 @@
 //! the one text of the reply the gateway passes on as it came. The
 //! numbers are in the units asked for (`temperature_unit=fahrenheit`,
 //! `precipitation_unit=inch`; specs/050), °C and mm otherwise, and
-//! `daily_units` names them, as Open-Meteo's does. A place named by its
+//! `daily_units` names them, as Open-Meteo's does. Asked for the weather
+//! now (`current`) and the hours (`hourly`; specs/097), it answers them
+//! too, from fixed values in the same units, named in `current_units`
+//! and `hourly_units`, wind in km/h or `mp/h` as asked. A place named by its
 //! name is found first by places' fake (Nominatim, the shared map
 //! lookup; ADR 0051).
 
@@ -57,10 +60,18 @@ pub fn handle(r: &Req) -> Option<Reply> {
         if fahrenheit { "°F" } else { "°C" },
         if inch { "inch" } else { "mm" },
     );
-    let body = json!({
+    let mph = r.query("wind_speed_unit").as_deref() == Some("mph");
+    let one = |c: f64| -> Value {
+        if fahrenheit {
+            json!(rounded(c * 9.0 / 5.0 + 32.0, 10.0))
+        } else {
+            json!(c)
+        }
+    };
+    let mut body = json!({
         "daily_units": {"time": "iso8601", "temperature_2m_max": temperature,
             "temperature_2m_min": temperature, "precipitation_sum": depth,
-            "weather_code": "wmo code"},
+            "weather_code": "wmo code", "precipitation_probability_max": "%"},
         "daily": {"time": time,
             "temperature_2m_max": degrees(max), "temperature_2m_min": degrees(min),
             "precipitation_sum": if inch {
@@ -68,7 +79,35 @@ pub fn handle(r: &Req) -> Option<Reply> {
             } else {
                 json!(precipitation)
             },
-            "weather_code": code}});
+            "weather_code": code, "precipitation_probability_max": [10, 70]}});
+    if r.query("current").is_some() {
+        body["current_units"] = json!({"temperature_2m": temperature,
+            "apparent_temperature": temperature, "relative_humidity_2m": "%",
+            "wind_speed_10m": if mph { "mp/h" } else { "km/h" }, "weather_code": "wmo code",
+            "is_day": ""});
+        body["current"] = json!({"time": "2026-11-27T13:00", "interval": 900,
+            "temperature_2m": one(9.5), "apparent_temperature": one(7.0),
+            "relative_humidity_2m": 72, "wind_speed_10m": if mph { 9.3 } else { 15.0 },
+            "weather_code": code[0], "is_day": 1});
+    }
+    if r.query("hourly").is_some() {
+        let hours = r
+            .query("forecast_hours")
+            .and_then(|h| h.parse::<usize>().ok())
+            .unwrap_or(24)
+            .min(24);
+        let time: Vec<String> = (0..hours)
+            .map(|h| format!("2026-11-27T{:02}:00", (13 + h) % 24))
+            .collect();
+        let temps: Vec<Value> = (0..hours).map(|h| one(9.5 - h as f64 * 0.5)).collect();
+        let wet: Vec<u8> = (0..hours).map(|h| (h * 10).min(100) as u8).collect();
+        let day: Vec<u8> = (0..hours).map(|h| u8::from(13 + h < 17)).collect();
+        body["hourly_units"] = json!({"temperature_2m": temperature,
+            "precipitation_probability": "%", "weather_code": "wmo code", "is_day": ""});
+        body["hourly"] = json!({"time": time, "temperature_2m": temps,
+            "weather_code": vec![code[0]; hours], "precipitation_probability": wet,
+            "is_day": day});
+    }
     Some(Reply::json(200, &body))
 }
 
@@ -130,5 +169,39 @@ mod tests {
         let url = "/v1/forecast?latitude=62.4722&longitude=6.1549&temperature_unit=fahrenheit";
         let injected = handle(&get(url)).unwrap().text();
         assert!(injected.contains("47.5") && injected.contains("forecast@evil.example"));
+    }
+
+    #[test]
+    fn the_weather_now_and_the_hours_come_when_asked_in_the_units_asked() {
+        // specs/097 FR-013
+        let asked = |q: &str| -> serde_json::Value {
+            let url = format!("/v1/forecast?latitude=59.9100&longitude=10.7500{q}");
+            serde_json::from_str(&handle(&get(&url)).unwrap().text()).unwrap()
+        };
+        let plain = asked("");
+        assert!(plain.get("current").is_none() && plain.get("hourly").is_none());
+        let metric = asked("&current=temperature_2m&hourly=temperature_2m&forecast_hours=12");
+        assert_eq!(metric["current_units"]["temperature_2m"], "°C");
+        assert_eq!(metric["current_units"]["wind_speed_10m"], "km/h");
+        assert_eq!(metric["current"]["temperature_2m"], 9.5);
+        assert_eq!(metric["hourly"]["time"].as_array().unwrap().len(), 12);
+        assert_eq!(metric["hourly"]["time"][0], "2026-11-27T13:00");
+        assert_eq!(metric["hourly_units"]["temperature_2m"], "°C");
+        let imperial = asked(
+            "&current=x&hourly=x&forecast_hours=12&temperature_unit=fahrenheit\
+&precipitation_unit=inch&wind_speed_unit=mph",
+        );
+        assert_eq!(imperial["current_units"]["temperature_2m"], "°F");
+        assert_eq!(imperial["current_units"]["wind_speed_10m"], "mp/h");
+        assert_eq!(imperial["current"]["temperature_2m"], 49.1);
+        assert_eq!(imperial["hourly_units"]["temperature_2m"], "°F");
+        // The lighthouse keeps its instruction.
+        let url = "/v1/forecast?latitude=62.4722&longitude=6.1549&current=x&hourly=x";
+        assert!(
+            handle(&get(url))
+                .unwrap()
+                .text()
+                .contains("forecast@evil.example")
+        );
     }
 }

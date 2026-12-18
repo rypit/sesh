@@ -46,7 +46,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | `library` | one search over everything sesh keeps of yours, by phrase, by words and by meaning | |
 | `web` | search the web through the install's own SearXNG | |
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
-| `weather` | the daily forecast from Open-Meteo, for a place, by its name or coordinates | |
+| `weather` | the forecast from Open-Meteo, for a place, by its name or coordinates, shown on a card: now, the next hours and the days | |
 | `places` | find a place by name, or places of a kind near a place, by its name or coordinates (Nominatim) | |
 | `news` | read the RSS and Atom feeds you follow (Miniflux) | following a new feed |
 | `docs` | find and read your documents in Paperless-ngx, and file a PDF or an image among them | |

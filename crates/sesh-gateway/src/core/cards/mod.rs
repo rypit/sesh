@@ -80,6 +80,10 @@ pub struct CardDecl {
     /// `Texts` gives: plain words for screenshots, hostile text for the
     /// check that every card draws safely.
     pub fixtures: fn(&Texts) -> Vec<Fixture>,
+    /// It draws a forecast (`Block::Forecast`; specs/097): its shell
+    /// carries the forecast's rules. A card that draws one and doesn't
+    /// say so fails the walk.
+    pub forecast: bool,
 }
 
 /// A card's `draw`.
@@ -1115,9 +1119,11 @@ pub fn gallery_page(shot: &Shot, font: &[u8]) -> String {
             format!("<style>#pointer{{display:block!important;left:{x}%;top:{y}%}}</style>")
         })
         .unwrap_or_default();
-    // A live view's stills carry its own rules, as its shell does.
+    // A live view's stills carry its own rules, as its shell does, and
+    // a forecast's carry the forecast's.
     let own = match shot.streamed {
         Some(_) => format!("<style>{}</style>", model::LIVE_STYLE),
+        None if shot.card.has_forecast() => format!("<style>{}</style>", model::FORECAST_STYLE),
         None => String::new(),
     };
     let still = format!("{own}{still}{pointer}");

@@ -321,11 +321,15 @@ async fn draws_safely(
 }
 
 /// Every button a drawn card shows is a declared one, and one that can't
-/// be undone asks twice.
+/// be undone asks twice; a forecast is drawn only by a card declared to
+/// draw one (specs/097 FR-006), whose shell carries its rules.
 fn buttons_declared(
     decl: &crate::core::cards::CardDecl,
     c: &crate::core::cards::model::Card,
 ) -> Result<(), String> {
+    if c.has_forecast() && !decl.forecast {
+        return Err("draws a forecast it doesn't declare".into());
+    }
     for a in c.actions() {
         // A toggle posts nothing: it shows the group's other face.
         if matches!(a.target, crate::core::cards::model::Target::Toggle) {
@@ -1658,6 +1662,7 @@ mod tests {
             ],
             opens: &[],
             fixtures: no_fixtures,
+            forecast: false,
         }],
         // Hooks that try more than their contracts allow: the core holds
         // them to the contract, so the walk finds nothing of theirs.
@@ -1925,6 +1930,48 @@ mod tests {
             ),
             "{problems}"
         );
+    }
+
+    #[test]
+    fn a_card_that_draws_a_forecast_undeclared_fails() {
+        // specs/097 FR-006: its shell would lack the forecast's rules.
+        use crate::core::cards::model::words::Line;
+        use crate::core::cards::model::{Block, Card, Forecast};
+        use crate::core::cards::{CardDecl, Lifetime};
+        use crate::core::declare::Icon;
+        let drawn = || {
+            Card::new(Icon::PartlyCloudyDay, "Weather").with(Block::Forecast(Forecast {
+                place: None,
+                now: Some(20),
+                icon: Icon::ClearDay,
+                said: Line::from("Clear"),
+                facts: vec![],
+                hours_title: Words::new("Hourly forecast"),
+                hours: vec![],
+                days_title: Words::new("Forecast"),
+                days: vec![],
+                source: Line::new(),
+            }))
+        };
+        let mut decl = CardDecl {
+            id: "forecast",
+            icon: Icon::PartlyCloudyDay,
+            label: Words::new("Weather"),
+            lifetime: Lifetime(60),
+            draw: bad_draw,
+            buttons: &[],
+            opens: &[],
+            fixtures: no_fixtures,
+            forecast: false,
+        };
+        assert_eq!(
+            buttons_declared(&decl, &drawn()).unwrap_err(),
+            "draws a forecast it doesn't declare"
+        );
+        decl.forecast = true;
+        buttons_declared(&decl, &drawn()).unwrap();
+        // Declaring one and drawing none is no harm.
+        buttons_declared(&decl, &Card::new(Icon::Key, "Key")).unwrap();
     }
 
     #[tokio::test]
