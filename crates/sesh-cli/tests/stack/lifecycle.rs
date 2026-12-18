@@ -398,13 +398,13 @@ fn voice(s: &Stack, person: &str) {
     let overlay = s.dir.join("compose/voice.yaml");
     let doctor_passes = |when: &str| -> String {
         let (_, checks) = s.doctor();
+        let (status, pins) = check_of(&checks, "webui-features");
+        assert_eq!(status, "pass", "specs/095: webui-features {when}: {pins}");
         let (status, detail) = check_of(&checks, "voice");
         assert_eq!(
             status, "pass",
             "specs/095: the doctor's voice {when}: {detail}"
         );
-        let (status, detail) = check_of(&checks, "webui-features");
-        assert_eq!(status, "pass", "specs/095: webui-features {when}: {detail}");
         detail
     };
     // What the stub was asked to say or hear, newest last.
