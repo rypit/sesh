@@ -21,10 +21,9 @@
 use super::ask::{Settled, Who, button};
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
-use super::model::{Block, Card, Fact, Style, Tally, Tick, Value as Shown};
+use super::model::{Block, Card, Style, Tally, Tick};
 use crate::core::declare::{Listing, Now};
 use serde_json::Value;
-use sesh_core::FieldKind;
 
 const LABEL: Words = Words::new("Approval");
 
