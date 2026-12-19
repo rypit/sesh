@@ -17,10 +17,12 @@
 //! - A forecast asked with `card: true`, which an agent sets when the
 //!   person asked about the weather, shows its card (specs/097, ADR
 //!   0093); one without shows and keeps nothing. The card holds the
-//!   weather now, the next hours and the days asked for, drawn from
-//!   what the forecast kept for it in `weather_shown`, the owner's
-//!   alone, for a day; the same question again in a run shows the same
-//!   card. The card names nothing in its address but an id.
+//!   weather now, the next hours and the days asked for. It is live:
+//!   each draw asks Open-Meteo again for what the forecast asked, kept
+//!   in `weather_shown`, the owner's alone, for a day, and shows what
+//!   was kept only if that fails. The same question again in a run
+//!   shows the same card. The card names nothing in its address but an
+//!   id.
 //! - Its ways out are its seam to Open-Meteo, `client.rs`, and the
 //!   shared map lookup.
 

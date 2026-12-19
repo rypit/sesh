@@ -1,4 +1,4 @@
-# 0093. A forecast is shown on a plain card: a block of the card model, and a forecast keeps what it showed for a day
+# 0093. A forecast is shown on a plain card: a block of the card model, drawn live, falling back to what the forecast kept for a day
 
 - **Status**: Proposed
 - **Date**: 2026-12-18
@@ -42,11 +42,15 @@ must not lean on it.
    person asked about the weather, with the agent choosing. The
    core's rules decide the rest, as for every card: once a run, a
    reply's limit, a background run's card on its posted result.
-2. **`weather` keeps what it showed, for a day.** One row a call in a
-   table of its own, the owner's alone: where and what was asked, the
-   place found and the numbers that came back, and when. The card is
-   drawn from that row, so it shows what the agent was told and says
-   when it was read; a draw reaches no outside service. The same
+2. **`weather` keeps what it showed, for a day, and the card is
+   live.** One row a call in a table of its own, the owner's alone:
+   where and what was asked, the place found and the numbers that came
+   back, and when. Each draw asks Open-Meteo again for what the row
+   asked and shows that, read now; if the call fails, it shows the
+   row's numbers and when they were read. The owner chose live
+   ("Live would be cool"), knowing that each view sends the
+   coordinates out again and the card can differ from the reply above
+   it. The same
    question again in a run replaces the row and shows the same card.
    Rows older than a day are removed by the feature's housekeeping.
    The action stays a read: the row is its own answer kept for its
@@ -86,12 +90,12 @@ must not lean on it.
 - **Painted skies** (the first mockups): a gradient and moving weather
   behind the numbers, about 10 KB of rules. The owner found them too
   heavy and chose the plain card.
-- **A live card** (the draw asks Open-Meteo): always current, and
-  nothing kept. But each view of a chat would send the place out
-  again, a draw would fail when the service does, a card would
-  disagree with the reply above it, and the place would have to ride
-  in the card's address or be kept anyway. A refresh button is the
-  smaller step toward it, later.
+- **What was asked, never read again** (the first version of this
+  decision): nothing leaves on a view, and the card always agrees with
+  the reply above it; but it goes stale within hours. The owner chose
+  live.
+- **Live with nothing kept**: the place would have to ride in the
+  card's address, and a failed draw would show nothing.
 - **A card with every forecast** (the first version of this
   decision): no argument, and nothing for a small model to get wrong.
   But a forecast checked along the way, for a walk or a brief, would

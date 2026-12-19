@@ -4,7 +4,8 @@
 //! word is weather's own, every number typed, every icon from the
 //! closed set.
 
-use super::client::{ADay, AnHour, Shown, summary};
+use super::Units;
+use super::client::{self, ADay, AnHour, Shown, summary};
 use super::store;
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle, human};
 use crate::core::cards::model::{Ahead, Block, Card, Forecast, Hour};
@@ -145,16 +146,31 @@ pub fn card(s: &Shown, place: Option<String>, read: i64) -> Card {
     }))
 }
 
-/// The card `forecast`, about the id a forecast gave it: what it kept,
-/// as its owner; gone after a day.
+/// The card `forecast`, about the id a forecast gave it, as its owner;
+/// gone after a day. It is live: each draw asks Open-Meteo again for
+/// what was asked, and shows what was kept, with when it was read, only
+/// if that fails. The place's name is the one first found; it is not
+/// looked up again.
 pub fn draw<'a>(cx: &'a mut Cx<'_>, about: Option<String>) -> BoxFuture<'a, Result<Card, Refusal>> {
     Box::pin(async move {
         let id = about.ok_or(Refusal::NotFound)?;
-        let (s, read) = store::shown(&cx.rows, &id, cx.now)
+        let kept = store::shown(&cx.rows, &id, cx.now)
             .await?
             .ok_or(Refusal::NotFound)?;
-        let place = s.place.clone();
-        Ok(card(&s, place, read))
+        let place = kept.shown.place.clone();
+        let a = &kept.asked;
+        let units = if a.imperial {
+            Units::Imperial
+        } else {
+            Units::Metric
+        };
+        let days = u64::try_from(a.days).unwrap_or(1);
+        Ok(
+            match client::forecast(cx, a.latitude, a.longitude, days, units).await {
+                Ok((_, now)) => card(&now, place, cx.now),
+                Err(_) => card(&kept.shown, place, kept.read),
+            },
+        )
     })
 }
 

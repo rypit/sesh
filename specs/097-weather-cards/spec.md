@@ -40,12 +40,15 @@ are his to change.
   next twelve hours, which the agent is not given. Reason: the agent's
   words and the card beside them then agree; the hours are the one
   thing a picture carries better than a result.
-- Q: Is the card live, or what was asked? → A: What was asked, with the
-  time it was read. `weather` keeps it for a day, then removes it.
-  Reason: a card's `draw` is a read of the owner's rows; a draw that
-  called Open-Meteo would send a place out each time a chat is
-  scrolled, fail when the service does, and disagree with the reply
-  it sits under.
+- Q: Is the card live, or what was asked? → A: Live. The owner,
+  2026-12-18: "Live would be cool." Each time the card is drawn it asks
+  Open-Meteo again for what was asked (the same coordinates, units and
+  days), and says it was read then. If that fails, it shows what was
+  kept with the time that was read. `weather` keeps what was asked and
+  what was shown for a day, then removes it. The cost: each view sends
+  the place's coordinates to Open-Meteo again, and the card can differ
+  from the reply above it, which was read earlier. (The first answer,
+  what was asked and never read again, is replaced.)
 - Q: Where does the look live? → A: In sesh's card model: one new
   block, drawn by `render.rs`, styled by a stylesheet of its own that
   only a card with a forecast carries. Reason: the owner may leave Open
@@ -168,10 +171,12 @@ one thing, and it can speak for the card where the person can't see it.
   that shows its card, in any run; left out or false, it shows nothing
   and keeps nothing. It stays a read, and its words still fit the
   tool list's limit.
-- **FR-002**: The card MUST show only what `weather` kept of that
-  call: the place's name as found (outside text, or none), the units,
-  the weather now, at most twelve hours and the days asked for, and
-  when it was read.
+- **FR-002**: The card MUST show the forecast for what that call asked
+  (its coordinates, units and days), read again from Open-Meteo each
+  time it is drawn, or, if that fails, what `weather` kept of the call:
+  the place's name as first found (outside text, or none), the weather
+  now, at most twelve hours and the days asked for, and when what it
+  shows was read.
 - **FR-003**: `weather` MUST keep that in a table of its own, the
   owner's alone (forced row-level security), written only after every
   outside call and only for a forecast whose card was asked for, and
@@ -234,7 +239,7 @@ one thing, and it can speak for the card where the person can't see it.
 
 - **The owner's to change** (the pull request lists each with its
   alternative): a card only when the agent asks, with the agent left
-  to judge that the person asked about the weather; a day's keep; what was asked, not live; the days the agent
+  to judge that the person asked about the weather; a day's keep; a live card that falls back to what was kept; the days the agent
   asked for, not always a week; the hours on the card but not in the
   result; the yellow dot and the blue chance of rain; the one movement.
 - Open-Meteo's `current`, `hourly`, `forecast_hours`, `is_day`,

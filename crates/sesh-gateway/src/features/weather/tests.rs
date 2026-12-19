@@ -723,3 +723,34 @@ async fn a_card_is_shown_and_kept_only_when_the_agent_asks_for_one() {
         assert_eq!(e.unwrap_err().status, 400, "{bad}");
     }
 }
+
+#[tokio::test]
+async fn a_card_is_drawn_live_and_from_what_was_kept_when_the_service_fails() {
+    // specs/097 FR-002 (the owner, 2026-12-18: "Live would be cool"): a
+    // card asks for the forecast again each time it is drawn, for what
+    // was asked; if the service fails, it shows what was kept, saying
+    // when that was read.
+    let (w, _svc) = served().await;
+    let (_, id) = shown(&w, "a1", 1, at(json!({}))).await.unwrap();
+    let card = w.card("ana", "weather", "forecast", Some(&id), None).await;
+    let first = w.draw(&card).await.unwrap();
+    // What was kept says 99° and was read an hour ago; the draw asks
+    // again, so the card shows what the service says now.
+    w.db.admin(
+        "UPDATE weather_shown SET shown = jsonb_set(shown, '{now,temperature}', '99'), \
+         made_at = made_at - 3600",
+    )
+    .await;
+    let live = w.draw(&card).await.unwrap();
+    assert!(!live.contains("<p class=deg>99°</p>"), "{live}");
+    assert_eq!(live, first);
+    // The service fails (the fake fails for latitude 1): what was kept.
+    w.db.admin("UPDATE weather_shown SET latitude = 1").await;
+    let kept = w.draw(&card).await.unwrap();
+    assert!(kept.contains("<p class=deg>99°</p>"), "{kept}");
+    assert_ne!(kept, live, "it says when it was read");
+    // Drawing kept nothing new and wrote nothing to the audit log of
+    // where.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    assert!(!rows.contains("59.91") && !rows.contains("10.75"), "{rows}");
+}

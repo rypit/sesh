@@ -41,3 +41,8 @@ description: "Task list for spec 097: the weather on a card"
 
 - [x] T018 `weather/tests.rs`, failing: with no `card` or `card: false` a forecast shows nothing and keeps no row; with `card: true` it shows one card and keeps one row; a `card` that isn't a flag is refused (FR-001, FR-003).
 - [x] T019 `weather/mod.rs`: the `card` argument ("Only if they asked about the weather."), plan D8; the tool's other words made shorter so `the_whole_tool_list_fits_a_turn` passes; the spec, plan, ADR 0093, `README.md`, the architecture's weather row and the ledger say a card is shown only when asked.
+
+## Phase 6: A live card (the owner, 2026-12-18)
+
+- [x] T020 `weather/tests.rs`, failing: a card drawn after its row's numbers changed shows what the service says now; with the service failing it shows the row's numbers and when they were read; no coordinate reaches the audit log (FR-002).
+- [x] T021 `weather/store.rs`, `cards.rs`: the row gives what was asked; `draw` asks `client::forecast` again and falls back to the row (plan D9); the spec, plan, ADR 0093 and the PR say the card is live.

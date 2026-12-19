@@ -95,7 +95,11 @@ first card, test-first:
   0093 d2).
 - **D9 The card `forecast`**: `Icon::PartlyCloudyDay`, label "Weather",
   lifetime a day, no buttons, `forecast: true`. `draw` reads the row named
-  by `about` (none: `NotFound`) and builds one `Block::Forecast`. Its
+  by `about` (none: `NotFound`), asks `client::forecast` again for its
+  coordinates, units and days, and builds one `Block::Forecast` from
+  that, read now; if the call fails, from the row's `shown`, read when
+  it was kept. The place's name is the row's; it is not looked up
+  again. (The owner, 2026-12-18: "Live would be cool.") Its
   hours are `Slot::Hour` from the place's own hours, the first "Now";
   "Today" and weekday names are fixed words. A chance of rain or snow
   is shown to the nearest ten percent, from 20. Its last line credits the data
@@ -117,7 +121,7 @@ first card, test-first:
 | IV | Complies. The new table is owner-scoped under forced row-level security; the card opens by a grant bound to its owner; the walk tries both ways. |
 | V | Unchanged: a read; the card has no button. |
 | VI | Complies. Nothing an agent wrote reaches the card but through the forecast it asked for; the place's name is drawn as outside text. |
-| VII | Unchanged in what leaves: the same place to the same service, once a call (a draw sends nothing). What stays: a place asked about is kept a day on the home server, where before nothing was (ADR 0093 d2). |
+| VII | What leaves: the same coordinates to the same service, once a call and again each time its card is drawn (no place's name; Nominatim is not asked again). What stays: a place asked about is kept a day on the home server, where before nothing was (ADR 0093 d2). |
 | VIII | Complies. No dependency; nine glyphs of the font already adopted; Open-Meteo still reached by `client.rs` alone. A block is built because no card can draw a forecast's hours and ranges. |
 | IX | Unchanged. |
 | X | Each requirement has a test seen failing first; the walk, the gallery tests and the screenshots check cover the card. |
@@ -143,4 +147,4 @@ docs/architecture/solutions-architecture.md, README.md, AGENTS.md, specs/037-fea
 | What | Why | The simpler way, and why not |
 | --- | --- | --- |
 | A stylesheet of its own, and `CardDecl.forecast` | `style.css` has 276 bytes left under its limit, and every card's page would carry the forecast's 3 KB | In `style.css`: breaks its limit and charges every card |
-| `weather` keeps rows | A card is drawn later, from the owner's rows, by an id | A live draw: sends a place out on every view; an address that holds the place: content in a card's address (FR-004) |
+| `weather` keeps rows, and a draw reads again | A card is drawn later, from the owner's rows, by an id, and is live, falling back to the row | A draw from the row alone: never current (the first version); an address that holds the place: content in a card's address (FR-004) |

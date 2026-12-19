@@ -1,5 +1,6 @@
-//! weather's statements (specs/097): what a forecast's card shows, kept
-//! a day, through `cx.rows`, in the action's one transaction. The owner
+//! weather's statements (specs/097): what a forecast's card was asked
+//! for and showed, kept a day, through `cx.rows`, in the action's or the
+//! draw's one transaction. The owner
 //! is the transaction's: no statement names one, and row-level security
 //! shows each the owner's rows only.
 
@@ -55,12 +56,13 @@ pub async fn keep(
     Ok(data::col(&r, "id")?)
 }
 
-/// What the card `id` shows, and when it was read; none if it is gone,
-/// too old, or not this owner's.
-pub async fn shown(rows: &Rows<'_>, id: &str, now: i64) -> Result<Option<(Shown, i64)>, Refusal> {
+/// What the card `id` was asked for, what it showed and when that was
+/// read; none if it is gone, too old, or not this owner's.
+pub async fn shown(rows: &Rows<'_>, id: &str, now: i64) -> Result<Option<Kept>, Refusal> {
     let Some(r) = rows
         .query_opt(
-            "SELECT shown::text AS shown, made_at FROM weather_shown WHERE id = $1 AND made_at > $2",
+            "SELECT shown::text AS shown, made_at, latitude, longitude, imperial, days \
+             FROM weather_shown WHERE id = $1 AND made_at > $2",
             &[&id, &(now - KEPT)],
         )
         .await?
@@ -68,8 +70,28 @@ pub async fn shown(rows: &Rows<'_>, id: &str, now: i64) -> Result<Option<(Shown,
         return Ok(None);
     };
     let text: String = data::col(&r, "shown")?;
-    let made_at: i64 = data::col(&r, "made_at")?;
-    Ok(serde_json::from_str(&text).ok().map(|s| (s, made_at)))
+    let Ok(shown) = serde_json::from_str(&text) else {
+        return Ok(None);
+    };
+    Ok(Some(Kept {
+        shown,
+        read: data::col(&r, "made_at")?,
+        asked: Asked {
+            run: None,
+            latitude: data::col(&r, "latitude")?,
+            longitude: data::col(&r, "longitude")?,
+            imperial: data::col(&r, "imperial")?,
+            days: data::col(&r, "days")?,
+        },
+    }))
+}
+
+/// A card's row: what was asked (its run left out), what it showed, and
+/// when that was read.
+pub struct Kept {
+    pub asked: Asked,
+    pub shown: Shown,
+    pub read: i64,
 }
 
 /// Removes what was read more than a day ago.
