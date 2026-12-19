@@ -710,13 +710,18 @@ pub enum CredentialKind {
 }
 
 /// What a feature asks a person to grant it at an authority: the least
-/// scopes its actions need, and the service's name as the core's cards
-/// say it.
+/// scopes its actions need, the service's name as the core's cards say
+/// it, and what must be turned on for it at the authority.
 #[derive(Debug)]
 pub struct Grant {
     pub authority: &'static Authority,
     pub scopes: &'static [&'static str],
     pub service: Words,
+    /// What the project the person's client belongs to must have turned
+    /// on for this feature, by the authority's own ids for them. The
+    /// connect card offers the authority's page that turns them on
+    /// (specs/096 FR-002). Empty: nothing.
+    pub services: &'static [&'static str],
 }
 
 impl PartialEq for Grant {
@@ -742,6 +747,64 @@ pub struct Authority {
     pub revoke: &'static str,
     /// What its authorization request needs besides the standard ones.
     pub params: &'static [(&'static str, &'static str)],
+    /// How a person makes their client here, as the connect card says
+    /// it. `None`: the card says only to ask whoever runs sesh.
+    pub setup: Option<&'static Setup>,
+}
+
+/// How a person makes their client at an authority, and what its own
+/// pages and answers mean (specs/096, ADR 0092). Every word is fixed and
+/// the seam's own, as every address is: the connect card draws the
+/// words, and opens an address only on the person's press. The gateway
+/// reaches none of them.
+#[derive(Debug)]
+pub struct Setup {
+    /// The authority, as a person knows it: "Google".
+    pub name: Words,
+    /// The page where a person makes their client.
+    pub make: &'static str,
+    /// What to do there, in order. The redirect address is shown under
+    /// them, so a step says "the address below".
+    pub steps: &'static [&'static str],
+    /// What the authority calls the box the redirect address goes in.
+    pub redirect_box: Words,
+    /// What a client made another way must be.
+    pub by_hand: &'static [&'static str],
+    /// The page listing the person's clients.
+    pub clients: &'static str,
+    /// The page that turns services on in a client's project: a grant's
+    /// `services` follow it, joined by commas.
+    pub turn_on: &'static str,
+    /// What its consent page may show in place of its question.
+    pub faults: &'static [Fault],
+    /// What a call it refuses once connected usually means, in order.
+    pub refused: &'static [&'static str],
+    /// What it sends back in place of a code (`error`), and what the
+    /// person is told for each. Any other value gets the core's general
+    /// words; none is ever shown.
+    pub denials: &'static [(&'static str, &'static str)],
+    /// What it takes as a client's redirect address.
+    pub redirects: Redirects,
+}
+
+/// One thing an authority's consent page shows in place of its question.
+#[derive(Debug)]
+pub struct Fault {
+    /// Its name as the authority's page says it.
+    pub name: &'static str,
+    /// What puts it right.
+    pub fix: &'static str,
+}
+
+/// What an authority takes as a client's redirect address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Redirects {
+    /// Anything.
+    Any,
+    /// An `https` address whose host is a name under a public suffix,
+    /// or an address on the machine itself (`localhost`, a loopback
+    /// address), which may be `http`.
+    HttpsOrThisMachine,
 }
 
 impl Feature {

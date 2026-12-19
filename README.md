@@ -245,14 +245,36 @@ sesh up
 sesh card google_calendar connect me   # prints a link to your connect page
 ```
 
-Make an OAuth client of your own in the Google Cloud console, with the
-redirect address `<approvals_base_url>/grant/back` and the API of each
-feature enabled. You type its id and secret once, on the first connect
-card; each feature then asks for its own consent, for its own scopes,
-and one feature's consent gives another nothing. The gateway keeps the
-tokens: no agent, card or log ever holds one. Google is reached through
-its hosted MCP servers (contacts through the People API, because
-Google's server for contacts cannot write).
+The connect page (the same card your agent's first call shows in the
+chat) walks you through the rest, so there is nothing to look up:
+
+1. **Make your client at Google.** The card lists the steps, has a
+   button that opens Google's
+   [quick setup page](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true)
+   and shows the one address to paste there
+   (`<approvals_base_url>/grant/back`). You make it signed in to the
+   Google account sesh is to use: a client from that page works for
+   that account only. Type its id and secret on the card, once; they
+   serve every Google feature.
+2. **Connect.** Google asks you to sign in and to allow what the
+   feature needs. Each feature asks for its own consent, for its own
+   scopes, and one feature's consent gives another nothing.
+3. **If something is refused**, the card says what Google's error
+   means and what puts it right, with buttons for the pages at Google
+   that fix it (your clients, and turning a feature's services on).
+
+Google takes a redirect address only if it is `https` with a public
+name, or on the machine sesh runs on (`localhost`, sesh's default). To
+connect from another device, set `approvals_base_url` to an `https`
+address first (`tailscale serve` gives one, as under "Your phone" above);
+the card warns you when yours won't be taken.
+
+The gateway keeps the tokens: no agent, card or log ever holds one.
+Google is reached through its hosted MCP servers (contacts through the
+People API, because Google's server for contacts cannot write). The
+steps follow Google's
+[guide to its Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers),
+which also covers a client made by hand.
 
 `sesh eval` runs a fixed set of tasks against a model through its alias.
 Each run uses its own short-lived gateway with fake resources, so it

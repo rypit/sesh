@@ -558,6 +558,11 @@ fn action(a: &Action) -> String {
             attrs.push_str(" data-out");
             &"act"
         }
+        // The same, in a tab of its own wherever the card is.
+        Target::Beside => {
+            attrs.push_str(" data-out=beside");
+            &"act"
+        }
     };
     if !path.is_empty() {
         attrs.push_str(&format!(" data-path={}", escape_value(path)));
@@ -1433,6 +1438,27 @@ class=sm>Replace</button>"
             }),
             "<button type=button data-act=show data-replace=/memory-card/>Show</button>"
         );
+        // An outside address is opened by a button the core answers,
+        // never a link: where the card is (specs/090), or always in a
+        // tab of its own (specs/096 FR-006). No address is in the page.
+        for (target, attr) in [
+            (Target::Out, "data-out"),
+            (Target::Beside, "data-out=beside"),
+        ] {
+            let html = action(&Action {
+                verb: "make",
+                label: "Open the setup page".into(),
+                style: Style::Alt,
+                target,
+            });
+            assert_eq!(
+                html,
+                format!(
+                    "<button type=button data-act=make {attr} data-path=act class=alt>Open the setup page</button>"
+                )
+            );
+            check(&html).unwrap();
+        }
     }
 
     #[test]

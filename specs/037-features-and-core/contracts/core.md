@@ -118,9 +118,12 @@ every one on a closed port until the test puts its fake there) or
 own (`Whose::Person`) or the install's (`Install`, the operator's: no
 card sets one), one value (`Key`), a site's login per host
 (`SiteLogin`) or a person's grant at an authority (`Grant { authority,
-scopes, service }`, specs/039 contracts/grant.md: at most one a
+scopes, service, services }`, specs/039 contracts/grant.md: at most one a
 feature, a person's only, obtained and kept by the core, reached by a
-feature only as `cx.mcp` or `cx.rest`), and for an install's key that is a service's own admin
+feature only as `cx.mcp` or `cx.rest`; `services` is what the person's
+client must have turned on for the feature at the authority, and the
+authority's own `setup` is how a client is made there, both drawn by
+the connect card, specs/096 contracts/connect-card.md), and for an install's key that is a service's own admin
 password, `rotate` (`Option<Rotate>`): how its new value is set in the
 service, through the feature's seam, with the current one; the core runs
 it for the install (owner `sesh`, no person's rows) on

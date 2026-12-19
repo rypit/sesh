@@ -174,12 +174,13 @@ function leave(prefix, address) {
 
 // An outside address the person chose to open (an outside link's
 // page): a web one only, whole, with no referrer; in a tab of its own
-// when the card is framed.
-function out(address) {
+// when the card is framed, or when the button says the page is worked
+// in beside the card (a connect card's steps).
+function out(address, beside) {
   let u;
   try { u = new URL(address); } catch (e) { return; }
   if (u.protocol !== "https:" && u.protocol !== "http:") return;
-  if (parent === window) location.assign(u.href);
+  if (parent === window && !beside) location.assign(u.href);
   else window.open(u.href, "_blank", "noopener,noreferrer");
 }
 
@@ -215,7 +216,7 @@ async function run(b, at) {
   if (b.hasAttribute("data-leave") && s === 200 && t.leave && typeof t.leave.address === "string")
     leave(b.dataset.leave, t.leave.address);
   if (b.hasAttribute("data-out") && s === 200 && t.out && typeof t.out.address === "string")
-    out(t.out.address);
+    out(t.out.address, b.dataset.out === "beside");
   // An answer counts only once the chat sends it, signed in as the
   // person: Open WebUI asks them to confirm it first.
   if (s === 200 && typeof t.chat === "string") {

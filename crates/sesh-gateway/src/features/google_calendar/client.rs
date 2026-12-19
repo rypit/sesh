@@ -27,6 +27,11 @@ pub const CALENDAR: Outside = Outside {
     secs: 30,
 };
 
+/// What the project of the person's client must have turned on for this
+/// feature, by Google's ids: its MCP service and the Calendar API (specs/096
+/// FR-002). The connect card offers Google's page that turns them on.
+pub const SERVICES: &[&str] = &["calendarmcp.googleapis.com", "calendar-json.googleapis.com"];
+
 /// The least the mapped tools need: reading and changing are one grant.
 pub const SCOPES: &[&str] = &[
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
