@@ -265,6 +265,13 @@ pub(in crate::core) async fn close(
             &[&id, &to],
         )
         .await?;
+        // A list's rows keep nothing of their calls either (specs/100).
+        let rows_to = if to == "denied" {
+            "declined"
+        } else {
+            "expired"
+        };
+        super::lists::close_all(rows, id, rows_to, now).await?;
     }
     Ok(moved)
 }
@@ -323,6 +330,13 @@ pub(in crate::core) async fn sweep(all: &Rows<'_>, now: i64) -> Result<(), Error
     )
     .await?;
     all.execute(
+        "UPDATE list_rows SET state = 'expired', args = NULL, ended_at = $1 \
+         WHERE state = 'listed' AND ask IN (SELECT id FROM asks WHERE state = 'expired')",
+        &[&now],
+    )
+    .await?;
+    super::lists::sweep(all, now - super::lists::KEEP_SECS).await?;
+    all.execute(
         &format!(
             "UPDATE asks SET {ERASE} WHERE state = 'done' AND delivered_at IS NULL \
              AND hold_until <= $1 AND (args IS NOT NULL OR result IS NOT NULL)"
@@ -347,6 +361,14 @@ pub(in crate::core) async fn recover(all: &Rows<'_>, now: i64) -> Result<u64, Er
         "UPDATE run_entries SET outcome = 'unknown' WHERE outcome = 'asked' \
          AND ask IN (SELECT id FROM asks WHERE state = 'done' AND outcome = 'unknown')",
         &[],
+    )
+    .await?;
+    // A list cut off while it was being made: its rows not yet made are
+    // never made now (specs/100).
+    all.execute(
+        "UPDATE list_rows SET state = 'failed', ended_at = $1 WHERE state = 'listed' \
+         AND ask IN (SELECT id FROM asks WHERE state = 'done' AND outcome = 'unknown')",
+        &[&now],
     )
     .await?;
     Ok(n)

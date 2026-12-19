@@ -332,6 +332,11 @@ pub enum InJob {
     /// A note of sesh's own (a thing remembered): made in any step,
     /// never a step's proof and never a `do` step's tool.
     Note,
+    /// Bound to its step as `Bound` is, and there, where it would ask,
+    /// listed and not made: the person approves the sitting's list on
+    /// one card, and the core makes the rows they leave ticked
+    /// (specs/100, ADR 0098). Outside a job it asks as any change.
+    Listed,
 }
 
 /// A change's check, its arguments erased: made by
@@ -1231,6 +1236,7 @@ mod tests {
                 "runs",
                 "run_entries",
                 "run_calls",
+                "list_rows",
                 "deferred",
                 "card_grants",
                 "file_refs",

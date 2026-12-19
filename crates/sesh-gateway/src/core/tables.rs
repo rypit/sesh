@@ -11,6 +11,8 @@
 //! - `runs` and `run_entries` (contract §6) hold each run and its record,
 //!   under the owner policy; a posted run keeps no result text (a check
 //!   constraint), and only housekeeping deletes ended runs.
+//! - `list_rows` (specs/100) holds a job's listed changes until 30 days
+//!   after their list ended, under the owner policy.
 //! - `deferred` (contract §10) holds a feature's deferred work by kind and
 //!   id, never content, under the owner policy.
 //! - `card_grants` (contract §8) holds the grants that open cards: whose,
@@ -58,6 +60,7 @@ pub static SCHEMA: Schema = Schema {
         "runs",
         "run_entries",
         "run_calls",
+        "list_rows",
         "deferred",
         "card_grants",
         "file_refs",
@@ -89,6 +92,7 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE runs"),
         Rights::all("TABLE run_entries"),
         Rights::all("TABLE run_calls"),
+        Rights::all("TABLE list_rows"),
         Rights::all("TABLE deferred"),
         Rights {
             on: "TABLE card_grants",
@@ -284,6 +288,33 @@ CREATE TABLE run_calls (
 );
 CREATE INDEX run_calls_run ON run_calls (run, id);
 REVOKE ALL ON run_calls FROM PUBLIC;
+
+-- A job's list (specs/100, ADR 0098): the changes a `do` step listed
+-- instead of making them, one row a change; the person approves them on
+-- one card. `ask` is the list's ask once its run ended; `before` what
+-- the change was about then. A declined or expired list keeps no
+-- arguments; rows are deleted 30 days after their list ended.
+CREATE TABLE list_rows (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner    text NOT NULL,
+  run      bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  job      text NOT NULL,
+  ask      text,
+  place    integer NOT NULL,
+  feature  text NOT NULL,
+  action   text NOT NULL,
+  args     jsonb,
+  digest   text NOT NULL,
+  before   jsonb,
+  state    text NOT NULL CHECK (state IN
+    ('listed', 'made', 'skipped', 'failed', 'refused', 'unticked', 'declined', 'expired')),
+  at       bigint NOT NULL,
+  ended_at bigint,
+  UNIQUE (run, digest)
+);
+CREATE INDEX list_rows_ask ON list_rows (ask, place);
+CREATE INDEX list_rows_job ON list_rows (job, digest) WHERE state = 'made';
+REVOKE ALL ON list_rows FROM PUBLIC;
 
 CREATE TABLE deferred (
   id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

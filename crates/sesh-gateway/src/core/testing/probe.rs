@@ -137,6 +137,46 @@ pub(crate) static PROBE: Feature = Feature {
             run: crate::typed!(remove),
         },
         Action {
+            id: "drop",
+            about: Words::new("Removes the items with this text; listed in a job."),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Always(Prompt {
+                    question: Words::new("Drop these items?"),
+                    note: None,
+                    yes: Words::new("Drop"),
+                    no: Words::new("Keep them"),
+                    fields: &[KeyField {
+                        arg: "text",
+                        label: Words::new("Items"),
+                        kind: Shows::Quote,
+                    }],
+                    choices: &[],
+                    about: Some(crate::about!(drop_about)),
+                    samples: &[Sample {
+                        name: "items",
+                        args: || json!({"text": "Old receipts"}),
+                        about: &[crate::core::declare::SampleAbout {
+                            label: Words::new("How many now"),
+                            value: "2",
+                            kind: Shows::Line,
+                        }],
+                        here: false,
+                        files: &[],
+                    }],
+                }),
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("dropped"),
+                check: None,
+                counts: true,
+                in_job: InJob::Listed,
+            }),
+            surfaces: BOTH,
+            run: crate::typed!(remove),
+        },
+        Action {
             id: "send",
             about: Words::new("Sends an item to a site."),
             does: Does::Change(Change {
@@ -844,6 +884,28 @@ fn remove<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, R
             .execute("DELETE FROM probe_items WHERE text = $1", &[&args.text])
             .await?;
         Ok(Outcome::result(json!({"removed": n})))
+    })
+}
+
+/// What `drop` is about: how many items have its text now.
+fn drop_about<'a>(
+    cx: &'a mut Cx<'_>,
+    args: Text,
+) -> BoxFuture<'a, Result<Vec<crate::core::declare::Described>, Refusal>> {
+    Box::pin(async move {
+        let n: i64 = cx
+            .rows
+            .query_one(
+                "SELECT count(*) AS n FROM probe_items WHERE text = $1",
+                &[&args.text],
+            )
+            .await?
+            .get("n");
+        Ok(vec![crate::core::declare::Described {
+            label: Words::new("How many now"),
+            value: n.to_string(),
+            kind: Shows::Line,
+        }])
     })
 }
 
