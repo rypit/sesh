@@ -9,7 +9,9 @@ sesh's numbers: 10 calls a sitting, calls inside a script counting as
 calls, the hand-over line from the sixth, "Two calls are left" at the
 eighth, the closed line after, a failed call thrown inside a script,
 `google_contacts.find` returning no addresses (10 a page, at most 20),
-and a list given to `change` replacing the whole list.
+and a list given to `change` replacing the whole list. A change a
+script asked about is named in the script's `told` even when the script
+ends in an error, as sesh's core does; the words are the stand-in's.
 
 Run it with `prompt.txt` pasted into a fresh chat with code execution
 on the model to test. Read a report with the notes below.

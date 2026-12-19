@@ -9,7 +9,7 @@ Setup
    - Otherwise: curl -fsSL https://raw.githubusercontent.com/rypit/sesh/claude/project-thread-iekczv/specs/099-scripts-by-default/standin/sx.mjs -o /tmp/sx.mjs
    - If neither works but you can fetch that address another way, save its text exactly as /tmp/sx.mjs.
 2. Run: node /tmp/sx.mjs check
-   It must print "copy ok (script 6cbec0085c0cbd23)". If it does not, or you cannot run Node here, stop and tell me so. Do not act the test out without the script.
+   It must print "copy ok (script 017824971ea6aec2)". If it does not, or you cannot run Node here, stop and tell me so. Do not act the test out without the script.
 Do not open or read sx.mjs, and do not read its state file. They hold the test's answers.
 
 The test
