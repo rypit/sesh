@@ -136,7 +136,7 @@ impl Stands {
         match &a.does {
             Does::Read => Stands::Read,
             Does::Change(c) => match c.in_job {
-                InJob::Bound => Stands::Bound,
+                InJob::Bound | InJob::Listed(_) => Stands::Bound,
                 InJob::Reads => Stands::Reads,
                 InJob::Note => Stands::Note,
             },

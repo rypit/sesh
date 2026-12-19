@@ -22,6 +22,9 @@ pub struct Grant {
     pub run: RunId,
     pub expires_at: Instant,
     pub calls: u32,
+    /// The most calls this execution may make: a job's run's script has
+    /// more than a chat's (specs/100 FR-008).
+    pub max_calls: u32,
 }
 
 /// Why a capability was refused.
@@ -76,8 +79,16 @@ pub fn new_execution_id() -> String {
 }
 
 impl Capabilities {
-    /// Issues a capability for `agent`'s `execution` in `run`, for `ttl`.
-    pub fn issue(&self, agent: &AgentId, execution: &str, run: RunId, ttl: Duration) -> String {
+    /// Issues a capability for `agent`'s `execution` in `run`, for `ttl`
+    /// and at most `max_calls` calls.
+    pub fn issue(
+        &self,
+        agent: &AgentId,
+        execution: &str,
+        run: RunId,
+        ttl: Duration,
+        max_calls: u32,
+    ) -> String {
         let bytes = sesh_core::util::random_bytes(32).unwrap_or_default();
         let cap = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let now = Instant::now();
@@ -91,13 +102,14 @@ impl Capabilities {
                 run,
                 expires_at: now + ttl,
                 calls: 0,
+                max_calls,
             },
         );
         cap
     }
 
-    /// Checks a capability and counts one call against `max_calls`.
-    pub fn use_for_call(&self, cap: Option<&str>, max_calls: u32) -> Result<Grant, Bad> {
+    /// Checks a capability and counts one call against its own limit.
+    pub fn use_for_call(&self, cap: Option<&str>) -> Result<Grant, Bad> {
         let cap = cap.filter(|c| !c.is_empty()).ok_or(Bad::Missing)?;
         let mut live = self.live.lock().unwrap_or_else(|p| p.into_inner());
         let g = live.get_mut(cap).ok_or(Bad::Unknown)?;
@@ -105,7 +117,7 @@ impl Capabilities {
             live.remove(cap);
             return Err(Bad::Expired);
         }
-        if g.calls >= max_calls {
+        if g.calls >= g.max_calls {
             return Err(Bad::TooManyCalls);
         }
         g.calls += 1;
@@ -164,7 +176,7 @@ mod tests {
         // L-ISO-011, L-ISO-012 (the capability's half), L-OTH-006 (its shape)
         let c = Capabilities::default();
         let a = AgentId("a1".into());
-        let cap = c.issue(&a, "exec_1", RunId(1), Duration::from_secs(30));
+        let cap = c.issue(&a, "exec_1", RunId(1), Duration::from_secs(30), 2);
         assert_eq!(cap.len(), 43);
         assert!(
             cap.chars()
@@ -172,18 +184,15 @@ mod tests {
         );
         assert_ne!(
             cap,
-            c.issue(&a, "exec_1", RunId(1), Duration::from_secs(30))
+            c.issue(&a, "exec_1", RunId(1), Duration::from_secs(30), 2)
         );
-        let g = c.use_for_call(Some(&cap), 2).unwrap();
+        let g = c.use_for_call(Some(&cap)).unwrap();
         assert_eq!(
             (g.agent.0.as_str(), g.execution.as_str(), g.run),
             ("a1", "exec_1", RunId(1))
         );
-        c.use_for_call(Some(&cap), 2).unwrap();
-        assert_eq!(
-            c.use_for_call(Some(&cap), 2).unwrap_err(),
-            Bad::TooManyCalls
-        );
+        c.use_for_call(Some(&cap)).unwrap();
+        assert_eq!(c.use_for_call(Some(&cap)).unwrap_err(), Bad::TooManyCalls);
         c.say(
             "exec_1",
             vec!["told".into(), "told".into()],
@@ -195,12 +204,27 @@ mod tests {
         assert_eq!(said.gate, vec!["two".to_string(), "closed".to_string()]);
         assert_eq!(said.told, vec!["told".to_string()]);
         assert_eq!(said.notices, vec!["notice".to_string()]);
-        assert_eq!(c.use_for_call(Some(&cap), 2).unwrap_err(), Bad::Unknown);
-        assert_eq!(c.use_for_call(None, 2).unwrap_err(), Bad::Missing);
-        assert_eq!(c.use_for_call(Some("forged"), 2).unwrap_err(), Bad::Unknown);
-        let short = c.issue(&a, "exec_2", RunId(1), Duration::from_millis(1));
+        assert_eq!(c.use_for_call(Some(&cap)).unwrap_err(), Bad::Unknown);
+        assert_eq!(c.use_for_call(None).unwrap_err(), Bad::Missing);
+        assert_eq!(c.use_for_call(Some("forged")).unwrap_err(), Bad::Unknown);
+        let short = c.issue(&a, "exec_2", RunId(1), Duration::from_millis(1), 2);
         std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(c.use_for_call(Some(&short), 2).unwrap_err(), Bad::Expired);
+        assert_eq!(c.use_for_call(Some(&short)).unwrap_err(), Bad::Expired);
         assert!(new_execution_id().starts_with("exec_"));
+    }
+
+    #[test]
+    fn each_capability_keeps_its_own_limit() {
+        // specs/100 FR-008: a job's script may make more calls than a chat's.
+        let c = Capabilities::default();
+        let a = AgentId("a1".into());
+        let chat = c.issue(&a, "exec_c", RunId(1), Duration::from_secs(30), 1);
+        let job = c.issue(&a, "exec_j", RunId(2), Duration::from_secs(30), 3);
+        c.use_for_call(Some(&chat)).unwrap();
+        assert_eq!(c.use_for_call(Some(&chat)).unwrap_err(), Bad::TooManyCalls);
+        for _ in 0..3 {
+            c.use_for_call(Some(&job)).unwrap();
+        }
+        assert_eq!(c.use_for_call(Some(&job)).unwrap_err(), Bad::TooManyCalls);
     }
 }

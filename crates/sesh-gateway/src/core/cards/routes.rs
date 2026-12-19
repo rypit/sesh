@@ -212,7 +212,7 @@ async fn page_shell(
 
 fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
     match (feature, card) {
-        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, Own::Plain),
+        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, Own::Ask),
         (CORE, LOGIN) => shell(
             Some(Icon::Password),
             Words::new("Login needed"),

@@ -532,6 +532,9 @@ pub enum Slot {
     Date(jiff::civil::Date),
     /// A size in bytes: "182 KB".
     Bytes(i64),
+    /// How many boxes of this name are ticked (a list's, specs/100):
+    /// drawn as the number now, which `card.js` keeps as the boxes change.
+    Ticked(&'static str, i64),
 }
 
 #[derive(Clone, Debug)]
@@ -585,6 +588,7 @@ impl Words {
                             Slot::Hour(h) => human::hour(*h, sesh_core::Dates::Dmy),
                             Slot::Date(d) => d.to_string(),
                             Slot::Bytes(n) => human::bytes(*n),
+                            Slot::Ticked(_, n) => n.to_string(),
                         });
                     }
                     out.push_str(part);
@@ -625,6 +629,9 @@ impl Words {
                                 FieldKind::Other,
                             ),
                             Slot::Bytes(n) => human::bytes(*n),
+                            Slot::Ticked(name, n) => {
+                                format!("<span data-ticked={}>{n}</span>", escape_value(name))
+                            }
                         });
                     }
                     out.push_str(&escape(part, FieldKind::Other));
@@ -659,6 +666,7 @@ impl Words {
                             Slot::Hour(h) => human::hour(*h, sesh_core::Dates::Dmy),
                             Slot::Date(d) => human::full_date(*d, sesh_core::Dates::Dmy),
                             Slot::Bytes(n) => human::bytes(*n),
+                            Slot::Ticked(_, n) => n.to_string(),
                         });
                     }
                     out.push_str(&escape_value(part));

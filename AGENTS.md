@@ -61,7 +61,10 @@ sesh is developed spec-first. Before changing anything:
   against the setup's names, never shown, logged or audited.
 - `google_contacts` adds, changes and removes a contact only on the
   person's yes, every time, with no standing rule; a change carries
-  the mark of a read made in the same call. It reads no "Other
+  the mark of a read made in the same call. In a job's `do` step an add
+  or a change is listed, and the person's yes on a list's card, which
+  shows every change whole, counts as that yes for each row (ADR 0098);
+  a remove is never listed. It reads no "Other
   contacts", directory, group or photo.
 - `google_sheets` changes a spreadsheet only on the person's yes,
   every time, with no standing rule and every cell on the card. No
@@ -149,7 +152,8 @@ keeping contacts answers; ADR 0084), the links in a reply
 any other leads to the core's outside link page, `core/cards/link.rs`;
 ClearURLs' rules are data read only by `core/links/clean.rs`; ADR
 0086), asks
-(`core/asks.rs`), the audit log (`core/audit.rs`), notifications
+(`core/asks.rs`; a job's list of changes approved on one card,
+`core/lists.rs`, `core/cards/list.rs`, ADR 0098), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP
 caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`) and its
