@@ -957,40 +957,44 @@ fn sample_ask_during(
     }))
 }
 
-/// A job's list of `f`'s action `a` (specs/100), drawn from its samples:
-/// a row for each, and one more whose "before" couldn't be read, all with
-/// `t`'s outside text. None when `a` isn't listed in a job.
+/// A job's list of `f`'s action `a` (specs/100), drawn from its
+/// listing's samples, and, for a change, one more row whose "now"
+/// couldn't be read, all with `t`'s outside text. None when `a` isn't
+/// listed in a job.
 pub(crate) fn sample_list(f: &Feature, a: &super::declare::Action, t: &Texts) -> Option<Card> {
     let super::declare::Does::Change(change) = &a.does else {
         return None;
     };
-    if change.in_job != super::declare::InJob::Listed {
+    let super::declare::InJob::Listed(listing) = change.in_job else {
         return None;
-    }
-    let prompt = change.ask.prompt()?;
-    let mut rows: Vec<list::RowView> = prompt
+    };
+    let mut rows: Vec<list::RowView> = listing
         .samples
         .iter()
         .enumerate()
         .map(|(i, s)| list::RowView {
             place: u32::try_from(i + 1).unwrap_or(0),
             args: t.args((s.args)()),
-            before: Some(
-                s.about
+            now: Some(super::declare::Now {
+                title: t.t(s.title),
+                fields: s
+                    .now
                     .iter()
-                    .map(|r| (r.label.text(), t.t(r.value)))
+                    .map(|(arg, v)| (arg.to_string(), t.t(v)))
                     .collect(),
-            ),
+            }),
         })
         .collect();
-    let first = prompt.samples.first()?;
-    rows.push(list::RowView {
-        place: u32::try_from(rows.len() + 1).unwrap_or(0),
-        args: t.args((first.args)()),
-        before: None,
-    });
+    if listing.new.is_none() {
+        let last = listing.samples.last()?;
+        rows.push(list::RowView {
+            place: u32::try_from(rows.len() + 1).unwrap_or(0),
+            args: t.args((last.args)()),
+            now: None,
+        });
+    }
     Some(list::draw(&list::ListView {
-        prompt,
+        listing,
         icon: ask_icon(f),
         who: ask::Who::Agent {
             shown: t.t("Robin"),
@@ -999,10 +1003,12 @@ pub(crate) fn sample_list(f: &Feature, a: &super::declare::Action, t: &Texts) ->
         rows,
         expires_at: SAMPLE_EXPIRES,
         state: ask::Settled::Pending,
-        during: Some(ask::During {
-            kind: super::runs::Background::Job,
-            name: Some(t.t("Bring the sheet's addresses into my contacts")),
-        }),
+        stages: vec![
+            (t.t("Read the sheet and your contacts"), true),
+            (t.t("Update what changed"), false),
+            (t.t("Final Review"), false),
+        ],
+        at: 1,
     }))
 }
 
@@ -1286,6 +1292,7 @@ pub fn gallery_page(shot: &Shot, font: &[u8]) -> String {
     let own = match shot.streamed {
         Some(_) => format!("<style>{}</style>", model::LIVE_STYLE),
         None if shot.card.has_forecast() => format!("<style>{}</style>", model::FORECAST_STYLE),
+        None if shot.card.has_ticks() => format!("<style>{}</style>", model::LIST_STYLE),
         // A route's stills: its rules, and no script, so the plain line.
         None if shot.card.has_route() => format!("<style>{}</style>", model::ROUTE_STYLE),
         None => String::new(),

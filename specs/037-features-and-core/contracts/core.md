@@ -1297,7 +1297,7 @@ run, and answered with the gateway's fixed line and the count. A
 standing rule's refusal still refuses; its allowance still makes the
 change. When the run ends the scheduler closes the list into one ask
 (identity `list:<id>`), each row with what its change was about then
-(`Prompt::about`); the run ends waiting on it. Its card is the core's
+(`Listing::before`); the run ends waiting on it. Its card is the core's
 (`core/cards/list.rs`): every row ticked but one whose "before"
 couldn't be read, no standing rule. On the person's yes the kernel
 makes each ticked row as the agent that listed it, through the

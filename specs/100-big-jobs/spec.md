@@ -58,7 +58,7 @@ The pull request lists every one as his to change.
   listed call is refused with a line that says so. A step that needs
   more is two steps.
 - Q: What does the person see for each row? → A: What the change is
-  about now, read by the action's own `Prompt::about` when the list is
+  about now, read by the action's own listing (`Listing::before`) when the list is
   closed, and the change's fields as its ask card shows them. That
   "before" is kept with the row and read again just before the row is
   made: if it differs, the row is skipped as changed since it was
@@ -203,7 +203,7 @@ the run ends there is one ask with three rows and the job waits.
   digest. The same call listed again in a run is one row. A list holds
   at most `list_max` rows.
 - **FR-004**: When a job's run that listed rows ends, the core reads
-  each row's "before" with the action's `Prompt::about`, keeps it with
+  each row's "before" with the action's listing (`Listing::before`), keeps it with
   the row, makes one ask for the list, enters it in the run's record
   as the step's call, and the run ends waiting on it.
 - **FR-005**: A list's card is the core's: who asks, the job, a count,

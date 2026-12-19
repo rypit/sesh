@@ -3,7 +3,7 @@
 //! the run ends; the person's yes makes the rows they left ticked.
 
 use super::*;
-use crate::core::declare::{About, Described, InJob};
+use crate::core::declare::{Before, InJob, Now};
 use crate::core::lists::{self, LISTED, ListRow, NewRow};
 use std::collections::HashSet;
 
@@ -13,14 +13,9 @@ fn list_args(n: usize) -> Value {
     json!({ "rows": n })
 }
 
-/// A "before" as it is kept: each row's label and value.
-fn kept(about: &[Described]) -> Value {
-    Value::Array(
-        about
-            .iter()
-            .map(|d| json!({"label": d.label.text(), "value": d.value}))
-            .collect(),
-    )
+/// A "before" as it is kept: the row's name and each field's value now.
+fn kept(now: &Now) -> Value {
+    json!({ "title": now.title, "fields": now.fields })
 }
 
 /// Where a made row ended, as the list's count says it.
@@ -45,7 +40,8 @@ impl Tally {
 impl Kernel {
     /// Whether this call is listed: a change that lists, in a job's run.
     pub(super) fn lists(change: &Change, rec: Option<&Rec>) -> bool {
-        change.in_job == InJob::Listed && rec.is_some_and(|r| r.run.source_kind == SourceKind::Job)
+        matches!(change.in_job, InJob::Listed(_))
+            && rec.is_some_and(|r| r.run.source_kind == SourceKind::Job)
     }
 
     /// Appends the call to its run's list: audited once, never run.
@@ -128,15 +124,11 @@ impl Kernel {
         Ok(listed(n))
     }
 
-    /// What a row's change is about now, read by the action's own
-    /// `Prompt::about` as the agent that listed it, in a transaction that
-    /// is always rolled back; `None` when it can't be read.
-    async fn row_about(&self, run: &Run, row: &ListRow) -> Option<Value> {
-        // An action that declares nothing to read (an add) has nothing
-        // that can change under the person.
-        let Some((f, about)) = self.about_of(&row.feature, &row.action) else {
-            return Some(json!([]));
-        };
+    /// What a row changes now, read by its action's listing as the agent
+    /// that listed it, in a transaction that is always rolled back;
+    /// `None` when it can't be read.
+    async fn row_now(&self, run: &Run, row: &ListRow) -> Option<Value> {
+        let (f, before) = self.before_of(&row.feature, &row.action)?;
         let mut conn = self.pool.conn().await.ok()?;
         let tx = conn.begin(scope(&run.owner).ok()?).await.ok()?;
         let actor = Actor::Agent {
@@ -147,20 +139,23 @@ impl Kernel {
         let r = {
             let cx = Cx::new(self, f, &run.owner, &actor, tx.rows(), self.now(), added);
             let mut cx = cx.in_run(run);
-            about(&mut cx, row.args.clone().unwrap_or(Value::Null)).await
+            before(&mut cx, row.args.clone().unwrap_or(Value::Null)).await
         };
         let _ = tx.rollback().await;
-        r.ok().map(|d| kept(&d))
+        r.ok().map(|n| kept(&n))
     }
 
-    /// The action's feature and `Prompt::about`, if it declares one.
-    fn about_of(&self, feature: &str, action: &str) -> Option<(&'static Feature, About)> {
+    /// The action's feature and its listing's reader.
+    fn before_of(&self, feature: &str, action: &str) -> Option<(&'static Feature, Before)> {
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
         let a = f.actions.iter().find(|a| a.id == action)?;
-        let Does::Change(c) = &a.does else {
-            return None;
-        };
-        Some((f, c.ask.prompt()?.about?))
+        match &a.does {
+            Does::Change(c) => match c.in_job {
+                InJob::Listed(l) => Some((f, l.before)),
+                _ => None,
+            },
+            Does::Read => None,
+        }
     }
 
     /// When a job's run ends: its list, if it listed anything, becomes
@@ -195,7 +190,7 @@ impl Kernel {
         };
         let mut befores = Vec::with_capacity(open.len());
         for row in &open {
-            befores.push(self.row_about(run, row).await);
+            befores.push(self.row_now(run, row).await);
         }
         let now = self.now();
         let ask_id = asks::new_id();
@@ -389,7 +384,7 @@ impl Kernel {
     /// Whether what a row changes is no longer what the person saw.
     async fn changed(&self, run: Option<&Run>, row: &ListRow) -> bool {
         match run {
-            Some(r) => self.row_about(r, row).await != row.before,
+            Some(r) => self.row_now(r, row).await != row.before,
             None => true,
         }
     }

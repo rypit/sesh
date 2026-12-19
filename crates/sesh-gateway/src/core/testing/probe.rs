@@ -171,7 +171,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("dropped"),
                 check: None,
                 counts: true,
-                in_job: InJob::Listed,
+                in_job: InJob::Listed(&DROP_LISTED),
             }),
             surfaces: BOTH,
             run: crate::typed!(remove),
@@ -884,6 +884,38 @@ fn remove<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, R
             .execute("DELETE FROM probe_items WHERE text = $1", &[&args.text])
             .await?;
         Ok(Outcome::result(json!({"removed": n})))
+    })
+}
+
+/// How `drop` shows on a list: the items' text, and how many there are.
+static DROP_LISTED: crate::core::declare::Listing = crate::core::declare::Listing {
+    before: crate::before!(drop_now),
+    fields: &[("text", W::new("Items"))],
+    new: None,
+    samples: &[crate::core::declare::ListSample {
+        args: || json!({"text": "Old receipts"}),
+        title: "Old receipts",
+        now: &[("text", "2")],
+    }],
+};
+
+fn drop_now<'a>(
+    cx: &'a mut Cx<'_>,
+    args: Text,
+) -> BoxFuture<'a, Result<crate::core::declare::Now, Refusal>> {
+    Box::pin(async move {
+        let n: i64 = cx
+            .rows
+            .query_one(
+                "SELECT count(*) AS n FROM probe_items WHERE text = $1",
+                &[&args.text],
+            )
+            .await?
+            .get("n");
+        Ok(crate::core::declare::Now {
+            title: args.text.clone(),
+            fields: vec![("text".into(), n.to_string())],
+        })
     })
 }
 

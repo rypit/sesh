@@ -1,119 +1,257 @@
 //! A job's list's card (specs/100, ADR 0098): the core's answer to every
-//! change a job's `do` step listed in one sitting. One ask, one card, every
-//! row on it:
+//! change a job's `do` step listed in one sitting, drawn as the proposal's
+//! sketch has it:
 //!
-//! - the kind line, "Approval · Robin asks", and the question;
-//! - the job, and a count;
-//! - each row with a tick, started ticked, titled by what it changes as
-//!   its feature read it when the list was closed, then what it was and
-//!   what it becomes, under the action's own labels. A row whose "before"
-//!   couldn't be read starts unticked, and says so;
-//! - a yes that sends the ticked rows' numbers, and a no. No standing rule.
+//! - the kind line, "Approval · Robin asks", and "Make these 238
+//!   changes?";
+//! - the job's steps in the tracker's circles and lines, with the step
+//!   that listed them proven, "Your approval" turning, "Make the changes"
+//!   and the rest of the job still open;
+//! - what changes, counted by kind, a kind fewer rows make marked to look
+//!   at first;
+//! - every row on one line, ticked, in a box that scrolls: what it is,
+//!   and under it what it holds now and what it becomes; the rows a kind
+//!   fewer rows make come first. A row whose "now" couldn't be read
+//!   starts unticked, and says so;
+//! - "Approve 237 changes", its count following the ticks, and "Not now".
+//!   No standing rule.
 //!
 //! Every word is the core's or the declaration's `Words`; everything the
-//! agent sent and every value read is `Outside`. A stored "before" keeps
-//! its label as text: the card shows a label only where it is one of the
-//! action's own (the labels its samples declare), never the stored text.
+//! agent sent and every value read is `Outside`.
 
-use super::ask::{During, Settled, Who, button, shown_as};
+use super::ask::{Settled, Who, button};
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
-use super::model::{Block, Card, Fact, Style, Tick};
-use crate::core::declare::{Prompt, Shows};
+use super::model::{Block, Card, Mark, Stage, Style, Tally, Tick};
+use crate::core::declare::{Listing, Now};
 use serde_json::Value;
-use sesh_core::FieldKind;
 
 const LABEL: Words = Words::new("Approval");
 
-const QUESTION: Words = Words::new("Make the changes you leave ticked?");
+const UNREAD: Words = Words::new("What this changes now couldn't be read, so it starts unticked.");
 
-const UNREAD: Words =
-    Words::new("What this changes couldn't be read when the list was made, so it starts unticked.");
+const FEWER: Words = Words::new("fewer than most: look at these first");
 
 /// The name the rows' boxes share, which the yes sends.
 pub(in crate::core) const ROWS: &str = "rows";
+
+/// The most of one value a row's line shows.
+const VALUE_MAX: usize = 120;
 
 /// One row as the card draws it.
 #[derive(Clone, Debug)]
 pub(in crate::core) struct RowView {
     pub place: u32,
     pub args: Value,
-    /// What it changes, as read when the list was closed: each label's
-    /// text and the value.
-    pub before: Option<Vec<(String, String)>>,
+    /// What it changes now, as read when the list was closed.
+    pub now: Option<Now>,
 }
 
 /// Everything a list's card is drawn from.
 pub(in crate::core) struct ListView<'a> {
-    pub prompt: &'a Prompt,
+    pub listing: &'a Listing,
     pub icon: Icon,
     pub who: Who,
     pub rows: Vec<RowView>,
     pub expires_at: i64,
     pub state: Settled,
-    pub during: Option<During>,
+    /// The job's steps (each title, outside text, and whether proven)
+    /// and the one it is at; empty when they couldn't be read.
+    pub stages: Vec<(String, bool)>,
+    pub at: usize,
 }
 
-/// A stored "before" as kept: a list of `{label, value}`.
-pub(in crate::core) fn before_of(v: Option<&Value>) -> Option<Vec<(String, String)>> {
-    let a = v?.as_array()?;
-    Some(
-        a.iter()
-            .map(|x| {
-                (
-                    x["label"].as_str().unwrap_or_default().to_string(),
-                    x["value"].as_str().unwrap_or_default().to_string(),
-                )
+/// A kept "now", as the kernel stores it.
+pub(in crate::core) fn now_of(v: Option<&Value>) -> Option<Now> {
+    let v = v?;
+    Some(Now {
+        title: v["title"].as_str().unwrap_or_default().to_string(),
+        fields: v["fields"]
+            .as_array()?
+            .iter()
+            .filter_map(|p| {
+                Some((
+                    p.get(0)?.as_str()?.to_string(),
+                    p.get(1)?.as_str()?.to_string(),
+                ))
             })
             .collect(),
-    )
+    })
 }
 
-/// The action's own label with this text, from what its samples declare.
-fn label_of(prompt: &Prompt, text: &str) -> Option<Words> {
-    prompt
-        .samples
+/// An argument's value as one line of text.
+fn text_of(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(xs) => Some(
+            xs.iter()
+                .map(|x| {
+                    x.as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| x.to_string())
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+/// The listing's fields this row's arguments give, in the listing's order.
+fn changed<'l>(l: &'l Listing, args: &Value) -> Vec<&'l (&'static str, Words)> {
+    l.fields
         .iter()
-        .flat_map(|s| s.about.iter())
-        .map(|a| a.label.clone())
-        .find(|l| l.text() == text)
+        .filter(|(arg, _)| args.get(arg).is_some_and(|v| !v.is_null()))
+        .collect()
 }
 
-fn row(prompt: &Prompt, r: &RowView) -> Tick {
-    let mut facts = vec![];
-    let mut title = None;
-    if let Some(before) = &r.before {
-        for (i, (label, value)) in before.iter().enumerate() {
-            // The first line names the thing, when there is more to say.
-            if i == 0 && before.len() > 1 && !value.is_empty() {
-                title = Some(Line::from(Outside::new(value, 200)));
+/// The quiet line under a row: what each field holds now and what it
+/// becomes; for a new thing, what it is given beyond its name.
+fn line_of(l: &Listing, r: &RowView) -> Option<Line> {
+    let mut line: Option<Line> = None;
+    let title = r.now.as_ref().map(|n| n.title.as_str()).unwrap_or_default();
+    for (arg, _) in changed(l, &r.args) {
+        let Some(new) = r.args.get(arg).and_then(text_of) else {
+            continue;
+        };
+        let part = if l.new.is_some() {
+            // A new thing's name is its title already.
+            if !title.is_empty() && title.contains(new.as_str()) {
                 continue;
             }
-            let shown = shown_as(Shows::Line, &Value::String(value.clone()));
-            facts.push(match label_of(prompt, label) {
-                Some(l) => Fact::new(l, shown),
-                None => Fact::bare(shown),
-            });
-        }
+            Line::from(Outside::new(&new, VALUE_MAX))
+        } else {
+            let old = r
+                .now
+                .as_ref()
+                .and_then(|n| n.fields.iter().find(|(a, _)| a == arg))
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            if old.is_empty() {
+                Line::from("none → ").then(Outside::new(&new, VALUE_MAX))
+            } else {
+                Line::from(Outside::new(&old, VALUE_MAX))
+                    .then(" → ")
+                    .then(Outside::new(&new, VALUE_MAX))
+            }
+        };
+        line = Some(match line {
+            Some(l) => l.then(" · ").and(part),
+            None => part,
+        });
     }
-    let obj = r.args.as_object().cloned().unwrap_or_default();
-    for k in prompt.fields {
-        if k.kind == Shows::Internal {
+    line
+}
+
+/// What changes, by kind, and which kinds fewer rows make.
+fn tally(l: &Listing, rows: &[RowView]) -> (Vec<Tally>, Vec<&'static str>) {
+    let n = rows.len() as i64;
+    if let Some(new) = &l.new {
+        return (
+            vec![Tally {
+                label: Line::from(new.clone()),
+                count: n,
+                note: None,
+            }],
+            vec![],
+        );
+    }
+    let mut out = vec![];
+    let mut fewer = vec![];
+    for (arg, label) in l.fields {
+        let count = rows
+            .iter()
+            .filter(|r| r.args.get(arg).is_some_and(|v| !v.is_null()))
+            .count() as i64;
+        if count == 0 {
             continue;
         }
-        if let Some(a) = obj.get(k.arg) {
-            facts.push(Fact::new(k.label.clone(), shown_as(k.kind, a)));
+        let few = n >= 4 && count * 2 < n;
+        if few {
+            fewer.push(*arg);
         }
+        out.push(Tally {
+            label: Line::from(label.clone()),
+            count,
+            note: few.then_some(FEWER),
+        });
     }
+    // The kinds to look at first come first.
+    out.sort_by_key(|t| t.note.is_none());
+    (out, fewer)
+}
+
+fn tick(l: &Listing, r: &RowView) -> Tick {
+    let title = match r.now.as_ref().map(|n| n.title.as_str()) {
+        Some(t) if !t.is_empty() => Line::from(Outside::new(t, VALUE_MAX)),
+        _ => Line::from(Words::fill(
+            "Change {}",
+            vec![Slot::Num(i64::from(r.place))],
+        )),
+    };
     Tick {
         value: r.place,
-        checked: r.before.is_some(),
-        title: title.unwrap_or_else(|| {
-            Line::from(Words::fill("Change {}", vec![Slot::Num(r.place.into())]))
-        }),
-        facts,
-        note: r.before.is_none().then_some(UNREAD),
+        checked: r.now.is_some(),
+        title,
+        line: line_of(l, r),
+        note: r.now.is_none().then_some(UNREAD),
     }
+}
+
+/// The tracker: the job's steps, with the list's approval and making in
+/// place after the step that listed it.
+fn track(v: &ListView<'_>) -> Vec<Stage> {
+    let n = v.rows.len() as i64;
+    let mut out = vec![];
+    let listed = Words::fill("Listed {} changes", vec![Slot::Num(n)]);
+    if v.stages.is_empty() {
+        out.push(Stage {
+            mark: Mark::Proven,
+            title: Line::from("Your job's step"),
+            about: None,
+            under: Some(Line::from(listed.clone())),
+        });
+    }
+    for (i, (title, proven)) in v.stages.iter().enumerate() {
+        let title = Line::from(Outside::new(title, 60));
+        if i == v.at {
+            out.push(Stage {
+                mark: Mark::Proven,
+                title,
+                about: None,
+                under: Some(Line::from(listed.clone())),
+            });
+            break;
+        }
+        out.push(Stage {
+            mark: if *proven { Mark::Proven } else { Mark::Open },
+            title,
+            about: None,
+            under: None,
+        });
+    }
+    out.push(Stage {
+        mark: Mark::Running,
+        title: Line::from("Your approval"),
+        about: None,
+        under: Some(Line::from(Words::fill("{} changes", vec![Slot::Num(n)]))),
+    });
+    out.push(Stage {
+        mark: Mark::Open,
+        title: Line::from("Make the changes"),
+        about: None,
+        under: None,
+    });
+    for (title, _) in v.stages.iter().skip(v.at + 1) {
+        out.push(Stage {
+            mark: Mark::Open,
+            title: Line::from(Outside::new(title, 60)),
+            about: None,
+            under: None,
+        });
+    }
+    out
 }
 
 pub(in crate::core) fn draw(v: &ListView<'_>) -> Card {
@@ -121,6 +259,8 @@ pub(in crate::core) fn draw(v: &ListView<'_>) -> Card {
         Who::Agent { shown, .. } => Line::from(Outside::new(shown, 100)),
         Who::Gone(id) => Line::from("Agent ").then(Outside::new(id, 100)),
     };
+    let n = v.rows.len() as i64;
+    let question = Words::fill("Make these {} changes?", vec![Slot::Num(n)]);
     let card = Card::new(v.icon, LABEL);
     let said = match v.state {
         Settled::Pending => None,
@@ -128,63 +268,53 @@ pub(in crate::core) fn draw(v: &ListView<'_>) -> Card {
             Icon::CheckCircle,
             "You approved this list. Only the ticked changes were made.",
         )),
-        Settled::Declined => Some((Icon::Cancel, "You declined this list. Nothing was made.")),
+        Settled::Declined => Some((Icon::Cancel, "You said not now. Nothing was made.")),
         Settled::Expired => Some((Icon::Schedule, "This list expired unanswered.")),
     };
     if let Some((icon, said)) = said {
         return card
             .by(asker.then(" asked"))
-            .with(Block::Heading(Line::from(QUESTION)))
+            .with(Block::Heading(Line::from(Words::new(
+                "Make these changes?",
+            ))))
             .with(Block::State {
                 icon,
                 said: Line::from(said),
             });
     }
-    let mut facts = vec![];
-    if let Some(d) = &v.during {
-        facts.push(Fact::new(
-            Words::new("Your job"),
-            match &d.name {
-                Some(n) => super::model::Value::Lines(vec![Outside::whole(n, FieldKind::Other)]),
-                None => super::model::Value::Words(Words::new("No longer there")),
-            },
-        ));
-    }
-    facts.push(Fact::new(
-        Words::new("Changes"),
-        super::model::Value::Words(Words::fill(
-            "{} listed, each by one call of your job's step",
-            vec![Slot::Num(v.rows.len() as i64)],
-        )),
-    ));
+    let (tally, fewer) = tally(v.listing, &v.rows);
+    let mut rows: Vec<&RowView> = v.rows.iter().collect();
+    // The rows a kind fewer rows make come first; then the list's order.
+    rows.sort_by_key(|r| {
+        !fewer
+            .iter()
+            .any(|a| r.args.get(a).is_some_and(|x| !x.is_null()))
+    });
+    let ticked = v.rows.iter().filter(|r| r.now.is_some()).count() as i64;
     let mut card = card
         .by(asker.then(" asks"))
-        .with(Block::Heading(Line::from(QUESTION)))
-        .with(Block::Note(Line::from(Words::new(
-            "Nothing here has been made. Untick any you don't want; when you say yes, sesh makes the ticked ones, each checked again first.",
-        ))))
-        .with(Block::Fields(facts));
-    if let Some(note) = &v.prompt.note {
-        card = card.with(Block::Note(Line::from(note.clone())));
-    }
-    if v.rows.iter().any(|r| r.before.is_none()) {
+        .with(Block::Heading(Line::from(question)))
+        .with(Block::Track(track(v)));
+    if v.rows.iter().any(|r| r.now.is_none()) {
         card = card.with(Block::Warn(Words::new(
-            "What some of these change couldn't be read; those start unticked.",
+            "What some of these change now couldn't be read; those start unticked.",
         )));
     }
-    card = card.with(Block::Ticks {
+    card.with(Block::Ticks {
         name: ROWS,
-        rows: v.rows.iter().map(|r| row(v.prompt, r)).collect(),
-    });
-    card.with(Block::Buttons {
+        heading: Words::new("What changes"),
+        tally,
+        rows: rows.into_iter().map(|r| tick(v.listing, r)).collect(),
+    })
+    .with(Block::Buttons {
         actions: vec![
             button(
                 "yes",
-                Words::new("Make the ticked changes"),
+                Words::fill("Approve {} changes", vec![Slot::Ticked(ROWS, ticked)]),
                 Style::Main,
                 &[ROWS],
             ),
-            button("no", Words::new("Make none"), Style::Alt, &[]),
+            button("no", Words::new("Not now"), Style::Alt, &[]),
         ],
         expires: Some(Time::new(v.expires_at, TimeStyle::Relative)),
     })
@@ -195,46 +325,76 @@ mod tests {
     use super::super::{Texts, sample_list};
     use crate::core::testing::probe::PROBE;
 
-    fn drop_action() -> &'static crate::core::declare::Action {
-        PROBE.actions.iter().find(|a| a.id == "drop").unwrap()
+    fn contacts(action: &str) -> &'static crate::core::declare::Action {
+        crate::features::google_contacts::GOOGLE_CONTACTS
+            .actions
+            .iter()
+            .find(|a| a.id == action)
+            .unwrap()
     }
 
     #[test]
-    fn every_row_is_on_the_card_and_one_unread_starts_unticked() {
+    fn the_card_is_the_sketch_tracker_kinds_rows_and_a_counted_yes() {
         // specs/100 FR-005
-        let card = sample_list(&PROBE, drop_action(), &Texts::Plain).unwrap();
+        let card = sample_list(
+            &crate::features::google_contacts::GOOGLE_CONTACTS,
+            contacts("change"),
+            &Texts::Plain,
+        )
+        .unwrap();
         let html = super::super::model::render::card(&card);
-        assert!(html.contains("Make the changes you leave ticked?"));
-        assert!(html.contains("name=rows value=1 checked"), "{html}");
-        assert!(html.contains("name=rows value=2>"), "{html}");
-        assert!(html.contains("starts unticked"));
+        assert!(html.contains("Make these 6 changes?"), "{html}");
+        assert!(html.contains("class=track"), "{html}");
+        assert!(html.contains("Your approval") && html.contains("Make the changes"));
+        assert!(html.contains("What changes"));
+        assert!(html.contains("look at these first"));
+        // The mail row, a kind fewer rows make, comes first.
+        let mail = html.find("mia@oldwork.example").unwrap();
+        let address = html.find("Elvegata 11").unwrap();
+        assert!(mail < address);
         assert!(
-            html.contains("data-collect=rows") || html.contains("data-collect=\"rows\""),
+            html.contains("Elvegata 11, 5003 Skarvik</bdi> → <bdi dir=auto>Fjordveien 40"),
             "{html}"
         );
-        // The action's own label, and no standing rule.
-        assert!(html.contains("How many now"));
+        assert!(html.contains("name=rows value=1 checked"), "{html}");
+        // One unread row starts unticked; the yes counts the ticks.
+        assert!(html.contains("starts unticked"));
+        assert!(html.contains("<span data-ticked=rows>5</span>"), "{html}");
+        assert!(html.contains("Not now"));
         assert!(!html.contains("Always allow"));
-        assert!(!html.contains("Or decide for calls like it"));
     }
 
     #[test]
     fn a_rows_outside_text_is_escaped_and_never_a_label() {
         // specs/100 FR-005: a hostile title, value and argument.
         let h = "<script>alert(1)</script>";
-        let card = sample_list(&PROBE, drop_action(), &Texts::Hostile(h)).unwrap();
-        let html = super::super::model::render::card(&card);
-        assert!(!html.contains(h));
-        assert!(html.contains("&lt;script&gt;"));
+        for (f, a) in [
+            (
+                &PROBE,
+                PROBE.actions.iter().find(|a| a.id == "drop").unwrap(),
+            ),
+            (
+                &crate::features::google_contacts::GOOGLE_CONTACTS,
+                contacts("add"),
+            ),
+        ] {
+            let card = sample_list(f, a, &Texts::Hostile(h)).unwrap();
+            let html = super::super::model::render::card(&card);
+            assert!(!html.contains(h));
+            assert!(html.contains("&lt;script&gt;"));
+        }
     }
 
     #[test]
-    fn a_stored_label_that_isnt_the_actions_own_is_not_shown() {
-        let prompt = match &drop_action().does {
-            crate::core::declare::Does::Change(c) => c.ask.prompt().unwrap(),
-            _ => unreachable!(),
-        };
-        assert!(super::label_of(prompt, "How many now").is_some());
-        assert!(super::label_of(prompt, "Approve all").is_none());
+    fn new_things_are_counted_as_new() {
+        let card = sample_list(
+            &crate::features::google_contacts::GOOGLE_CONTACTS,
+            contacts("add"),
+            &Texts::Plain,
+        )
+        .unwrap();
+        let html = super::super::model::render::card(&card);
+        assert!(html.contains("New contact"), "{html}");
+        assert!(html.contains("Lia Holm"));
     }
 }

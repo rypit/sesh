@@ -918,7 +918,7 @@ fn an_add_or_a_change_is_listed_in_a_job_and_a_remove_never_is() {
         }
         Does::Read => panic!("{id} is a read"),
     };
-    assert_eq!(in_job("add"), InJob::Listed);
-    assert_eq!(in_job("change"), InJob::Listed);
+    assert!(matches!(in_job("add"), InJob::Listed(_)));
+    assert!(matches!(in_job("change"), InJob::Listed(_)));
     assert_eq!(in_job("remove"), InJob::Bound);
 }

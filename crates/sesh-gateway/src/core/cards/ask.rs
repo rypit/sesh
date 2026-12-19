@@ -708,7 +708,9 @@ impl Kernel {
             _ => None,
         };
         // A job's list: every row on one card (specs/100).
-        if crate::core::lists::is_list(&ask.identity) {
+        if crate::core::lists::is_list(&ask.identity)
+            && let crate::core::declare::InJob::Listed(listing) = change.in_job
+        {
             let read = ask.id.clone();
             let rows = if pending {
                 self.in_tx(&o.owner, |r| {
@@ -722,8 +724,13 @@ impl Kernel {
             } else {
                 vec![]
             };
+            let (stages, at) = match &run {
+                Some(r) if pending => self.stages_of(o, r).await,
+                _ => (vec![], 0),
+            };
+            let _ = during;
             return Ok(super::list::draw(&super::list::ListView {
-                prompt,
+                listing,
                 icon,
                 who,
                 rows: rows
@@ -731,12 +738,13 @@ impl Kernel {
                     .map(|r| super::list::RowView {
                         place: u32::try_from(r.place).unwrap_or(0),
                         args: r.args.clone().unwrap_or(Value::Null),
-                        before: super::list::before_of(r.before.as_ref()),
+                        now: super::list::now_of(r.before.as_ref()),
                     })
                     .collect(),
                 expires_at: ask.expires_at,
                 state,
-                during,
+                stages,
+                at,
             }));
         }
         let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
@@ -812,6 +820,43 @@ impl Kernel {
         }
         .await;
         Some(During { kind, name })
+    }
+
+    /// The steps of the job whose run made a list, read as the person in
+    /// a transaction of theirs that is always rolled back (specs/100).
+    async fn stages_of(
+        &self,
+        o: &Opened,
+        run: &crate::core::runs::Run,
+    ) -> (Vec<(String, bool)>, usize) {
+        let read = async {
+            let f = self
+                .registry
+                .iter()
+                .copied()
+                .find(|f| Some(f.id) == run.feature.as_deref())?;
+            let src = f.runs?;
+            let mut conn = self.pool.conn().await.ok()?;
+            let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
+            let tx = conn.begin(scope).await.ok()?;
+            let actor = Self::person_of(o);
+            let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let r = {
+                let mut cx = crate::core::cx::Cx::new(
+                    self,
+                    f,
+                    &o.owner,
+                    &actor,
+                    tx.rows(),
+                    self.now(),
+                    added,
+                );
+                src.stages(&mut cx, run.source.clone()).await
+            };
+            let _ = tx.rollback().await;
+            r.ok()
+        };
+        read.await.unwrap_or_default()
     }
 
     /// The files an ask's `Shows::File` fields name, in order, one for

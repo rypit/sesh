@@ -36,7 +36,7 @@ component, no new outside service, no new module reaching one.
   their "before" are outside text on the card, escaped by the one
   escape; a row's arguments are checked again when it is made.
 - **VIII (one module per component)**: unchanged (the before is read
-  by the feature's own `Prompt::about`, through its own client).
+  by the feature's own listing reader, `Listing::before`, through its own client).
 - Needs an ADR: it changes the gateway's approval rules (one yes for
   many changes, and AGENTS.md's "on the person's yes, every time" for
   contacts). ADR 0098.

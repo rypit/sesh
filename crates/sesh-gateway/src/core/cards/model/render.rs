@@ -65,16 +65,43 @@ fn block(b: &Block, ck: Ck) -> String {
         ),
         Block::Quote(o) => quote(o, ck),
         Block::Fields(fs) => fields(fs, ck),
-        Block::Ticks { name, rows } => {
+        Block::Ticks {
+            name,
+            heading,
+            tally,
+            rows,
+        } => {
             let name = escape_value(name);
-            let mut out = String::from("<ol class=ticks>");
+            let mut out = String::new();
+            if !tally.is_empty() {
+                out.push_str(&format!(
+                    "<div class=tally><p class=label>{}</p>",
+                    heading.html_at(ck)
+                ));
+                for t in tally {
+                    out.push_str(&format!(
+                        "<div><span>{}{}</span><span>{}</span></div>",
+                        t.label.html_at(ck),
+                        t.note
+                            .as_ref()
+                            .map(|n| format!("<small>{}</small>", n.html_at(ck)))
+                            .unwrap_or_default(),
+                        t.count
+                    ));
+                }
+                out.push_str("</div>");
+            }
+            out.push_str("<ol class=ticks>");
             for r in rows {
                 out.push_str(&format!(
-                    "<li><label class=check><input type=checkbox name={name} value={}{}> <span>{}</span></label>{}{}</li>",
+                    "<li><label class=check><input type=checkbox name={name} value={}{}> <span>{}{}</span></label>{}</li>",
                     r.value,
                     if r.checked { " checked" } else { "" },
                     r.title.html_at(ck),
-                    if r.facts.is_empty() { String::new() } else { fields(&r.facts, ck) },
+                    r.line
+                        .as_ref()
+                        .map(|l| format!("<small>{}</small>", l.html_at(ck)))
+                        .unwrap_or_default(),
                     r.note
                         .as_ref()
                         .map(|n| format!("<p class=note>{}</p>", n.html_at(ck)))

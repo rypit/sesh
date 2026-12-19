@@ -231,3 +231,13 @@ async function run(b, at) {
 
 for (const d of document.querySelectorAll("details")) d.addEventListener("toggle", tell);
 load();
+
+// A count of ticked boxes on a button (a list's, specs/100): kept as the
+// boxes change, from the boxes alone.
+function ticked() {
+  for (const n of document.querySelectorAll("[data-ticked]")) {
+    const boxes = [...document.querySelectorAll("input[type=checkbox]")].filter(b => b.name === n.dataset.ticked);
+    n.textContent = String(boxes.filter(b => b.checked).length);
+  }
+}
+document.addEventListener("change", e => { if (e.target && e.target.type === "checkbox") ticked(); });

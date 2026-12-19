@@ -136,7 +136,7 @@ impl Stands {
         match &a.does {
             Does::Read => Stands::Read,
             Does::Change(c) => match c.in_job {
-                InJob::Bound | InJob::Listed => Stands::Bound,
+                InJob::Bound | InJob::Listed(_) => Stands::Bound,
                 InJob::Reads => Stands::Reads,
                 InJob::Note => Stands::Note,
             },
@@ -175,6 +175,10 @@ pub enum Posting {
     Nothing,
 }
 
+/// A job's steps (each title, outside text, and whether proven) and the
+/// one it is at (`RunSource::stages`).
+pub type Stages = (Vec<(String, bool)>, usize);
+
 /// A feature's source of runs. Each method is called with a `Cx` as
 /// `Actor::Core`, in a transaction bound to one owner.
 pub trait RunSource: Sync {
@@ -209,6 +213,17 @@ pub trait RunSource: Sync {
         cx: &'a mut Cx<'_>,
         ended: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>>;
+
+    /// The steps of job `id`, for a list's card (specs/100): each
+    /// step's title (outside text) and whether it is proven, and which
+    /// one it is at. Empty when the source keeps no steps.
+    fn stages<'a>(
+        &'a self,
+        _cx: &'a mut Cx<'_>,
+        _id: String,
+    ) -> BoxFuture<'a, Result<Stages, Refusal>> {
+        Box::pin(async { Ok((vec![], 0)) })
+    }
 
     /// Whether the step job `id` is at may make `call`, asked before
     /// every call an agent makes in one of the job's runs: `None` lets
