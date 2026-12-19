@@ -500,12 +500,17 @@ fn quote(o: &Outside, ck: Ck) -> String {
 }
 
 /// Steps down one line, each with its mark: a job's, or a plan's.
-/// Steps past this many are in a box that scrolls, said above it, so
-/// the card fits a phone (specs/101).
+/// Steps past this many, not counting a finished one (a line), are in a
+/// box that scrolls, said above it, so the card fits a phone (specs/101).
 const LONG_STEPS: usize = 4;
 
 fn track(stages: &[Stage], ck: Ck) -> String {
-    let (said, class) = if stages.len() > LONG_STEPS {
+    // A finished step is one line; the rest count toward the box.
+    let tall = stages
+        .iter()
+        .filter(|s| !matches!(s.mark, Mark::Proven) || (s.about.is_none() && s.under.is_none()))
+        .count();
+    let (said, class) = if tall > LONG_STEPS {
         let n = Slot::Num(stages.len() as i64);
         (
             format!(
@@ -521,18 +526,25 @@ fn track(stages: &[Stage], ck: Ck) -> String {
         "{said}<ol class={class}>{}</ol>",
         stages
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 let p = |l: &Option<Line>| {
                     l.as_ref()
                         .map(|l| format!("<p>{}</p>", l.html_at(ck)))
                         .unwrap_or_default()
                 };
+                let title = format!("<b>{}</b>", s.title.html_at(ck));
+                let lines = format!("{}{}", p(&s.about), p(&s.under));
+                // A finished step is its title, its lines a tap away
+                // (specs/101).
+                let body = if matches!(s.mark, Mark::Proven) && !lines.is_empty() {
+                    details(&format!("step-{i}"), false, &title, &lines)
+                } else {
+                    format!("{title}{lines}")
+                };
                 format!(
-                    "<li class={}><span class=m></span><b>{}</b>{}{}</li>",
-                    s.mark.class(),
-                    s.title.html_at(ck),
-                    p(&s.about),
-                    p(&s.under)
+                    "<li class={}><span class=m></span>{body}</li>",
+                    s.mark.class()
                 )
             })
             .collect::<String>()
@@ -1077,9 +1089,13 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
                     under: None,
                 },
             ])),
-            "<ol class=track><li class=proven><span class=m></span><b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b>\
-<p><bdi dir=auto>Two options</bdi></p><p>2 reads brought back something new</p></li>\
-<li class=running><span class=m></span><b>Final Review</b></li></ol>"
+            format!(
+                "<ol class=track><li class=proven><span class=m></span><details data-k=step-0><summary>\
+<b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b>{}</summary><div class=more-in>\
+<p><bdi dir=auto>Two options</bdi></p><p>2 reads brought back something new</p></div></details></li>\
+<li class=running><span class=m></span><b>Final Review</b></li></ol>",
+                super::super::icon::Icon::ExpandMore.html()
+            )
         );
         // The same steps as a fact's value: a plan put to the person,
         // drawn as the job will be.
@@ -1252,6 +1268,49 @@ data-style=day>Thursday 15 January 2026</time></h2>"
             ),
             "{five}"
         );
+        // A finished step is its title; what it was for and what proved
+        // it open under it (specs/101 FR-007).
+        let done = one(Block::Track(vec![
+            Stage {
+                mark: Mark::Proven,
+                title: Line::from("Look"),
+                about: Some(Line::from("For")),
+                under: Some(Line::from("Proven")),
+            },
+            Stage {
+                mark: Mark::Proven,
+                title: Line::from("Bare"),
+                about: None,
+                under: None,
+            },
+            Stage {
+                mark: Mark::Running,
+                title: Line::from("Now"),
+                about: Some(Line::from("For")),
+                under: None,
+            },
+        ]));
+        assert_eq!(
+            done,
+            format!(
+                "<ol class=track><li class=proven><span class=m></span><details data-k=step-0>\
+<summary><b>Look</b>{}</summary><div class=more-in><p>For</p><p>Proven</p></div></details></li>\
+<li class=proven><span class=m></span><b>Bare</b></li>\
+<li class=running><span class=m></span><b>Now</b><p>For</p></li></ol>",
+                super::super::icon::Icon::ExpandMore.html()
+            )
+        );
+        // Finished steps are a line each: they don't make a box.
+        let finished = || Stage {
+            mark: Mark::Proven,
+            title: Line::from("S"),
+            about: Some(Line::from("A")),
+            under: None,
+        };
+        let six = one(Block::Track(
+            (0..6).map(|_| finished()).chain([stage()]).collect(),
+        ));
+        assert!(six.starts_with("<ol class=track>"), "{six}");
         // What can run long scrolls in its own box (specs/101).
         assert_eq!(
             one(Block::Scroll(vec![Block::Note(Line::from("A"))])),

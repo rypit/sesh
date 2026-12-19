@@ -15,5 +15,6 @@ description: "Task list for spec 101: every card fits one phone screen"
 - [x] T005 `features/job/`, `features/memory/cards.rs`, `features/google_mail/mod.rs`: the cards' own changes.
 - [x] T006 `make screenshots`: T001 passes.
 - [x] T007 `make check`.
+- [x] T010 `features/job/tests.rs`, `model/render.rs`, failing first: the recipe's name suggested from the request; a finished step folded under its title, and not counted toward the box (FR-006, FR-007). Then `features/job/cards.rs` (`suggested`), `render.rs` (`track`), `style.css`.
 - [ ] T008 CI: every check, `card-screenshots` included.
 - [ ] T009 The owner: the pictures, and the choices in the spec's Clarifications.

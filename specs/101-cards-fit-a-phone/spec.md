@@ -61,6 +61,13 @@ the ones that are his to change.
   live job's box scrolls to the step it stands at. Alternative: draw a
   plan whole, and accept a taller approval for a long plan.
 
+### Session 2026-12-19, after the pictures
+
+The owner: "Looks good but also let's have recipe names auto suggested,
+and completed tasks don't need subheadings", then "They can be
+expanded". Read as FR-006 and FR-007: a finished step's lines (what it
+was for, what proved it) are folded under its title.
+
 ## Requirements
 
 - **FR-001**: Every card in the gallery, as first drawn, is at most
@@ -73,6 +80,12 @@ the ones that are his to change.
 - **FR-004**: Every control keeps its size (specs/031 SC-005).
 - **FR-005**: A person's own page (the card in its larger shell) has no
   bound on a box that scrolls.
+- **FR-006**: A finished job offers its plan as a recipe with a name
+  already filled in, from its request (its words up to the first stop,
+  whole words within 60 characters), for the person to keep or change.
+- **FR-007**: A finished step is its title alone; what it was for and
+  what proved it open under it with a tap. Finished steps don't count
+  toward a long list's box.
 
 ## Success criteria
 

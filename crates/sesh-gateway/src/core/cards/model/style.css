@@ -47,7 +47,7 @@ dl.fields>.in{display:contents}.in dt{margin:0;padding-top:2px}.in .tile{width:3
 .track{list-style:none;margin:4px 0 8px;padding:0;line-height:1.4}.track.long{position:relative;max-height:15em;overflow-y:auto}dd>.track.long{max-height:10em}.hint{font-size:12.5px;color:var(--muted);margin:0}.track li{position:relative;padding:0 0 8px 32px}.track li:last-child{padding-bottom:0}
 .track li::before{content:"";position:absolute;left:9px;top:0;bottom:0;width:2px;background:var(--line)}.track li:first-child::before{top:10px}.track li:last-child::before{bottom:auto;height:10px}
 .track .m{position:absolute;left:5px;top:6px;box-sizing:border-box;width:10px;height:10px;border-radius:50%;background:var(--cl);border:2px solid var(--bg)}
-.track p{font-size:13.5px;color:var(--muted);margin:1px 0 0}
+.track p{font-size:13.5px;color:var(--muted);margin:1px 0 0}.track details{margin:0;border:0}.track summary{min-height:22px;justify-content:flex-start;gap:4px;font-size:inherit;color:var(--fg)}.track .more-in{padding:0}
 .track .running .m,.track .proven .m,.track .stuck .m,.track .skipped .m{left:0;top:1px;width:20px;height:20px;background:var(--bg);border:2px solid var(--cl)}
 .track .running .m{border-color:var(--line);border-top-color:var(--ring);animation:turn 1s linear infinite}
 .track .proven .m{border:0;background:var(--live)}.track .proven .m::after{content:"";position:absolute;left:7px;top:4px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}

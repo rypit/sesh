@@ -152,6 +152,32 @@ fn stands(job: &Job, steps: &[Step]) -> Line {
 }
 
 /// The card of one job.
+/// A recipe's name, suggested from the job's request for the person to
+/// keep or change (specs/101): its words up to the first stop (a colon,
+/// a full stop, a semicolon or a line's end), whole words within the
+/// name's 60 characters. None when nothing is left.
+fn suggested(request: &str) -> Option<Outside> {
+    const MAX: usize = 60;
+    let head = request
+        .split([':', '.', ';', '\n', '?', '!'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let mut name = String::new();
+    for w in head.split_whitespace() {
+        let next = if name.is_empty() {
+            w.to_string()
+        } else {
+            format!("{name} {w}")
+        };
+        if next.chars().count() > MAX {
+            break;
+        }
+        name = next;
+    }
+    (!name.is_empty()).then(|| Outside::new(&name, MAX))
+}
+
 pub fn track(job: &Job, steps: &[Step]) -> Card {
     let mut c = Card::new(Icon::CheckCircle, LABEL)
         .touch()
@@ -226,7 +252,7 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
                         id: "name",
                         label: Words::new("Recipe name"),
                         input: Input::Text {
-                            value: None,
+                            value: suggested(&job.request),
                             max: 60,
                         },
                     }]),
