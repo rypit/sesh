@@ -54,6 +54,10 @@ const AUDIT_DOWN: Words = Words::new("The audit log is unavailable; nothing more
 const UNREACHED: &str = "{} could not be reached for your sign-in; nothing was done.";
 const CLIENT_REFUSED: &str =
     "{} refused the client sesh holds for this person; their operator checks its id and secret.";
+const SECRET_REFUSED: &str = "{} refused the client's id or secret that sesh holds for this person. They press Forget the client on their connect card and type both again.";
+/// After a refused call's words, for a grant whose authority says how
+/// it is set up: where the fix is told (specs/096 FR-010).
+const CHECK: &str = "{} If it has refused everything since they connected, their connect page for {} says what to check at {}; whoever runs sesh prints its link with `sesh card {} connect <person>`.";
 
 type Key = (String, String);
 
@@ -104,8 +108,9 @@ pub struct Status {
 /// What came of the authority sending the person back.
 pub enum Back {
     Connected(Words),
-    /// Nothing was stored; why, in the core's words.
-    Not(&'static str),
+    /// Nothing was stored; why, in the core's words or the ones the
+    /// authority's setup declares.
+    Not(Words),
 }
 
 fn down() -> Refusal {
@@ -221,7 +226,10 @@ impl Kernel {
                 Err(Refusal::NeedGrant)
             }
             Err(Failed::Down) => Err(Refusal::Outside(Words::fill(UNREACHED, service()))),
-            Err(Failed::Refused) => Err(Refusal::Outside(Words::fill(CLIENT_REFUSED, service()))),
+            Err(Failed::Client) => Err(Refusal::Outside(Words::fill(SECRET_REFUSED, service()))),
+            Err(Failed::Refused | Failed::Redirect) => {
+                Err(Refusal::Outside(Words::fill(CLIENT_REFUSED, service())))
+            }
         }
     }
 
@@ -281,8 +289,33 @@ impl Kernel {
         Ok(format!("{GO}{nonce}"))
     }
 
-    fn grant_redirect(&self) -> String {
-        format!("{}{BACK}", self.settings.cards_base.trim_end_matches('/'))
+    /// The redirect address every consent sends and a person's client
+    /// must list: this install's own. `None` when the gateway doesn't
+    /// know its address.
+    pub(in crate::core) fn grant_redirect(&self) -> Option<String> {
+        let base = self.settings.cards_base.trim_end_matches('/');
+        (!base.is_empty()).then(|| format!("{base}{BACK}"))
+    }
+
+    /// `refused`, a 401's or a 403's words from a service reached with
+    /// `f`'s grant, followed by where the fix is told when the grant's
+    /// authority declares a setup (specs/096 FR-010).
+    pub(in crate::core) fn grant_refused(&self, f: &Feature, refused: Words) -> Words {
+        match f
+            .grant()
+            .and_then(|(_, g)| g.authority.setup.map(|s| (g, s)))
+        {
+            Some((g, s)) => Words::fill(
+                CHECK,
+                vec![
+                    Slot::Words(refused),
+                    Slot::Words(g.service.clone()),
+                    Slot::Words(s.name.clone()),
+                    Slot::Words(Words::new(f.id)),
+                ],
+            ),
+            None => refused,
+        }
     }
 
     /// `GET /grant/go/<nonce>`: where the consent window goes next, the
@@ -309,7 +342,7 @@ impl Kernel {
             g.authority,
             &self.settings.outside,
             &client.id,
-            &self.grant_redirect(),
+            &self.grant_redirect()?,
             g.scopes,
             &state,
             &verifier,
@@ -318,13 +351,24 @@ impl Kernel {
     }
 
     /// `GET /grant/back`: the authority sent the person back with `state`
-    /// and a `code` (or without one: they said no), in the browser that
-    /// carries `binder`, the cookie its window was given. The state is
-    /// used up whatever comes of it.
-    pub async fn grant_back(&self, state: &str, code: Option<&str>, binder: Option<&str>) -> Back {
-        const LAPSED: &str =
-            "This sign-in has lapsed or was already used. Press Connect on the card again.";
-        const ELSEWHERE: &str = "This sign-in was started in another browser; nothing was connected. Press Connect on the card again, and finish in the window it opens.";
+    /// and a `code`, or without one and with its `error` (they said no,
+    /// or it refused), in the browser that carries `binder`, the cookie
+    /// its window was given. The state is used up whatever comes of it.
+    /// `error` is only matched against what the authority's setup
+    /// declares: it is never shown, logged or audited.
+    pub async fn grant_back(
+        &self,
+        state: &str,
+        code: Option<&str>,
+        error: Option<&str>,
+        binder: Option<&str>,
+    ) -> Back {
+        const LAPSED: Words = Words::new(
+            "This sign-in has lapsed or was already used. Press Connect on the card again.",
+        );
+        const ELSEWHERE: Words = Words::new(
+            "This sign-in was started in another browser; nothing was connected. Press Connect on the card again, and finish in the window it opens.",
+        );
         let Some(consent) = lock(&self.grants.consents).remove(state) else {
             return Back::Not(LAPSED);
         };
@@ -360,17 +404,20 @@ impl Kernel {
         e.action = Some("connect".into());
         e.reason = Some("grant: the authority answered".into());
         if self.audit.write(&e).await.is_err() {
-            return Back::Not("The audit log is unavailable; nothing was saved.");
+            return Back::Not(Words::new(
+                "The audit log is unavailable; nothing was saved.",
+            ));
         }
-        let stored = self.grant_take(f, c, g, &consent, code).await;
+        let stored = self.grant_take(f, c, g, &consent, code, error).await;
         e.outcome = match stored {
             Ok(()) => Logged::Allowed,
             Err(_) => Logged::Refused,
         };
-        e.reason = Some(match stored {
+        e.reason = Some(match &stored {
             Ok(()) => "grant: connected".into(),
             Err(why) => format!("grant: not connected: {}", why.0),
         });
+        let stored = stored.map_err(|why| why.1);
         let _ = self.audit.write(&e).await;
         let said = |template| Words::fill(template, vec![Slot::Words(g.service.clone())]);
         match stored {
@@ -390,7 +437,7 @@ impl Kernel {
                         said("Your owner did not connect {}; don't ask again in this run."),
                     );
                 }
-                Back::Not(why.1)
+                Back::Not(why)
             }
         }
     }
@@ -404,27 +451,55 @@ impl Kernel {
         g: &Grant,
         consent: &Consent,
         code: Option<&str>,
-    ) -> Result<(), (&'static str, &'static str)> {
-        const STORE: (&str, &str) = (
-            "the secret store is unavailable",
-            "sesh's secret store is unavailable; nothing was saved. Try again later.",
-        );
+        error: Option<&str>,
+    ) -> Result<(), (&'static str, Words)> {
+        let said = |reason: &'static str, words: &'static str| (reason, Words::new(words));
+        let named = |reason: &'static str, template: &'static str| {
+            (
+                reason,
+                Words::fill(template, vec![Slot::Words(g.service.clone())]),
+            )
+        };
+        let store = || {
+            said(
+                "the secret store is unavailable",
+                "sesh's secret store is unavailable; nothing was saved. Try again later.",
+            )
+        };
         let Some(code) = code.filter(|c| !c.is_empty() && c.len() <= 2048) else {
-            return Err((
-                "no code came back",
-                "Nothing was connected: the sign-in was not finished.",
-            ));
+            // What the authority sent in place of a code picks the words
+            // its setup declares for it; the value itself goes nowhere.
+            let declared = error.and_then(|e| {
+                g.authority
+                    .setup?
+                    .denials
+                    .iter()
+                    .find(|(name, _)| *name == e)
+            });
+            return Err(match declared {
+                Some((_, words)) => said("the authority said why no code came back", words),
+                None => said(
+                    "no code came back",
+                    "Nothing was connected: the sign-in was not finished. Press Connect on the card again.",
+                ),
+            });
         };
         let (client_at, refresh_at) = Self::grant_keys(f, c, g, &consent.owner);
         let client = match self.grant_client(&client_at).await {
             Ok(Some(c)) => c,
             Ok(None) => {
-                return Err((
+                return Err(said(
                     "no client is stored",
                     "Nothing was connected: sesh holds no client for you any more.",
                 ));
             }
-            Err(_) => return Err(STORE),
+            Err(_) => return Err(store()),
+        };
+        let Some(redirect) = self.grant_redirect() else {
+            return Err(said(
+                "the gateway doesn't know its address",
+                "Nothing was connected: sesh doesn't know its own address.",
+            ));
         };
         let tokens = oauth::exchange(
             g.authority,
@@ -432,17 +507,29 @@ impl Kernel {
             &client,
             code,
             &consent.verifier,
-            &self.grant_redirect(),
+            &redirect,
         )
         .await
         .map_err(|why| match why {
-            Failed::Down => (
+            Failed::Down => named(
                 "the authority could not be reached",
-                "Nothing was connected: the service could not be reached. Try again later.",
+                "Nothing was connected: {} could not be reached for your sign-in. Press Connect on the card again in a while.",
             ),
-            Failed::Gone | Failed::Refused => (
-                "the authority refused the code or the client",
-                "Nothing was connected: the service refused sesh's client. Your operator checks its id, its secret and its redirect address.",
+            Failed::Client => named(
+                "the authority refused the client's id or secret",
+                "Nothing was connected: {} was signed in to, but the client's id or secret that sesh holds was refused. On the card, press Forget the client, then type both again. A secret is shown only once where the client was made; if it is lost, add a new one to the client there.",
+            ),
+            Failed::Redirect => named(
+                "the authority refused the redirect address",
+                "Nothing was connected: the client doesn't list this install's address. The card shows the address to add to the client; a change there can take a while to apply.",
+            ),
+            Failed::Gone => named(
+                "the authority refused the code",
+                "Nothing was connected: the sign-in's code was refused, as one used twice or left too long is. Press Connect on the card again.",
+            ),
+            Failed::Refused => named(
+                "the authority refused the request",
+                "Nothing was connected: {} refused sesh's request. Check the client on the card: its id, its secret and the address it must list.",
             ),
         })?;
         // Every scope the feature declares, or nothing: a grant that
@@ -450,13 +537,13 @@ impl Kernel {
         if let Some(granted) = &tokens.scopes
             && !g.scopes.iter().all(|s| granted.iter().any(|x| x == s))
         {
-            return Err((
+            return Err(said(
                 "fewer scopes were granted than declared",
-                "Nothing was connected: not everything asked for was allowed. Press Connect again and allow all of it.",
+                "Nothing was connected: not everything asked for was allowed. Press Connect on the card again and allow all of it: tick every box the sign-in lists.",
             ));
         }
         let Some(refresh) = &tokens.refresh else {
-            return Err((
+            return Err(said(
                 "no refresh token was issued",
                 "Nothing was connected: the service gave no lasting grant.",
             ));
@@ -465,7 +552,7 @@ impl Kernel {
             .secrets
             .put(&refresh_at, refresh)
             .await
-            .map_err(|_| STORE)?;
+            .map_err(|_| store())?;
         lock(&self.grants.access).insert(
             (consent.owner.0.clone(), f.id.to_string()),
             (tokens.access.clone(), self.now() + tokens.lasts),

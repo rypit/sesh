@@ -191,6 +191,35 @@ mod tests {
     /// production registry, so a strict stack neither lists nor runs one,
     /// even granted by hand), L-OPS-035 (the gateway's half)
     #[test]
+    fn every_feature_with_a_grant_names_what_its_authority_can_turn_on() {
+        // specs/096 FR-002: a feature whose grant is at an authority
+        // that says how a client is set up names what must be turned on
+        // for it, as plain ids the authority's page takes, and the
+        // connect card can offer that page.
+        use crate::core::seams::oauth;
+        let mut granted = 0;
+        for f in REGISTRY {
+            let Some((_, g)) = f.grant() else {
+                continue;
+            };
+            if g.authority.setup.is_none() {
+                continue;
+            }
+            granted += 1;
+            assert!(!g.services.is_empty(), "{} names nothing to turn on", f.id);
+            let page = oauth::turn_on_address(g.authority, g.services)
+                .unwrap_or_else(|| panic!("{}: an id that isn't plain: {:?}", f.id, g.services));
+            let ids = page.split_once('=').map(|(_, ids)| ids).unwrap_or("");
+            assert_eq!(ids.split(',').count(), g.services.len(), "{}: {page}", f.id);
+            let mut seen = g.services.to_vec();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), g.services.len(), "{} names one twice", f.id);
+        }
+        assert_eq!(granted, 6, "the six Google features");
+    }
+
+    #[test]
     fn test_features_are_only_in_a_test_stacks_registry() {
         assert!(REGISTRY.iter().all(|f| !f.test_only));
         assert!(!TESTS.is_empty() && TESTS.iter().all(|f| f.test_only));

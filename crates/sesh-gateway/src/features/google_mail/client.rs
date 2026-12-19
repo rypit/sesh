@@ -29,6 +29,11 @@ pub const MAIL: Outside = Outside {
     secs: 60,
 };
 
+/// What the project of the person's client must have turned on for this
+/// feature, by Google's ids: its MCP service and the Gmail API (specs/096
+/// FR-002). The connect card offers Google's page that turns them on.
+pub const SERVICES: &[&str] = &["gmailmcp.googleapis.com", "gmail.googleapis.com"];
+
 /// The one scope every mapped tool takes: reading, drafting, sending
 /// and labelling. Not permanent deletion, not settings.
 pub const SCOPES: &[&str] = &["https://www.googleapis.com/auth/gmail.modify"];

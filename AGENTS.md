@@ -50,6 +50,15 @@ sesh is developed spec-first. Before changing anything:
   because Google's server for contacts cannot write; it ends when
   that server can (ADR 0046). No other REST API of Google's is
   reached.
+- How a person makes their client at Google is said by the connect
+  card, from what the authority declares (`Authority::setup`,
+  `GOOGLE_SETUP` in `core/seams/oauth.rs`, the only module holding the
+  Cloud console's addresses) and what the feature needs turned on
+  (`Grant::services`, beside its host). The gateway reaches none of
+  those pages: a card opens one only by a button the core answers
+  (`Target::Beside`), never a link, and only the core's cards may
+  (ADR 0092). What Google sends back in place of a code is matched
+  against the setup's names, never shown, logged or audited.
 - `google_contacts` adds, changes and removes a contact only on the
   person's yes, every time, with no standing rule; a change carries
   the mark of a read made in the same call. It reads no "Other

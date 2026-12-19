@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-12-08
 - **Feature**: specs/039-google-calendar, specs/040-google-docs, specs/041-google-mail, specs/042-one-client-a-person
-- **Amended by**: ADR 0046 (decisions 1, 3 and 5: contacts return as `google_contacts`, through the People API); ADR 0047 (decisions 3 and 5: `google_sheets` and `google_slides`, each by its own server); ADR 0069 (a send with a file is never answered by a standing rule; a draft with a file or `reply_to` asks); ADR 0077 (decision 9: a service's confirmation is answered in the person's signed-in chat, not by the card's press)
+- **Amended by**: ADR 0046 (decisions 1, 3 and 5: contacts return as `google_contacts`, through the People API); ADR 0047 (decisions 3 and 5: `google_sheets` and `google_slides`, each by its own server); ADR 0069 (a send with a file is never answered by a standing rule; a draft with a file or `reply_to` asks); ADR 0077 (decision 9: a service's confirmation is answered in the person's signed-in chat, not by the card's press); ADR 0092 (decision 7: the person makes their own client, and the connect card says how)
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context

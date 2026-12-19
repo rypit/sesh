@@ -129,10 +129,19 @@ pub fn card(
     let Some(address) = r.body["address"].as_str() else {
         bail!("no link in the gateway's reply");
     };
-    Ok(vec![
+    let mut out = vec![
         format!("Give this link to {owner} only: it opens their {feature} {card} card."),
         address.to_string(),
-    ])
+    ];
+    // What the page does, when the gateway says (a connect page): one
+    // printable line of its own words, or nothing.
+    if let Some(says) = r.body["says"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 400 && s.chars().all(|c| !c.is_control()))
+    {
+        out.push(says.to_string());
+    }
+    Ok(out)
 }
 
 /// One command's arguments, from its declared input.
@@ -470,6 +479,28 @@ mod tests {
         assert_eq!(asked.borrow()[1].1, json!({"owner": "ana", "about": "7"}));
         let e = card(&d, &http, "notes", "nope", "ana", None).unwrap_err();
         assert_eq!(e.to_string(), "notes has no card named nope");
+        assert_eq!(out.len(), 2, "nothing more unless the gateway says");
+        // specs/096 FR-011: what the page does, when the gateway says:
+        // one printable line of its words, or nothing.
+        for (says, printed) in [
+            (json!("The page walks them through it."), true),
+            (json!("two\nlines \u{1b}[31m"), false),
+            (json!(""), false),
+            (json!(7), false),
+        ] {
+            let said = says.clone();
+            let http = FakeHttp::new(move |_, _, _| {
+                (
+                    200,
+                    json!({"address": "https://cards.example/p/core/connect/g1#s", "says": said}),
+                )
+            });
+            let out = card(&d, &http, "google_calendar", "connect", "ana", None).unwrap();
+            assert_eq!(out.len(), if printed { 3 } else { 2 }, "{says}");
+            if printed {
+                assert_eq!(out[2], "The page walks them through it.");
+            }
+        }
     }
 
     #[test]

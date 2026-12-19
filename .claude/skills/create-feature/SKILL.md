@@ -133,9 +133,13 @@ One `Action` per read or change, whatever surface reaches it
   value is applied) and a `rotate` through your seam. `Whose::Person` is
   asked for on the core's credential card (`Effect::NeedCredential`).
 - A person's account at an outside service is a grant:
-  `CredentialKind::Grant(&Grant { authority, scopes, service })`, one a
+  `CredentialKind::Grant(&Grant { authority, scopes, service, services })`, one a
   feature, with the least scopes its actions need (`google_calendar`;
-  specs/039 contracts/grant.md), even when the feature reaches two of
+  specs/039 contracts/grant.md) and, in `services`, what the person's
+  client must have turned on for it at the authority, by the
+  authority's ids, held in your `client.rs` beside the host (the
+  connect card offers the page that turns them on, and says how the
+  client is made from the authority's own `setup`; specs/096), even when the feature reaches two of
   the service's servers (`google_docs`: Drive and Docs, each a declared
   outside service, both held by its one `client.rs`; `google_sheets`:
   a grid of cells as an argument, `Vec<Vec<core::input::Cell>>`, shown
