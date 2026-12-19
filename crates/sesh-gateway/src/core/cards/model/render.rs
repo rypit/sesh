@@ -64,20 +64,51 @@ fn block(b: &Block, ck: Ck) -> String {
             w.html_at(ck)
         ),
         Block::Quote(o) => quote(o, ck),
-        Block::Fields(fs) => {
-            let mut out = String::from("<dl class=fields>");
-            for f in fs {
-                let label = f
-                    .label
-                    .as_ref()
-                    .map(|l| format!("<dt>{}</dt>", l.html_at(ck)))
-                    .unwrap_or_default();
+        Block::Fields(fs) => fields(fs, ck),
+        Block::Ticks {
+            name,
+            heading,
+            tally,
+            rows,
+        } => {
+            let name = escape_value(name);
+            let mut out = String::new();
+            if !tally.is_empty() {
                 out.push_str(&format!(
-                    "<div>{label}<dd>{}</dd></div>",
-                    value(&f.value, ck)
+                    "<div class=tally><p class=label>{}</p>",
+                    heading.html_at(ck)
+                ));
+                for t in tally {
+                    out.push_str(&format!(
+                        "<div><span>{}{}</span><span>{}</span></div>",
+                        t.label.html_at(ck),
+                        t.note
+                            .as_ref()
+                            .map(|n| format!("<small>{}</small>", n.html_at(ck)))
+                            .unwrap_or_default(),
+                        t.count
+                    ));
+                }
+                out.push_str("</div>");
+            }
+            out.push_str("<ol class=ticks>");
+            for r in rows {
+                out.push_str(&format!(
+                    "<li><label class=check><input type=checkbox name={name} value={}{}> <span>{}{}</span></label>{}</li>",
+                    r.value,
+                    if r.checked { " checked" } else { "" },
+                    r.title.html_at(ck),
+                    r.line
+                        .as_ref()
+                        .map(|l| format!("<small>{}</small>", l.html_at(ck)))
+                        .unwrap_or_default(),
+                    r.note
+                        .as_ref()
+                        .map(|n| format!("<p class=note>{}</p>", n.html_at(ck)))
+                        .unwrap_or_default(),
                 ));
             }
-            out.push_str("</dl>");
+            out.push_str("</ol>");
             out
         }
         Block::List { rows, more } => {
@@ -521,6 +552,24 @@ fn value(v: &Value, ck: Ck) -> String {
             s.when.html_at(ck),
         ),
     }
+}
+
+/// Facts, each under its label.
+fn fields(fs: &[Fact], ck: Ck) -> String {
+    let mut out = String::from("<dl class=fields>");
+    for f in fs {
+        let label = f
+            .label
+            .as_ref()
+            .map(|l| format!("<dt>{}</dt>", l.html_at(ck)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<div>{label}<dd>{}</dd></div>",
+            value(&f.value, ck)
+        ));
+    }
+    out.push_str("</dl>");
+    out
 }
 
 fn pick(p: &Pick, ck: Ck) -> String {

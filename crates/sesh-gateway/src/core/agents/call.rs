@@ -92,7 +92,7 @@ impl Surface {
             let _ = k.audit.write(&e).await;
             return refuse(403, "agent tokens aren't accepted here");
         }
-        let grant = match self.caps.use_for_call(capability, self.settings.max_calls) {
+        let grant = match self.caps.use_for_call(capability) {
             Ok(g) => g,
             Err(bad) => {
                 let e = refused_row(Who::Core, bad.reason());

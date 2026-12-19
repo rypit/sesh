@@ -50,6 +50,10 @@ pub struct Settings {
     pub deadline: Duration,
     /// Calls one execution may make.
     pub max_calls: u32,
+    /// A script's own deadline in a job's run (specs/100 FR-008).
+    pub job_deadline: Duration,
+    /// Calls one execution in a job's run may make.
+    pub job_max_calls: u32,
     /// The most of an `execute` reply.
     pub max_result_bytes: usize,
     /// Accept `/call` only from the agent's executor's address.
@@ -58,11 +62,24 @@ pub struct Settings {
     pub status_base: String,
 }
 
+impl Settings {
+    /// A script's deadline and call limit in a run of this kind: a job's
+    /// step may do its whole work in one script (specs/100 FR-008).
+    pub fn budget(&self, kind: crate::core::runs::SourceKind) -> (Duration, u32) {
+        match kind {
+            crate::core::runs::SourceKind::Job => (self.job_deadline, self.job_max_calls),
+            _ => (self.deadline, self.max_calls),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
             deadline: Duration::from_secs(30),
             max_calls: 50,
+            job_deadline: Duration::from_secs(180),
+            job_max_calls: 500,
             max_result_bytes: 1 << 20,
             peer_check: true,
             status_base: String::new(),

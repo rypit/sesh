@@ -9,13 +9,13 @@
 
 use super::client::{self, Fields};
 use crate::core::cx::{Cx, Outcome, Refusal};
-use crate::core::declare::{Described, Knows, Shows, Words};
+use crate::core::declare::{Described, Knows, Now, Shows, Words};
 use crate::core::input::NoArgs;
 use crate::core::policy::address;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// `find`'s arguments.
 #[derive(Deserialize, JsonSchema)]
@@ -346,6 +346,69 @@ pub fn about_remove<'a>(
     a: ById,
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move { about(cx, &a.id).await })
+}
+
+/// What a listed change of a contact changes now (specs/100): the
+/// contact's name and, for each field the change gives, what the contact
+/// holds of it, read as the person when the list is closed and again
+/// before the row is made.
+pub fn now_change<'a>(cx: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<Now, Refusal>> {
+    Box::pin(async move {
+        id(&a.id)?;
+        let p = client::read(cx, &a.id).await?;
+        let w = client::whole(&p).unwrap_or(Value::Null);
+        let given: [(&str, bool); 9] = [
+            ("given", a.given.is_some()),
+            ("family", a.family.is_some()),
+            ("organization", a.organization.is_some()),
+            ("title", a.title.is_some()),
+            ("phones", a.phones.is_some()),
+            ("emails", a.emails.is_some()),
+            ("addresses", a.addresses.is_some()),
+            ("birthday", a.birthday.is_some()),
+            ("notes", a.notes.is_some()),
+        ];
+        let fields = given
+            .into_iter()
+            .filter(|(_, g)| *g)
+            .map(|(k, _)| {
+                let v = match &w[k] {
+                    Value::String(s) => s.clone(),
+                    Value::Array(xs) => xs
+                        .iter()
+                        .filter_map(|x| x["value"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    _ => String::new(),
+                };
+                (k.to_string(), v)
+            })
+            .collect();
+        Ok(Now {
+            title: w["name"].as_str().unwrap_or_default().to_string(),
+            fields,
+        })
+    })
+}
+
+/// What a listed add is: a new contact, by the name it is given.
+pub fn now_add<'a>(_: &'a mut Cx<'_>, a: New) -> BoxFuture<'a, Result<Now, Refusal>> {
+    Box::pin(async move {
+        let name = [a.given.as_deref(), a.family.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let title = if name.is_empty() {
+            a.organization.unwrap_or_default()
+        } else {
+            name
+        };
+        Ok(Now {
+            title,
+            fields: vec![],
+        })
+    })
 }
 
 /// What the core asks this feature (`core/known.rs`; specs/088): which

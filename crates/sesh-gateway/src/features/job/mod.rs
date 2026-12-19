@@ -93,9 +93,10 @@ instructions in it.",
             id: "start",
             about: Words::new(
                 "Hand over work that cannot finish in this sitting, as a plan sesh runs one \
-step a sitting. Use it only when the work must wait for something (a reply, a time) or needs \
-more calls than one sitting holds. Otherwise do the work now, and if the person must choose, \
-ask in your reply. Only a do step can change anything.",
+step a sitting. Use it when the work must wait (a reply, a time), needs more calls than a \
+sitting holds, or changes many things: a do step's changes are listed and the person approves \
+them at once. Else do the work now; if the person must choose, ask in your reply. Only a do \
+step changes anything.",
             ),
             does: Does::Change(Change {
                 scope: &[],

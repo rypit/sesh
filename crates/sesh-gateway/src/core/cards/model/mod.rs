@@ -45,6 +45,11 @@ pub const FORECAST_STYLE: &str = include_str!("forecast.css");
 /// stills. No other card pays for them.
 pub const ROUTE_STYLE: &str = include_str!("route.css");
 
+/// A job's list's own rules (specs/100): what changes by kind, and the
+/// rows, one line each, in a box that scrolls. Carried by an ask's shell,
+/// since a list is an ask, and by a list's stills. No other card pays.
+pub const LIST_STYLE: &str = include_str!("list.css");
+
 /// The rules a card's shell carries beyond the shared style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Own {
@@ -57,6 +62,8 @@ pub enum Own {
     /// A route's ([`ROUTE_STYLE`]), with the map's files and script
     /// (ADR 0095).
     Map,
+    /// An ask's: a list's ([`LIST_STYLE`]).
+    Ask,
 }
 
 /// The theme variables a card's style reads from Open WebUI's, by name.
@@ -161,6 +168,12 @@ impl Card {
     /// forecast's rules.
     pub fn has_forecast(&self) -> bool {
         self.has(&|b| matches!(b, Block::Forecast(_)))
+    }
+
+    /// Whether it draws a list's rows, anywhere: then its still needs
+    /// the list's rules.
+    pub fn has_ticks(&self) -> bool {
+        self.has(&|b| matches!(b, Block::Ticks { .. }))
     }
 
     /// Whether it draws a route, anywhere: then its page needs the
@@ -284,6 +297,16 @@ pub enum Block {
     /// choices and its standing rule's scope): each control's name and
     /// values are the gateway's, never the text beside them.
     Pick(Vec<Pick>),
+    /// Many things to tick (a job's list, specs/100): what they change,
+    /// counted by kind, then each on one line in a box that scrolls.
+    /// Every box has the one name, and its value is the gateway's number
+    /// for the row, never text.
+    Ticks {
+        name: &'static str,
+        heading: Words,
+        tally: Vec<Tally>,
+        rows: Vec<Tick>,
+    },
     /// The weather in one place (specs/097): drawn only on a card
     /// declared to draw one, whose page carries [`FORECAST_STYLE`].
     Forecast(Forecast),
@@ -583,6 +606,24 @@ pub struct Pick {
     pub input: PickInput,
 }
 
+/// One kind of change a list makes, and how many rows make it.
+pub struct Tally {
+    pub label: Line,
+    pub count: i64,
+    /// A quiet warning beside it: rows to look at first.
+    pub note: Option<Words>,
+}
+
+/// One row of [`Block::Ticks`]: its number, whether it starts ticked,
+/// what it is, what it changes on one quiet line, and a note.
+pub struct Tick {
+    pub value: u32,
+    pub checked: bool,
+    pub title: Line,
+    pub line: Option<Line>,
+    pub note: Option<Words>,
+}
+
 pub enum PickInput {
     Tick {
         checked: bool,
@@ -747,6 +788,7 @@ pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, own: Ow
         Own::Plain => String::new(),
         Own::Live => format!("<style>{LIVE_STYLE}</style>"),
         Own::Forecast => format!("<style>{FORECAST_STYLE}</style>"),
+        Own::Ask => format!("<style>{LIST_STYLE}</style>"),
         // MapLibre's rules, then the route's over them (ADR 0095 d2).
         Own::Map => format!("{}<style>{ROUTE_STYLE}</style>", super::map::HEAD),
     };
@@ -766,7 +808,7 @@ pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, own: Ow
     let (connect, workers, images) = match own_is {
         Own::Live => (" ws: wss:", "", " img-src blob:;"),
         Own::Map => (super::map::CONNECT, super::map::WORKER, super::map::IMAGES),
-        Own::Plain | Own::Forecast => ("", "", ""),
+        Own::Plain | Own::Forecast | Own::Ask => ("", "", ""),
     };
     let policy = format!(
         "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
