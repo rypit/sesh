@@ -137,6 +137,29 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/seams/geocode.rs"],
         cli: &[],
     },
+    // specs/098 (ADR 0094): FOSSGIS's public OSRM servers, held by the
+    // directions feature's own seam.
+    Component {
+        name: "OSRM",
+        markers: &["routing.openstreetmap.de", "/route/v1/"],
+        gateway: &["features/directions/client.rs"],
+        cli: &[],
+    },
+    // specs/098 (ADR 0095): MapLibre GL JS, vendored and served by the
+    // core's one module for a card's map, which alone also names
+    // OpenFreeMap, whose tiles the person's browser fetches.
+    Component {
+        name: "MapLibre GL JS",
+        markers: &["maplibre-gl"],
+        gateway: &["core/cards/map.rs"],
+        cli: &[],
+    },
+    Component {
+        name: "OpenFreeMap",
+        markers: &["tiles.openfreemap.org"],
+        gateway: &["core/cards/map.rs"],
+        cli: &[],
+    },
     // specs/039 (ADR 0045 d5): Google's hosted MCP server for Calendar,
     // held by the one feature that maps its tools.
     Component {
@@ -512,15 +535,34 @@ fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) 
 
 /// What makes a card open an outside address, and the only modules that
 /// may name it: the card model and the core's own cards (specs/090 FR-008;
-/// specs/096 FR-006, ADR 0092 d5). A feature's card can't.
+/// specs/096 FR-006, ADR 0092 d5). A feature's card may draw
+/// `Target::Out` only for a button its declaration lists in `outs`,
+/// whose address the core opens only under the button's origins (ADR
+/// 0096; the conformance walk checks the declaration): `directions`'
+/// card alone does. No feature opens one itself (`Acted::Out`) or opens
+/// a page beside the card (`Target::Beside`).
 const OUTSIDE_OPENERS: &[&str] = &["Acted::Out", "Target::Out", "Target::Beside"];
 const OUTSIDE_OPENER_MODULES: &[(&str, &[&str])] =
     &[("sesh-gateway", &["core/cards/", "core/testing/world.rs"])];
+/// The feature cards that draw `Target::Out` (ADR 0096), and nothing else.
+const OUTSIDE_BUTTON_MODULES: &[(&str, &[&str])] = &[(
+    "sesh-gateway",
+    &[
+        "core/cards/",
+        "core/testing/world.rs",
+        "features/directions/cards.rs",
+    ],
+)];
 
 #[test]
 fn only_the_core_opens_an_outside_address_from_a_card() {
     let all = [("sesh-gateway", sources("sesh-gateway"))];
-    let found = stray_uses(OUTSIDE_OPENERS, OUTSIDE_OPENER_MODULES, &all);
+    let mut found = stray_uses(
+        &["Acted::Out", "Target::Beside"],
+        OUTSIDE_OPENER_MODULES,
+        &all,
+    );
+    found.extend(stray_uses(&["Target::Out"], OUTSIDE_BUTTON_MODULES, &all));
     assert!(found.is_empty(), "outside addresses opened: {found:#?}");
     // The core's two: an outside link's page and the connect card.
     // Sorted: the files come in the directory's order, which differs
@@ -666,7 +708,8 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
 ///   and the chat relay, which sends that event);
 /// - what starts a run (ADR 0043 d7: a chat, a schedule or a job), the
 ///   core's own vocabulary for its runs, in `core/runs/`;
-/// - the icon font's own name for an icon (`schedule`, a clock).
+/// - the icon font's own name for an icon (`schedule`, a clock;
+///   `directions`, a road sign).
 ///
 /// Each may appear, as a string only, in the files listed.
 const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
@@ -687,6 +730,7 @@ const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
         ],
     ),
     ("\"job\"", &["core/runs/mod.rs", "core/runs/source.rs"]),
+    ("\"directions\"", &["core/cards/model/icon.rs"]),
 ];
 
 /// Every break of the gateway's layers (ADR 0043 d1, d17):

@@ -25,6 +25,7 @@ pub const CALENDAR: Outside = Outside {
     hosts: Hosts::At("https://calendarmcp.googleapis.com"),
     reply_max: 2 << 20,
     secs: 30,
+    gap_ms: 0,
 };
 
 /// What the project of the person's client must have turned on for this

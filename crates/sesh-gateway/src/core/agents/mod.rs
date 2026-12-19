@@ -160,8 +160,10 @@ pub const EXECUTE: &str = "execute";
 /// eighteen features' list measures 37.4 KiB (38,284 bytes): as the
 /// runtime counts, the whole list is at most about 13,700 tokens. A
 /// feature that would pass the bound shortens its words before the
-/// bound is raised.
-pub const MAX_TOOL_LIST_BYTES: usize = 40 * 1024;
+/// bound is raised. It rose to 41 KiB with `directions` (specs/098):
+/// the list was 34 bytes from 40 KiB, and its one tool, written to the
+/// contract, weighs about 660 bytes (41,613 bytes in all).
+pub const MAX_TOOL_LIST_BYTES: usize = 41 * 1024;
 
 /// A tool's name for `feature`'s `action`.
 pub fn tool_name(feature: &str, action: &str) -> String {

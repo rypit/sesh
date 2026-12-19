@@ -24,6 +24,7 @@ pub const DRIVE: Outside = Outside {
     hosts: Hosts::At("https://drivemcp.googleapis.com"),
     reply_max: 4 << 20,
     secs: 30,
+    gap_ms: 0,
 };
 
 /// What a client's project must have turned on to reach Drive: its MCP

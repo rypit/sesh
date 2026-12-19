@@ -160,14 +160,16 @@ card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port 
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
 runtimes, the executor, OAuth, and the map lookup (Nominatim) that
-`places` and `weather` share, ADR 0051). A feature gets only narrowed handles: `cx.rows`,
+`places`, `weather` and `directions` share, ADR 0051; the core keeps
+to the one request a second a public service like it declares,
+`Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
 `cx.outside`, `cx.mcp`, `cx.rest`, `cx.secrets`, `cx.model`, `cx.index`,
 `cx.files`, `cx.session()`.
 
 ### Features
 
-`memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule`, `job`, `google_calendar`,
+`memory`, `library`, `web`, `wiki`, `weather`, `places`, `directions`,
+`news`, `docs`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
@@ -202,7 +204,11 @@ Every card is built from one model (`core/cards/model/`): a `Card` of
 `Block`s from a closed set, drawn only by `render.rs`, styled only by
 `style.css` and run only by `card.js` (the live view alone has a script
 and a few rules of its own: `live_view.js`, `live.css`; a card declared
-to draw a forecast carries `forecast.css`, specs/097). Every word on a card is `Words`
+to draw a forecast carries `forecast.css`, specs/097; one declared
+to draw a map carries `route.css` and the core's map script, which runs
+MapLibre, vendored and served by `core/cards/map.rs`, over OpenFreeMap's
+tiles, specs/098, ADR 0095; a card's button opens an outside address only
+under the origins its declaration names, `CardDecl::outs`, ADR 0096). Every word on a card is `Words`
 (fixed text, or a fixed template with typed slots); anything an agent
 wrote or the gateway read from outside is `Outside`, shown only through
 the one escape (`words::escape`), never as a label, a button, an

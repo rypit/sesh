@@ -171,6 +171,46 @@ async fn only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page
         .await
         .unwrap();
     assert_eq!(r.bytes().await.unwrap().as_ref(), model::icon::FONT);
+    // A route card's map files (specs/098 FR-009, ADR 0095 d3): the
+    // vendored MapLibre at its version, typed, never sniffed, cached for
+    // good, and readable by a sandboxed frame, whose module fetch is a
+    // CORS one; nothing else under them, and never framed.
+    for (file, kind) in [
+        ("maplibre-gl.mjs", "text/javascript"),
+        ("maplibre-gl-worker.mjs", "text/javascript"),
+        ("maplibre-gl.css", "text/css"),
+    ] {
+        let r = http()
+            .get(format!("{base}{}/{file}?v=6.23.0", super::map::FILES))
+            .header(header::ORIGIN, "null")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{file}");
+        assert_eq!(r.headers()[header::CONTENT_TYPE], kind, "{file}");
+        assert_eq!(r.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "null");
+        assert!(
+            r.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        assert_eq!(r.headers()[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(
+            r.bytes().await.unwrap().as_ref(),
+            super::map::file(file).unwrap().1
+        );
+    }
+    for nope in [
+        "/card-map/0.0.0/maplibre-gl.mjs",
+        &format!("{}/maplibre-gl.mjs.map", super::map::FILES),
+        &format!("{}/LICENSE.txt", super::map::FILES),
+        &format!("{}/SOURCE", super::map::FILES),
+    ] {
+        let r = http().get(format!("{base}{nope}")).send().await.unwrap();
+        assert_eq!(r.status(), 404, "{nope}");
+    }
     // A sandboxed frame may post to a card's routes; another site and
     // credentials never.
     let pre = http()
@@ -1519,4 +1559,34 @@ async fn a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it() 
         Ok(Acted::Open(_))
     ));
     assert_eq!(OPENS_MAX, 20);
+}
+
+#[test]
+fn a_button_opens_only_an_https_address_under_its_declared_origins() {
+    // specs/098 FR-011 (ADR 0096 d2): the address a button's action
+    // answers is opened only if it is https, with no login, under one of
+    // the origins the card declares; the refusal says nothing of it.
+    use super::{CANT_OPEN, out_address};
+    let origins = &["https://waze.com/ul", "https://maps.apple.com/"];
+    for fine in [
+        "https://waze.com/ul?ll=59.91,10.75&navigate=yes",
+        "https://maps.apple.com/?saddr=1,2&daddr=3,4&dirflg=d",
+    ] {
+        assert_eq!(out_address(origins, fine).unwrap(), fine);
+    }
+    for bad in [
+        "http://waze.com/ul?ll=1,2",
+        "https://waze.com.evil.example/ul",
+        "https://evil.example/https://waze.com/ul",
+        "https://user@waze.com/ul",
+        "https://waze.com/other",
+        "javascript:alert(1)",
+        "",
+        "not an address",
+    ] {
+        let e = out_address(origins, bad).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (502, CANT_OPEN), "{bad}");
+    }
+    // An origin that isn't https opens nothing.
+    assert!(out_address(&["http://waze.com/"], "http://waze.com/ul").is_err());
 }

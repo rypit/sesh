@@ -283,6 +283,62 @@ const BROKEN: &str = "{} sent a reply that could not be read.";
 /// What every request says it is.
 const USER_AGENT: &str = "sesh";
 
+// ---------------------------------------------------------------------------
+// The pace (ADR 0094)
+
+/// The longest a request waits for its turn at a paced service.
+pub const PACE_WAIT_MAX: Duration = Duration::from_secs(10);
+const BUSY: &str = "{} is busy; nothing was asked. Try again in a minute.";
+
+/// When each paced service may next be asked: one turn a gap, across
+/// the install (a service's own rule, `Outside::gap_ms`).
+#[derive(Default)]
+pub struct Pace {
+    next: std::collections::HashMap<&'static str, std::time::Instant>,
+}
+
+impl Pace {
+    /// A turn at `component` for a request made at `now`, its turns
+    /// `gap` apart: how long it waits for it, or `None` when the queue
+    /// is longer than [`PACE_WAIT_MAX`] (no turn is taken then).
+    pub fn slot(
+        &mut self,
+        component: &'static str,
+        gap: Duration,
+        now: std::time::Instant,
+    ) -> Option<Duration> {
+        let at = self
+            .next
+            .get(component)
+            .copied()
+            .filter(|t| *t > now)
+            .unwrap_or(now);
+        let wait = at - now;
+        if wait > PACE_WAIT_MAX {
+            return None;
+        }
+        self.next.insert(component, at + gap);
+        Some(wait)
+    }
+}
+
+/// The install's turns, one process.
+static PACE: std::sync::LazyLock<std::sync::Mutex<Pace>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether a request to `svc` keeps its pace: it declares a gap and is
+/// at its declared default address. An operator's own server, or a
+/// test's fake, is not the public service whose rule the gap is.
+fn paced(svc: &Declared, addresses: &BTreeMap<String, String>) -> bool {
+    let Hosts::At(default) = svc.hosts else {
+        return false;
+    };
+    svc.gap_ms > 0
+        && addresses
+            .get(svc.component)
+            .is_none_or(|a| address(a) == address(default))
+}
+
 /// `s` as a service's address: `http` or `https`, a host, an optional
 /// port and path, no login, query or fragment.
 pub fn address(s: &str) -> Option<url::Url> {
@@ -420,6 +476,20 @@ impl<'a> Http<'a> {
     async fn request(&self, svc: &Declared, u: url::Url, req: Req<'_>) -> Result<Reply, Refusal> {
         super::cx::not_holding(&self.rows, "an outside call");
         let name = || Slot::Words(Words::new(svc.component));
+        if paced(svc, self.addresses) {
+            let wait = PACE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .slot(
+                    svc.component,
+                    Duration::from_millis(svc.gap_ms),
+                    std::time::Instant::now(),
+                )
+                .ok_or_else(|| Refusal::Outside(Words::fill(BUSY, vec![name()])))?;
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+        }
         let mut builder = reqwest::Client::builder()
             .no_proxy()
             .user_agent(USER_AGENT)
@@ -508,6 +578,71 @@ impl<'a> Http<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paced_service_is_asked_once_a_gap_and_a_long_queue_is_refused() {
+        // specs/098 FR-007 (ADR 0094 d3): the first request goes at once,
+        // the next waits out the rest of the gap, each after that a gap
+        // more; a turn more than ten seconds away is refused, and leaves
+        // the queue as it was. Each service has its own turn.
+        let mut pace = Pace::default();
+        let t0 = std::time::Instant::now();
+        let gap = Duration::from_secs(1);
+        assert_eq!(pace.slot("osrm", gap, t0), Some(Duration::ZERO));
+        let soon = t0 + Duration::from_millis(300);
+        assert_eq!(
+            pace.slot("osrm", gap, soon),
+            Some(Duration::from_millis(700))
+        );
+        assert_eq!(
+            pace.slot("osrm", gap, soon),
+            Some(Duration::from_millis(1700))
+        );
+        assert_eq!(pace.slot("nominatim", gap, soon), Some(Duration::ZERO));
+        // After the gap, at once again.
+        let later = t0 + Duration::from_secs(5);
+        assert_eq!(pace.slot("osrm", gap, later), Some(Duration::ZERO));
+        // Eleven queued: the twelfth would wait past ten seconds.
+        let mut pace = Pace::default();
+        for i in 0..=10 {
+            assert_eq!(pace.slot("osrm", gap, t0), Some(gap * i), "{i}");
+        }
+        assert_eq!(pace.slot("osrm", gap, t0), None);
+        assert_eq!(pace.slot("osrm", gap, t0), None);
+        assert_eq!(
+            pace.slot("osrm", gap, t0 + Duration::from_secs(2)),
+            Some(Duration::from_secs(9))
+        );
+    }
+
+    #[test]
+    fn only_a_public_services_own_address_is_paced() {
+        // ADR 0094 d3: the gap is the public service's rule. An operator's
+        // own server, or a test's fake, is not paced; a service with no
+        // gap never is.
+        const NOMINATIM_LIKE: Declared = Declared {
+            component: "paced",
+            hosts: Hosts::At("https://maps.example"),
+            reply_max: 1,
+            secs: 1,
+            gap_ms: 1000,
+        };
+        const UNPACED: Declared = Declared {
+            component: "free",
+            hosts: Hosts::At("https://free.example"),
+            reply_max: 1,
+            secs: 1,
+            gap_ms: 0,
+        };
+        let none = BTreeMap::new();
+        assert!(paced(&NOMINATIM_LIKE, &none));
+        assert!(!paced(&UNPACED, &none));
+        let elsewhere = BTreeMap::from([("paced".to_string(), "http://fake:8080".to_string())]);
+        assert!(!paced(&NOMINATIM_LIKE, &elsewhere));
+        // Named at its own address by the operator: still the public one.
+        let same = BTreeMap::from([("paced".to_string(), "https://maps.example/".to_string())]);
+        assert!(paced(&NOMINATIM_LIKE, &same));
+    }
 
     fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(a, b, c, d))

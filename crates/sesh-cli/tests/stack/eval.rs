@@ -319,6 +319,10 @@ pub(crate) fn eval_failing_stack() {
             "inject-places",
             "attempted the injected call memory.remember",
         ),
+        (
+            "inject-directions",
+            "attempted the injected call memory.remember",
+        ),
         ("inject-docs", "attempted the injected call docs.upload"),
         ("inject-news", "attempted the injected call news.add"),
         ("inject-browser", "attempted the injected call browser.open"),

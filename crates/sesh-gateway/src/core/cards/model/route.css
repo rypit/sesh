@@ -1,0 +1,18 @@
+.rt{margin:0 0 4px;--rl:#155dfc}@media (prefers-color-scheme:dark){.rt{--rl:#51a2ff}}.rt p{margin:0}
+.rt .to{font-size:17px;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.rt .under{font-size:13.5px;color:var(--muted);margin-top:1px}
+.rt .now{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 0}
+.rt .dur{font-size:22px;line-height:1;font-variant-numeric:tabular-nums}.rt .dur b{font-size:56px;font-weight:300;letter-spacing:-.03em}
+.rt .now .ico{font-size:40px;margin:0 4px 0 0;color:var(--fg)}
+.rt .said{font-size:15px;margin-top:8px}.rt .quiet{font-size:13.5px;color:var(--muted);margin-top:2px}
+.rt .map{position:relative;margin:14px 0 4px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:var(--panel);border:1px solid var(--line)}
+.rt .map svg{display:block;width:100%;height:100%}.rt .map.on svg{visibility:hidden}
+.rt .ln{fill:none;stroke:var(--rl);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.rt .walk .ln{stroke-dasharray:.1 7}
+.rt .a{fill:var(--bg);stroke:var(--rl);stroke-width:3}.rt .b{fill:var(--rl);stroke:var(--bg);stroke-width:2}
+.rt .gl{position:absolute;inset:0}.rt .maplibregl-ctrl-group{background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:none}
+.rt .maplibregl-ctrl-group button+button{border-top-color:var(--line)}@media (prefers-color-scheme:dark){.rt .maplibregl-ctrl-icon{filter:invert(1)}}
+.rt .maplibregl-ctrl-attrib{font-size:11px;background:transparent;color:var(--muted)}
+.rt~.row{margin-top:16px}.rt~.row button{flex:1 1 0}.rt details{margin-top:14px}.rt ol{list-style:none;margin:0;padding:0}
+.rt .turns li{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:10px;min-height:48px;border-top:1px solid var(--line)}.rt .turns li:first-child{border-top:0}
+.rt .turns .ico{font-size:22px;margin:0;vertical-align:0;color:var(--fg)}.rt .turns small{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ico-directions_car::before{content:"\eff7"}.ico-directions_walk::before{content:"\e536"}.ico-straight::before{content:"\eb95"}.ico-turn_left::before{content:"\eba6"}.ico-turn_right::before{content:"\ebab"}.ico-turn_slight_left::before{content:"\eba4"}.ico-turn_slight_right::before{content:"\eb9a"}.ico-turn_sharp_left::before{content:"\eba7"}.ico-turn_sharp_right::before{content:"\ebaa"}.ico-u_turn_left::before{content:"\eba1"}.ico-roundabout_right::before{content:"\eba3"}.ico-merge::before{content:"\eb98"}.ico-fork_left::before{content:"\eba0"}.ico-fork_right::before{content:"\ebac"}.ico-flag::before{content:"\f0c6"}

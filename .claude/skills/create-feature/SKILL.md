@@ -110,7 +110,10 @@ One `Action` per read or change, whatever surface reaches it
 
 - `gw/features/<id>/client.rs` is the one module that reaches it: `pub
   const X: Outside { component, hosts: Hosts::At("http://svc:port"),
-  reply_max, secs }`, named in the declaration's `outside`. Reach it
+  reply_max, secs, gap_ms }`, named in the declaration's `outside`
+  (`gap_ms`: a public service's own least time between two requests,
+  which the core keeps across the install at its default address; `0`
+  for none; ADR 0094). Reach it
   only with `cx.outside.call(..)`; map only the fields you give the
   agent; plain-text any markup (`crate::core::text::strip_tags`).
 - The component map in `crates/sesh-cli/tests/principles.rs`
@@ -167,7 +170,7 @@ One `Action` per read or change, whatever surface reaches it
 ## 7. Cards
 
 - `cards: &[CardDecl { id, icon, label, lifetime, draw, buttons, opens,
-  fixtures }]` in `cards.rs`. `draw` builds a `Card` of the card model's
+  fixtures, forecast, map, outs }]` in `cards.rs`. `draw` builds a `Card` of the card model's
   `Block`s (`gw/core/cards/model/`): every word `Words`, every fact from
   a row or from outside `Outside`, times as `Time`. No HTML, style,
   script or escape of your own; a new kind of thing on a card is a new
@@ -175,7 +178,13 @@ One `Action` per read or change, whatever surface reaches it
 - A card that draws a forecast (`Block::Forecast`, `weather`'s) says
   `forecast: true`, so its shell carries `forecast.css`; every other
   says `false`, and the walk fails one that draws a forecast
-  undeclared.
+  undeclared. A card that draws a route (`Block::Route`,
+  `directions`') says `map: true` the same way, and its shell carries
+  `route.css` and the map (ADR 0095).
+- A button that opens an outside address goes in `outs` (`Out { verb,
+  action, origins }`, drawn `Target::Out`): its action answers
+  `{"address": …}` from the card's `about` and the verb alone, and the
+  core opens it only under one of the `https` origins (ADR 0096).
 - `buttons` map a drawn verb to one of your actions (`confirm: true` is
   drawn `Style::Danger`); a button is the person acting, never an
   approval of something else. `opens` puts another of your cards in its
