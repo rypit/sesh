@@ -152,7 +152,8 @@ keeping contacts answers; ADR 0084), the links in a reply
 any other leads to the core's outside link page, `core/cards/link.rs`;
 ClearURLs' rules are data read only by `core/links/clean.rs`; ADR
 0086), asks
-(`core/asks.rs`), the audit log (`core/audit.rs`), notifications
+(`core/asks.rs`; a job's list of changes approved on one card,
+`core/lists.rs`, `core/cards/list.rs`, ADR 0098), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP
 caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`) and its

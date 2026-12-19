@@ -149,6 +149,8 @@ function value(card, scope, name) {
   if (!els.length) return undefined;
   const e = els[0];
   if (e.type === "radio") { const c = els.find(x => x.checked); return c ? c.value : null; }
+  // Many boxes of one name (a list's rows): the values of those ticked.
+  if (e.type === "checkbox" && e.hasAttribute("value")) return els.filter(x => x.checked).map(x => x.value);
   if (e.type === "checkbox") return e.checked;
   if (e.type === "number") return Number(e.value);
   return e.value;

@@ -132,7 +132,11 @@ impl Kernel {
     /// `Prompt::about` as the agent that listed it, in a transaction that
     /// is always rolled back; `None` when it can't be read.
     async fn row_about(&self, run: &Run, row: &ListRow) -> Option<Value> {
-        let (f, about) = self.about_of(&row.feature, &row.action)?;
+        // An action that declares nothing to read (an add) has nothing
+        // that can change under the person.
+        let Some((f, about)) = self.about_of(&row.feature, &row.action) else {
+            return Some(json!([]));
+        };
         let mut conn = self.pool.conn().await.ok()?;
         let tx = conn.begin(scope(&run.owner).ok()?).await.ok()?;
         let actor = Actor::Agent {
@@ -149,6 +153,7 @@ impl Kernel {
         r.ok().map(|d| kept(&d))
     }
 
+    /// The action's feature and `Prompt::about`, if it declares one.
     fn about_of(&self, feature: &str, action: &str) -> Option<(&'static Feature, About)> {
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
         let a = f.actions.iter().find(|a| a.id == action)?;

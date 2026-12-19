@@ -284,6 +284,13 @@ pub enum Block {
     /// choices and its standing rule's scope): each control's name and
     /// values are the gateway's, never the text beside them.
     Pick(Vec<Pick>),
+    /// Many things to tick, each with what it is (a job's list, specs/100):
+    /// every box has the one name, and its value is the gateway's number
+    /// for the row, never text.
+    Ticks {
+        name: &'static str,
+        rows: Vec<Tick>,
+    },
     /// The weather in one place (specs/097): drawn only on a card
     /// declared to draw one, whose page carries [`FORECAST_STYLE`].
     Forecast(Forecast),
@@ -581,6 +588,16 @@ pub struct Pick {
     pub name: &'static str,
     pub label: Line,
     pub input: PickInput,
+}
+
+/// One row of [`Block::Ticks`]: its number, whether it starts ticked,
+/// its title, what it is, and a quiet line under it.
+pub struct Tick {
+    pub value: u32,
+    pub checked: bool,
+    pub title: Line,
+    pub facts: Vec<Fact>,
+    pub note: Option<Words>,
 }
 
 pub enum PickInput {

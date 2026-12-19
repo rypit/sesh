@@ -386,6 +386,13 @@ and the audit log.
   person's standing rules, exactly as in a chat, and is made only in a
   `do` step, by the tool the plan named. A change a job already made
   is not made again: a repeated call gets the recorded outcome.
+- A change that declares it (Google contacts' add and change) is listed
+  in a `do` step instead of made, where it would ask: the run's list is
+  put to the person as one ask when the run ends, on one card with
+  every change, and the gateway makes the ones left ticked, with no
+  model, checking each again first (specs/100, ADR 0098). A script in a
+  job's run may make 500 calls in three minutes, so one step can read
+  and list a few hundred changes.
 - An `ask` step puts its question on the job's card and makes no model
   run. A `wait` step repeats one read on a timer, through the kernel,
   with no model run, or waits for a time.

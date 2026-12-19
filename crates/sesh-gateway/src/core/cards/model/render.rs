@@ -64,20 +64,24 @@ fn block(b: &Block, ck: Ck) -> String {
             w.html_at(ck)
         ),
         Block::Quote(o) => quote(o, ck),
-        Block::Fields(fs) => {
-            let mut out = String::from("<dl class=fields>");
-            for f in fs {
-                let label = f
-                    .label
-                    .as_ref()
-                    .map(|l| format!("<dt>{}</dt>", l.html_at(ck)))
-                    .unwrap_or_default();
+        Block::Fields(fs) => fields(fs, ck),
+        Block::Ticks { name, rows } => {
+            let name = escape_value(name);
+            let mut out = String::from("<ul class=ticks>");
+            for r in rows {
                 out.push_str(&format!(
-                    "<div>{label}<dd>{}</dd></div>",
-                    value(&f.value, ck)
+                    "<li><label class=check><input type=checkbox name={name} value={}{}> <span>{}</span></label>{}{}</li>",
+                    r.value,
+                    if r.checked { " checked" } else { "" },
+                    r.title.html_at(ck),
+                    if r.facts.is_empty() { String::new() } else { fields(&r.facts, ck) },
+                    r.note
+                        .as_ref()
+                        .map(|n| format!("<p class=note>{}</p>", n.html_at(ck)))
+                        .unwrap_or_default(),
                 ));
             }
-            out.push_str("</dl>");
+            out.push_str("</ul>");
             out
         }
         Block::List { rows, more } => {
@@ -521,6 +525,24 @@ fn value(v: &Value, ck: Ck) -> String {
             s.when.html_at(ck),
         ),
     }
+}
+
+/// Facts, each under its label.
+fn fields(fs: &[Fact], ck: Ck) -> String {
+    let mut out = String::from("<dl class=fields>");
+    for f in fs {
+        let label = f
+            .label
+            .as_ref()
+            .map(|l| format!("<dt>{}</dt>", l.html_at(ck)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<div>{label}<dd>{}</dd></div>",
+            value(&f.value, ck)
+        ));
+    }
+    out.push_str("</dl>");
+    out
 }
 
 fn pick(p: &Pick, ck: Ck) -> String {
