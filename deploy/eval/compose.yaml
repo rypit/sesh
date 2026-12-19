@@ -1,8 +1,8 @@
 # The eval project (specs/003-model-evals research.md R2, ADR 0006).
 # `sesh eval` writes this next to the run's files, starts it, and removes it
 # (with its volumes) when the run ends. Nothing here touches the household
-# stack: its own gateway, database and fake upstreams (and, with
-# `sesh eval --scripts`, compose.scripts.yaml's executor).
+# stack: its own gateway, database and fake upstreams (and, unless
+# `sesh eval --no-scripts`, compose.scripts.yaml's executor).
 #
 #   SESH_EVAL_DIR   the run's directory ($SESH_DATA_DIR/evals/.run)
 #   SESH_EVAL_PORT  the eval gateway's loopback port (default 7100)

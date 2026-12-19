@@ -58,9 +58,10 @@ fn household(name: &str) -> H {
         "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
-    // ben's agent is granted scripts and sam's isn't (specs/038): ben's
-    // has an executor and the `execute` tool, sam's has neither.
-    stack.grant_scripts(BEN);
+    // ben's agent has scripts, as any agent has unless they're turned
+    // off (ADR 0097), and sam's are turned off (specs/038): ben's has an
+    // executor and the `execute` tool, sam's has neither.
+    stack.deny_scripts(SAM);
     printed.push(stack.up(&ENV));
     let people = stack.people(&["sam", "ben"], &ENV);
     let admin = stack.webui_admin();

@@ -105,9 +105,10 @@ fn strict(s: &Stack) -> Vec<String> {
     );
     s.agent_env(&[STRICT], SAM, "sam", "web,news,docs,browser,memory", true);
     s.agent_env(&[STRICT], BEN, "ben", "web,docs", true);
-    // sam's agent is granted scripts and ben's isn't (specs/038): only
-    // sam's has an executor, its network and the `execute` tool.
-    s.sesh_env_ok(&[STRICT], &["agent", "set", SAM, "--scripts", "on"]);
+    // sam's agent has scripts, as any agent has unless they're turned
+    // off (ADR 0097), and ben's are turned off (specs/038): only sam's
+    // has an executor, its network and the `execute` tool.
+    s.sesh_env_ok(&[STRICT], &["agent", "set", BEN, "--scripts", "off"]);
     // Granted by hand anyway: the gateway still serves no test feature.
     let gateway_dir = s.dir.join("gateway");
     let mut agents = sesh_core::AgentsFile::load(&gateway_dir).unwrap();
@@ -234,7 +235,7 @@ fn no_relaxation_is_in_effect(s: &Stack) {
 
     s.step(
         "specs/038 FR-008, FR-010, FR-011",
-        "scripts are a grant: only the granted agent is offered `execute` and has an executor; another's script is refused and audited",
+        "scripts are a grant, on unless turned off: only the agent with them is offered `execute` and has an executor; another's script is refused and audited",
     );
     assert!(sam.tools().contains(&"execute".to_string()));
     let mut ben = s.mcp(BEN);
@@ -374,7 +375,7 @@ fn every_network_path_is_the_layouts(s: &Stack) {
         "every running container is on exactly the networks the layout lists, each internal or not as listed, and none is on a catch-all",
     );
     let i = install();
-    // Only sam's agent is granted scripts.
+    // Only sam's agent has scripts (ben's are turned off).
     let executors: Vec<String> = [SAM].iter().map(|a| format!("executor-{a}")).collect();
 
     s.step(

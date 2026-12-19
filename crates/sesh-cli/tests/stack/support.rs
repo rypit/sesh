@@ -633,10 +633,11 @@ impl Stack {
         self.in_run(agent, |m| m.execute(code))
     }
 
-    /// `sesh agent set <id> --scripts on`, before the `sesh up` that
-    /// starts its executor (ADR 0044).
-    pub(crate) fn grant_scripts(&self, agent: &str) {
-        self.sesh_ok(&["agent", "set", agent, "--scripts", "on"]);
+    /// `sesh agent set <id> --scripts off`, before the `sesh up` that
+    /// would start its executor: an agent has scripts unless the
+    /// operator turns them off (ADR 0097).
+    pub(crate) fn deny_scripts(&self, agent: &str) {
+        self.sesh_ok(&["agent", "set", agent, "--scripts", "off"]);
     }
 
     /// `agent` makes a one-page file, takes its reference and uploads it
