@@ -179,9 +179,13 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
         },
     ));
     let a1 = AgentId(A1.into());
-    let cap = s
-        .caps
-        .issue(&a1, "exec_t", RunId(1), Duration::from_secs(30));
+    let cap = s.caps.issue(
+        &a1,
+        "exec_t",
+        RunId(1),
+        Duration::from_secs(30),
+        s.settings.max_calls,
+    );
     let home = Some(IpAddr::from([127, 0, 0, 1]));
     let list = call("probe", "list", json!({}));
     assert_eq!(s.call(home, None, false, &list).await.status, 403);
@@ -214,9 +218,13 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
     s.caps.revoke(&cap);
     assert_eq!(s.call(home, Some(&cap), false, &list).await.status, 403);
     // An unknown action is 404, a bad argument 400, both audited.
-    let cap = s
-        .caps
-        .issue(&a1, "exec_u", RunId(1), Duration::from_secs(30));
+    let cap = s.caps.issue(
+        &a1,
+        "exec_u",
+        RunId(1),
+        Duration::from_secs(30),
+        s.settings.max_calls,
+    );
     assert_eq!(
         s.call(home, Some(&cap), false, &call("probe", "nope", json!({})))
             .await
@@ -600,9 +608,13 @@ async fn scripts_are_a_grant() {
         .await;
     assert!(err && out == super::mcp::NO_SCRIPTS, "{out}");
     // A capability made before the grant was taken away opens nothing.
-    let cap = s
-        .caps
-        .issue(&a1, "exec_g", RunId(1), Duration::from_secs(30));
+    let cap = s.caps.issue(
+        &a1,
+        "exec_g",
+        RunId(1),
+        Duration::from_secs(30),
+        s.settings.max_calls,
+    );
     let home = Some(IpAddr::from([127, 0, 0, 1]));
     let r = s
         .call(home, Some(&cap), false, &call("probe", "list", json!({})))
@@ -1524,4 +1536,14 @@ async fn the_first_part_of_a_result_is_kept_where_the_work_may_be_handed_on() {
     let s = surface(&w, Duration::ZERO);
     add(&s, None, "milk").await;
     assert!(held(&w, 9).await[0].is_some());
+}
+
+#[test]
+fn a_scripts_budget_is_larger_in_a_jobs_run() {
+    // specs/100 FR-008
+    use crate::core::runs::SourceKind;
+    let s = Settings::default();
+    assert_eq!(s.budget(SourceKind::Chat), (s.deadline, s.max_calls));
+    assert_eq!(s.budget(SourceKind::Schedule), (s.deadline, s.max_calls));
+    assert_eq!(s.budget(SourceKind::Job), (Duration::from_secs(180), 500));
 }

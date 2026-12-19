@@ -1537,3 +1537,246 @@ async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_p
             .get("waiting_on");
     assert_eq!(on, "declined");
 }
+
+// ---------------------------------------------------------------------------
+// A job's list (specs/100)
+
+async fn seed(w: &World, texts: &[&str]) {
+    for t in texts {
+        w.db.admin(&format!(
+            "INSERT INTO probe_items (owner, text) VALUES ('ana', '{t}')"
+        ))
+        .await;
+    }
+}
+
+/// A list's rows: place, state and whether a "before" was kept.
+async fn list_rows(w: &World) -> Vec<(i32, String, bool, Option<String>)> {
+    w.db.admin_rows(
+        "SELECT place, state, before IS NOT NULL AS b, ask FROM list_rows ORDER BY place",
+    )
+    .await
+    .iter()
+    .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+    .collect()
+}
+
+/// A job whose run drops `texts`, ended: its run id and its results.
+async fn listed_job(s: &S, texts: &[&'static str]) -> (i64, Results) {
+    let w = &s.w;
+    due(w, "ana", "g1", A1, "job", "Drop them.", None, true).await;
+    let out = results();
+    let calls = texts.iter().map(|t| ("drop", json!({"text": t}))).collect();
+    s.rt.then(A1, script(&w.kernel, A1, calls, "listed", &out));
+    s.sched.tick().await;
+    (runs(w).await[0].0, out)
+}
+
+async fn the_ask(w: &World) -> String {
+    w.db.admin_rows("SELECT id FROM asks ORDER BY seq")
+        .await
+        .iter()
+        .map(|r| r.get::<_, String>(0))
+        .next_back()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_jobs_listed_changes_are_not_made_and_wait_for_one_ask() {
+    // specs/100 FR-001 to FR-004
+    let s = s().await;
+    let w = &s.w;
+    seed(w, &["a", "b", "c"]).await;
+    let (first, out) = listed_job(&s, &["a", "b", "a", "c"]).await;
+    let got: Vec<Value> = out
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_ref().unwrap().result.clone())
+        .collect();
+    let counts: Vec<i64> = got.iter().map(|r| r["rows"].as_i64().unwrap()).collect();
+    assert_eq!(counts, [1, 2, 2, 3], "the same call is one row");
+    assert!(
+        got.iter()
+            .all(|r| r["listed"] == json!(true) && r.get("ask").is_none())
+    );
+    assert_eq!(
+        count(w, "SELECT count(*) FROM probe_items").await,
+        3,
+        "nothing made"
+    );
+    // One ask for the list; the run and the job wait on it.
+    assert_eq!(count(w, "SELECT count(*) FROM asks").await, 1);
+    let ask = the_ask(w).await;
+    assert_eq!(runs(w).await[0].3.as_deref(), Some("waiting"));
+    assert_eq!(due_state(w, "g1").await.0, "waiting");
+    let rows = list_rows(w).await;
+    assert_eq!(rows.len(), 3);
+    assert!(
+        rows.iter()
+            .all(|r| r.1 == "listed" && r.2 && r.3.as_deref() == Some(&ask))
+    );
+    // The sitting's record holds one entry for the list.
+    let rec = record(w, first).await;
+    assert_eq!(rec.len(), 1);
+    assert_eq!(
+        (rec[0].action.as_str(), rec[0].outcome.as_str()),
+        ("drop", "asked")
+    );
+    // Each listed call audited once, and the list's one ask.
+    assert_eq!(
+        count(
+            w,
+            "SELECT count(*) FROM audit WHERE action = 'drop' AND outcome = 'asked' \
+             AND reason = 'listed in the job''s list'"
+        )
+        .await,
+        3
+    );
+    assert_eq!(
+        count(
+            w,
+            "SELECT count(*) FROM audit WHERE action = 'drop' AND outcome = 'asked'"
+        )
+        .await,
+        4
+    );
+}
+
+#[tokio::test]
+async fn only_the_ticked_rows_are_made_and_the_job_goes_on() {
+    // specs/100 FR-005, FR-006, FR-007
+    let s = s().await;
+    let w = &s.w;
+    seed(w, &["a", "b", "c"]).await;
+    let (first, _) = listed_job(&s, &["a", "b", "c"]).await;
+    let ask = the_ask(w).await;
+    w.kernel
+        .answer_choosing(
+            &ask,
+            &w.channel.owner(&ask),
+            Answer::Yes,
+            &json!({"rows": ["1", "3"]}),
+        )
+        .await
+        .unwrap();
+    let left: Vec<String> =
+        w.db.admin_rows("SELECT text FROM probe_items ORDER BY text")
+            .await
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+    assert_eq!(left, ["b"]);
+    let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
+    assert_eq!(states, ["made", "unticked", "made"]);
+    let rec = record(w, first).await;
+    assert_eq!(rec[0].outcome, "done", "the list's entry proves the step");
+    // Each row made is audited as the change it is.
+    assert_eq!(
+        count(
+            w,
+            "SELECT count(*) FROM audit WHERE action = 'drop' AND outcome = 'allowed'"
+        )
+        .await,
+        2
+    );
+    // The job resumes once.
+    s.sched.tick().await;
+    assert_eq!(s.rt.seen().len(), 2);
+    // A later sitting's same call is already done, neither listed nor made.
+    seed(w, &["a"]).await;
+    w.db.admin("UPDATE probe_due SET state = 'due'").await;
+    let out = results();
+    s.rt.then(
+        A1,
+        script(
+            &w.kernel,
+            A1,
+            vec![("drop", json!({"text": "a"}))],
+            "",
+            &out,
+        ),
+    );
+    s.sched.tick().await;
+    let r = out.lock().unwrap()[0].as_ref().unwrap().result.clone();
+    assert_eq!(r["already_done"], json!(true), "{r}");
+    assert_eq!(
+        count(w, "SELECT count(*) FROM probe_items WHERE text = 'a'").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_row_whose_before_changed_is_skipped_and_a_no_makes_nothing() {
+    // specs/100 FR-006
+    let s = s().await;
+    let w = &s.w;
+    seed(w, &["a", "b"]).await;
+    let (_, _) = listed_job(&s, &["a", "b"]).await;
+    // After the card was drawn, there are two "a"s.
+    seed(w, &["a"]).await;
+    let ask = the_ask(w).await;
+    w.kernel
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
+        .await
+        .unwrap();
+    let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
+    assert_eq!(states, ["skipped", "made"]);
+    assert_eq!(
+        count(w, "SELECT count(*) FROM probe_items WHERE text = 'a'").await,
+        2
+    );
+
+    // A second job's list, declined: nothing made, the step not proven.
+    let s = s_with(|_| {}).await;
+    let w = &s.w;
+    seed(w, &["x"]).await;
+    let (first, _) = listed_job(&s, &["x"]).await;
+    let ask = the_ask(w).await;
+    w.kernel
+        .answer(&ask, &w.channel.owner(&ask), Answer::No)
+        .await
+        .unwrap();
+    assert_eq!(count(w, "SELECT count(*) FROM probe_items").await, 1);
+    let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
+    assert_eq!(states, ["declined"]);
+    assert_eq!(record(w, first).await[0].outcome, "denied");
+}
+
+#[tokio::test]
+async fn a_list_is_a_jobs_only_and_has_its_limit() {
+    // specs/100 FR-002, FR-003
+    let s = s_with(|k| k.list_max = 2).await;
+    let w = &s.w;
+    // A schedule's run asks, one ask a call.
+    due(w, "ana", "s1", A1, "schedule", "Drop.", None, true).await;
+    let out = results();
+    s.rt.then(
+        A1,
+        script(
+            &w.kernel,
+            A1,
+            vec![("drop", json!({"text": "q"}))],
+            "",
+            &out,
+        ),
+    );
+    s.sched.tick().await;
+    assert!(
+        out.lock().unwrap()[0]
+            .as_ref()
+            .unwrap()
+            .result
+            .get("ask")
+            .is_some()
+    );
+    assert_eq!(count(w, "SELECT count(*) FROM list_rows").await, 0);
+    // A job's third distinct row is refused.
+    let s = s_with(|k| k.list_max = 2).await;
+    let (_, out) = listed_job(&s, &["a", "b", "c"]).await;
+    let out = out.lock().unwrap();
+    assert!(out[1].is_ok());
+    let e = out[2].as_ref().unwrap_err();
+    assert_eq!(e.status, 429, "{}", e.message);
+    assert!(e.message.contains("list"), "{}", e.message);
+}

@@ -67,9 +67,14 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// Whether the agent may send scripts (specs/038, ADR 0044): it is
-    /// then listed `execute` and has an executor. Off unless the operator
-    /// turns it on; the gateway and `sesh up` both read it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// then listed `execute` and has an executor. On unless the operator
+    /// turns it off (specs/099, ADR 0097): an entry without the line has
+    /// scripts, and only `scripts = false` is written. The gateway and
+    /// `sesh up` both read it.
+    #[serde(
+        default = "scripts_by_default",
+        skip_serializing_if = "is_scripts_default"
+    )]
     pub scripts: bool,
     /// The operator's line on the agent's role and manner (specs/024);
     /// unset means [`identity::default_persona`].
@@ -123,6 +128,19 @@ pub const AGENT_NAME_MAX: usize = 64;
 
 /// The name `sesh agent add` gives an agent unless told another.
 pub const DEFAULT_AGENT_NAME: &str = "sesh";
+
+/// Whether an agent may send scripts unless the operator says otherwise
+/// (specs/099, ADR 0097): on. `sesh agent add --no-scripts` and `sesh
+/// agent set <id> --scripts off` turn them off.
+pub const SCRIPTS_BY_DEFAULT: bool = true;
+
+fn scripts_by_default() -> bool {
+    SCRIPTS_BY_DEFAULT
+}
+
+fn is_scripts_default(on: &bool) -> bool {
+    *on == SCRIPTS_BY_DEFAULT
+}
 
 /// The units a user's agents use (specs/024 data-model.md).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -766,20 +784,23 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_off_and_omitted_unless_granted() {
-        // specs/038 data-model.md, Agent.scripts.
+    fn scripts_are_on_and_omitted_unless_turned_off() {
+        // specs/099 data-model, Agent.scripts (ADR 0097 d1).
         let plain = format!(
             "[[agent]]\nid = \"0b7c2a4e-5f61-4d3a-9e8b-1c2d3e4f5a6b\"\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
             token_hash("t")
         );
         let f = AgentsFile::parse(&plain).unwrap();
-        assert!(!f.agents[0].scripts);
+        assert!(f.agents[0].scripts, "an entry without the line has scripts");
         assert!(!toml::to_string_pretty(&f).unwrap().contains("scripts"));
         let mut g = f.clone();
-        g.agents[0].scripts = true;
+        g.agents[0].scripts = false;
         let text = toml::to_string_pretty(&g).unwrap();
-        assert!(text.contains("scripts = true"), "{text}");
+        assert!(text.contains("scripts = false"), "{text}");
         assert_eq!(AgentsFile::parse(&text).unwrap(), g);
+        // A line saying what the default says is read the same.
+        let said = plain.replace("owner = \"ana\"\n", "owner = \"ana\"\nscripts = true\n");
+        assert_eq!(AgentsFile::parse(&said).unwrap(), f);
     }
 
     #[test]
@@ -857,6 +878,20 @@ mod tests {
         assert_eq!((s.approval_ttl_secs, s.form_ttl_secs), (900, 1800));
         assert_eq!((s.approvals_pending_max, s.approvals_per_hour), (10, 30));
         assert!(s.validate().is_ok());
+        // specs/100 FR-008: a job's script has its own budget, bounded.
+        assert_eq!((s.job_max_calls, s.job_deadline_secs), (500, 180));
+        for bad in [
+            GatewaySettings {
+                job_max_calls: 2001,
+                ..GatewaySettings::default()
+            },
+            GatewaySettings {
+                job_deadline_secs: 241,
+                ..GatewaySettings::default()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+        }
         let bad = GatewaySettings {
             approval_ttl_secs: 1,
             ..GatewaySettings::default()
@@ -1011,6 +1046,12 @@ pub struct GatewaySettings {
     pub deadline_secs: u64,
     #[serde(default = "d_calls")]
     pub max_calls: u32,
+    /// A script's deadline in a job's run (specs/100 FR-008).
+    #[serde(default = "d_job_deadline")]
+    pub job_deadline_secs: u64,
+    /// The calls one script may make in a job's run.
+    #[serde(default = "d_job_calls")]
+    pub job_max_calls: u32,
     #[serde(default = "d_result")]
     pub max_result_bytes: usize,
     /// Where each outside service a gateway feature declares at one
@@ -1435,6 +1476,12 @@ impl Default for BrowserSettings {
     }
 }
 
+fn d_job_deadline() -> u64 {
+    180
+}
+fn d_job_calls() -> u32 {
+    500
+}
 fn d_deadline() -> u64 {
     30
 }
@@ -1500,6 +1547,8 @@ impl Default for GatewaySettings {
         GatewaySettings {
             deadline_secs: d_deadline(),
             max_calls: d_calls(),
+            job_deadline_secs: d_job_deadline(),
+            job_max_calls: d_job_calls(),
             max_result_bytes: d_result(),
             outside: BTreeMap::new(),
             features: BTreeMap::new(),
@@ -1539,6 +1588,13 @@ impl GatewaySettings {
         }
         if !(1..=1000).contains(&self.max_calls) {
             bail!("gateway.max_calls must be 1-1000");
+        }
+        // Under the runtime's 300 s tool timeout, with the hold added.
+        if !(1..=240).contains(&self.job_deadline_secs) {
+            bail!("gateway.job_deadline_secs must be 1-240");
+        }
+        if !(1..=2000).contains(&self.job_max_calls) {
+            bail!("gateway.job_max_calls must be 1-2000");
         }
         if !(1024..=1_048_576).contains(&self.max_result_bytes) {
             bail!("gateway.max_result_bytes must be 1 KiB-1 MiB");

@@ -1763,6 +1763,12 @@ async fn a_recipe_is_saved_only_by_the_person_and_only_from_a_job_that_ended_ful
     finish(&j, &id, "hike").await;
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
     assert!(html.contains("Save as recipe"), "{html}");
+    // Its name comes suggested, from the request, for the person to keep
+    // or change (specs/101 FR-006).
+    assert!(
+        html.contains("name=name maxlength=60 autocomplete=off value=\"Plan Saturday&#39;s hike\""),
+        "{html}"
+    );
 
     // Saving is the person's press: no agent and no operator saves one,
     // and no tool does.

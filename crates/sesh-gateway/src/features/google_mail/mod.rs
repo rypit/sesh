@@ -281,8 +281,8 @@ the thread of the message it answers.",
                     Prompt {
                         question: Words::new("Send this message from your Gmail?"),
                         note: Some(Words::new(
-                            "It is sent as you. A rule you make here lets later messages go to these \
-recipients, whatever they say, without asking; one with a file attached is always asked.",
+                            "Sent as you. A rule made here sends later mail to these recipients \
+unasked, whatever it says; mail with a file is always asked.",
                         )),
                         yes: Words::new("Send"),
                         no: Words::new("Don't send"),

@@ -146,6 +146,8 @@ pub const FAKED_SERVICES: &[&str] = &[
     "kiwix",
     "open-meteo",
     "nominatim",
+    // specs/098: nor FOSSGIS's OSRM.
+    "osrm",
     // specs/039: a test stack reaches no Google. The Calendar server and
     // the authority a person's grant is made at are the stub's.
     "google-calendar",

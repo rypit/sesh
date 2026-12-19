@@ -900,3 +900,25 @@ async fn the_core_learns_which_addresses_are_contacts_and_nothing_else() {
     // Nothing is written.
     assert!(g.sent("POST").is_empty() && g.sent("PATCH").is_empty());
 }
+
+#[test]
+fn an_add_or_a_change_is_listed_in_a_job_and_a_remove_never_is() {
+    // specs/100 FR-010, ADR 0098 d5
+    use crate::core::declare::InJob;
+    let in_job = |id: &str| match &GOOGLE_CONTACTS
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
+        .does
+    {
+        Does::Change(c) => {
+            assert!(matches!(c.ask, Ask::Always(_)) && !c.standing, "{id}");
+            c.in_job
+        }
+        Does::Read => panic!("{id} is a read"),
+    };
+    assert!(matches!(in_job("add"), InJob::Listed(_)));
+    assert!(matches!(in_job("change"), InJob::Listed(_)));
+    assert_eq!(in_job("remove"), InJob::Bound);
+}

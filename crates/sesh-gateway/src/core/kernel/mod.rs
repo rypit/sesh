@@ -55,6 +55,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 use tokio::sync::Notify;
 
+mod lists;
 #[cfg(test)]
 mod tests;
 
@@ -72,6 +73,10 @@ pub struct Settings {
     pub per_hour: i64,
     /// How long a call that asked holds for the answer before it returns.
     pub hold: Duration,
+    /// The most rows one sitting's list holds, and how long a list waits
+    /// for the person (specs/100).
+    pub list_max: i64,
+    pub list_ttl_secs: i64,
     /// How long an approved call's outcome waits to be collected.
     pub outcome_hold_secs: i64,
     /// The operator's token; none refuses every operator.
@@ -143,6 +148,8 @@ impl Default for Settings {
             pending_max: 10,
             per_hour: 30,
             hold: Duration::from_secs(60),
+            list_max: 500,
+            list_ttl_secs: 7 * 86_400,
             outcome_hold_secs: 3600,
             admin_token: None,
             per_reply: 6,
@@ -708,6 +715,7 @@ impl Kernel {
         let call = rec.call();
         let word = match &r {
             Ok(o) if o.effects.iter().any(|e| matches!(e, Effect::Ask(_))) => "asked",
+            Ok(o) if o.result.get("listed") == Some(&Value::Bool(true)) => "asked",
             Ok(o) if o.result.get("already_done") == Some(&Value::Bool(true)) => "repeated",
             Ok(_) => "done",
             Err(e) if e.status == 502 || e.status == 500 => "failed",
@@ -1055,14 +1063,21 @@ impl Kernel {
         let identity = asks::identity(&agent.0, f.id, a.id, args);
         let now = self.now();
         let unavailable = |_| stop(503, APPROVALS_DOWN, "approvals unavailable");
+        // In a job's `do` step, a change that lists is listed where it
+        // would ask (specs/100): no ask of its own answers it.
+        let listing = Self::lists(change, rec.as_ref());
 
         let mut conn = self.pool.conn().await.map_err(unavailable)?;
         let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
         // An earlier identical ask answers first.
-        if let Some(earlier) = asks::latest(&tx.rows(), &agent.0, &identity)
-            .await
-            .map_err(unavailable)?
-        {
+        let earlier = if listing {
+            None
+        } else {
+            asks::latest(&tx.rows(), &agent.0, &identity)
+                .await
+                .map_err(unavailable)?
+        };
+        if let Some(earlier) = earlier {
             let id = earlier.id.clone();
             match earlier.state.as_str() {
                 "pending" if earlier.expires_at > now => {
@@ -1157,6 +1172,10 @@ impl Kernel {
                 ));
             }
             Decision::Allow(_) | Decision::Ask => {}
+        }
+        if listing {
+            drop(conn);
+            return self.list_row(owner, f, a, args, entry, rec).await;
         }
         let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
         let (pending, hour) = asks::counts(&tx.rows(), &owner.0, now)
@@ -1944,10 +1963,15 @@ impl Kernel {
         }
 
         // The stored call runs now, as the agent that asked, with what the
-        // person chose.
+        // person chose; a list's ticked rows are made one by one.
         let mut ask = ask;
         ask.chosen = Some(chosen);
-        let (kind, result, waits) = self.run_stored(&ask).await;
+        let (kind, result, waits) = if super::lists::is_list(&ask.identity) {
+            let (k, r) = self.make_list(&ask, sent).await;
+            (k, r, None)
+        } else {
+            self.run_stored(&ask).await
+        };
         // Work handed over is put to the person every time (specs/093
         // FR-014, FR-047): its outcome is the held call's alone, and a
         // later call in the same words is a new ask, never a collection.

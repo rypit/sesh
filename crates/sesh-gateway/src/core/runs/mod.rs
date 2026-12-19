@@ -459,7 +459,8 @@ pub(in crate::core) async fn already_made(
             &[&job, &digest, &run.0],
         )
         .await?
-        .is_some())
+        .is_some()
+        || super::lists::made(rows, job, digest).await?)
 }
 
 /// The newest ask of `run` still waiting for the person.

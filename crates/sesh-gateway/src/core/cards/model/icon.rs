@@ -56,6 +56,24 @@ pub enum Icon {
     Rainy,
     WeatherSnowy,
     Thunderstorm,
+    // Directions (specs/098): the card's own, then a route's, whose rules
+    // are in the route's stylesheet (`in_route`).
+    Directions,
+    DirectionsCar,
+    DirectionsWalk,
+    Straight,
+    TurnLeft,
+    TurnRight,
+    TurnSlightLeft,
+    TurnSlightRight,
+    TurnSharpLeft,
+    TurnSharpRight,
+    UTurnLeft,
+    RoundaboutRight,
+    Merge,
+    ForkLeft,
+    ForkRight,
+    Flag,
 }
 
 /// An icon's slot with nothing in it, the same size as an icon: the
@@ -64,7 +82,7 @@ pub enum Icon {
 pub const BLANK: &str = "<span class=ico aria-hidden=true></span>";
 
 impl Icon {
-    pub const ALL: [Icon; 37] = [
+    pub const ALL: [Icon; 53] = [
         Icon::Mail,
         Icon::CalendarMonth,
         Icon::Language,
@@ -102,6 +120,22 @@ impl Icon {
         Icon::Rainy,
         Icon::WeatherSnowy,
         Icon::Thunderstorm,
+        Icon::Directions,
+        Icon::DirectionsCar,
+        Icon::DirectionsWalk,
+        Icon::Straight,
+        Icon::TurnLeft,
+        Icon::TurnRight,
+        Icon::TurnSlightLeft,
+        Icon::TurnSlightRight,
+        Icon::TurnSharpLeft,
+        Icon::TurnSharpRight,
+        Icon::UTurnLeft,
+        Icon::RoundaboutRight,
+        Icon::Merge,
+        Icon::ForkLeft,
+        Icon::ForkRight,
+        Icon::Flag,
     ];
 
     /// Drawn only in a forecast (`Block::Forecast`): its rule is in the
@@ -118,6 +152,29 @@ impl Icon {
                 | Icon::Rainy
                 | Icon::WeatherSnowy
                 | Icon::Thunderstorm
+        )
+    }
+
+    /// Drawn only in a route (`Block::Route`): its rule is in the route's
+    /// own stylesheet, which only a card that draws a map carries.
+    pub fn in_route(self) -> bool {
+        matches!(
+            self,
+            Icon::DirectionsCar
+                | Icon::DirectionsWalk
+                | Icon::Straight
+                | Icon::TurnLeft
+                | Icon::TurnRight
+                | Icon::TurnSlightLeft
+                | Icon::TurnSlightRight
+                | Icon::TurnSharpLeft
+                | Icon::TurnSharpRight
+                | Icon::UTurnLeft
+                | Icon::RoundaboutRight
+                | Icon::Merge
+                | Icon::ForkLeft
+                | Icon::ForkRight
+                | Icon::Flag
         )
     }
 
@@ -171,6 +228,22 @@ impl Icon {
             Icon::Rainy => ("rainy", 0xf176),
             Icon::WeatherSnowy => ("weather_snowy", 0xe2cd),
             Icon::Thunderstorm => ("thunderstorm", 0xebdb),
+            Icon::Directions => ("directions", 0xe52e),
+            Icon::DirectionsCar => ("directions_car", 0xeff7),
+            Icon::DirectionsWalk => ("directions_walk", 0xe536),
+            Icon::Straight => ("straight", 0xeb95),
+            Icon::TurnLeft => ("turn_left", 0xeba6),
+            Icon::TurnRight => ("turn_right", 0xebab),
+            Icon::TurnSlightLeft => ("turn_slight_left", 0xeba4),
+            Icon::TurnSlightRight => ("turn_slight_right", 0xeb9a),
+            Icon::TurnSharpLeft => ("turn_sharp_left", 0xeba7),
+            Icon::TurnSharpRight => ("turn_sharp_right", 0xebaa),
+            Icon::UTurnLeft => ("u_turn_left", 0xeba1),
+            Icon::RoundaboutRight => ("roundabout_right", 0xeba3),
+            Icon::Merge => ("merge", 0xeb98),
+            Icon::ForkLeft => ("fork_left", 0xeba0),
+            Icon::ForkRight => ("fork_right", 0xebac),
+            Icon::Flag => ("flag", 0xf0c6),
         }
     }
 
@@ -190,7 +263,7 @@ pub const FONT: &[u8] = include_bytes!("../../../../assets/card-icons.woff2");
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FORECAST_STYLE, STYLE};
+    use super::super::{FORECAST_STYLE, ROUTE_STYLE, STYLE};
     use super::*;
     use sha2::{Digest, Sha256};
 
@@ -272,17 +345,24 @@ mod tests {
             );
             // A forecast's icons are in its sheet, and only there
             // (specs/097 D4); every other icon is in the shared one.
-            let (owns, not) = if i.in_forecast() {
-                (FORECAST_STYLE, STYLE)
+            // A route's are in its own (specs/098 D10).
+            let sheets = [STYLE, FORECAST_STYLE, ROUTE_STYLE];
+            let owns = if i.in_forecast() {
+                FORECAST_STYLE
+            } else if i.in_route() {
+                ROUTE_STYLE
             } else {
-                (STYLE, FORECAST_STYLE)
+                STYLE
             };
             assert!(owns.contains(&rule), "no {rule}");
-            assert!(!not.contains(&rule), "{rule} twice");
+            for other in sheets.iter().filter(|s| **s != owns) {
+                assert!(!other.contains(&rule), "{rule} twice");
+            }
         }
         // No icon or font from anywhere else (FR-032).
         assert_eq!(STYLE.matches("url(").count(), 1, "{STYLE}");
         assert!(!FORECAST_STYLE.contains("url(") && !FORECAST_STYLE.contains("@font-face"));
+        assert!(!ROUTE_STYLE.contains("url(") && !ROUTE_STYLE.contains("@font-face"));
         assert_eq!(STYLE.matches("@font-face").count(), 1);
     }
 

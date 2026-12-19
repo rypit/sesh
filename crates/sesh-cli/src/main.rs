@@ -123,9 +123,9 @@ enum Command {
         /// Print the run as JSON.
         #[arg(long)]
         json: bool,
-        /// Grant the eval's agent scripts (and an executor), to compare with a run without.
+        /// Run the eval's agent without scripts (and without an executor), to compare with a run with them, which is the default.
         #[arg(long)]
-        scripts: bool,
+        no_scripts: bool,
         /// Run only these: `long` for the long tasks, or one task's id.
         #[arg(long)]
         only: Option<String>,
@@ -330,9 +330,9 @@ enum AgentCommand {
         /// A line or two on its role and manner.
         #[arg(long)]
         persona: Option<String>,
-        /// Let it send scripts that call several tools in one go; it gets an executor to run them. Off unless given.
+        /// Don't let it send scripts that call several tools in one go, so it gets no executor. It may send them unless given.
         #[arg(long)]
-        scripts: bool,
+        no_scripts: bool,
     },
     /// Change an agent's name, its persona, or whether it may send
     /// scripts. Its id, token and data don't change.
@@ -583,7 +583,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             tool_calls,
             timeout,
             json,
-            scripts,
+            no_scripts,
             only,
             times,
         } => {
@@ -594,7 +594,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 tool_calls,
                 timeout,
                 json,
-                scripts,
+                scripts: !no_scripts,
                 only,
                 times,
             };
@@ -706,7 +706,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 runtime,
                 name,
                 persona,
-                scripts,
+                no_scripts,
             } => println!(
                 "{}",
                 agent::add_with(
@@ -717,7 +717,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     owner.as_deref().unwrap_or(""),
                     runtime.as_deref(),
                     &agent::Identity::from_options(None, persona, false)
-                        .with_scripts(scripts.then_some(true)),
+                        .with_scripts(no_scripts.then_some(false)),
                 )?
             ),
             AgentCommand::Set {
@@ -985,6 +985,44 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn scripts_are_on_unless_the_command_says_no() {
+        // specs/099 FR-002, FR-006 (ADR 0097 d2, d4).
+        let add = |args: &[&str]| {
+            let c = Cli::try_parse_from(args).unwrap();
+            let Command::Agent {
+                command: AgentCommand::Add { no_scripts, .. },
+            } = c.command
+            else {
+                panic!("not `sesh agent add`");
+            };
+            no_scripts
+        };
+        let base = [
+            "sesh",
+            "agent",
+            "add",
+            "--features",
+            "web",
+            "--owner",
+            "ana",
+        ];
+        assert!(!add(&base));
+        assert!(add(&[&base[..], &["--no-scripts"]].concat()));
+        // No alias for the old flag (ADR 0043 d30).
+        assert!(Cli::try_parse_from([&base[..], &["--scripts"]].concat()).is_err());
+        let eval = |args: &[&str]| {
+            let Command::Eval { no_scripts, .. } = Cli::try_parse_from(args).unwrap().command
+            else {
+                panic!("not `sesh eval`");
+            };
+            no_scripts
+        };
+        assert!(!eval(&["sesh", "eval"]));
+        assert!(eval(&["sesh", "eval", "--no-scripts"]));
+        assert!(Cli::try_parse_from(["sesh", "eval", "--scripts"]).is_err());
     }
 
     #[test]

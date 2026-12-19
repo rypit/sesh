@@ -15,6 +15,7 @@
 use crate::core::declare::Feature;
 
 pub mod browser;
+pub mod directions;
 pub mod docs;
 pub mod files;
 pub mod google_calendar;
@@ -44,6 +45,7 @@ pub static REGISTRY: &[&Feature] = &[
     &wiki::WIKI,
     &weather::WEATHER,
     &places::PLACES,
+    &directions::DIRECTIONS,
     &news::NEWS,
     &docs::DOCS,
     &files::FILES,

@@ -411,8 +411,11 @@ impl Surface {
         };
         let features = self.offered(&record, Some(&run));
         let execution = new_execution_id();
-        let deadline = self.settings.deadline + k.settings.hold;
-        let cap = self.caps.issue(agent, &execution, run.id, deadline + GRACE);
+        let (own, max_calls) = self.settings.budget(run.source_kind);
+        let deadline = own + k.settings.hold;
+        let cap = self
+            .caps
+            .issue(agent, &execution, run.id, deadline + GRACE, max_calls);
         let script = Script {
             execution: &execution,
             capability: &cap,

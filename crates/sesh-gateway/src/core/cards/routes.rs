@@ -88,6 +88,7 @@ pub fn router(site: Site) -> Router {
                 .route("/c/{feature}/{card}/{grant}/state", post(card_state))
                 .route("/c/{feature}/{card}/{grant}/act", post(card_act))
                 .route("/card-icons.woff2", get(card_icons))
+                .route("/card-map/{version}/{file}", get(card_map))
                 .layer(axum::middleware::from_fn(framed_calls)),
         )
         .route("/c/{feature}/{card}/{grant}/control", get(live_control))
@@ -211,7 +212,7 @@ async fn page_shell(
 
 fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
     match (feature, card) {
-        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, Own::Plain),
+        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, Own::Ask),
         (CORE, LOGIN) => shell(
             Some(Icon::Password),
             Words::new("Login needed"),
@@ -253,6 +254,8 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             Some((_, c)) => {
                 let own = if c.forecast {
                     Own::Forecast
+                } else if c.map {
+                    Own::Map
                 } else {
                     Own::Plain
                 };
@@ -511,6 +514,27 @@ async fn theme_css(State(site): State<Arc<Site>>) -> Response {
 }
 
 /// The cards' icon font, compiled in.
+/// `GET /card-map/<version>/<file>`: a route card's map files (ADR 0095
+/// d3), at the vendored version only, cached for good; a sandboxed
+/// frame's module fetch may read them (`framed_calls`).
+async fn card_map(Path((version, file)): Path<(String, String)>) -> Response {
+    let Some((kind, bytes)) = (version == super::map::VERSION)
+        .then(|| super::map::file(&file))
+        .flatten()
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 async fn card_icons() -> Response {
     (
         [

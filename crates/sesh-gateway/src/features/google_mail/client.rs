@@ -27,6 +27,7 @@ pub const MAIL: Outside = Outside {
     hosts: Hosts::At("https://gmailmcp.googleapis.com"),
     reply_max: 8 << 20,
     secs: 60,
+    gap_ms: 0,
 };
 
 /// What the project of the person's client must have turned on for this

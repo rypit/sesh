@@ -332,7 +332,60 @@ pub enum InJob {
     /// A note of sesh's own (a thing remembered): made in any step,
     /// never a step's proof and never a `do` step's tool.
     Note,
+    /// Bound to its step as `Bound` is, and there, where it would ask,
+    /// listed and not made: the person approves the sitting's list on
+    /// one card, and the core makes the rows they leave ticked
+    /// (specs/100, ADR 0098). Outside a job it asks as any change.
+    Listed(&'static Listing),
 }
+
+/// How a listed change shows on a list's card (specs/100): what a row
+/// is called and what each field it changes holds now, read once when
+/// the list is closed and again just before the row is made.
+pub struct Listing {
+    /// `before!(f)`: the row's name and each changed field's value now.
+    pub before: Before,
+    /// The fields a row changes, by argument, as the list names them
+    /// ("Address"); an argument not named here is not a field.
+    pub fields: &'static [(&'static str, Words)],
+    /// What a row is when it changes no existing thing ("New contact"),
+    /// or `None` when every row changes something that exists.
+    pub new: Option<Words>,
+    /// Invented rows for the gallery, as the card draws them.
+    pub samples: &'static [ListSample],
+}
+
+/// One invented row of a list (`Listing::samples`): its arguments, its
+/// name and what its fields hold now, all fixed.
+pub struct ListSample {
+    pub args: fn() -> Value,
+    pub title: &'static str,
+    pub now: &'static [(&'static str, &'static str)],
+}
+
+impl PartialEq for Listing {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+impl Eq for Listing {}
+impl std::fmt::Debug for Listing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Listing")
+    }
+}
+
+/// What a listed row changes, as its feature read it: the thing's name
+/// and what each field it changes holds now, by argument. Outside text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Now {
+    pub title: String,
+    pub fields: Vec<(String, String)>,
+}
+
+/// A listing's reader, its arguments erased: made by
+/// [`before!`](crate::before) from one typed function.
+pub type Before = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<Now, Refusal>>;
 
 /// A change's check, its arguments erased: made by
 /// [`checked!`](crate::checked) from one typed function, of the same
@@ -650,6 +703,11 @@ pub struct Outside {
     pub reply_max: usize,
     /// A request's whole time.
     pub secs: u64,
+    /// The least time between two requests to it, across the install,
+    /// in milliseconds: a public service's own rule (Nominatim's and
+    /// OSRM's one a second; ADR 0094). Kept only at its declared
+    /// default address; `0` for none.
+    pub gap_ms: u64,
 }
 
 /// Which hosts an outside service is.
@@ -1226,6 +1284,7 @@ mod tests {
                 "runs",
                 "run_entries",
                 "run_calls",
+                "list_rows",
                 "deferred",
                 "card_grants",
                 "file_refs",

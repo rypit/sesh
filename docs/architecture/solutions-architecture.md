@@ -122,8 +122,8 @@ is two parts:
   the executor).
 - **Features** (`crates/sesh-gateway/src/features/`), each one folder
   with one declaration, listed once in `features::REGISTRY`: `memory`,
-  `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-  `files`, `browser`, `schedule` and `job` (and, on a test stack only,
+  `library`, `web`, `wiki`, `weather`, `places`, `directions`, `news`,
+  `docs`, `files`, `browser`, `schedule` and `job` (and, on a test stack only,
   `testgate` and `testcred`). A feature declares its actions (each a
   read or a change, with its ask and standing rules), its tables, the
   outside services it reaches through its own seam (`client.rs`), its
@@ -154,6 +154,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | SearXNG | Resources | Web search | SearXNG | Container | JSON output; reachable from the gateway only |
 | Kiwix | Resources | Offline Wikipedia | kiwix-serve + ZIM files | Container | Text-only English Wikipedia (~50GB); quarterly refresh |
 | Weather + places | Resources | Forecasts; places and addresses | Open-Meteo (its forecast API), Nominatim (OpenStreetMap) | Open-Meteo by the `weather` feature; Nominatim by the core's shared map lookup (`core/seams/geocode.rs`), for `places` and `weather` (ADR 0051) | No keys; sesh keeps no home: a forecast and a nearby search are for the place the agent names, or its coordinates, which it takes from the chat or the person's memories; a name (an address, town or postcode) is looked up whole first, in the same call, and the result says what was found (specs/053, ADR 0051); a forecast is metric or imperial, as the agent asks (`units`) or else as the operator's `[features.weather] units` says (specs/050); a forecast the agent asks to show (`card`, only when the person asked about the weather) shows its card (the weather now, twelve hours, the days asked for), read again from Open-Meteo each time it is drawn, for what `weather` keeps of the forecast for a day, the owner's alone, and from what was kept if that fails (specs/097, ADR 0093) |
+| Directions | Resources | A route by car or on foot, and its map on a card | FOSSGIS's public OSRM servers (OpenStreetMap's data); OpenFreeMap's vector tiles, drawn by MapLibre GL JS | OSRM by the `directions` feature's seam (`features/directions/client.rs`), no key and no fallback, at one request a second across the install (ADR 0094); MapLibre vendored and served by the gateway (`core/cards/map.rs`), the tiles fetched by the person's browser when a map card is seen (ADR 0095) | Places by the shared map lookup or `lat,lon`; drive or walk; no live traffic; 50 routes a person a day (`[features.directions] per_day`); a route the agent asks to show (`card`, only when the person asked for directions) is kept a day, the owner's alone, and shown with the minutes, a map over the route's own line, its steps and buttons that open it in Apple Maps, Google Maps or Waze, only at the origins the card declares (ADR 0096; specs/098) |
 | Google Calendar | Resources | A person's own calendar: events, free time, and changes on their yes | Google's hosted Calendar MCP server and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_calendar` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | A grant per person from their own OAuth client, consented to on the core's connect card; the client is typed once and serves every Google feature, each of which still has its own consent and refresh token; all in Infisical, read only by the gateway; Google's own confirmation shown on the core's card and answered only by the person |
 | Google Drive and Docs | Resources | A person's own files: found and read, and a Google Doc written or edited on their yes | Google's hosted Drive and Docs MCP servers and Google's OAuth endpoints (ADR 0045) | Outside the home; Docs reached by the `google_docs` feature (`client.rs`), Drive by the core's seam `core/seams/google_drive.rs` that `google_docs` maps (and Sheets and Slides ask a file's owner, ADR 0083), and the core's one OAuth seam | A grant of its own per person (the calendar's gives it nothing): reading any file they can, editing a Google Doc, creating a file; nothing is stored or indexed; no sharing, moving or trashing; Google's own confirmation, for an edit or for a read of what others shared, shown on the core's card and answered only by the person |
 | Gmail | Resources | A person's own mail: found and read, drafted, sent on their yes or under their rule for those recipients, archived, labelled or trashed on their yes | Google's hosted Gmail MCP server and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_mail` feature (`client.rs`) and the core's one OAuth seam | A grant of its own per person (`gmail.modify` alone: never settings, never deletion for good); nothing of a message is stored or indexed, only when each plain draft was left, for a bound of 20 an hour by default (specs/082); an attachment that arrives is named, never read; a file the person gave the chat may be attached, each named on the ask; no filter, no forwarding as Gmail does it, no spam or trash read; Google's own confirmation, for a send or a trashing, shown on the core's card and answered only by the person |
@@ -192,12 +193,14 @@ and the audit log.
 **Tools, and scripts by grant (ADR 0044)**
 
 - An agent's tools are MCP tools, one per action of its features
-  (`<feature>_<action>`), each one call the kernel runs. A default
-  install runs no model-written code and has no executor.
-- Only an agent the operator grants scripts (`sesh agent add
-  --scripts`, `sesh agent set <owner>/<name> --scripts on|off`) is also offered
-  `execute`: a script that calls the same tools as
-  `feature.action(input)`, to use several in one turn.
+  (`<feature>_<action>`), each one call the kernel runs.
+- An agent granted scripts is also offered `execute`: a script that
+  calls the same tools as `feature.action(input)`, to use several in
+  one turn. Scripts are on unless the operator turns them off (`sesh
+  agent add --no-scripts`, `sesh agent set <owner>/<name> --scripts
+  on|off`; ADR 0097), so a default install runs model-written code, in
+  an executor per agent. An agent whose scripts are off has no
+  executor.
 - Model-written code runs in an isolated executor with no environment,
   filesystem, process or network access.
 - The only callable surface is the feature globals for that token.
@@ -383,6 +386,13 @@ and the audit log.
   person's standing rules, exactly as in a chat, and is made only in a
   `do` step, by the tool the plan named. A change a job already made
   is not made again: a repeated call gets the recorded outcome.
+- A change that declares it (Google contacts' add and change) is listed
+  in a `do` step instead of made, where it would ask: the run's list is
+  put to the person as one ask when the run ends, on one card with
+  every change, and the gateway makes the ones left ticked, with no
+  model, checking each again first (specs/100, ADR 0098). A script in a
+  job's run may make 500 calls in three minutes, so one step can read
+  and list a few hundred changes.
 - An `ask` step puts its question on the job's card and makes no model
   run. A `wait` step repeats one read on a timer, through the kernel,
   with no model run, or waits for a time.
@@ -985,6 +995,7 @@ Everything else is configuration.
 | `docs` | `search`, `get`, `upload` | never (the owner's own documents) |
 | `web`, `wiki` | web search (SearXNG); Wikipedia search and articles (Kiwix) | never |
 | `weather`, `places` | forecasts (Open-Meteo); places and addresses (Nominatim, through the core's shared map lookup) | never |
+| `directions` (ADR 0094) | `route` (OSRM, with places through the core's shared map lookup) | never |
 | `news` (ADR 0009) | `list`, `latest`, `add`, `remove` | `add` (a new outbound address) |
 | `browser` | `open`, `read`, `snapshot`, `click`, `type`, `submit`, `login`, `upload`, `download`, `logins` | form submits, first login per site |
 | `schedule` (ADR 0029) | `propose`, `list`, `show`, `cancel`, `nothing` | `propose` (always; no standing rule) |
@@ -1085,9 +1096,10 @@ Everything else is configuration.
   open-source Workers runtime, with a fresh V8 isolate for each run.
 - **Deadlines:** local workerd enforces no CPU limits, so the gateway
   enforces a deadline per run and restarts an executor that overruns.
-- **Only by grant (ADR 0044):** all of this exists only for an agent
-  the operator grants scripts. Without the grant an agent calls its
-  tools directly and nothing of the executor runs.
+- **By grant (ADR 0044, ADR 0097):** all of this exists only for an
+  agent granted scripts, which every agent is unless the operator
+  turns them off. Without the grant an agent calls its tools directly
+  and nothing of the executor runs.
 - **The executor:** workerd runs as its own container (`sesh-executor`),
   one per granted agent, with no network and no secrets. It is untrusted.
   - It runs the Code Mode runtime: the call log and search. Approvals

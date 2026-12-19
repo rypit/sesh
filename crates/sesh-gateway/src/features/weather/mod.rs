@@ -72,6 +72,8 @@ each day's date, max/min, precipitation, summary.",
         opens: &[],
         fixtures: cards::fixtures,
         forecast: true,
+        map: false,
+        outs: &[],
     }],
     hooks: Hooks {
         housekeeping: Some(Housekeeping {

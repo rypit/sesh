@@ -255,11 +255,16 @@ an agent's call, a card's button or an operator's command alike;
 ## 5. Cards
 
 `CardDecl { id, icon, label, lifetime, draw, buttons, opens, fixtures,
-forecast }`. `draw(cx, about)` builds a `Card` from the person's rows
+forecast, map, outs }`. `draw(cx, about)` builds a `Card` from the person's rows
 with the card model's blocks only; every fact is `Outside`, every other
 word `Words`. `forecast: true` only for a card that draws
 `Block::Forecast` (`weather`'s, specs/097), whose shell carries the
-forecast's rules.
+forecast's rules. `map: true` only for a card that draws `Block::Route`
+(`directions`', specs/098), whose shell carries the route's rules and
+the map (ADR 0095). `outs` name the buttons that open an outside
+address (`Target::Out`): the verb, the action that answers
+`{"address": …}` from the card's `about` and the verb, and the
+`https` origins the address must start with (ADR 0096).
 `buttons` map a drawn verb to an action (`confirm: true` must be drawn
 `Style::Danger`); `opens` map a verb to another of its cards, drawn
 `Target::Open` (memory's note opens the list). A `Target::Toggle`

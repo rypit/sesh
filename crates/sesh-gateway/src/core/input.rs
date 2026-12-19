@@ -299,6 +299,34 @@ macro_rules! asks {
 }
 pub use crate::asks;
 
+/// A typed "what does this listed row change now?" (`Listing::before`).
+pub type TypedBefore<T> =
+    for<'a, 'c> fn(&'a mut Cx<'c>, T) -> BoxFuture<'a, Result<crate::core::declare::Now, Refusal>>;
+
+/// Its arguments, deserialised (the kernel has checked them).
+pub fn before_args_for<T: Args>(_: TypedBefore<T>, args: Value) -> Result<T, Refusal> {
+    serde_json::from_value(args).map_err(|_| {
+        Refusal::Invalid(crate::core::declare::Words::new(
+            "The arguments don't fit this action.",
+        ))
+    })
+}
+
+/// A listing's reader, as the declaration holds it, from a typed
+/// function of the handler's arguments' type: `before: before!(now_of)`.
+#[macro_export]
+macro_rules! before {
+    ($f:path) => {{
+        let before: $crate::core::declare::Before =
+            |cx, args| match $crate::core::input::before_args_for($f, args) {
+                Ok(a) => $f(cx, a),
+                Err(r) => Box::pin(async move { Err(r) }),
+            };
+        before
+    }};
+}
+pub use crate::before;
+
 /// A typed "what is this ask about?", as a feature writes it
 /// (`Prompt::about`).
 pub type TypedAbout<T> =
