@@ -67,7 +67,7 @@ fn block(b: &Block, ck: Ck) -> String {
         Block::Fields(fs) => fields(fs, ck),
         Block::Ticks { name, rows } => {
             let name = escape_value(name);
-            let mut out = String::from("<ul class=ticks>");
+            let mut out = String::from("<ol class=ticks>");
             for r in rows {
                 out.push_str(&format!(
                     "<li><label class=check><input type=checkbox name={name} value={}{}> <span>{}</span></label>{}{}</li>",
@@ -81,7 +81,7 @@ fn block(b: &Block, ck: Ck) -> String {
                         .unwrap_or_default(),
                 ));
             }
-            out.push_str("</ul>");
+            out.push_str("</ol>");
             out
         }
         Block::List { rows, more } => {

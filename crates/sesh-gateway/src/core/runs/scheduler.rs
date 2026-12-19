@@ -380,7 +380,7 @@ impl Scheduler {
             k.gate_after(&agent, run, &tool, place, back).await;
         }
         // A job's list becomes its one ask (specs/100).
-        k.close_list(&run).await;
+        k.close_list(run).await;
         let id = run.id;
         let pending = k
             .in_tx(&run.owner, |rows| {
@@ -550,7 +550,7 @@ impl Scheduler {
             Ok(Err(RuntimeFailed)) => (End::Failed, Some(Why::Runtime), String::new()),
             Ok(Ok(reply)) => {
                 // A job's list becomes its one ask (specs/100).
-                k.close_list(&run).await;
+                k.close_list(run).await;
                 let id = run.id;
                 let pending = k
                     .in_tx(&run.owner, |rows| {
