@@ -61,7 +61,10 @@ sesh is developed spec-first. Before changing anything:
   against the setup's names, never shown, logged or audited.
 - `google_contacts` adds, changes and removes a contact only on the
   person's yes, every time, with no standing rule; a change carries
-  the mark of a read made in the same call. It reads no "Other
+  the mark of a read made in the same call. In a job's `do` step an add
+  or a change is listed, and the person's yes on a list's card, which
+  shows every change whole, counts as that yes for each row (ADR 0098);
+  a remove is never listed. It reads no "Other
   contacts", directory, group or photo.
 - `google_sheets` changes a spreadsheet only on the person's yes,
   every time, with no standing rule and every cell on the card. No
