@@ -56,9 +56,10 @@ the ones that are his to change.
      recipe) is folded under a title that says what is in it.
 - Q: Does a box that scrolls hide anything? → A: A quote under the
   long-quote thresholds (specs/071) is never cut: only a quote the card
-  already warns about gets the shorter box. A plan's box shows its edge
-  cut mid-line, so it reads as more. Alternative: draw a plan whole,
-  and accept a taller approval for a long plan.
+  already warns about gets the shorter box. A plan or a job of more than four
+  steps says so above its box ("5 steps: the list scrolls."), and a
+  live job's box scrolls to the step it stands at. Alternative: draw a
+  plan whole, and accept a taller approval for a long plan.
 
 ## Requirements
 

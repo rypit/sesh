@@ -11,7 +11,10 @@
 - `core/cards/model/render.rs`: `short` (a fact beside its label: plain
   text of up to 48 characters a line, a time, a file, a site, a
   schedule); the expiry on the top line (`card`), not under the
-  buttons; a long quote's box `quote long`; `Block::Scroll`.
+  buttons; a long quote's box `quote long`; `Block::Scroll`; a track of
+  more than four steps (`LONG_STEPS`) says so above a `track long` box.
+- `core/cards/model/card.js`: a long track scrolls to its first step
+  not done, or to its end.
 - `core/cards/model/mod.rs`: `Block::Scroll`, `PHONE_HEIGHT`, the test.
 - `core/cards/model/words.rs`: `Line::text`, to measure a line.
 - `core/cards/model/forecast.css`, `route.css`: tighter rows; a
