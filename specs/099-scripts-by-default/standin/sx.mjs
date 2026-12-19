@@ -16,7 +16,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
-const EXPECT = "26adadfbf9764737";
+const EXPECT = "a3dc432dbe96dd04";
 const SELF = fileURLToPath(import.meta.url);
 const STATE = process.env.SESH_SX_STATE || join(tmpdir(), "sesh-sx-state.json");
 // sesh's numbers (core/kernel: calls 10 a sitting; observe.rs: the
@@ -458,7 +458,10 @@ async function main() {
     st.replies.push(text.trim());
     st.reply = st.replies.join("\n--- then ---\n");
     console.log("(sent)");
-    if (k.then && !st.followed && !st.changes.length && !st.added.length && !st.removed.length && !st.mails.length) {
+    // The person answers once: when nothing has changed yet, or when the
+    // reply asks them something.
+    const nothingYet = !st.changes.length && !st.added.length && !st.removed.length && !st.mails.length;
+    if (k.then && !st.followed && (nothingYet || text.includes("?"))) {
       // The person answers once, in the same conversation: a new turn, with
       // its own calls (sesh starts a new run for each message).
       st.followed = true; st.calls = 0; st.direct = 0; st.closedRefused = 0;
