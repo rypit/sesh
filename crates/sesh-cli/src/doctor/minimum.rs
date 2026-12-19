@@ -171,9 +171,9 @@ mod tests {
         assert!(!below);
         for want in [
             "Postgres 16",
-            "Infisical v0.167.23",
-            "Open WebUI v0.14.0",
-            "LiteLLM 1.113.4",
+            "Infisical v0.167.28",
+            "Open WebUI v0.14.3",
+            "LiteLLM 1.114.2",
             "ntfy v2.38.4",
             "Chromium 156",
             "workerd 1.20261125",
@@ -209,7 +209,7 @@ mod tests {
         assert!(below, "the doctor refuses to run the rest");
         assert!(
             c.detail
-                .contains("Open WebUI v0.12.9 is below sesh's minimum 0.14.0 (it is the chat"),
+                .contains("Open WebUI v0.12.9 is below sesh's minimum 0.14.3 (it is the chat"),
             "{}",
             c.detail
         );

@@ -341,7 +341,7 @@ const fn pin(
     }
 }
 
-/// Every Open WebUI v0.14.0 setting sesh pins off (specs/018 research.md
+/// Every Open WebUI v0.14.3 setting sesh pins off (specs/018 research.md
 /// R3, ADR 0025). `deploy/compose.yaml` sets each; `sesh doctor` reads
 /// each back from the running Open WebUI.
 pub const PINS: &[Pin] = &[
@@ -499,6 +499,62 @@ pub const PINS: &[Pin] = &[
         "IV",
         "a public skill reaches everyone's agents",
     ),
+    pin(
+        "ENABLE_TETHER",
+        "False",
+        Source::Feature("tether"),
+        "II",
+        "Tether brings a person's own device's models, tools and terminals into chats, a route around the gateway",
+    ),
+    pin(
+        "USER_PERMISSIONS_FEATURES_TETHER",
+        "False",
+        Source::Permission("features.tether"),
+        "II",
+        "people could connect a device through Tether, a route around the gateway",
+    ),
+    pin(
+        "ENABLE_RUNTIMES",
+        "False",
+        Source::Feature("enable_runtimes"),
+        "II",
+        "runtimes install and run model servers on Open WebUI's host or on a machine over SSH",
+    ),
+    pin(
+        "ENABLE_ARTIFACTS",
+        "False",
+        Source::Feature("enable_artifacts"),
+        "II",
+        "a saved artifact calls Open WebUI's built-in tools as its person, outside the gateway",
+    ),
+    pin(
+        "USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING",
+        "False",
+        Source::Permission("sharing.artifacts"),
+        "IV",
+        "a shared artifact, and the data it saves, reaches another person",
+    ),
+    pin(
+        "USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING",
+        "False",
+        Source::Permission("sharing.public_artifacts"),
+        "IV",
+        "a published artifact is readable by anyone with its link",
+    ),
+    pin(
+        "USER_PERMISSIONS_CANVAS_ALLOW_SHARING",
+        "False",
+        Source::Permission("sharing.canvas"),
+        "IV",
+        "a shared canvas reaches another person",
+    ),
+    pin(
+        "USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING",
+        "False",
+        Source::Permission("sharing.public_canvas"),
+        "IV",
+        "a published canvas is readable by anyone with its link",
+    ),
 ];
 
 /// Where `sesh doctor` reads a chat-key setting back.
@@ -590,10 +646,12 @@ pub fn issue_chat_key(http: &dyn Http, base: &str, token: &str, webui_id: &str) 
     }
 }
 
-/// Open WebUI v0.14.0's built-in tool categories (`utils/tools.py`).
-pub const BUILTIN_TOOL_CATEGORIES: [&str; 23] = [
+/// Open WebUI v0.14.3's built-in tool categories (`utils/tools.py`).
+pub const BUILTIN_TOOL_CATEGORIES: [&str; 25] = [
+    "artifacts",
     "automations",
     "calendar",
+    "canvas",
     "channels",
     "chats",
     "code_interpreter",
