@@ -28,7 +28,7 @@ use sesh_core::FieldKind;
 
 const LABEL: Words = Words::new("Approval");
 
-const UNREAD: Words = Words::new("What this changes now couldn't be read, so it starts unticked.");
+const UNREAD: Words = Words::new("Couldn't be read now, so it starts unticked.");
 
 const FEWER: Words = Words::new("fewer than most: look at these first");
 
@@ -235,24 +235,14 @@ pub(in crate::core) fn draw(v: &ListView<'_>) -> Card {
             .any(|a| r.args.get(a).is_some_and(|x| !x.is_null()))
     });
     let ticked = v.rows.iter().filter(|r| r.now.is_some()).count() as i64;
-    let mut card = card
+    let card = card
         .by(asker.then(" asks"))
         .with(Block::Heading(Line::from(question)))
-        .with(Block::Fields(vec![Fact::new(
-            Words::new("Your job"),
-            match &v.job {
-                Some(n) => Shown::Lines(vec![Outside::whole(n, FieldKind::Other)]),
-                None => Shown::Words(Words::new("No longer there")),
-            },
-        )]))
-        .with(Block::Note(Line::from(Words::new(
-            "Nothing here has been made. Untick any you don't want.",
-        ))));
-    if v.rows.iter().any(|r| r.now.is_none()) {
-        card = card.with(Block::Warn(Words::new(
-            "What some of these change now couldn't be read; those start unticked.",
-        )));
-    }
+        // The job by name, on one quiet line: its steps stay on its card.
+        .with(Block::Note(match &v.job {
+            Some(n) => Line::from("For your job: ").then(Outside::new(n, 80)),
+            None => Line::from("For a job that is no longer there"),
+        }));
     card.with(Block::Ticks {
         name: ROWS,
         heading: Words::new("What changes"),
@@ -298,7 +288,7 @@ mod tests {
         let html = super::super::model::render::card(&card);
         assert!(html.contains("Make these 6 changes?"), "{html}");
         // The job by name; its steps stay on the job's own card.
-        assert!(html.contains("Your job"));
+        assert!(html.contains("For your job: "));
         assert!(!html.contains("class=track"), "{html}");
         assert!(html.contains("What changes"));
         assert!(html.contains("look at these first"));
@@ -311,8 +301,9 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("name=rows value=1 checked"), "{html}");
-        // One unread row starts unticked; the yes counts the ticks.
+        // One unread row starts unticked, and says so on its row only.
         assert!(html.contains("starts unticked"));
+        assert!(!html.contains("class=warn"));
         assert!(html.contains("<span data-ticked=rows>5</span>"), "{html}");
         assert!(html.contains("Not now"));
         assert!(!html.contains("Always allow"));

@@ -1,11 +1,10 @@
-.tally{margin:0 0 16px;border-top:1px solid var(--line);padding-top:12px}
-.tally .label{margin:0 0 6px}
-.tally div{display:flex;justify-content:space-between;gap:12px;font-size:14px;padding:2px 0}
-.tally small{color:var(--bad);font-size:12.5px;margin-left:6px}
-.ticks{list-style:none;margin:0 0 20px;padding:4px 0;border-block:1px solid var(--line);max-height:22rem;overflow-y:auto}
-.ticks li{padding:2px 0}
-.ticks label.check{align-items:flex-start;min-height:32px;padding-top:6px}
-.ticks input{margin-top:2px}
-.ticks small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
-.ticks .note{margin:0 0 6px 30px;font-size:12.5px}
+.tally{margin:0 0 10px;border-top:1px solid var(--line);padding-top:8px}
+.tally .label{margin:0 0 2px}
+.tally div{display:flex;justify-content:space-between;gap:12px;font-size:13.5px;line-height:1.5}
+.tally small{color:var(--bad);font-size:12px;margin-left:6px}
+.ticks{list-style:none;margin:0 0 14px;padding:0 0 4px;border-block:1px solid var(--line);max-height:14.5rem;overflow-y:auto}
+.ticks label.check{align-items:flex-start;min-height:0;padding-top:8px;font-size:13.5px;line-height:1.35}
+.ticks input{margin-top:1px}
+.ticks small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+.ticks .note{margin:0 0 2px 30px;font-size:12px}
 [data-ticked]{margin:0 .3em}
