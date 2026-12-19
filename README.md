@@ -291,11 +291,13 @@ small model does not plan the same way twice, and scored from the
 gateway's own record, never by a model. `sesh eval --only long` runs
 them alone, `--only <task>` one task, and `--times <n>` sets how often.
 
-An agent acts by calling its features' tools. To let one also send a
-script that uses several tools in one turn, grant it scripts (`sesh
-agent set <id> --scripts on`, then `sesh up`): only then does it get an
-executor. `sesh eval --scripts` runs the eval that way, so `sesh eval
-compare` shows what scripts are worth for your model.
+An agent acts by calling its features' tools, and may also send a
+script that uses several tools in one turn, which runs in its own
+executor. Scripts are on unless you turn them off: `sesh agent add
+--no-scripts`, or `sesh agent set <id> --scripts off` then `sesh up`,
+and that agent gets no executor. `sesh eval --no-scripts` runs the eval
+without them, so `sesh eval compare` shows what scripts are worth for
+your model.
 
 ## Repository
 

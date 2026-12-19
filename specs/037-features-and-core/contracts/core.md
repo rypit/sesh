@@ -1193,8 +1193,8 @@ owner-scoped tables under the policy and granted to
   `<feature>_<action>`; a call is one `Kernel::act` in the agent's run
   in progress, and its reply is the result under the untrusted header
   with `told` and `notices` (specs/038, ADR 0044, which removed
-  `search` and `describe`). An agent granted scripts (`scripts = true`
-  in the agents file) is also listed `execute`; from another it is
+  `search` and `describe`). An agent granted scripts (on unless the
+  agents file says `scripts = false`, ADR 0097) is also listed `execute`; from another it is
   refused and audited. `execute` runs in the agent's run in progress
   (none: nothing runs); its execution gets a capability (`agents/caps.rs`: 43
   characters, bound to the agent, the execution and the run, at most

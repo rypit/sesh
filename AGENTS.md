@@ -276,9 +276,10 @@ The operator's side:
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>
-  [--runtime agents-sdk] [--scripts]`, `sesh agent set|remove|list`.
-  Scripts (`execute`, and the agent's executor) are a grant, off by
-  default: `sesh agent set <id> --scripts on|off`.
+  [--runtime agents-sdk] [--no-scripts]`, `sesh agent set|remove|list`.
+  Scripts (`execute`, and the agent's executor) are a grant, on unless
+  the operator turns them off: `sesh agent set <id> --scripts on|off`
+  (ADR 0097).
 - `sesh <feature> <action> <owner> [--argument value]...`: every
   feature's commands, as the gateway lists them (e.g. `sesh library
   status <owner>`, `sesh news add <owner> --url …`); the CLI holds no
@@ -297,8 +298,9 @@ The operator's side:
   and `STUB_SCRIPT=agent` the runtime's scripted chat. In stub mode,
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
   eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34). `sesh
-  eval --scripts` grants the eval's agent scripts; a run records which
-  way it ran and `compare` says when two differ (ADR 0044 d6). `sesh
+  eval` grants the eval's agent scripts as any agent has them, and
+  `--no-scripts` runs it without; a run records which way it ran and
+  `compare` says when two differ (ADR 0044 d6, ADR 0097 d4). `sesh
   eval --only <task>` runs one task and `--only long` the twelve long
   cases (specs/093 FR-056), each three times unless `--times <n>` says
   otherwise; the harness plays a job's sittings itself and moves the

@@ -178,13 +178,15 @@ pub fn add_with(
         token_sha256: token_hash(&token),
         features: features.to_vec(),
         runtime: runtime.map(str::to_string),
-        scripts: false,
+        // On unless the operator says otherwise (ADR 0097 d2).
+        scripts: sesh_core::SCRIPTS_BY_DEFAULT,
         owner: owner.to_string(),
         persona: None,
     };
     identity.apply(&mut new);
     new.validate_identity(&identity_limits(dir))?;
     let shown = reference(&new);
+    let scripts = new.scripts;
     file.agents.push(new);
     // A second agent of one owner's with this name (ADR 0073 d3).
     file.validate()?;
@@ -199,9 +201,12 @@ pub fn add_with(
         features.join(", "),
         path.display()
     );
-    if identity.scripts == Some(true) {
-        msg.push_str("\nit may send scripts, and gets an executor at the next `sesh up`");
-    }
+    // Said either way, since scripts are on unless turned off (ADR 0097 d2).
+    msg.push_str(if scripts {
+        "\nit may send scripts, and gets an executor at the next `sesh up` (`sesh agent set <id> --scripts off` turns them off)"
+    } else {
+        "\nit may not send scripts, and gets no executor"
+    });
     if let Some(r) = runtime {
         // The key Open WebUI sends to the runtime (specs/009 research.md R7).
         let mut s = Secrets::load(dir)?;
@@ -418,7 +423,7 @@ mod tests {
             assert!(e.to_string().contains("1-32 characters"), "{bad:?}: {e}");
         }
         let lines = list(&d).unwrap();
-        assert!(lines[0].starts_with(&format!("ana/sesh  {ana}  web  -  no-scripts")));
+        assert!(lines[0].starts_with(&format!("ana/sesh  {ana}  web  -  scripts")));
         assert!(lines[1].starts_with(&format!("ben/sesh  {ben}  ")));
         assert!(lines[2].starts_with("ana/Max the Helper ☕  "), "{lines:?}");
     }
@@ -455,27 +460,40 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_off_until_the_operator_turns_them_on() {
-        // specs/038 FR-008 (data-model.md Agent.scripts).
+    fn scripts_are_on_until_the_operator_turns_them_off() {
+        // specs/099 FR-001 to FR-004 (ADR 0097 d1, d2).
         let d = tempdir("scripts");
-        add(&d, "main", &["web".into()], "ana", None).unwrap();
+        let msg = add(&d, "main", &["web".into()], "ana", None).unwrap();
+        assert!(
+            msg.contains("may send scripts, and gets an executor"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("--scripts off"),
+            "says how to turn them off: {msg}"
+        );
+        assert!(load(&d).unwrap().find("ana/main").unwrap().scripts);
+        let text = std::fs::read_to_string(gateway_dir(&d).join("agents.toml")).unwrap();
+        assert!(!text.contains("scripts"), "omitted when on: {text}");
+        assert!(list(&d).unwrap()[0].ends_with("  scripts"));
+        let off = Identity::default().with_scripts(Some(false));
+        assert!(set(&d, "ana/main", &off).unwrap().contains("may not send"));
         assert!(!load(&d).unwrap().find("ana/main").unwrap().scripts);
         let text = std::fs::read_to_string(gateway_dir(&d).join("agents.toml")).unwrap();
-        assert!(!text.contains("scripts"), "omitted when off: {text}");
+        assert!(text.contains("scripts = false"), "written when off: {text}");
         assert!(list(&d).unwrap()[0].contains("  no-scripts"));
         let on = Identity::default().with_scripts(Some(true));
         let line = set(&d, "ana/main", &on).unwrap();
         assert!(line.contains("may send scripts"), "{line}");
         assert!(load(&d).unwrap().find("ana/main").unwrap().scripts);
-        assert!(list(&d).unwrap()[0].ends_with("  scripts"));
-        let off = Identity::default().with_scripts(Some(false));
-        assert!(set(&d, "ana/main", &off).unwrap().contains("may not send"));
-        assert!(!load(&d).unwrap().find("ana/main").unwrap().scripts);
-        // Granted when it is added.
+        // Added without them (`sesh agent add --no-scripts`).
         let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES).unwrap();
-        let msg = add_with(&d, "two", &["web".into()], &served, "ana", None, &on).unwrap();
-        assert!(msg.contains("gets an executor"), "{msg}");
-        assert!(load(&d).unwrap().find("ana/two").unwrap().scripts);
+        let msg = add_with(&d, "two", &["web".into()], &served, "ana", None, &off).unwrap();
+        assert!(
+            msg.contains("may not send scripts, and gets no executor"),
+            "{msg}"
+        );
+        assert!(!load(&d).unwrap().find("ana/two").unwrap().scripts);
     }
 
     #[test]
@@ -732,7 +750,7 @@ mod tests {
             load(&dir).unwrap().get(&house).unwrap().runtime.as_deref(),
             Some("agents-sdk")
         );
-        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  no-scripts"));
+        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  scripts"));
         remove(&dir, "ana/house").unwrap();
         assert!(Secrets::load(&dir).unwrap().get(&key).is_none());
     }

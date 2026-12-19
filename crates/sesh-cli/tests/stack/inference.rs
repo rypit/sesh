@@ -102,6 +102,9 @@ fn inference(name: &str) -> Stack {
     s.init(&["--stub", "--admin-email", "admin@sesh.test"]);
     s.user("sam");
     s.agent(SAM, "sam", "memory,library,docs", true);
+    // The tiny pinned models are tried on direct tool calls; what scripts
+    // are worth to a model is the eval's measure (ADR 0044 d6).
+    s.deny_scripts(SAM);
     let up = s.up(&[STACK]);
     assert!(
         up.is_empty()

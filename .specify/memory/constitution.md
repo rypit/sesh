@@ -1,5 +1,20 @@
 <!--
 Sync Impact Report
+- Version: 4.0.1 → 4.0.2 (PATCH: wording only; no principle changes).
+- Modified: I. The control plane is the only trusted zone. Model-written
+  scripts and their executor exist for every agent unless the operator
+  turns its scripts off (specs/099, ADR 0097), where before only for an
+  agent the operator granted them; where they exist they are untrusted
+  exactly as before. The owner may read this as more than wording (a
+  default install now runs model-written code); the pull request asks.
+- Added or removed sections: none. Templates: no change.
+- Checks: `scripts_are_on_and_omitted_unless_turned_off`,
+  `scripts_are_on_until_the_operator_turns_them_off`; `scripts_are_a_grant`
+  and the compose tests unchanged (an executor and its network only for
+  an agent with scripts).
+- Follow-up: ADR 0044 d6's measurement on the reference Mac.
+
+Previous amendment
 - Version: 4.0.0 → 4.0.1 (PATCH: wording only; no principle changes).
 - Modified: VII. Local-first. A person's documents at Google are named:
   text documents, spreadsheets and presentations, each through
@@ -157,8 +172,9 @@ change. When a principle and a convenience conflict, the principle wins.
 The control plane (the gateway, the secret store, the approval channel,
 the audit log) and the operator's host account are trusted. Everything
 else is untrusted: every agent, the model's output, model-written
-scripts **and the executor that runs them** (which exist only where the
-operator grants an agent scripts), and all content an agent
+scripts **and the executor that runs them** (which exist only for an
+agent with scripts: every agent unless the operator turns them off), and
+all content an agent
 reads (email, web pages, documents, other agents' requests). Authority
 (scope, secrets, approvals, audit) is exercised only by the gateway,
 whatever any other component reports. Isolation and approvals are
@@ -328,4 +344,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 4.0.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08
+**Version**: 4.0.2 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-19

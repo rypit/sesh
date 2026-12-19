@@ -822,7 +822,8 @@ mod tests {
         let a = &agents.agents[0];
         assert_eq!(a.owner, "ana");
         assert_eq!(a.runtime.as_deref(), Some(crate::runtime::NAME));
-        assert!(!a.scripts);
+        // Scripts, as `sesh agent add` gives (ADR 0097 d2).
+        assert!(a.scripts);
         let s = secrets::Secrets::load(&dir).unwrap();
         assert_eq!(
             s.get(secrets::WEBUI_ADMIN_EMAIL),

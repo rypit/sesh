@@ -53,12 +53,13 @@ fn setup(s: &Stack, ben: bool) -> Vec<String> {
         "news,docs,memory,browser,schedule,files,testgate",
         true,
     );
+    // sam's scripted chats are played as direct tool calls here.
+    s.deny_scripts(SAM);
     if ben {
         s.user("ben");
         s.agent(BEN, "ben", "web", true);
-        // ben's agent is granted scripts: removing it takes its executor
-        // too (L-OPS-039).
-        s.grant_scripts(BEN);
+        // ben's agent has scripts, as an agent has unless they're turned
+        // off (ADR 0097): removing it takes its executor too (L-OPS-039).
     }
     printed.push(s.up(&ENV));
     printed
