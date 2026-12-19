@@ -26,6 +26,25 @@ pub fn card(c: &Card) -> String {
         c.by.as_ref()
             .map(|l| format!("<span class=by>{}</span>", l.html_at(ck)))
             .unwrap_or_default();
+    // How long a decision is open, beside who asks: the top line, where
+    // it costs no line of its own (specs/101).
+    let exp = c
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::Buttons {
+                expires: Some(t), ..
+            } => Some(format!(
+                "<span class=by>{}</span>",
+                Words::fill(
+                    "Expires {}",
+                    vec![Slot::Time(Time::new(t.at, TimeStyle::Relative))]
+                )
+                .html_at(ck)
+            )),
+            _ => None,
+        })
+        .unwrap_or_default();
     let live = c.blocks.iter().any(|b| matches!(b, Block::Live));
     let body = blocks(&c.blocks, ck);
     let result = "<p id=result role=status></p>";
@@ -35,7 +54,7 @@ pub fn card(c: &Card) -> String {
         format!("{body}{result}")
     };
     format!(
-        "<div id=card{touch}{poll}><p class=who>{}{}{by}</p>{body}</div>",
+        "<div id=card{touch}{poll}><p class=who>{}{}{by}{exp}</p>{body}</div>",
         c.icon.html(),
         c.label.html(),
     )
@@ -161,19 +180,12 @@ fn block(b: &Block, ck: Ck) -> String {
                 )
             }
         }
-        Block::Buttons { actions, expires } => {
-            let exp = expires
-                .map(|t| {
-                    let t = Time::new(t.at, TimeStyle::Relative);
-                    format!(
-                        "<p class=exp>{}</p>",
-                        Words::fill("Expires {}", vec![Slot::Time(t)]).html_at(ck)
-                    )
-                })
-                .unwrap_or_default();
+        Block::Scroll(inner) => format!("<div class=scroll>{}</div>", blocks(inner, ck)),
+        // Its expiry is drawn on the card's top line (`card`).
+        Block::Buttons { actions, .. } => {
             let decide = actions.iter().any(|a| matches!(a.style, Style::Main));
             format!(
-                "<div class=\"row{}\">{}</div>{exp}",
+                "<div class=\"row{}\">{}</div>",
                 if decide { " decide" } else { "" },
                 actions.iter().map(action).collect::<String>()
             )
@@ -464,12 +476,13 @@ const LONG_LINES: usize = 20;
 /// Quoted outside text, in its box; a long one says, above it, how long
 /// it is and that the box scrolls.
 fn quote(o: &Outside, ck: Ck) -> String {
-    let shown = format!("<div class=quote>{}</div>", o.html());
     let t = o.text();
     let (chars, lines) = (t.chars().count(), t.lines().count());
     if chars <= LONG_CHARS && lines <= LONG_LINES {
-        return shown;
+        return format!("<div class=quote>{}</div>", o.html());
     }
+    // Said to scroll, so it may: a shorter box, to fit a phone (specs/101).
+    let shown = format!("<div class=\"quote long\">{}</div>", o.html());
     let template = if lines == 1 {
         "Long: {} characters on 1 line. Read all of it: the box scrolls."
     } else {
@@ -487,27 +500,72 @@ fn quote(o: &Outside, ck: Ck) -> String {
 }
 
 /// Steps down one line, each with its mark: a job's, or a plan's.
+/// Steps past this many, not counting a finished one (a line), are in a
+/// box that scrolls, said above it, so the card fits a phone (specs/101).
+const LONG_STEPS: usize = 4;
+
 fn track(stages: &[Stage], ck: Ck) -> String {
+    // A finished step is one line; the rest count toward the box.
+    let tall = stages
+        .iter()
+        .filter(|s| !matches!(s.mark, Mark::Proven) || (s.about.is_none() && s.under.is_none()))
+        .count();
+    let (said, class) = if tall > LONG_STEPS {
+        let n = Slot::Num(stages.len() as i64);
+        (
+            format!(
+                "<p class=hint>{}</p>",
+                Words::fill("{} steps: the list scrolls.", vec![n]).html_at(ck)
+            ),
+            "\"track long\"",
+        )
+    } else {
+        (String::new(), "track")
+    };
     format!(
-        "<ol class=track>{}</ol>",
+        "{said}<ol class={class}>{}</ol>",
         stages
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 let p = |l: &Option<Line>| {
                     l.as_ref()
                         .map(|l| format!("<p>{}</p>", l.html_at(ck)))
                         .unwrap_or_default()
                 };
+                let title = format!("<b>{}</b>", s.title.html_at(ck));
+                let lines = format!("{}{}", p(&s.about), p(&s.under));
+                // A finished step is its title, its lines a tap away
+                // (specs/101).
+                let body = if matches!(s.mark, Mark::Proven) && !lines.is_empty() {
+                    details(&format!("step-{i}"), false, &title, &lines)
+                } else {
+                    format!("{title}{lines}")
+                };
                 format!(
-                    "<li class={}><span class=m></span><b>{}</b>{}{}</li>",
-                    s.mark.class(),
-                    s.title.html_at(ck),
-                    p(&s.about),
-                    p(&s.under)
+                    "<li class={}><span class=m></span>{body}</li>",
+                    s.mark.class()
                 )
             })
             .collect::<String>()
     )
+}
+
+/// Whether a fact's value is short enough to sit beside its label on a
+/// phone (specs/101): plain text of a few words a line, a time or a
+/// thing (a file, a site, a schedule). A quote, a plan or a sentence
+/// keeps its width, under it.
+fn short(v: &Value) -> bool {
+    const MAX: usize = 48;
+    let fits = |s: &str| s.chars().count() <= MAX;
+    match v {
+        Value::Outside(o) => fits(o.text()),
+        Value::Lines(ls) => ls.iter().all(|o| fits(o.text())),
+        Value::Words(w) => fits(&w.text()),
+        Value::Line(l) => fits(&l.text()),
+        Value::Time(_) | Value::File(_) | Value::Site(_) | Value::Schedule(_) => true,
+        Value::Quote(_) | Value::Track(_) => false,
+    }
 }
 
 fn value(v: &Value, ck: Ck) -> String {
@@ -563,8 +621,12 @@ fn fields(fs: &[Fact], ck: Ck) -> String {
             .as_ref()
             .map(|l| format!("<dt>{}</dt>", l.html_at(ck)))
             .unwrap_or_default();
+        // A short value sits beside its label, one line a fact; a quote
+        // or a plan keeps its width, under it (specs/101).
+        let side = f.label.is_some() && short(&f.value);
         out.push_str(&format!(
-            "<div>{label}<dd>{}</dd></div>",
+            "<div{}>{label}<dd>{}</dd></div>",
+            if side { " class=in" } else { "" },
             value(&f.value, ck)
         ));
     }
@@ -937,8 +999,9 @@ You approved this.</p>"
             one(Block::Quote(Outside::lines("a\nb", 100))),
             "<div class=quote><bdi dir=auto>a\nb</bdi></div>"
         );
-        // Facts are drawn as what they are, a label over each, never in
-        // a box of their own.
+        // Facts are drawn as what they are, never in a box of their own:
+        // a short one beside its label (`in`), a quote under it
+        // (specs/101).
         assert_eq!(
             one(Block::Fields(vec![
                 Fact::new(
@@ -949,11 +1012,19 @@ You approved this.</p>"
                 Fact::new("When", Value::Time(Time::new(AT, TimeStyle::Date))),
                 Fact::new("Asked", Value::Quote(Outside::lines("x\ny", 100))),
             ])),
-            "<dl class=fields><div><dt>Host</dt><dd><bdi dir=auto>shop.example</bdi></dd></div>\
-<div><dt>Kind</dt><dd>Page</dd></div><div><dt>When</dt><dd><time datetime=2026-01-15T09:00:00Z \
+            "<dl class=fields><div class=in><dt>Host</dt><dd><bdi dir=auto>shop.example</bdi></dd></div>\
+<div class=in><dt>Kind</dt><dd>Page</dd></div><div class=in><dt>When</dt><dd><time datetime=2026-01-15T09:00:00Z \
 data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
 <div><dt>Asked</dt><dd><div class=quote><bdi dir=auto>x\ny</bdi></div></dd></div></dl>"
         );
+        // A sentence is no short fact: it keeps its width, under its label.
+        let long = "a".repeat(49);
+        let html = one(Block::Fields(vec![
+            Fact::new("Fits", Value::Outside(Outside::new(&long[..48], 100))),
+            Fact::new("Long", Value::Outside(Outside::new(&long, 100))),
+        ]));
+        assert!(html.contains("<div class=in><dt>Fits</dt>"), "{html}");
+        assert!(html.contains("<div><dt>Long</dt>"), "{html}");
         assert_eq!(
             one(Block::List {
                 rows: vec![Row {
@@ -1018,9 +1089,13 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
                     under: None,
                 },
             ])),
-            "<ol class=track><li class=proven><span class=m></span><b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b>\
-<p><bdi dir=auto>Two options</bdi></p><p>2 reads brought back something new</p></li>\
-<li class=running><span class=m></span><b>Final Review</b></li></ol>"
+            format!(
+                "<ol class=track><li class=proven><span class=m></span><details data-k=step-0><summary>\
+<b><bdi dir=auto>Find &lt;b&gt;flights&lt;/b&gt;</bdi></b>{}</summary><div class=more-in>\
+<p><bdi dir=auto>Two options</bdi></p><p>2 reads brought back something new</p></div></details></li>\
+<li class=running><span class=m></span><b>Final Review</b></li></ol>",
+                super::super::icon::Icon::ExpandMore.html()
+            )
         );
         // The same steps as a fact's value: a plan put to the person,
         // drawn as the job will be.
@@ -1176,19 +1251,93 @@ data-style=day>Thursday 15 January 2026</time></h2>"
             "<div class=group><div class=view><p class=note>A</p></div>\
 <div class=edit hidden><p class=note>B</p></div></div>"
         );
-        // A decision is set apart; its expiry says how long is left.
-        let clock = Clock::new(AT, None, sesh_core::Dates::Dmy);
-        assert_eq!(
-            block(
-                &Block::Buttons {
-                    actions: vec![post("approve", "Approve", Style::Main)],
-                    expires: Some(Time::new(AT + 900, TimeStyle::DateTime)),
-                },
-                Some(&clock)
+        // Steps past four are in a box that scrolls, said above it
+        // (specs/101).
+        let stage = || Stage {
+            mark: Mark::Open,
+            title: Line::from("S"),
+            about: None,
+            under: None,
+        };
+        let four = one(Block::Track((0..4).map(|_| stage()).collect()));
+        assert!(four.starts_with("<ol class=track>"), "{four}");
+        let five = one(Block::Track((0..5).map(|_| stage()).collect()));
+        assert!(
+            five.starts_with(
+                "<p class=hint>5 steps: the list scrolls.</p><ol class=\"track long\">"
             ),
-            "<div class=\"row decide\"><button type=button data-act=approve data-path=act>Approve</button>\
-</div><p class=exp>Expires <time datetime=2026-01-15T09:15:00Z data-at=2026-01-15T09:15:00Z \
-data-style=relative>in 15 minutes</time></p>"
+            "{five}"
+        );
+        // A finished step is its title; what it was for and what proved
+        // it open under it (specs/101 FR-007).
+        let done = one(Block::Track(vec![
+            Stage {
+                mark: Mark::Proven,
+                title: Line::from("Look"),
+                about: Some(Line::from("For")),
+                under: Some(Line::from("Proven")),
+            },
+            Stage {
+                mark: Mark::Proven,
+                title: Line::from("Bare"),
+                about: None,
+                under: None,
+            },
+            Stage {
+                mark: Mark::Running,
+                title: Line::from("Now"),
+                about: Some(Line::from("For")),
+                under: None,
+            },
+        ]));
+        assert_eq!(
+            done,
+            format!(
+                "<ol class=track><li class=proven><span class=m></span><details data-k=step-0>\
+<summary><b>Look</b>{}</summary><div class=more-in><p>For</p><p>Proven</p></div></details></li>\
+<li class=proven><span class=m></span><b>Bare</b></li>\
+<li class=running><span class=m></span><b>Now</b><p>For</p></li></ol>",
+                super::super::icon::Icon::ExpandMore.html()
+            )
+        );
+        // Finished steps are a line each: they don't make a box.
+        let finished = || Stage {
+            mark: Mark::Proven,
+            title: Line::from("S"),
+            about: Some(Line::from("A")),
+            under: None,
+        };
+        let six = one(Block::Track(
+            (0..6).map(|_| finished()).chain([stage()]).collect(),
+        ));
+        assert!(six.starts_with("<ol class=track>"), "{six}");
+        // What can run long scrolls in its own box (specs/101).
+        assert_eq!(
+            one(Block::Scroll(vec![Block::Note(Line::from("A"))])),
+            "<div class=scroll><p class=note>A</p></div>"
+        );
+        // A decision is set apart; its expiry says how long is left, on
+        // the card's top line, beside who asks (specs/101).
+        let clock = Clock::new(AT, None, sesh_core::Dates::Dmy);
+        let decide = || Block::Buttons {
+            actions: vec![post("approve", "Approve", Style::Main)],
+            expires: Some(Time::new(AT + 900, TimeStyle::DateTime)),
+        };
+        assert_eq!(
+            block(&decide(), Some(&clock)),
+            "<div class=\"row decide\"><button type=button data-act=approve data-path=act>Approve</button></div>"
+        );
+        let mut c = Card::new(super::super::icon::Icon::Key, Words::new("Approval"))
+            .by(Line::from("Robin asks"))
+            .with(decide());
+        c.clock = Some(clock);
+        assert!(
+            card(&c).contains(
+                "<span class=by>Robin asks</span><span class=by>Expires <time datetime=2026-01-15T09:15:00Z \
+data-at=2026-01-15T09:15:00Z data-style=relative>in 15 minutes</time></span></p>"
+            ),
+            "{}",
+            card(&c)
         );
         assert_eq!(
             one(Block::Buttons {
@@ -1216,10 +1365,13 @@ data-style=relative>in 15 minutes</time></p>"
             Value::Quote(Outside::lines(&wide, 5000)),
         )]));
         assert!(html.contains("1001 characters on 1 line"), "{html}");
+        // The warning comes first; only a box said to scroll is the
+        // shorter one (specs/101).
         assert!(
-            html.find(warn) < html.find("<div class=quote>"),
+            html.find(warn) < html.find("<div class=\"quote long\">"),
             "the warning comes first: {html}"
         );
+        assert!(!html.contains("<div class=quote>"), "{html}");
         let html = one(Block::Quote(Outside::lines(&"x".repeat(1000), 5000)));
         assert!(!html.contains(warn), "{html}");
     }
@@ -1491,7 +1643,7 @@ data-style=relative>in 15 minutes</time></p>"
         )]));
         assert_eq!(
             file,
-            "<dl class=fields><div><dt>File</dt><dd><div class=thing><span class=tile>\
+            "<dl class=fields><div class=in><dt>File</dt><dd><div class=thing><span class=tile>\
 <span class=\"ico ico-picture_as_pdf\" aria-hidden=true></span></span><div class=main>\
 <b><bdi dir=auto>quote.pdf</bdi></b><small>PDF · 182 KB</small></div></div></dd></div></dl>"
         );

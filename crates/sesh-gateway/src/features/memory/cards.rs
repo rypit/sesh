@@ -183,15 +183,21 @@ pub fn list(s: &Shown) -> Card {
                 Slot::Num(s.bounds.profile_chars),
             ],
         ))));
+    // The facts can be many: they scroll in their own box, so the card
+    // fits a phone (specs/101).
+    let mut facts = vec![];
     for (title, in_profile) in [("Your profile", true), ("Everything else", false)] {
         let part: Vec<&Fact> = s.facts.iter().filter(|f| f.profile == in_profile).collect();
         if part.is_empty() {
             continue;
         }
-        c = c.with(Block::Subheading(Words::new(title)));
+        facts.push(Block::Subheading(Words::new(title)));
         for f in part {
-            c = c.with(fact(s, f));
+            facts.push(fact(s, f));
         }
+    }
+    if !facts.is_empty() {
+        c = c.with(Block::Scroll(facts));
     }
     if s.facts.is_empty() {
         c = c.with(Block::Note(
