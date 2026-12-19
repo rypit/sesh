@@ -213,31 +213,36 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
             expires: None,
         }),
         // A job that ended with every step proven offers its plan as a
-        // recipe, under a name the person types (FR-044).
+        // recipe, under a name the person types (FR-044), folded so the
+        // card fits a phone (specs/101).
         _ if super::actions::savable(job, steps) => {
-            blocks.push(Block::Note(
-                "Save this plan as a recipe to run it again by name, in a chat or on a schedule."
-                    .into(),
-            ));
-            blocks.push(Block::Form(vec![Field {
-                id: "name",
-                label: Words::new("Recipe name"),
-                input: Input::Text {
-                    value: None,
-                    max: 60,
-                },
-            }]));
-            blocks.push(Block::Buttons {
-                actions: vec![Action {
-                    verb: "save",
-                    label: Words::new("Save as recipe"),
-                    style: Style::Alt,
-                    target: Target::Post {
-                        path: "act",
-                        collect: &["name"],
+            blocks.push(Block::Details {
+                key: "recipe",
+                summary: Words::new("Save this plan as a recipe"),
+                open: false,
+                blocks: vec![
+                    Block::Note("Run it again by name, in a chat or on a schedule.".into()),
+                    Block::Form(vec![Field {
+                        id: "name",
+                        label: Words::new("Recipe name"),
+                        input: Input::Text {
+                            value: None,
+                            max: 60,
+                        },
+                    }]),
+                    Block::Buttons {
+                        actions: vec![Action {
+                            verb: "save",
+                            label: Words::new("Save as recipe"),
+                            style: Style::Alt,
+                            target: Target::Post {
+                                path: "act",
+                                collect: &["name"],
+                            },
+                        }],
+                        expires: None,
                     },
-                }],
-                expires: None,
+                ],
             });
         }
         _ if job.recipe.is_some() => blocks.push(Block::Buttons {

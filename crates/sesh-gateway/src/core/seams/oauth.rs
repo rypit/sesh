@@ -52,7 +52,7 @@ pub const GOOGLE_SETUP: Setup = Setup {
     ],
     redirect_box: Words::new("Authorized redirect URI"),
     by_hand: &[
-        "It is a Web application client, with the address above among its Authorized redirect URIs.",
+        "It is a Web application client, with the address below among its Authorized redirect URIs.",
         "Use this client for an AI-powered agent is selected on it.",
         "Its project has this feature's services turned on: the Turn on services button below opens Google's page for that.",
         "If the project's audience is External, your Google account is among its test users. While it is in testing, Google ends the connection every 7 days and you connect again.",

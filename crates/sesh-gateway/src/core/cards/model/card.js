@@ -91,6 +91,12 @@ function draw(s, t, said) {
       d.addEventListener("toggle", () => { kept.set(d.dataset.k, d.open); tell(); });
     }
     for (const b of card.querySelectorAll("button[data-act]")) b.addEventListener("click", () => act(b, b));
+    // A long list of steps scrolls to where the job stands: its first
+    // step not yet done, or its end (specs/101).
+    for (const l of card.querySelectorAll(".track.long")) {
+      const at = l.querySelector("li:not(.proven):not(.skipped)");
+      l.scrollTop = at ? at.offsetTop : l.scrollHeight;
+    }
     times(card);
   }
   if (s === 200 && typeof t.digest === "string") digest = t.digest;

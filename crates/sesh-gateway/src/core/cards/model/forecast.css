@@ -3,15 +3,15 @@
 .fc .now{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 0}
 .fc .deg{font-size:64px;font-weight:300;line-height:1;letter-spacing:-.03em}
 .fc .now .ico{font-size:44px;margin:0 4px 0 0;color:var(--fg)}
-.fc .said{font-size:15px;margin-top:6px}.fc .said::first-letter{text-transform:uppercase}
-.fc .facts,.fc .src{font-size:13px;color:var(--muted);margin-top:2px}.fc .src{font-size:12.5px;margin-top:16px}
+.fc .said{font-size:15px;margin-top:4px}.fc .said::first-letter{text-transform:uppercase}
+.fc .facts,.fc .src{font-size:13px;color:var(--muted);margin-top:2px}.fc .src{font-size:12.5px;margin-top:10px}
 .fc ol{list-style:none;margin:0;padding:0}
-.fc .hours{display:flex;overflow-x:auto;scrollbar-width:none;border-top:1px solid var(--line);padding-top:10px}.fc .hours::-webkit-scrollbar{display:none}
-.fc .hours li{flex:1 0 52px;display:grid;grid-template-rows:auto 40px auto;justify-items:center;align-items:center;font-variant-numeric:tabular-nums}
+.fc .hours{display:flex;overflow-x:auto;scrollbar-width:none;border-top:1px solid var(--line);padding-top:6px}.fc .hours::-webkit-scrollbar{display:none}
+.fc .hours li{flex:1 0 52px;display:grid;grid-template-rows:auto 36px auto;justify-items:center;align-items:center;font-variant-numeric:tabular-nums}
 .fc .hours small{font-size:12.5px;color:var(--muted)}.fc b{font-weight:500}
 .fc .g{display:grid;justify-items:center;align-content:center;line-height:1}.fc .g .ico{font-size:22px;margin:0;vertical-align:0}
 .fc small.wet{font-size:11px;font-weight:600;color:var(--wet);margin-top:2px}
-.fc .days li{display:grid;grid-template-columns:6.4em 28px 2.6em minmax(48px,1fr) 2.6em;align-items:center;gap:8px;min-height:44px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.fc .days li{display:grid;grid-template-columns:6.4em 28px 2.6em minmax(48px,1fr) 2.6em;align-items:center;gap:8px;min-height:38px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .fc .days b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fc .lo{color:var(--muted);text-align:right}.fc .hi{text-align:right}
 .fc .bar{position:relative;height:4px;border-radius:2px;background:var(--line)}
 .fc .bar span{position:absolute;inset:0;border-radius:2px;background:var(--fg);clip-path:inset(0 calc(100% - var(--t)) 0 var(--f) round 2px)}

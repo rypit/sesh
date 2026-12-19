@@ -45,7 +45,7 @@ pub(in crate::core) const ICON: Icon = Icon::AddLink;
 const ADDRESS_MAX: usize = 300;
 
 const NO_ADDRESS: &str = "sesh doesn't know its own address, so nothing can be connected yet. Whoever runs sesh sets approvals_base_url in sesh.toml and runs sesh up.";
-const WONT_FIT: &str = "{} takes a redirect address only if it is https with a public name, or on the machine sesh runs on (localhost). This install's is neither, so {} will refuse it. Whoever runs sesh sets approvals_base_url in sesh.toml to such an address (tailscale serve gives one) and runs sesh up.";
+const WONT_FIT: &str = "{} takes a redirect address only if it is https with a public name, or localhost, so it will refuse this install's. Whoever runs sesh sets approvals_base_url in sesh.toml to one (tailscale serve gives one) and runs sesh up.";
 
 /// Where a connect card stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,13 +118,16 @@ pub(in crate::core) fn draw(v: &View, stands: Stands) -> Card {
     let service = v.service;
     let named = |template| Line::from(Words::fill(template, vec![Slot::Words(service.clone())]));
     let mut card = Card::new(ICON, LABEL);
-    // What stands in the way before any step, said first.
+    // What stands in the way before any step, said first; then the
+    // card's own note is cut to what a secret needs said (specs/101).
+    let warned =
+        v.setup.is_some() && stands != Stands::Connected && (v.redirect.is_none() || !v.fits);
     if let Some(s) = v.setup.filter(|_| stands != Stands::Connected) {
         match v.redirect {
             None => card = card.with(Block::Warn(Words::new(NO_ADDRESS))),
             Some(_) if !v.fits => {
                 let name = || Slot::Words(s.name.clone());
-                card = card.with(Block::Warn(Words::fill(WONT_FIT, vec![name(), name()])));
+                card = card.with(Block::Warn(Words::fill(WONT_FIT, vec![name()])));
             }
             Some(_) => {}
         }
@@ -181,18 +184,40 @@ pub(in crate::core) fn draw(v: &View, stands: Stands) -> Card {
         (Stands::NoClient, Some(s)) => {
             card = card
                 .with(Block::Heading(named("Connect {}")))
-                .with(Block::Note(Line::from(Words::fill(
-                    "sesh reaches {} with a client of your own at {}: an id and a secret that you make once and type here. They go to sesh's secret store, and your agent never sees them. If someone else runs sesh for you, make it together.",
-                    vec![Slot::Words(service.clone()), Slot::Words(s.name.clone())],
-                ))))
-                .with(steps(s.steps));
-            if let Some(a) = address(s) {
-                card = card.with(a);
-            }
+                .with(Block::Note(Line::from(if warned {
+                    Words::new("Its id and secret go to sesh's secret store, never to your agent.")
+                } else {
+                    Words::fill(
+                        "sesh reaches {} with a client of your own at {}: an id and a secret you make once and type here. They go to sesh's secret store, never to your agent.",
+                        vec![Slot::Words(service.clone()), Slot::Words(s.name.clone())],
+                    )
+                })));
+            // Making the client is done once, at the authority: its steps,
+            // the address they paste and the button to its page are
+            // folded, so the card with its form fits a phone (specs/101).
+            let mut make = vec![
+                Block::Note(Line::from(
+                    "If someone else runs sesh for you, make it together.",
+                )),
+                steps(s.steps),
+            ];
+            make.extend(address(s));
+            make.push(Block::Buttons {
+                actions: vec![beside("make", "Open {}'s setup page", &s.name, Style::Alt)],
+                expires: None,
+            });
             card = card
-                .with(Block::Buttons {
-                    actions: vec![beside("make", "Open {}'s setup page", &s.name, Style::Alt)],
-                    expires: None,
+                .with(Block::Details {
+                    key: "make",
+                    summary: Words::fill(
+                        "Make your client at {}: {} steps",
+                        vec![
+                            Slot::Words(s.name.clone()),
+                            Slot::Num(s.steps.len() as i64),
+                        ],
+                    ),
+                    open: false,
+                    blocks: make,
                 })
                 .with(form())
                 .with(save());
@@ -200,6 +225,7 @@ pub(in crate::core) fn draw(v: &View, stands: Stands) -> Card {
                 Block::Note(Line::from("That works too, if all of this holds:")),
                 steps(s.by_hand),
             ];
+            other.extend(address(s));
             if v.turn_on {
                 other.push(Block::Buttons {
                     actions: vec![turn_on(Style::Small)],

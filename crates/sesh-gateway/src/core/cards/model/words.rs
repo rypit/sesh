@@ -753,6 +753,17 @@ impl Line {
         Line(Vec::new())
     }
 
+    /// The line as plain text, to measure it (never for a page).
+    pub fn text(&self) -> String {
+        self.0
+            .iter()
+            .map(|p| match p {
+                Piece::Words(w) => w.text(),
+                Piece::Outside(o) => o.text().to_string(),
+            })
+            .collect()
+    }
+
     pub fn then(mut self, p: impl Into<Piece>) -> Self {
         self.0.push(p.into());
         self

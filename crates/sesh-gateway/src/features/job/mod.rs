@@ -104,7 +104,7 @@ ask in your reply. Only a do step can change anything.",
                 ask: Ask::Always(Prompt {
                     question: Words::new("Start this job?"),
                     note: Some(Words::new(
-                        "Your agent works through these steps one at a time, also while you are away, and shows each as it is done. Anything it would ask you in a chat, it still asks.",
+                        "Your agent does each step in turn, even while you're away, and asks what it would in a chat.",
                     )),
                     yes: Words::new("Start"),
                     no: Words::new("Not now"),
@@ -185,14 +185,14 @@ name. An unknown name returns the names there are.",
                     Prompt {
                         question: Words::new("Start this job?"),
                         note: Some(Words::new(
-                            "This is a recipe you saved. Your agent works through its steps one at a time, also while you are away, and shows each as it is done. Anything it would ask you in a chat, it still asks.",
+                            "Your agent does each step of the recipe in turn, even while you're away, and asks what it would in a chat.",
                         )),
                         yes: Words::new("Start"),
                         no: Words::new("Not now"),
                         fields: &[KeyField {
                             arg: "name",
                             label: Words::new("Recipe"),
-                            kind: Shows::Quote,
+                            kind: Shows::Line,
                         }],
                         choices: &[],
                         about: Some(crate::about!(actions::about_run)),
