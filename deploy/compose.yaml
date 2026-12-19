@@ -244,6 +244,16 @@ services:
       USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS: "False"
       USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING: "False"
       USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING: "False"
+      # Open WebUI v0.14.1's Tether switches, runtimes and saved artifacts
+      # are routes around the gateway; canvases stay, unshared.
+      ENABLE_TETHER: "False"
+      USER_PERMISSIONS_FEATURES_TETHER: "False"
+      ENABLE_RUNTIMES: "False"
+      ENABLE_ARTIFACTS: "False"
+      USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING: "False"
+      USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING: "False"
+      USER_PERMISSIONS_CANVAS_ALLOW_SHARING: "False"
+      USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING: "False"
       # specs/022 (ADR 0029): API keys on, limited to the chat routes and,
       # since specs/028 (ADR 0036), the file routes. The gateway posts a
       # schedule's results into its owner's chats, and reaches that

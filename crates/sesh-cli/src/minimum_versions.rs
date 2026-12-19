@@ -57,21 +57,21 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
     },
     Minimum {
         component: "Infisical",
-        minimum: "0.167.23",
+        minimum: "0.167.28",
         why: "is the secret store, holding every credential sesh keeps",
         image: Some(("infisical", "")),
         read: Read::Tag,
     },
     Minimum {
         component: "Open WebUI",
-        minimum: "0.14.0",
+        minimum: "0.14.3",
         why: "is the chat people sign in to, its ways out pinned off",
         image: Some(("open-webui", "")),
         read: Read::Tag,
     },
     Minimum {
         component: "LiteLLM",
-        minimum: "1.113.4",
+        minimum: "1.114.2",
         why: "routes every model call, holding the inference keys and limiting each key to its aliases",
         image: Some(("litellm", "")),
         read: Read::Tag,
@@ -398,10 +398,10 @@ mod tests {
 
     #[test]
     fn up_refuses_a_pin_below_its_minimum_or_with_no_version() {
-        let lowered = crate::up::COMPOSE_YAML.replace("open-webui:v0.14.0@", "open-webui:v0.9.10@");
+        let lowered = crate::up::COMPOSE_YAML.replace("open-webui:v0.14.3@", "open-webui:v0.9.10@");
         let e = require_pins(&[&lowered]).unwrap_err().to_string();
         assert!(
-            e.contains("Open WebUI v0.9.10 is below sesh's minimum 0.14.0"),
+            e.contains("Open WebUI v0.9.10 is below sesh's minimum 0.14.3"),
             "{e}"
         );
         assert!(

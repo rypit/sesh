@@ -1,12 +1,11 @@
-# Open WebUI v0.14.0's switches for features that reach resources, run
+# Open WebUI v0.14.3's switches for features that reach resources, run
 # code or share between people (specs/018 research.md R3), read from its
 # env.py, config.py and main.py. Each is pinned (in webui::PINS), set (in
 # webui::CHAT_KEY_SETTINGS, specs/022) or left alone with a reason. Re-check this list on every Open WebUI upgrade.
 #
-# Terminals, machines and Tether have no switch of their own: machines and
+# Terminals and machines have no switch of their own: machines and
 # Open Terminal servers are connections (MACHINE_CONNECTIONS, alias
-# TERMINAL_SERVER_CONNECTIONS); Tether's tools and terminals need tool
-# servers. Tether's own models stay with their person.
+# TERMINAL_SERVER_CONNECTIONS). Tether has its own switches since v0.14.1.
 #
 # Not a switch, but re-checked with them: IFRAME_CSP, the policy on every
 # HTML preview (webui::IFRAME_POLICY, ADR 0037). Check that each preview
@@ -33,6 +32,14 @@ ENABLE_ADMIN_CHAT_ACCESS                             pinned
 USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS              pinned
 USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING      pinned
 USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING pinned
+ENABLE_TETHER                                        pinned
+USER_PERMISSIONS_FEATURES_TETHER                     pinned
+ENABLE_RUNTIMES                                      pinned
+ENABLE_ARTIFACTS                                     pinned
+USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING             pinned
+USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING      pinned
+USER_PERMISSIONS_CANVAS_ALLOW_SHARING                pinned
+USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING         pinned
 ENABLE_MEMORIES                                      left  already off in deploy/compose.yaml (specs/011: memory is the gateway's)
 ENABLE_WEB_SEARCH                                    left  off by default, and has no search engine configured
 ENABLE_IMAGE_GENERATION                              left  off by default, and has no engine configured
@@ -47,6 +54,9 @@ ENABLE_TEAMS                                         left  off by default (v0.14
 USER_PERMISSIONS_FEATURES_TEAMS                      left  off by default, and needs ENABLE_TEAMS
 USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS           left  read only with ENABLE_TEAMS, which is off
 ENABLE_TASKS                                         left  off by default (v0.14.0)
+ENABLE_CANVAS                                        left  a person's own drawing, like notes; its sharing is pinned off, and the assistant's canvas tools are built-in tools, off on sesh's model entries
+USER_PERMISSIONS_FEATURES_CANVAS                     left  as ENABLE_CANVAS
+USER_PERMISSIONS_FEATURES_ARTIFACTS                  left  read only with ENABLE_ARTIFACTS, which is pinned off
 ENABLE_API_KEYS                                      set
 USER_PERMISSIONS_FEATURES_API_KEYS                   set
 ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS                set

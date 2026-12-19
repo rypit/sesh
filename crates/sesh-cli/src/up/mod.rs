@@ -2223,7 +2223,7 @@ mod tests {
         with_low.push(low);
         let e = require_minimum_versions(&with_low).unwrap_err().to_string();
         assert!(
-            e.contains("LiteLLM v1.99.0 is below sesh's minimum 1.113.4")
+            e.contains("LiteLLM v1.99.0 is below sesh's minimum 1.114.2")
                 && e.contains("nothing was started"),
             "{e}"
         );
