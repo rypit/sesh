@@ -724,11 +724,6 @@ impl Kernel {
             } else {
                 vec![]
             };
-            let (stages, at) = match &run {
-                Some(r) if pending => self.stages_of(o, r).await,
-                _ => (vec![], 0),
-            };
-            let _ = during;
             return Ok(super::list::draw(&super::list::ListView {
                 listing,
                 icon,
@@ -743,8 +738,7 @@ impl Kernel {
                     .collect(),
                 expires_at: ask.expires_at,
                 state,
-                stages,
-                at,
+                job: during.and_then(|d| d.name),
             }));
         }
         let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
@@ -820,43 +814,6 @@ impl Kernel {
         }
         .await;
         Some(During { kind, name })
-    }
-
-    /// The steps of the job whose run made a list, read as the person in
-    /// a transaction of theirs that is always rolled back (specs/100).
-    async fn stages_of(
-        &self,
-        o: &Opened,
-        run: &crate::core::runs::Run,
-    ) -> (Vec<(String, bool)>, usize) {
-        let read = async {
-            let f = self
-                .registry
-                .iter()
-                .copied()
-                .find(|f| Some(f.id) == run.feature.as_deref())?;
-            let src = f.runs?;
-            let mut conn = self.pool.conn().await.ok()?;
-            let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
-            let tx = conn.begin(scope).await.ok()?;
-            let actor = Self::person_of(o);
-            let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let r = {
-                let mut cx = crate::core::cx::Cx::new(
-                    self,
-                    f,
-                    &o.owner,
-                    &actor,
-                    tx.rows(),
-                    self.now(),
-                    added,
-                );
-                src.stages(&mut cx, run.source.clone()).await
-            };
-            let _ = tx.rollback().await;
-            r.ok()
-        };
-        read.await.unwrap_or_default()
     }
 
     /// The files an ask's `Shows::File` fields name, in order, one for

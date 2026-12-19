@@ -1003,12 +1003,7 @@ pub(crate) fn sample_list(f: &Feature, a: &super::declare::Action, t: &Texts) ->
         rows,
         expires_at: SAMPLE_EXPIRES,
         state: ask::Settled::Pending,
-        stages: vec![
-            (t.t("Read the sheet and your contacts"), true),
-            (t.t("Update what changed"), false),
-            (t.t("Final Review"), false),
-        ],
-        at: 1,
+        job: Some(t.t("Bring the sheet's addresses into my contacts")),
     }))
 }
 

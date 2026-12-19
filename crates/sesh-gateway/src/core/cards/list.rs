@@ -4,9 +4,8 @@
 //!
 //! - the kind line, "Approval · Robin asks", and "Make these 238
 //!   changes?";
-//! - the job's steps in the tracker's circles and lines, with the step
-//!   that listed them proven, "Your approval" turning, "Make the changes"
-//!   and the rest of the job still open;
+//! - the job it is for, by name: the job's steps stay on the job's own
+//!   card, and this card asks only about the changes;
 //! - what changes, counted by kind, a kind fewer rows make marked to look
 //!   at first;
 //! - every row on one line, ticked, in a box that scrolls: what it is,
@@ -22,9 +21,10 @@
 use super::ask::{Settled, Who, button};
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
-use super::model::{Block, Card, Mark, Stage, Style, Tally, Tick};
+use super::model::{Block, Card, Fact, Style, Tally, Tick, Value as Shown};
 use crate::core::declare::{Listing, Now};
 use serde_json::Value;
+use sesh_core::FieldKind;
 
 const LABEL: Words = Words::new("Approval");
 
@@ -55,10 +55,9 @@ pub(in crate::core) struct ListView<'a> {
     pub rows: Vec<RowView>,
     pub expires_at: i64,
     pub state: Settled,
-    /// The job's steps (each title, outside text, and whether proven)
-    /// and the one it is at; empty when they couldn't be read.
-    pub stages: Vec<(String, bool)>,
-    pub at: usize,
+    /// The job whose step listed them, as its feature names it (outside
+    /// text); `None` once it is gone or couldn't be read.
+    pub job: Option<String>,
 }
 
 /// A kept "now", as the kernel stores it.
@@ -199,61 +198,6 @@ fn tick(l: &Listing, r: &RowView) -> Tick {
     }
 }
 
-/// The tracker: the job's steps, with the list's approval and making in
-/// place after the step that listed it.
-fn track(v: &ListView<'_>) -> Vec<Stage> {
-    let n = v.rows.len() as i64;
-    let mut out = vec![];
-    let listed = Words::fill("Listed {} changes", vec![Slot::Num(n)]);
-    if v.stages.is_empty() {
-        out.push(Stage {
-            mark: Mark::Proven,
-            title: Line::from("Your job's step"),
-            about: None,
-            under: Some(Line::from(listed.clone())),
-        });
-    }
-    for (i, (title, proven)) in v.stages.iter().enumerate() {
-        let title = Line::from(Outside::new(title, 60));
-        if i == v.at {
-            out.push(Stage {
-                mark: Mark::Proven,
-                title,
-                about: None,
-                under: Some(Line::from(listed.clone())),
-            });
-            break;
-        }
-        out.push(Stage {
-            mark: if *proven { Mark::Proven } else { Mark::Open },
-            title,
-            about: None,
-            under: None,
-        });
-    }
-    out.push(Stage {
-        mark: Mark::Running,
-        title: Line::from("Your approval"),
-        about: None,
-        under: Some(Line::from(Words::fill("{} changes", vec![Slot::Num(n)]))),
-    });
-    out.push(Stage {
-        mark: Mark::Open,
-        title: Line::from("Make the changes"),
-        about: None,
-        under: None,
-    });
-    for (title, _) in v.stages.iter().skip(v.at + 1) {
-        out.push(Stage {
-            mark: Mark::Open,
-            title: Line::from(Outside::new(title, 60)),
-            about: None,
-            under: None,
-        });
-    }
-    out
-}
-
 pub(in crate::core) fn draw(v: &ListView<'_>) -> Card {
     let asker = match &v.who {
         Who::Agent { shown, .. } => Line::from(Outside::new(shown, 100)),
@@ -294,7 +238,16 @@ pub(in crate::core) fn draw(v: &ListView<'_>) -> Card {
     let mut card = card
         .by(asker.then(" asks"))
         .with(Block::Heading(Line::from(question)))
-        .with(Block::Track(track(v)));
+        .with(Block::Fields(vec![Fact::new(
+            Words::new("Your job"),
+            match &v.job {
+                Some(n) => Shown::Lines(vec![Outside::whole(n, FieldKind::Other)]),
+                None => Shown::Words(Words::new("No longer there")),
+            },
+        )]))
+        .with(Block::Note(Line::from(Words::new(
+            "Nothing here has been made. Untick any you don't want.",
+        ))));
     if v.rows.iter().any(|r| r.now.is_none()) {
         card = card.with(Block::Warn(Words::new(
             "What some of these change now couldn't be read; those start unticked.",
@@ -344,8 +297,9 @@ mod tests {
         .unwrap();
         let html = super::super::model::render::card(&card);
         assert!(html.contains("Make these 6 changes?"), "{html}");
-        assert!(html.contains("class=track"), "{html}");
-        assert!(html.contains("Your approval") && html.contains("Make the changes"));
+        // The job by name; its steps stay on the job's own card.
+        assert!(html.contains("Your job"));
+        assert!(!html.contains("class=track"), "{html}");
         assert!(html.contains("What changes"));
         assert!(html.contains("look at these first"));
         // The mail row, a kind fewer rows make, comes first.

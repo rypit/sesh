@@ -43,12 +43,12 @@ causes).
    and makes one ask for the list. The run ends waiting on it, and the
    job waits as on any ask. The list's ask counts once against the
    person's limits and is answered only in their signed-in chat.
-3. **The person sees every row.** The list's card is drawn in the job
-   tracker's circles and lines (the step that listed proven, "Your
-   approval" turning, "Make the changes" and the rest open), then what
-   changes counted by kind, a kind fewer rows make marked to look at
-   first, then every row on one line with what it holds now and what it
-   becomes, in a box that scrolls. The yes counts the ticked rows. Every row starts ticked except one whose "before" couldn't be
+3. **The person sees every row.** The list's card is its own, apart
+   from the job's card, which keeps the job's steps: it names the job,
+   then what changes counted by kind, a kind fewer rows make marked to
+   look at first, then every row on one line with what it holds now and
+   what it becomes, in a box that scrolls. The yes counts the ticked
+   rows. Every row starts ticked except one whose "before" couldn't be
    read. No standing rule is offered on a list.
 4. **The gateway makes the list, with no model.** On the yes, each
    ticked row is made in order as the agent that listed it, through the

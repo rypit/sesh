@@ -590,30 +590,6 @@ impl RunSource for Jobs {
         Box::pin(ended(cx, e))
     }
 
-    fn stages<'a>(
-        &'a self,
-        cx: &'a mut Cx<'_>,
-        id: String,
-    ) -> BoxFuture<'a, Result<crate::core::runs::source::Stages, Refusal>> {
-        Box::pin(async move {
-            let Some(j) = store::get(&cx.rows, &id).await? else {
-                return Ok((vec![], 0));
-            };
-            let steps = store::steps(&cx.rows, &id).await?;
-            let at = steps
-                .iter()
-                .position(|s| s.n == j.step)
-                .unwrap_or(steps.len());
-            Ok((
-                steps
-                    .into_iter()
-                    .map(|s| (s.title, s.state == "proven"))
-                    .collect(),
-                at,
-            ))
-        })
-    }
-
     fn allows<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
