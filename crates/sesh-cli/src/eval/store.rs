@@ -17,8 +17,9 @@ pub struct Run {
     pub model: String,
     pub server: String,
     pub suite_version: u32,
-    /// Whether the eval's agent was granted scripts (`sesh eval
-    /// --scripts`; specs/038 data-model.md): it then also had `execute`.
+    /// Whether the eval's agent was granted scripts (unless `sesh eval
+    /// --no-scripts`; specs/038 data-model.md, ADR 0097 d4): it then also
+    /// had `execute`.
     #[serde(default)]
     pub scripts: bool,
     pub sesh_version: String,

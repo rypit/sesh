@@ -193,12 +193,14 @@ and the audit log.
 **Tools, and scripts by grant (ADR 0044)**
 
 - An agent's tools are MCP tools, one per action of its features
-  (`<feature>_<action>`), each one call the kernel runs. A default
-  install runs no model-written code and has no executor.
-- Only an agent the operator grants scripts (`sesh agent add
-  --scripts`, `sesh agent set <owner>/<name> --scripts on|off`) is also offered
-  `execute`: a script that calls the same tools as
-  `feature.action(input)`, to use several in one turn.
+  (`<feature>_<action>`), each one call the kernel runs.
+- An agent granted scripts is also offered `execute`: a script that
+  calls the same tools as `feature.action(input)`, to use several in
+  one turn. Scripts are on unless the operator turns them off (`sesh
+  agent add --no-scripts`, `sesh agent set <owner>/<name> --scripts
+  on|off`; ADR 0097), so a default install runs model-written code, in
+  an executor per agent. An agent whose scripts are off has no
+  executor.
 - Model-written code runs in an isolated executor with no environment,
   filesystem, process or network access.
 - The only callable surface is the feature globals for that token.
@@ -1087,9 +1089,10 @@ Everything else is configuration.
   open-source Workers runtime, with a fresh V8 isolate for each run.
 - **Deadlines:** local workerd enforces no CPU limits, so the gateway
   enforces a deadline per run and restarts an executor that overruns.
-- **Only by grant (ADR 0044):** all of this exists only for an agent
-  the operator grants scripts. Without the grant an agent calls its
-  tools directly and nothing of the executor runs.
+- **By grant (ADR 0044, ADR 0097):** all of this exists only for an
+  agent granted scripts, which every agent is unless the operator
+  turns them off. Without the grant an agent calls its tools directly
+  and nothing of the executor runs.
 - **The executor:** workerd runs as its own container (`sesh-executor`),
   one per granted agent, with no network and no secrets. It is untrusted.
   - It runs the Code Mode runtime: the call log and search. Approvals

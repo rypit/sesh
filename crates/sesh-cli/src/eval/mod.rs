@@ -67,8 +67,8 @@ pub const EVAL_ROUTER_PORT: u16 = 7140;
 const EVAL_ROUTER: &str = "http://litellm-eval:4000";
 /// The overlay's name in the run's directory.
 const ROUTER_FILE: &str = "compose.router.yaml";
-/// The eval agent's executor, added with `sesh eval --scripts`
-/// (specs/038, ADR 0044 d6).
+/// The eval agent's executor, added unless `sesh eval --no-scripts`
+/// (specs/038, ADR 0044 d6, ADR 0097 d4).
 pub const EVAL_SCRIPTS_COMPOSE: &str = include_str!("../../../../deploy/eval/compose.scripts.yaml");
 const SCRIPTS_FILE: &str = "compose.scripts.yaml";
 
@@ -129,8 +129,9 @@ pub struct Options {
     pub tool_calls: Option<u32>,
     pub timeout: Option<u64>,
     pub json: bool,
-    /// Grant the eval's agent scripts, and give it an executor (`sesh
-    /// eval --scripts`; ADR 0044 d6).
+    /// Grant the eval's agent scripts, and give it an executor: on, as
+    /// for any agent, unless `sesh eval --no-scripts` (ADR 0044 d6, ADR
+    /// 0097 d4).
     pub scripts: bool,
     /// Run only these: `long` for the long tasks, or one task's id
     /// (`sesh eval --only`; specs/093 FR-065).
