@@ -394,6 +394,7 @@ pub(crate) static PROBE: Feature = Feature {
             ],
             opens: &[],
             fixtures: items_fixtures,
+            forecast: false,
         },
         CardDecl {
             id: "other",
@@ -408,6 +409,7 @@ pub(crate) static PROBE: Feature = Feature {
             }],
             opens: &[],
             fixtures: one_fixtures,
+            forecast: false,
         },
     ],
     hooks: Hooks {

@@ -175,6 +175,9 @@ mod tests {
         let computes = crate::core::declare::Feature {
             about: super::weather::WEATHER.about.clone(),
             outside: &[],
+            // Its own rows, a forecast's card's (specs/097), are words
+            // it read too.
+            schema: crate::core::declare::Schema::NONE,
             ..super::weather::WEATHER
         };
         assert!(!computes.returns_content());

@@ -601,6 +601,7 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
         ],
         opens: &[],
         fixtures: cards::fixtures,
+        forecast: false,
     }],
     hooks: Hooks {
         housekeeping: Some(Housekeeping {

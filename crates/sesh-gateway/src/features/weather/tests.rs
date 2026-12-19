@@ -4,6 +4,7 @@
 
 use super::client::{days_of, request};
 use super::{Units, WEATHER};
+use crate::core::cx::Effect;
 use crate::core::declare::{Does, Feature, ToolIn, check_settings};
 use crate::core::kernel::{Refused, Settings};
 use crate::core::testing::fakes::{Asked, FakeService};
@@ -14,8 +15,10 @@ use std::sync::Arc;
 static REG: &[&Feature] = &[&WEATHER];
 
 /// Open-Meteo's forecast, faked: two days wherever is asked, in the
-/// units asked for and naming them; an error for latitude 1, metric
-/// whatever is asked for latitude 2, and no units named for latitude 3.
+/// units asked for and naming them, with the weather now and two hours
+/// when asked for them; an error for latitude 1, metric whatever is
+/// asked for latitude 2, no units named for latitude 3, the weather now
+/// in Kelvin for latitude 4, and the days alone for latitude 5.
 fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
     if a.path == "/search" {
         return nominatim(a);
@@ -24,9 +27,13 @@ fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
     if lat == Some("1.0000") {
         return (500, b"oops".to_vec());
     }
-    let imperial = match (a.param("temperature_unit"), a.param("precipitation_unit")) {
-        (Some("fahrenheit"), Some("inch")) => lat != Some("2.0000"),
-        (None, None) => false,
+    let imperial = match (
+        a.param("temperature_unit"),
+        a.param("precipitation_unit"),
+        a.param("wind_speed_unit"),
+    ) {
+        (Some("fahrenheit"), Some("inch"), Some("mph")) => lat != Some("2.0000"),
+        (None, None, None) => false,
         _ => return (400, b"units".to_vec()),
     };
     let mut body = if imperial {
@@ -52,6 +59,29 @@ fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
                 "precipitation_sum": [2.5, 0.0],
                 "weather_code": [61, 0]}})
     };
+    let (deg, wind) = if imperial {
+        ("°F", "mp/h")
+    } else {
+        ("°C", "km/h")
+    };
+    let t = |c: f64| if imperial { c * 9.0 / 5.0 + 32.0 } else { c };
+    if a.param("current").is_some() && lat != Some("5.0000") {
+        body["current_units"] = json!({"temperature_2m": deg, "apparent_temperature": deg,
+            "relative_humidity_2m": "%", "wind_speed_10m": wind, "weather_code": "wmo code",
+            "is_day": ""});
+        body["current"] = json!({"time": "2026-12-04T14:00", "temperature_2m": t(4.0),
+            "apparent_temperature": t(1.0), "relative_humidity_2m": 81, "wind_speed_10m": 12.0,
+            "weather_code": 3, "is_day": 1});
+    }
+    if a.param("hourly").is_some() && lat != Some("5.0000") {
+        body["hourly_units"] = json!({"temperature_2m": deg, "precipitation_probability": "%"});
+        body["hourly"] = json!({"time": ["2026-12-04T14:00", "2026-12-04T15:00"],
+            "temperature_2m": [t(4.0), t(3.0)], "weather_code": [3, 61],
+            "precipitation_probability": [10, 64], "is_day": [1, 1]});
+    }
+    if lat == Some("4.0000") {
+        body["current_units"]["temperature_2m"] = json!("K");
+    }
     if lat == Some("3.0000") {
         body.as_object_mut().unwrap().remove("daily_units");
     }
@@ -114,10 +144,34 @@ async fn served_with(section: Option<Value>) -> (World, Arc<FakeService>) {
 }
 
 async fn forecast(w: &World, args: Value) -> Result<Value, Refused> {
-    w.kernel
+    let o = w
+        .kernel
         .act(&w.agent("a1", 1), "weather", "forecast", args)
-        .await
-        .map(|o| o.result)
+        .await?;
+    // Asked for no card, it shows none (specs/097 FR-001).
+    assert!(o.effects.is_empty(), "{:?}", o.effects);
+    Ok(o.result)
+}
+
+/// A forecast by agent `agent` in its chat run `run`, its card asked
+/// for: its result, and the id of the card it shows.
+async fn shown(w: &World, agent: &str, run: i64, args: Value) -> Result<(Value, String), Refused> {
+    let mut args = args;
+    args["card"] = json!(true);
+    let o = w
+        .kernel
+        .act(&w.agent(agent, run), "weather", "forecast", args)
+        .await?;
+    let ids: Vec<String> = o
+        .effects
+        .iter()
+        .map(|e| match e {
+            Effect::Show(c) if c.card == "forecast" => c.about.clone().expect("about an id"),
+            other => panic!("an effect other than its card: {other:?}"),
+        })
+        .collect();
+    assert_eq!(ids.len(), 1, "one card a forecast");
+    Ok((o.result, ids[0].clone()))
 }
 
 #[test]
@@ -131,6 +185,14 @@ fn the_declaration_is_what_it_should_be() {
     assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
     let outside: Vec<&str> = WEATHER.outside.iter().map(|o| o.component).collect();
     assert_eq!(outside, ["open-meteo", "nominatim"]);
+    // specs/097: one card, which draws a forecast and has no button; one
+    // table, the owner's; and the hourly sweep.
+    let c = &WEATHER.cards[0];
+    assert_eq!((WEATHER.cards.len(), c.id), (1, "forecast"));
+    assert!(c.forecast && c.buttons.is_empty() && c.opens.is_empty());
+    assert_eq!(c.lifetime.0, 86_400);
+    assert_eq!(WEATHER.schema.owner_tables, ["weather_shown"]);
+    assert_eq!(WEATHER.hooks.housekeeping.map(|h| h.every_secs), Some(3600));
 }
 
 #[tokio::test]
@@ -311,9 +373,29 @@ fn a_forecast_parses_its_days_and_rounds_its_place() {
     assert!(q.contains(&("forecast_days", "3".to_string())));
     assert!(!q.iter().any(|(k, _)| k.ends_with("_unit")), "{q:?}");
     let q = request(59.91234, 10.75, 3, Units::Imperial);
-    assert_eq!(q.len(), 7, "{q:?}");
+    assert_eq!(q.len(), 11, "{q:?}");
     assert!(q.contains(&("temperature_unit", "fahrenheit".to_string())));
     assert!(q.contains(&("precipitation_unit", "inch".to_string())));
+    assert!(q.contains(&("wind_speed_unit", "mph".to_string())));
+    // specs/097 FR-009: the weather now and twelve hours, in one request.
+    let q = request(59.91234, 10.75, 3, Units::Metric);
+    for (k, v) in [
+        (
+            "current",
+            "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day",
+        ),
+        (
+            "hourly",
+            "temperature_2m,weather_code,precipitation_probability,is_day",
+        ),
+        ("forecast_hours", "12"),
+        (
+            "daily",
+            "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,precipitation_probability_max",
+        ),
+    ] {
+        assert!(q.contains(&(k, v.to_string())), "{k}: {q:?}");
+    }
 }
 
 #[tokio::test]
@@ -325,7 +407,13 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
         .unwrap();
     assert_eq!(svc.last().param("temperature_unit"), Some("fahrenheit"));
     assert_eq!(svc.last().param("precipitation_unit"), Some("inch"));
+    assert_eq!(svc.last().param("wind_speed_unit"), Some("mph"));
     assert_eq!(r["units"], "imperial");
+    // specs/097 FR-010: the weather now, under names that say its unit.
+    assert_eq!(
+        r["now"],
+        json!({"temperature_f": 39.2, "feels_like_f": 33.8, "summary": "cloudy"})
+    );
     assert_eq!(
         r["days"][0],
         json!({"date": "2026-12-04", "max_f": 41.0, "min_f": 33.8,
@@ -339,6 +427,10 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
         assert_eq!(asked.param("precipitation_unit"), None);
         assert_eq!(asked.param("wind_speed_unit"), None);
         assert_eq!(r["units"], "metric");
+        assert_eq!(
+            r["now"],
+            json!({"temperature_c": 4.0, "feels_like_c": 1.0, "summary": "cloudy"})
+        );
         assert_eq!(
             r["days"][0],
             json!({"date": "2026-12-04", "max_c": 5.0, "min_c": 1.0,
@@ -369,6 +461,8 @@ async fn a_reply_in_other_units_than_asked_is_refused() {
         // No units named, either way.
         json!({"latitude": 3.0, "longitude": 3.0}),
         json!({"latitude": 3.0, "longitude": 3.0, "units": "imperial"}),
+        // specs/097 FR-009: the weather now in other units.
+        json!({"latitude": 4.0, "longitude": 4.0}),
     ] {
         let e = forecast(&w, args).await.unwrap_err();
         assert_eq!(
@@ -424,4 +518,239 @@ async fn with_no_units_asked_the_forecast_is_in_the_operators() {
     for bad in [json!(2), json!(-1), json!("imperial"), json!(true)] {
         assert!(check_settings(REG, &set(bad.clone())).is_err(), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_reply_with_only_its_days_is_still_a_forecast_and_a_card() {
+    // specs/097 US1 scenario 4: no weather now and no hours: the days
+    // are returned, and the card draws them alone.
+    let (w, _svc) = served().await;
+    let (r, id) = shown(&w, "a1", 1, json!({"latitude": 5.0, "longitude": 5.0}))
+        .await
+        .unwrap();
+    assert!(r.get("now").is_none(), "{r}");
+    assert_eq!(r["days"][1]["summary"], "clear");
+    let html = w
+        .draw(&w.card("ana", "weather", "forecast", Some(&id), None).await)
+        .await
+        .unwrap();
+    assert!(
+        !html.contains("class=now") && !html.contains("class=hours"),
+        "{html}"
+    );
+    assert!(html.contains("<b>Today</b>"), "{html}");
+    assert!(html.contains("<span class=lo>-2°</span>"), "{html}");
+}
+
+#[tokio::test]
+async fn a_forecast_asked_with_its_card_shows_it_with_what_was_asked_and_only_to_its_owner() {
+    // specs/097 FR-001 to FR-004, FR-011, SC-003, SC-004
+    let (w, _svc) = served().await;
+    let (r, id) = shown(
+        &w,
+        "a1",
+        1,
+        json!({"place": "Fairfax", "units": "imperial"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        r["place"],
+        "Fairfax, Marin County, California, United States"
+    );
+    assert_eq!(id.len(), 32);
+    let card = w.card("ana", "weather", "forecast", Some(&id), None).await;
+    let html = w.draw(&card).await.unwrap();
+    crate::core::cards::model::render::check(&html).unwrap();
+    for drawn in [
+        "<p class=place><bdi dir=auto>Fairfax, Marin County, California, United States</bdi></p>",
+        "<p class=deg>39°</p>",
+        "<p class=said>cloudy · H 41° · L 34°</p>",
+        "<p class=facts>Feels like 34° · Wind 12 mph · Humidity 81%</p>",
+        "<small>Now</small>",
+        "<small class=wet>60%</small>",
+        "<b>Today</b>",
+        "Weather data by Open-Meteo.com · ",
+    ] {
+        assert!(html.contains(drawn), "{drawn}: {html}");
+    }
+    // The second day, by its weekday (4 December 2026 is a Friday).
+    assert!(html.contains("<b>Saturday</b>"), "{html}");
+    // By coordinates there is no place; metric speaks in km/h.
+    let (_, other) = shown(&w, "a1", 1, at(json!({}))).await.unwrap();
+    assert_ne!(other, id);
+    let html = w
+        .draw(
+            &w.card("ana", "weather", "forecast", Some(&other), None)
+                .await,
+        )
+        .await
+        .unwrap();
+    assert!(!html.contains("class=place"), "{html}");
+    assert!(html.contains("Wind 12 km/h"), "{html}");
+    // The same question again in the same run: the same card, its numbers
+    // read again. In another run: another card.
+    let (_, again) = shown(
+        &w,
+        "a1",
+        1,
+        json!({"place": "Fairfax", "units": "imperial"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, id);
+    let (_, later) = shown(
+        &w,
+        "a1",
+        2,
+        json!({"place": "Fairfax", "units": "imperial"}),
+    )
+    .await
+    .unwrap();
+    assert_ne!(later, id);
+    // Ben's grant for ana's card draws nothing of hers; his own forecasts
+    // are his.
+    let theirs = w.card("ben", "weather", "forecast", Some(&id), None).await;
+    let e = w.draw(&theirs).await.unwrap_err();
+    assert_eq!(e.status, 404);
+    let (_, bens) = shown(&w, "b1", 1, json!({"place": "22030"})).await.unwrap();
+    let e = w
+        .draw(
+            &w.card("ana", "weather", "forecast", Some(&bens), None)
+                .await,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 404);
+    // Kept by owner, one row a card.
+    let rows =
+        w.db.admin_rows("SELECT owner FROM weather_shown ORDER BY owner")
+            .await;
+    let owners: Vec<String> = rows.iter().map(|r| r.get("owner")).collect();
+    assert_eq!(owners, ["ana", "ana", "ana", "ben"]);
+    // No place and no coordinate in the audit log.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    for kept in ["Fairfax", "Marin", "22030", "37.97", "59.9"] {
+        assert!(!rows.contains(kept), "{kept}: {rows}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_card_showed_goes_after_a_day() {
+    // specs/097 FR-003, US1 scenario 7
+    let (w, _svc) = served().await;
+    let (_, old) = shown(&w, "a1", 1, at(json!({}))).await.unwrap();
+    let (_, new) = shown(&w, "a1", 2, at(json!({}))).await.unwrap();
+    w.db.admin(&format!(
+        "UPDATE weather_shown SET made_at = made_at - 86400 WHERE id = '{old}'"
+    ))
+    .await;
+    // Too old to draw, even before it is swept.
+    let card = w.card("ana", "weather", "forecast", Some(&old), None).await;
+    assert_eq!(w.draw(&card).await.unwrap_err().status, 404);
+    assert_eq!(w.kernel.housekeep(&WEATHER).await, 0);
+    let left = w.db.admin_rows("SELECT id FROM weather_shown").await;
+    let left: Vec<String> = left.iter().map(|r| r.get("id")).collect();
+    assert_eq!(left, std::slice::from_ref(&new));
+    let card = w.card("ana", "weather", "forecast", Some(&new), None).await;
+    w.draw(&card).await.unwrap();
+}
+
+#[test]
+fn a_codes_icon_and_words_say_the_same_sky() {
+    // specs/097 plan D6
+    use super::cards::icon;
+    use super::client::summary;
+    use crate::core::declare::Icon;
+    assert_eq!(
+        (summary(1), icon(Some(1), true)),
+        ("mostly clear", Icon::ClearDay)
+    );
+    assert_eq!(
+        (summary(0), icon(Some(0), false)),
+        ("clear", Icon::ClearNight)
+    );
+    assert_eq!(icon(Some(2), false), Icon::PartlyCloudyNight);
+    assert_eq!((summary(3), icon(Some(3), true)), ("cloudy", Icon::Cloud));
+    assert_eq!((summary(48), icon(Some(48), true)), ("fog", Icon::Foggy));
+    assert_eq!(
+        (summary(81), icon(Some(81), true)),
+        ("showers", Icon::Rainy)
+    );
+    assert_eq!(
+        (summary(86), icon(Some(86), true)),
+        ("snow showers", Icon::WeatherSnowy)
+    );
+    assert_eq!(
+        (summary(99), icon(Some(99), true)),
+        ("thunderstorm", Icon::Thunderstorm)
+    );
+    assert_eq!((summary(7), icon(None, true)), ("unknown", Icon::Cloud));
+}
+
+#[tokio::test]
+async fn a_card_is_shown_and_kept_only_when_the_agent_asks_for_one() {
+    // specs/097 FR-001, FR-003 (the owner, 2026-12-18: "only show these
+    // cards if the user asked for the weather. Agents that check the
+    // weather can request whether or not to show the card"): with no
+    // `card`, or `card: false`, the forecast is returned, no card is
+    // shown and nothing is kept; with `card: true`, one is.
+    let (w, _svc) = served().await;
+    for args in [at(json!({})), at(json!({"card": false}))] {
+        let o = w
+            .kernel
+            .act(&w.agent("a1", 1), "weather", "forecast", args)
+            .await
+            .unwrap();
+        assert!(o.effects.is_empty(), "{:?}", o.effects);
+        assert_eq!(o.result["days"][0]["summary"], "rain");
+    }
+    let kept = || async { w.db.admin_rows("SELECT id FROM weather_shown").await.len() };
+    assert_eq!(kept().await, 0);
+    shown(&w, "a1", 1, at(json!({}))).await.unwrap();
+    assert_eq!(kept().await, 1);
+    // Not a flag of any other kind.
+    for bad in [json!("yes"), json!(1), json!(null)] {
+        let e = w
+            .kernel
+            .act(
+                &w.agent("a1", 1),
+                "weather",
+                "forecast",
+                at(json!({"card": bad.clone()})),
+            )
+            .await;
+        assert_eq!(e.unwrap_err().status, 400, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_card_is_drawn_live_and_from_what_was_kept_when_the_service_fails() {
+    // specs/097 FR-002 (the owner, 2026-12-18: "Live would be cool"): a
+    // card asks for the forecast again each time it is drawn, for what
+    // was asked; if the service fails, it shows what was kept, saying
+    // when that was read.
+    let (w, _svc) = served().await;
+    let (_, id) = shown(&w, "a1", 1, at(json!({}))).await.unwrap();
+    let card = w.card("ana", "weather", "forecast", Some(&id), None).await;
+    let first = w.draw(&card).await.unwrap();
+    // What was kept says 99° and was read an hour ago; the draw asks
+    // again, so the card shows what the service says now.
+    w.db.admin(
+        "UPDATE weather_shown SET shown = jsonb_set(shown, '{now,temperature}', '99'), \
+         made_at = made_at - 3600",
+    )
+    .await;
+    let live = w.draw(&card).await.unwrap();
+    assert!(!live.contains("<p class=deg>99°</p>"), "{live}");
+    assert_eq!(live, first);
+    // The service fails (the fake fails for latitude 1): what was kept.
+    w.db.admin("UPDATE weather_shown SET latitude = 1").await;
+    let kept = w.draw(&card).await.unwrap();
+    assert!(kept.contains("<p class=deg>99°</p>"), "{kept}");
+    assert_ne!(kept, live, "it says when it was read");
+    // Drawing kept nothing new and wrote nothing to the audit log of
+    // where.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    assert!(!rows.contains("59.91") && !rows.contains("10.75"), "{rows}");
 }

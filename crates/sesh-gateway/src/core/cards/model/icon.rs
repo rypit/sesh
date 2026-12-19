@@ -45,6 +45,17 @@ pub enum Icon {
     SmartToy,
     TouchApp,
     LinkOff,
+    // The weather (specs/097): the card's own, then a forecast's, whose
+    // rules are in the forecast's stylesheet (`in_forecast`).
+    PartlyCloudyDay,
+    ClearDay,
+    ClearNight,
+    PartlyCloudyNight,
+    Cloud,
+    Foggy,
+    Rainy,
+    WeatherSnowy,
+    Thunderstorm,
 }
 
 /// An icon's slot with nothing in it, the same size as an icon: the
@@ -53,7 +64,7 @@ pub enum Icon {
 pub const BLANK: &str = "<span class=ico aria-hidden=true></span>";
 
 impl Icon {
-    pub const ALL: [Icon; 28] = [
+    pub const ALL: [Icon; 37] = [
         Icon::Mail,
         Icon::CalendarMonth,
         Icon::Language,
@@ -82,7 +93,33 @@ impl Icon {
         Icon::SmartToy,
         Icon::TouchApp,
         Icon::LinkOff,
+        Icon::PartlyCloudyDay,
+        Icon::ClearDay,
+        Icon::ClearNight,
+        Icon::PartlyCloudyNight,
+        Icon::Cloud,
+        Icon::Foggy,
+        Icon::Rainy,
+        Icon::WeatherSnowy,
+        Icon::Thunderstorm,
     ];
+
+    /// Drawn only in a forecast (`Block::Forecast`): its rule is in the
+    /// forecast's own stylesheet, which only a card that draws one
+    /// carries.
+    pub fn in_forecast(self) -> bool {
+        matches!(
+            self,
+            Icon::ClearDay
+                | Icon::ClearNight
+                | Icon::PartlyCloudyNight
+                | Icon::Cloud
+                | Icon::Foggy
+                | Icon::Rainy
+                | Icon::WeatherSnowy
+                | Icon::Thunderstorm
+        )
+    }
 
     /// Its Material Symbols name, which is also its class (`ico-NAME`).
     pub fn name(self) -> &'static str {
@@ -125,6 +162,15 @@ impl Icon {
             Icon::SmartToy => ("smart_toy", 0xf06c),
             Icon::TouchApp => ("touch_app", 0xe913),
             Icon::LinkOff => ("link_off", 0xe16f),
+            Icon::PartlyCloudyDay => ("partly_cloudy_day", 0xf172),
+            Icon::ClearDay => ("clear_day", 0xf157),
+            Icon::ClearNight => ("clear_night", 0xf159),
+            Icon::PartlyCloudyNight => ("partly_cloudy_night", 0xf174),
+            Icon::Cloud => ("cloud", 0xf15c),
+            Icon::Foggy => ("foggy", 0xe818),
+            Icon::Rainy => ("rainy", 0xf176),
+            Icon::WeatherSnowy => ("weather_snowy", 0xe2cd),
+            Icon::Thunderstorm => ("thunderstorm", 0xebdb),
         }
     }
 
@@ -144,7 +190,7 @@ pub const FONT: &[u8] = include_bytes!("../../../../assets/card-icons.woff2");
 
 #[cfg(test)]
 mod tests {
-    use super::super::STYLE;
+    use super::super::{FORECAST_STYLE, STYLE};
     use super::*;
     use sha2::{Digest, Sha256};
 
@@ -224,10 +270,19 @@ mod tests {
                 i.name(),
                 i.codepoint()
             );
-            assert!(STYLE.contains(&rule), "no {rule}");
+            // A forecast's icons are in its sheet, and only there
+            // (specs/097 D4); every other icon is in the shared one.
+            let (owns, not) = if i.in_forecast() {
+                (FORECAST_STYLE, STYLE)
+            } else {
+                (STYLE, FORECAST_STYLE)
+            };
+            assert!(owns.contains(&rule), "no {rule}");
+            assert!(!not.contains(&rule), "{rule} twice");
         }
         // No icon or font from anywhere else (FR-032).
         assert_eq!(STYLE.matches("url(").count(), 1, "{STYLE}");
+        assert!(!FORECAST_STYLE.contains("url(") && !FORECAST_STYLE.contains("@font-face"));
         assert_eq!(STYLE.matches("@font-face").count(), 1);
     }
 

@@ -172,6 +172,10 @@ One `Action` per read or change, whatever surface reaches it
   a row or from outside `Outside`, times as `Time`. No HTML, style,
   script or escape of your own; a new kind of thing on a card is a new
   `Block` in the model, drawn and tested in `render.rs`.
+- A card that draws a forecast (`Block::Forecast`, `weather`'s) says
+  `forecast: true`, so its shell carries `forecast.css`; every other
+  says `false`, and the walk fails one that draws a forecast
+  undeclared.
 - `buttons` map a drawn verb to one of your actions (`confirm: true` is
   drawn `Style::Danger`); a button is the person acting, never an
   approval of something else. `opens` puts another of your cards in its

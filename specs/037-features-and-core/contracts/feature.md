@@ -254,9 +254,12 @@ an agent's call, a card's button or an operator's command alike;
 
 ## 5. Cards
 
-`CardDecl { id, icon, label, lifetime, draw, buttons, opens, fixtures }`.
-`draw(cx, about)` builds a `Card` from the person's rows with the card
-model's blocks only; every fact is `Outside`, every other word `Words`.
+`CardDecl { id, icon, label, lifetime, draw, buttons, opens, fixtures,
+forecast }`. `draw(cx, about)` builds a `Card` from the person's rows
+with the card model's blocks only; every fact is `Outside`, every other
+word `Words`. `forecast: true` only for a card that draws
+`Block::Forecast` (`weather`'s, specs/097), whose shell carries the
+forecast's rules.
 `buttons` map a drawn verb to an action (`confirm: true` must be drawn
 `Style::Danger`); `opens` map a verb to another of its cards, drawn
 `Target::Open` (memory's note opens the list). A `Target::Toggle`

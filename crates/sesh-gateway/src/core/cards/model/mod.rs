@@ -32,6 +32,24 @@ pub const STYLE: &str = include_str!("style.css");
 /// and its stills. No other card pays for them.
 pub const LIVE_STYLE: &str = include_str!("live.css");
 
+/// A forecast's own rules (specs/097, ADR 0093): its layout, its icons,
+/// the bars of its days and the one movement it has, inside a
+/// reduced-motion query. Carried only by a card declared to draw one
+/// (`CardDecl::forecast`): its shell and its stills. No other card pays
+/// for them.
+pub const FORECAST_STYLE: &str = include_str!("forecast.css");
+
+/// The rules a card's shell carries beyond the shared style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    /// None.
+    Plain,
+    /// The live view's ([`LIVE_STYLE`]), with its stream and pictures.
+    Live,
+    /// A forecast's ([`FORECAST_STYLE`]).
+    Forecast,
+}
+
 /// The theme variables a card's style reads from Open WebUI's, by name.
 /// Must equal `webui::THEME_VARS` in `crates/sesh-cli/src/webui.rs`
 /// (specs/035 T026), which `sesh doctor`'s `webui-features` checks
@@ -128,6 +146,20 @@ impl Card {
     pub fn poll(mut self, secs: u16) -> Self {
         self.poll = Some(secs);
         self
+    }
+
+    /// Whether it draws a forecast, anywhere: then its page needs the
+    /// forecast's rules.
+    pub fn has_forecast(&self) -> bool {
+        fn walk(bs: &[Block]) -> bool {
+            bs.iter().any(|b| match b {
+                Block::Forecast(_) => true,
+                Block::Details { blocks, .. } => walk(blocks),
+                Block::Group { blocks, edit, .. } => walk(blocks) || walk(edit),
+                _ => false,
+            })
+        }
+        walk(&self.blocks)
     }
 
     /// Every action anywhere on the card, in order: what the core checks
@@ -231,6 +263,52 @@ pub enum Block {
     /// choices and its standing rule's scope): each control's name and
     /// values are the gateway's, never the text beside them.
     Pick(Vec<Pick>),
+    /// The weather in one place (specs/097): drawn only on a card
+    /// declared to draw one, whose page carries [`FORECAST_STYLE`].
+    Forecast(Forecast),
+}
+
+/// A forecast as a card shows it: the weather in one place now, over the
+/// next hours and the days ahead. Every number is the gateway's, typed;
+/// the place is the only outside text; the icons are the closed set.
+pub struct Forecast {
+    /// Where, as a service named it: outside text, at most two lines.
+    pub place: Option<Outside>,
+    /// The temperature now, in whole degrees, and its icon.
+    pub now: Option<i64>,
+    pub icon: Icon,
+    /// The weather in a word or two, with today's high and low:
+    /// "Clear · H 75° · L 58°".
+    pub said: Line,
+    /// Facts, joined by " · ": "Feels like 73°".
+    pub facts: Vec<Words>,
+    /// The hours' heading, and the hours.
+    pub hours_title: Words,
+    pub hours: Vec<Hour>,
+    /// The days' heading, and the days.
+    pub days_title: Words,
+    pub days: Vec<Ahead>,
+    /// The quiet line at its foot: whose data, and when it was read.
+    pub source: Line,
+}
+
+/// One hour of a forecast: when ("Now", "14"), its icon, its chance of
+/// rain or snow in percent where worth saying, and its temperature.
+pub struct Hour {
+    pub at: Words,
+    pub icon: Icon,
+    pub wet: Option<u8>,
+    pub degrees: Option<i64>,
+}
+
+/// One day of a forecast: its name, its icon, its chance of rain or
+/// snow, and its lowest and highest, which place its bar.
+pub struct Ahead {
+    pub day: Words,
+    pub icon: Icon,
+    pub wet: Option<u8>,
+    pub low: i64,
+    pub high: i64,
 }
 
 /// One step on a [`Block::Track`] or in a [`Value::Track`].
@@ -590,9 +668,11 @@ pub enum Target {
 /// nothing of the request: the script asks with the secret in the
 /// frame's own address. `icon` is `None` where the shell can't know it
 /// before the secret is proved (an ask's), which shows an empty slot.
-/// `full` fills a page of its own; `live` is the live view's, which
-/// alone opens a stream (`stream`, before `CARD_JS`) and shows images.
-pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, live: bool) -> Response {
+/// `full` fills a page of its own; `own` says which rules of its own it
+/// carries: the live view's, which alone opens a stream (`stream`,
+/// before `CARD_JS`) and shows images, or a forecast's.
+pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, own: Own) -> Response {
+    let live = own == Own::Live;
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let class = if full { " class=page" } else { "" };
     let shown = icon.unwrap_or(Icon::VerifiedUser);
@@ -602,12 +682,12 @@ pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, live: b
         // Whose it is shows only with the card (FR-031).
         card = card.replacen(&shown.html(), icon::BLANK, 1);
     }
-    // The live view's own rules, after the shared style and before the
-    // operator's.
-    let own = if live {
-        format!("<style>{LIVE_STYLE}</style>")
-    } else {
-        String::new()
+    // The live view's or a forecast's own rules, after the shared style and
+    // before the operator's.
+    let own = match own {
+        Own::Plain => String::new(),
+        Own::Live => format!("<style>{LIVE_STYLE}</style>"),
+        Own::Forecast => format!("<style>{FORECAST_STYLE}</style>"),
     };
     let html = format!(
         "<!doctype html><html lang=en{class}><meta charset=utf-8>\
@@ -649,7 +729,12 @@ mod tests {
     use super::*;
 
     async fn shell_of(icon: Option<Icon>, live: bool) -> (String, String) {
-        let r = shell(icon, Words::new("Memory"), "", false, live);
+        let own = if live { Own::Live } else { Own::Plain };
+        shell_with(icon, own).await
+    }
+
+    async fn shell_with(icon: Option<Icon>, own: Own) -> (String, String) {
+        let r = shell(icon, Words::new("Memory"), "", false, own);
         let csp = r.headers()[axum::http::header::CONTENT_SECURITY_POLICY]
             .to_str()
             .unwrap()
@@ -686,6 +771,82 @@ mod tests {
         // to the next, and the stills must be the same on each.
         assert!(!LIVE_STYLE.contains("filter") && !LIVE_STYLE.contains("blur"));
         assert!(LIVE_STYLE.len() < 1024, "{} bytes", LIVE_STYLE.len());
+    }
+
+    #[tokio::test]
+    async fn only_a_forecast_carries_its_rules_and_nothing_moves_for_reduced_motion() {
+        // specs/097 FR-006, FR-007, SC-002 (ADR 0093 d4, d5): a
+        // forecast's rules are its own, after the shared style; no other
+        // shell holds them, and they fetch nothing.
+        let (csp, fc) = shell_with(Some(Icon::PartlyCloudyDay), Own::Forecast).await;
+        assert!(fc.contains(&format!(
+            "<style>{STYLE}</style><style>{FORECAST_STYLE}</style><link rel=stylesheet href=/theme.css>"
+        )));
+        assert!(!csp.contains("img-src") && !csp.contains("ws:"), "{csp}");
+        let (_, other) = shell_with(Some(Icon::Key), Own::Plain).await;
+        assert!(!other.contains(".fc"), "{other}");
+        assert!(!STYLE.contains(".fc"));
+        for no in [
+            "url(",
+            "@import",
+            "@font-face",
+            "<",
+            "expression(",
+            "gradient",
+        ] {
+            assert!(!FORECAST_STYLE.contains(no), "{no}");
+        }
+        assert!(
+            FORECAST_STYLE.len() < 4 * 1024,
+            "{} bytes",
+            FORECAST_STYLE.len()
+        );
+        // The theme's own surface and text: no background of its own.
+        assert!(!FORECAST_STYLE.contains(".fc{background"));
+        // Every place a bar can start and end.
+        for n in 0..=20 {
+            assert!(
+                FORECAST_STYLE.contains(&format!(".f{n}{{--f:{}%}}", n * 5)),
+                "f{n}"
+            );
+            if n > 0 {
+                assert!(
+                    FORECAST_STYLE.contains(&format!(".t{n}{{--t:{}%}}", n * 5)),
+                    "t{n}"
+                );
+            }
+        }
+        // Every animation is inside the one query that lets it run: none
+        // outside it, and none loops.
+        let query = "@media (prefers-reduced-motion:no-preference){";
+        let (outside, inside) = FORECAST_STYLE.split_once(query).expect("the query");
+        let (inside, after) = until_closed(inside);
+        assert!(inside.contains("animation:"), "{inside}");
+        assert!(!inside.contains("infinite"), "{inside}");
+        for part in [outside, after] {
+            assert!(!part.contains("animation:"), "{part}");
+            assert!(!part.contains("transition"), "{part}");
+        }
+        assert_eq!(FORECAST_STYLE.matches(query).count(), 1);
+    }
+
+    /// The text up to the brace that closes the block it starts in, and
+    /// the rest.
+    fn until_closed(s: &str) -> (&str, &str) {
+        let mut depth = 1;
+        for (i, c) in s.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (&s[..i], &s[i + 1..]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (s, "")
     }
 
     #[test]
@@ -770,7 +931,7 @@ mod tests {
             Words::new("Memory"),
             "",
             true,
-            false,
+            Own::Plain,
         );
         let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();

@@ -69,6 +69,15 @@ ICONS = [
     "smart_toy",
     "touch_app",
     "link_off",
+    "partly_cloudy_day",
+    "clear_day",
+    "clear_night",
+    "partly_cloudy_night",
+    "cloud",
+    "foggy",
+    "rainy",
+    "weather_snowy",
+    "thunderstorm",
 ]
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "crates/sesh-gateway/assets"

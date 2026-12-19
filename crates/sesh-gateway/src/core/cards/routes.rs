@@ -25,7 +25,7 @@
 
 use super::model::icon::{FONT, Icon};
 use super::model::words::Words;
-use super::model::{render, shell};
+use super::model::{Own, render, shell};
 use super::{ASK, CONFIRM, CONNECT, CORE, LINK, LIVE, LOGIN};
 use crate::core::kernel::{Kernel, Refused};
 use axum::extract::{Path, Request, State};
@@ -211,28 +211,34 @@ async fn page_shell(
 
 fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
     match (feature, card) {
-        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, false),
+        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, Own::Plain),
         (CORE, LOGIN) => shell(
             Some(Icon::Password),
             Words::new("Login needed"),
             "",
             full,
-            false,
+            Own::Plain,
         ),
         (CORE, CONFIRM) => shell(
             Some(super::confirm::ICON),
             super::confirm::LABEL,
             "",
             full,
-            false,
+            Own::Plain,
         ),
-        (CORE, LINK) => shell(Some(super::link::ICON), super::link::LABEL, "", full, false),
+        (CORE, LINK) => shell(
+            Some(super::link::ICON),
+            super::link::LABEL,
+            "",
+            full,
+            Own::Plain,
+        ),
         (CORE, CONNECT) => shell(
             Some(super::connect::ICON),
             super::connect::LABEL,
             "",
             full,
-            false,
+            Own::Plain,
         ),
         // A live view's shell knows nothing of its session until the
         // secret is proved; its stream comes before the card script.
@@ -241,10 +247,17 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             Words::new("Live view"),
             crate::core::sessions::STREAM_JS,
             full,
-            true,
+            Own::Live,
         ),
         _ => match k.card_decl(feature, card) {
-            Some((_, c)) => shell(Some(c.icon), c.label.clone(), "", full, false),
+            Some((_, c)) => {
+                let own = if c.forecast {
+                    Own::Forecast
+                } else {
+                    Own::Plain
+                };
+                shell(Some(c.icon), c.label.clone(), "", full, own)
+            }
             None => StatusCode::NOT_FOUND.into_response(),
         },
     }
