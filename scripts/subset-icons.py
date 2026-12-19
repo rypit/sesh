@@ -78,6 +78,22 @@ ICONS = [
     "rainy",
     "weather_snowy",
     "thunderstorm",
+    "directions",
+    "directions_car",
+    "directions_walk",
+    "straight",
+    "turn_left",
+    "turn_right",
+    "turn_slight_left",
+    "turn_slight_right",
+    "turn_sharp_left",
+    "turn_sharp_right",
+    "u_turn_left",
+    "roundabout_right",
+    "merge",
+    "fork_left",
+    "fork_right",
+    "flag",
 ]
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "crates/sesh-gateway/assets"

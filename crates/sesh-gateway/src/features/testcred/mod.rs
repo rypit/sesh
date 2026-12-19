@@ -22,6 +22,7 @@ pub const UPSTREAM: Outside = Outside {
     hosts: Hosts::At("http://stub-llm:8000"),
     reply_max: 4096,
     secs: 15,
+    gap_ms: 0,
 };
 
 const NOT_SET: Words = Words::new("The test credential TOKEN is not set.");

@@ -18,6 +18,7 @@ pub const KIWIX: Outside = Outside {
     hosts: Hosts::At("http://kiwix:8080"),
     reply_max: 2 << 20,
     secs: 15,
+    gap_ms: 0,
 };
 
 /// Where the library's articles are.

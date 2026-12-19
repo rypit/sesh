@@ -330,9 +330,24 @@ fn buttons_declared(
     if c.has_forecast() && !decl.forecast {
         return Err("draws a forecast it doesn't declare".into());
     }
+    if c.has_route() && !decl.map {
+        return Err("draws a route it doesn't declare".into());
+    }
     for a in c.actions() {
         // A toggle posts nothing: it shows the group's other face.
         if matches!(a.target, crate::core::cards::model::Target::Toggle) {
+            continue;
+        }
+        // A button that opens an outside address is a declared one
+        // (ADR 0096 d4), and a declared one is drawn so.
+        let out = decl.outs.iter().any(|o| o.verb == a.verb);
+        if out != matches!(a.target, crate::core::cards::model::Target::Out) {
+            return Err(format!(
+                "draws `{}` as opening an outside address, or not, unlike its declaration",
+                a.verb
+            ));
+        }
+        if out {
             continue;
         }
         let opens = decl.opens.iter().any(|o| o.verb == a.verb);
@@ -403,6 +418,34 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                     problems.push(format!(
                         "{}: card {}: button {} names an action it doesn't declare",
                         f.id, c.id, b.verb
+                    ));
+                }
+            }
+            for o in c.outs {
+                if !verbs.insert(o.verb) {
+                    problems.push(format!("{}: card {}: button {} twice", f.id, c.id, o.verb));
+                }
+                if !f.actions.iter().any(|a| a.id == o.action) {
+                    problems.push(format!(
+                        "{}: card {}: button {} names an action it doesn't declare",
+                        f.id, c.id, o.verb
+                    ));
+                }
+                // An origin is https, a host, and its path's start.
+                let fine = |x: &str| {
+                    url::Url::parse(x).is_ok_and(|u| {
+                        u.scheme() == "https"
+                            && u.host_str().is_some_and(|h| !h.is_empty())
+                            && u.query().is_none()
+                            && u.fragment().is_none()
+                            && u.username().is_empty()
+                            && x.len() > "https://".len() + u.host_str().unwrap_or("").len()
+                    })
+                };
+                if o.origins.is_empty() || !o.origins.iter().all(|x| fine(x)) {
+                    problems.push(format!(
+                        "{}: card {}: button {} opens no https origin with a path",
+                        f.id, c.id, o.verb
                     ));
                 }
             }
@@ -1663,6 +1706,8 @@ mod tests {
             opens: &[],
             fixtures: no_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         }],
         // Hooks that try more than their contracts allow: the core holds
         // them to the contract, so the walk finds nothing of theirs.
@@ -1693,18 +1738,21 @@ mod tests {
                 hosts: crate::core::declare::Hosts::At("http://twice:8080"),
                 reply_max: 1024,
                 secs: 5,
+                gap_ms: 0,
             },
             crate::core::declare::Outside {
                 component: "twice",
                 hosts: crate::core::declare::Hosts::At("ftp://nowhere"),
                 reply_max: 0,
                 secs: 5,
+                gap_ms: 0,
             },
             crate::core::declare::Outside {
                 component: "nominatim",
                 hosts: crate::core::declare::Hosts::At("http://elsewhere:8080"),
                 reply_max: 1024,
                 secs: 5,
+                gap_ms: 0,
             },
         ],
         credentials: &[crate::core::declare::Credential {
@@ -1963,6 +2011,8 @@ mod tests {
             opens: &[],
             fixtures: no_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         };
         assert_eq!(
             buttons_declared(&decl, &drawn()).unwrap_err(),
@@ -1972,6 +2022,81 @@ mod tests {
         buttons_declared(&decl, &drawn()).unwrap();
         // Declaring one and drawing none is no harm.
         buttons_declared(&decl, &Card::new(Icon::Key, "Key")).unwrap();
+    }
+
+    #[test]
+    fn a_card_that_draws_a_route_undeclared_or_opens_an_undeclared_address_fails() {
+        // specs/098 FR-009, FR-011 (ADR 0095 d2, ADR 0096 d4): its shell
+        // would lack the map; a button that opens an outside address is
+        // one the declaration names, with its origins.
+        use crate::core::cards::model::words::Line;
+        use crate::core::cards::model::{Action, Block, Card, Route, Style, Target};
+        use crate::core::cards::{CardDecl, Lifetime, Out};
+        use crate::core::declare::Icon;
+        let drawn = |button: &'static str| {
+            Card::new(Icon::Directions, "Directions")
+                .with(Block::Route(Route {
+                    to: crate::core::cards::model::words::Outside::new("Library", 100),
+                    under: Line::new(),
+                    minutes: 14,
+                    icon: Icon::DirectionsCar,
+                    said: Line::new(),
+                    quiet: None,
+                    line: vec![(10.0, 59.0)],
+                    dotted: false,
+                    steps_title: Words::new("No steps"),
+                    steps: vec![],
+                    open: false,
+                }))
+                .with(Block::Buttons {
+                    actions: vec![Action {
+                        verb: button,
+                        label: Words::new("Waze"),
+                        style: Style::Alt,
+                        target: Target::Out,
+                    }],
+                    expires: None,
+                })
+        };
+        let mut decl = CardDecl {
+            id: "route",
+            icon: Icon::Directions,
+            label: Words::new("Directions"),
+            lifetime: Lifetime(60),
+            draw: bad_draw,
+            buttons: &[],
+            opens: &[],
+            fixtures: no_fixtures,
+            forecast: false,
+            map: false,
+            outs: &[Out {
+                verb: "waze",
+                action: "open",
+                origins: &["https://waze.com/ul"],
+            }],
+        };
+        assert_eq!(
+            buttons_declared(&decl, &drawn("waze")).unwrap_err(),
+            "draws a route it doesn't declare"
+        );
+        decl.map = true;
+        buttons_declared(&decl, &drawn("waze")).unwrap();
+        assert_eq!(
+            buttons_declared(&decl, &drawn("elsewhere")).unwrap_err(),
+            "draws `elsewhere` as opening an outside address, or not, unlike its declaration"
+        );
+        // A declared opener drawn as a plain button is no opener.
+        let mut card = drawn("waze");
+        if let Some(Block::Buttons { actions, .. }) = card.blocks.last_mut() {
+            actions[0].target = Target::Post {
+                path: "act",
+                collect: &[],
+            };
+        }
+        assert_eq!(
+            buttons_declared(&decl, &card).unwrap_err(),
+            "draws `waze` as opening an outside address, or not, unlike its declaration"
+        );
     }
 
     #[tokio::test]

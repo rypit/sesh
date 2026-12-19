@@ -650,6 +650,11 @@ pub struct Outside {
     pub reply_max: usize,
     /// A request's whole time.
     pub secs: u64,
+    /// The least time between two requests to it, across the install,
+    /// in milliseconds: a public service's own rule (Nominatim's and
+    /// OSRM's one a second; ADR 0094). Kept only at its declared
+    /// default address; `0` for none.
+    pub gap_ms: u64,
 }
 
 /// Which hosts an outside service is.

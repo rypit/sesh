@@ -48,6 +48,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
 | `weather` | the forecast from Open-Meteo, for a place, by its name or coordinates, shown on a card when the person asked: now, the next hours and the days | |
 | `places` | find a place by name, or places of a kind near a place, by its name or coordinates (Nominatim) | |
+| `directions` | a route by car or on foot between two places, from OpenStreetMap's public OSRM servers (no key), shown on a card when you asked: the minutes, a map you can move, the steps, and buttons to open it in Apple Maps, Google Maps or Waze | |
 | `news` | read the RSS and Atom feeds you follow (Miniflux) | following a new feed |
 | `docs` | find and read your documents in Paperless-ngx, and file a PDF or an image among them | |
 | `files` | read files you attach in the chat, make a text file, a PDF or a spreadsheet, and hand files back as cards | |

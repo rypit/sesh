@@ -395,6 +395,8 @@ pub(crate) static PROBE: Feature = Feature {
             opens: &[],
             fixtures: items_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         },
         CardDecl {
             id: "other",
@@ -410,6 +412,8 @@ pub(crate) static PROBE: Feature = Feature {
             opens: &[],
             fixtures: one_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         },
     ],
     hooks: Hooks {
@@ -473,12 +477,14 @@ pub(crate) static PROBE: Feature = Feature {
             hosts: Hosts::At("http://probe-service:8080"),
             reply_max: 4096,
             secs: 5,
+            gap_ms: 0,
         },
         Service {
             component: "probe-web",
             hosts: Hosts::Public,
             reply_max: 4096,
             secs: 5,
+            gap_ms: 0,
         },
     ],
     credentials: &[

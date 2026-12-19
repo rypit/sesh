@@ -23,6 +23,8 @@ pub const NOMINATIM: Outside = Outside {
     hosts: Hosts::At("https://nominatim.openstreetmap.org"),
     reply_max: 2 << 20,
     secs: 15,
+    // Its usage policy: at most one request a second (ADR 0094).
+    gap_ms: 1000,
 };
 
 const FAILED: Words = Words::new("The map service answered with an error; nothing was found.");

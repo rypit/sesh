@@ -21,6 +21,7 @@ pub const PAGES: Outside = Outside {
     hosts: Hosts::Public,
     reply_max: 2 << 20,
     secs: 20,
+    gap_ms: 0,
 };
 
 /// A digest of a page's text, with runs of whitespace as one space, so a

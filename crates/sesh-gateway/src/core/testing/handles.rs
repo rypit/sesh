@@ -113,6 +113,7 @@ static KIT: Feature = Feature {
         hosts: Hosts::At("http://kit-service:8080"),
         reply_max: 64,
         secs: 5,
+        gap_ms: 0,
     }],
     credentials: &[],
     purposes: &[&LATER],

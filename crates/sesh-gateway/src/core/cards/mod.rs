@@ -27,6 +27,7 @@ pub mod confirm;
 pub mod connect;
 pub mod link;
 pub mod login;
+pub mod map;
 pub mod model;
 pub mod routes;
 
@@ -84,6 +85,26 @@ pub struct CardDecl {
     /// carries the forecast's rules. A card that draws one and doesn't
     /// say so fails the walk.
     pub forecast: bool,
+    /// It draws a route (`Block::Route`; specs/098, ADR 0095): its shell
+    /// carries the route's rules and the map. A card that draws one and
+    /// doesn't say so fails the walk.
+    pub map: bool,
+    /// The buttons that open an outside address (`Target::Out`; ADR
+    /// 0096): each runs its action as the person, and the address it
+    /// answers is opened only under one of its origins.
+    pub outs: &'static [Out],
+}
+
+/// A button that opens an outside address on the person's press: the
+/// `verb` its button sends, the action of the same feature that answers
+/// the address (`{"address": "https://…"}`), and the origins the
+/// address must start with, each `https` with its path's start
+/// (`https://maps.apple.com/`).
+#[derive(Clone, Copy, Debug)]
+pub struct Out {
+    pub verb: &'static str,
+    pub action: &'static str,
+    pub origins: &'static [&'static str],
 }
 
 /// A card's `draw`.
@@ -662,6 +683,30 @@ impl Kernel {
                 })?;
             return Ok(Acted::Open(link));
         }
+        // A button that opens an outside address (ADR 0096): its action,
+        // run as the person, answers the address, opened only under one
+        // of the button's declared origins. Never audited or logged.
+        if let Some(out) = c.outs.iter().find(|x| x.verb == verb) {
+            let a = f
+                .actions
+                .iter()
+                .find(|a| a.id == out.action)
+                .ok_or_else(|| Refused {
+                    status: 400,
+                    message: "This card has no such button.".into(),
+                })?;
+            let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone()));
+            // It is told the card's `about` and the button pressed, and
+            // nothing the page sent.
+            let mut args = serde_json::Map::new();
+            if let Some(about) = &o.about {
+                args.insert("about".into(), json!(about));
+            }
+            args.insert("verb".into(), json!(verb));
+            let done = self.act(&who, f.id, a.id, Value::Object(args)).await?;
+            let address = done.result["address"].as_str().unwrap_or_default();
+            return out_address(out.origins, address).map(Acted::Out);
+        }
         let Some(b) = c.buttons.iter().find(|b| b.verb == verb) else {
             return Err(Refused {
                 status: 400,
@@ -676,27 +721,9 @@ impl Kernel {
                 status: 400,
                 message: "This card has no such button.".into(),
             })?;
-        let schema = a.run.input().unwrap_or(Value::Null);
-        let declared = schema["properties"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let mut args = serde_json::Map::new();
-        if let Some(sent) = sent.as_object() {
-            for (k, v) in sent {
-                if declared.contains_key(k) && !matches!(k.as_str(), "about" | "secret" | "action")
-                {
-                    args.insert(k.clone(), v.clone());
-                }
-            }
-        }
-        if declared.contains_key("about")
-            && let Some(about) = &o.about
-        {
-            args.insert("about".into(), json!(about));
-        }
+        let args = button_args(a, o, sent);
         let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone()));
-        let done = self.act(&who, f.id, a.id, Value::Object(args)).await?;
+        let done = self.act(&who, f.id, a.id, args).await?;
         // An action that asks the person for a login (replacing one) puts
         // the credential card in this one's place.
         if let Some(host) = done.effects.iter().find_map(|e| match e {
@@ -744,6 +771,57 @@ impl Kernel {
         Ok(c.query_one_core("SELECT card_grants_prune() AS n", &[])
             .await?
             .get("n"))
+    }
+}
+
+/// A button's arguments: what the card sent that its action declares,
+/// never `about`, `secret` or `action`, and the grant's own `about`
+/// where the action takes one.
+fn button_args(a: &crate::core::declare::Action, o: &Opened, sent: &Value) -> Value {
+    let schema = a.run.input().unwrap_or(Value::Null);
+    let declared = schema["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut args = serde_json::Map::new();
+    if let Some(sent) = sent.as_object() {
+        for (k, v) in sent {
+            if declared.contains_key(k) && !matches!(k.as_str(), "about" | "secret" | "action") {
+                args.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    if declared.contains_key("about")
+        && let Some(about) = &o.about
+    {
+        args.insert("about".into(), json!(about));
+    }
+    Value::Object(args)
+}
+
+/// What a card can't open.
+pub const CANT_OPEN: &str = "This card can't open that.";
+
+/// The outside address a button may open (ADR 0096 d2): `https`, with
+/// no login, starting with one of the button's declared origins. Else
+/// refused, the address said nowhere.
+pub fn out_address(origins: &[&str], address: &str) -> Result<String, Refused> {
+    let refused = || Refused {
+        status: 502,
+        message: CANT_OPEN.into(),
+    };
+    let u = url::Url::parse(address).map_err(|_| refused())?;
+    let fine = u.scheme() == "https"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.as_str() == address
+        && origins
+            .iter()
+            .any(|o| o.starts_with("https://") && address.starts_with(o));
+    if fine {
+        Ok(address.to_string())
+    } else {
+        Err(refused())
     }
 }
 
@@ -1155,6 +1233,8 @@ pub fn gallery_page(shot: &Shot, font: &[u8]) -> String {
     let own = match shot.streamed {
         Some(_) => format!("<style>{}</style>", model::LIVE_STYLE),
         None if shot.card.has_forecast() => format!("<style>{}</style>", model::FORECAST_STYLE),
+        // A route's stills: its rules, and no script, so the plain line.
+        None if shot.card.has_route() => format!("<style>{}</style>", model::ROUTE_STYLE),
         None => String::new(),
     };
     let still = format!("{own}{still}{pointer}");

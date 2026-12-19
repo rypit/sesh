@@ -174,6 +174,7 @@ fn block(b: &Block, ck: Ck) -> String {
             ps.iter().map(|p| pick(p, ck)).collect::<String>()
         ),
         Block::Forecast(f) => forecast(f, ck),
+        Block::Route(r) => route(r, ck),
     }
 }
 
@@ -277,6 +278,129 @@ fn forecast(f: &Forecast, ck: Ck) -> String {
     }
     if !f.source.is_empty() {
         out.push_str(&format!("<p class=src>{}</p>", f.source.html_at(ck)));
+    }
+    out.push_str("</div>");
+    out
+}
+
+/// A route's box: 320 by 180, with a margin of 16 round its line.
+const MAP_W: f64 = 320.0;
+const MAP_H: f64 = 180.0;
+const MAP_PAD: f64 = 16.0;
+
+/// A route's line, (longitude, latitude), in the box: Web Mercator, north
+/// up, fitted to the box less its margin and centred. One point, or
+/// none, is the middle.
+fn fit(line: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let merc = |(lon, lat): (f64, f64)| {
+        let lat = lat.clamp(-85.0, 85.0).to_radians();
+        (
+            lon,
+            (std::f64::consts::FRAC_PI_4 + lat / 2.0)
+                .tan()
+                .ln()
+                .to_degrees(),
+        )
+    };
+    let pts: Vec<(f64, f64)> = line.iter().copied().map(merc).collect();
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for &(x, y) in &pts {
+        (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+    }
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let (w, h) = (MAP_W - 2.0 * MAP_PAD, MAP_H - 2.0 * MAP_PAD);
+    let scale = match (dx > 0.0, dy > 0.0) {
+        (true, true) => (w / dx).min(h / dy),
+        (true, false) => w / dx,
+        (false, true) => h / dy,
+        (false, false) => 0.0,
+    };
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    pts.into_iter()
+        .map(|(x, y)| {
+            (
+                MAP_W / 2.0 + (x - cx) * scale,
+                MAP_H / 2.0 - (y - cy) * scale,
+            )
+        })
+        .collect()
+}
+
+/// How long, large: "<b>14</b> min", "<b>1</b> h <b>25</b> min",
+/// "<b>2</b> h". Numbers and the gateway's own two words.
+fn duration(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("<b>{m}</b> min"),
+        (h, 0) => format!("<b>{h}</b> h"),
+        (h, m) => format!("<b>{h}</b> h <b>{m}</b> min"),
+    }
+}
+
+/// A route (specs/098): where to and from, the minutes beside the mode's
+/// icon, a line of words and a quiet one, the map's box holding the plain
+/// line, and the steps under a fold. The box's `data-line` holds the
+/// line's numbers for the map's script (ADR 0095): numbers alone, as is
+/// every attribute here; no address, no style attribute.
+fn route(r: &Route, ck: Ck) -> String {
+    let mut out = format!("<div class=rt><p class=to>{}</p>", r.to.html());
+    if !r.under.is_empty() {
+        out.push_str(&format!("<p class=under>{}</p>", r.under.html_at(ck)));
+    }
+    out.push_str(&format!(
+        "<div class=now><p class=dur>{}</p>{}</div>",
+        duration(r.minutes),
+        r.icon.html()
+    ));
+    if !r.said.is_empty() {
+        out.push_str(&format!("<p class=said>{}</p>", r.said.html_at(ck)));
+    }
+    if let Some(q) = &r.quiet {
+        out.push_str(&format!("<p class=quiet>{}</p>", q.html_at(ck)));
+    }
+    if !r.line.is_empty() {
+        let line: Vec<String> = r
+            .line
+            .iter()
+            .map(|(lon, lat)| format!("{lon:.5},{lat:.5}"))
+            .collect();
+        let pts = fit(&r.line);
+        let points: Vec<String> = pts.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
+        let (a, b) = (pts[0], pts[pts.len() - 1]);
+        let walk = if r.dotted { " data-walk" } else { "" };
+        let class = if r.dotted { " class=walk" } else { "" };
+        out.push_str(&format!(
+            "<div class=map data-line=\"{}\"{walk}><svg viewBox=\"0 0 {MAP_W} {MAP_H}\" aria-hidden=true{class}>\
+<polyline class=ln points=\"{}\"></polyline><circle class=a cx={:.1} cy={:.1} r=6></circle>\
+<circle class=b cx={:.1} cy={:.1} r=6></circle></svg></div>",
+            line.join(" "),
+            points.join(" "),
+            a.0,
+            a.1,
+            b.0,
+            b.1
+        ));
+    }
+    if !r.steps.is_empty() {
+        let mut inner = String::from("<ol class=turns>");
+        for t in &r.steps {
+            let far = t
+                .far
+                .as_ref()
+                .map(|w| format!("<small>{}</small>", w.html_at(ck)))
+                .unwrap_or_default();
+            inner.push_str(&format!(
+                "<li>{}<span>{}</span>{far}</li>",
+                t.icon.html(),
+                t.said.html_at(ck)
+            ));
+        }
+        inner.push_str("</ol>");
+        out.push_str(&details(
+            "steps",
+            r.open,
+            &r.steps_title.html_at(ck),
+            &inner,
+        ));
     }
     out.push_str("</div>");
     out
@@ -590,7 +714,7 @@ pub(crate) fn check(html: &str) -> Result<(), String> {
     const TAGS: &[&str] = &[
         "div", "p", "h1", "h2", "b", "small", "span", "bdi", "details", "summary", "dl", "dt",
         "dd", "ol", "li", "label", "input", "textarea", "button", "pre", "code", "time", "img",
-        "mark", "sup", "br",
+        "mark", "sup", "br", "svg", "polyline", "circle",
     ];
     const ATTRS: &[&str] = &[
         "id",
@@ -610,6 +734,12 @@ pub(crate) fn check(html: &str) -> Result<(), String> {
         "alt",
         "hidden",
         "aria-hidden",
+        // A route's plain line (specs/098): numbers alone.
+        "viewbox",
+        "points",
+        "cx",
+        "cy",
+        "r",
     ];
     let lower = html.to_ascii_lowercase();
     for bad in ["<a ", "<a>", "<script", "javascript:"] {
@@ -1134,6 +1264,145 @@ data-style=relative>in 15 minutes</time></p>"
             let html = one(Block::Forecast(a_forecast(Some(&h))));
             check(&html).unwrap();
         }
+    }
+
+    fn a_route(to: &str, road: &str) -> Route {
+        Route {
+            to: Outside::new(to, 200),
+            under: Line::from(Outside::new("120 Oak Ave", 200))
+                .then(" · from ")
+                .then(Outside::new("418 Elm St", 200)),
+            minutes: 14,
+            icon: Icon::DirectionsCar,
+            said: Line::from("4.2 mi · Driving"),
+            quiet: Some(Line::from("No live traffic")),
+            // Two points north, then two east.
+            line: vec![(10.0, 59.0), (10.0, 59.01), (10.02, 59.01)],
+            dotted: false,
+            steps_title: Words::new("2 steps"),
+            steps: vec![
+                Turn {
+                    icon: Icon::Straight,
+                    said: Line::from("Head north on ").then(Outside::new(road, 200)),
+                    far: Some(Words::new("0.9 mi")),
+                },
+                Turn {
+                    icon: Icon::Flag,
+                    said: Line::from("Arrive"),
+                    far: None,
+                },
+            ],
+            open: false,
+        }
+    }
+
+    #[test]
+    fn a_route_draws_its_places_its_minutes_its_line_and_its_steps() {
+        // specs/098 FR-008 (plan D9): the places through the one escape,
+        // the minutes large, the line as an SVG of numbers alone with a
+        // ring where it starts and a dot where it ends, its numbers again
+        // for the map's script, the steps under a fold; no style
+        // attribute, no address, no link.
+        let html = one(Block::Route(a_route("Riverside Library <b>", "Elm St")));
+        check(&html).unwrap();
+        assert!(
+            html.starts_with(
+                "<div class=rt><p class=to><bdi dir=auto>Riverside Library &lt;b&gt;</bdi></p>\
+<p class=under><bdi dir=auto>120 Oak Ave</bdi> · from <bdi dir=auto>418 Elm St</bdi></p>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<div class=now><p class=dur><b>14</b> min</p>{}</div>\
+<p class=said>4.2 mi · Driving</p><p class=quiet>No live traffic</p>",
+                Icon::DirectionsCar.html()
+            )),
+            "{html}"
+        );
+        // The map's box: the line's numbers for the script, and the
+        // plain line, fitted to 320 by 180 with a margin.
+        assert!(
+            html.contains(
+                "<div class=map data-line=\"10.00000,59.00000 10.00000,59.01000 10.02000,59.01000\">\
+<svg viewBox=\"0 0 320 180\" aria-hidden=true><polyline class=ln points=\""
+            ),
+            "{html}"
+        );
+        assert!(html.contains("<circle class=a cx="), "{html}");
+        assert!(html.contains("<circle class=b cx="), "{html}");
+        assert!(!html.contains("data-walk"), "{html}");
+        assert!(
+            html.contains(&format!(
+                "<details data-k=steps><summary>2 steps{}</summary><div class=more-in><ol class=turns>\
+<li>{}<span>Head north on <bdi dir=auto>Elm St</bdi></span><small>0.9 mi</small></li>\
+<li>{}<span>Arrive</span></li></ol></div></details></div>",
+                Icon::ExpandMore.html(),
+                Icon::Straight.html(),
+                Icon::Flag.html()
+            )),
+            "{html}"
+        );
+        for bad in ["style=", "href", "src=", "http", "<a"] {
+            assert!(!html.contains(bad), "{bad}: {html}");
+        }
+        // Past an hour, hours and minutes; on foot, dotted; no steps, no
+        // fold; open, open.
+        let mut r = a_route("Library", "Elm St");
+        r.minutes = 85;
+        r.dotted = true;
+        r.quiet = None;
+        r.open = true;
+        let html = one(Block::Route(r));
+        assert!(
+            html.contains("<p class=dur><b>1</b> h <b>25</b> min</p>"),
+            "{html}"
+        );
+        assert!(html.contains(" data-walk>"), "{html}");
+        assert!(
+            html.contains("<svg viewBox=\"0 0 320 180\" aria-hidden=true class=walk>"),
+            "{html}"
+        );
+        assert!(html.contains("<details data-k=steps open>"), "{html}");
+        assert!(!html.contains("quiet"), "{html}");
+        let mut r = a_route("Library", "Elm St");
+        r.minutes = 120;
+        r.steps.clear();
+        let html = one(Block::Route(r));
+        assert!(html.contains("<p class=dur><b>2</b> h</p>"), "{html}");
+        assert!(!html.contains("<details"), "{html}");
+        // Hostile places and roads are text.
+        for h in crate::core::cards::model::hostile_texts() {
+            check(&one(Block::Route(a_route(&h, &h)))).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_routes_line_fits_its_box_and_keeps_its_shape() {
+        // plan D9: Web Mercator into 320 by 180 less a margin of 16, its
+        // longer side filling the box and the other centred; one point,
+        // or none, in the middle.
+        let pts = fit(&[(10.0, 59.0), (10.0, 59.01), (10.02, 59.01)]);
+        let (xs, ys): (Vec<f64>, Vec<f64>) = pts.iter().copied().unzip();
+        let (x0, x1) = (
+            xs.iter().cloned().fold(f64::MAX, f64::min),
+            xs.iter().cloned().fold(f64::MIN, f64::max),
+        );
+        let (y0, y1) = (
+            ys.iter().cloned().fold(f64::MAX, f64::min),
+            ys.iter().cloned().fold(f64::MIN, f64::max),
+        );
+        assert!(x0 >= 16.0 - 1e-9 && x1 <= 304.0 + 1e-9, "{pts:?}");
+        assert!(y0 >= 16.0 - 1e-9 && y1 <= 164.0 + 1e-9, "{pts:?}");
+        // North is up: the start is below the second point.
+        assert!(pts[0].1 > pts[1].1, "{pts:?}");
+        // One side fills its span.
+        assert!(
+            (x1 - x0 - 288.0).abs() < 1e-6 || (y1 - y0 - 148.0).abs() < 1e-6,
+            "{pts:?}"
+        );
+        assert_eq!(fit(&[(5.0, 5.0)]), vec![(160.0, 90.0)]);
+        assert!(fit(&[]).is_empty());
     }
 
     #[test]
