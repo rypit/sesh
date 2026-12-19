@@ -11,7 +11,7 @@
 .rt .a{fill:var(--bg);stroke:var(--rl);stroke-width:3}.rt .b{fill:var(--rl);stroke:var(--bg);stroke-width:2}
 .rt .gl{position:absolute;inset:0}.rt .maplibregl-ctrl-group{background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:none}
 .rt .maplibregl-ctrl-group button+button{border-top-color:var(--line)}@media (prefers-color-scheme:dark){.rt .maplibregl-ctrl-icon{filter:invert(1)}}
-.rt .maplibregl-ctrl-attrib{font-size:11px;background:transparent;color:var(--muted)}
+.rt .map .credit{position:absolute;right:0;bottom:0;padding:2px 8px;font-size:10px;line-height:16px;color:var(--muted);background:var(--bg);border-top-left-radius:8px;opacity:.85}
 .rt~.row{margin-top:16px}.rt~.row button{flex:1 1 0}.rt details{margin-top:14px}.rt ol{list-style:none;margin:0;padding:0}
 .rt .turns li{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:10px;min-height:48px;border-top:1px solid var(--line)}.rt .turns li:first-child{border-top:0}
 .rt .turns .ico{font-size:22px;margin:0;vertical-align:0;color:var(--fg)}.rt .turns small{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}

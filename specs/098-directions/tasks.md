@@ -49,6 +49,6 @@ description: "Task list for spec 098: directions, with a map card"
 - [x] T022 `dir/cards.rs` fixtures: a drive, its steps open, a walk, a route with no steps; `every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (FR-015).
 - [x] T023 `make screenshots`: `docs/screenshots/cards/directions/`; every other picture unchanged (SC-001, SC-002).
 - [x] T024 The words: `docs/architecture/solutions-architecture.md` (the directions row, the card model, the map), its diagram, `README.md`, `AGENTS.md`, `contracts/feature.md` and the `create-feature` skill (a card that draws a map, a card that opens an outside address, a paced service), `ledger/checks.md`, `docs/decisions/README.md`.
-- [ ] T025 `make check`; the conformance walk untouched but for T010's and T011's checks.
-- [ ] T026 CI: `card-screenshots`, `household_stack`, `eval_stack`.
+- [x] T025 `make check`; the conformance walk untouched but for T010's and T011's checks.
+- [x] T026 CI: `card-screenshots`, `household_stack`, `eval_stack`.
 - [ ] T027 The owner: try it on a real install against FOSSGIS, OpenFreeMap and Nominatim themselves (unreachable from where this was written), and decide the choices in the spec's Assumptions.

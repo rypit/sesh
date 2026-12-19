@@ -50,7 +50,10 @@ shell is the one that carries more, for its stream (ADR 0077).
    coordinates and whether it is a walk. It draws OpenFreeMap's
    Positron or Dark by the person's theme, fits the route, keeps north
    up, takes no scroll-wheel zoom (the chat scrolls), and on any error
-   before the map is ready leaves the plain line.
+   before the map is ready leaves the plain line. It turns MapLibre's
+   attribution control off, because that control writes the style's
+   attribution into the page as HTML (words, and links, from outside);
+   the credit is the script's own fixed text, set as text.
 6. **What leaves**: the map's area and zoom, from the person's own
    browser to OpenFreeMap, when the card is seen. The home server
    fetches no tile.

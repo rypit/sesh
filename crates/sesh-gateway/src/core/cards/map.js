@@ -48,7 +48,9 @@ function draw(box) {
       pitchWithRotate: false,
       touchPitch: false,
       maxPitch: 0,
-      attributionControl: { compact: true },
+      // No attribution control: it draws the style's own attribution as
+      // HTML, words from outside. The credit is fixed, below.
+      attributionControl: false,
     });
   } catch (e) {
     fail();
@@ -80,6 +82,10 @@ function draw(box) {
         'circle-stroke-width': ['case', ['get', 'start'], 3, 2],
       },
     });
+    const credit = document.createElement('p');
+    credit.className = 'credit';
+    credit.textContent = '© OpenFreeMap © OpenMapTiles © OpenStreetMap';
+    box.append(credit);
     box.classList.add('on');
   });
 }

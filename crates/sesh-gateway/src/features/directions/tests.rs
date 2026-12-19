@@ -529,3 +529,37 @@ async fn a_person_past_the_days_routes_is_refused_before_any_call() {
     let left = w.db.admin_rows("SELECT owner FROM directions_asked").await;
     assert!(left.is_empty());
 }
+
+#[test]
+fn under_a_place_is_its_street_address_or_nothing() {
+    // specs/098 FR-008: a place's other parts are districts and wards as
+    // often as towns, so the line under its name gives only a street
+    // address, when the place has one.
+    use super::cards::card;
+    use super::client::Found;
+    use super::store::Shown;
+    let found = || Found {
+        metres: 1000.0,
+        seconds: 120.0,
+        steps: vec![],
+        line: vec![(-77.0, 38.9), (-77.01, 38.89)],
+    };
+    let under = |to: &str| {
+        let shown = Shown {
+            to: to.into(),
+            from: "Union Station, Washington, United States".into(),
+            found: found(),
+        };
+        let html = crate::core::cards::model::render::card(&card(&shown, false, true, 0, 0));
+        let at = html.find("<p class=under>").unwrap();
+        html[at..at + html[at..].find("</p>").unwrap() + 4].to_string()
+    };
+    assert_eq!(
+        under("Lincoln Memorial, Ward 2, Washington, District of Columbia, United States"),
+        "<p class=under>from <bdi dir=auto>Union Station</bdi></p>"
+    );
+    assert_eq!(
+        under("Riverside Library, 120, Oak Avenue, Springfield, United States"),
+        "<p class=under><bdi dir=auto>120 Oak Avenue</bdi> · from <bdi dir=auto>Union Station</bdi></p>"
+    );
+}

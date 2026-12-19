@@ -98,8 +98,14 @@ pub fn card(s: &Shown, walk: bool, imperial: bool, made: i64, now: i64) -> Card 
     let to = parts(&s.to);
     let heading = to.first().cloned().unwrap_or_default();
     let mut under = Line::new();
-    if let Some(near) = to.get(1) {
-        under = under.then(Outside::new(near, 200)).then(" · ");
+    // Under the name, its street address when it has one: a place's
+    // other parts are districts and wards as often as towns.
+    if let Some(street) = to
+        .iter()
+        .skip(1)
+        .find(|p| p.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        under = under.then(Outside::new(street, 200)).then(" · ");
     }
     under = under.then("from ").then(Outside::new(&short(&s.from), 200));
     let (mode, icon) = if walk {

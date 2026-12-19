@@ -96,7 +96,9 @@ mod tests {
     fn the_map_script_reads_the_cards_numbers_and_names_no_address() {
         // ADR 0095 d5: the script holds no address of its own (the shell
         // gives it the styles), writes no markup from a card's text, and
-        // takes no scroll-wheel zoom or rotation.
+        // takes no scroll-wheel zoom or rotation. Nor does MapLibre write
+        // the style's attribution, HTML from outside: the credit is the
+        // script's own fixed text.
         for no in [
             "http",
             "innerHTML",
@@ -115,6 +117,8 @@ mod tests {
             "STYLES.dark",
             "STYLES.light",
             "NavigationControl",
+            "attributionControl: false",
+            "textContent = '© OpenFreeMap © OpenMapTiles © OpenStreetMap'",
         ] {
             assert!(MAP_JS.contains(yes), "{yes}");
         }
