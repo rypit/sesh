@@ -29,6 +29,7 @@ pub const MINIFLUX: Outside = Outside {
     hosts: Hosts::At("http://miniflux:8080"),
     reply_max: 2 << 20,
     secs: 35,
+    gap_ms: 0,
 };
 
 /// The install's credential: the password of Miniflux's admin account.

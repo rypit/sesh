@@ -26,6 +26,12 @@ use words::{Clock, Host, Line, Outside, Time, Words};
 /// unlayered; its mixes are in a layer so they lose to them.
 pub const STYLE: &str = include_str!("style.css");
 
+/// How tall a card may be, in CSS pixels, at a phone's width (the
+/// gallery's 358): one phone screen with the chat's own bar and box
+/// around it (specs/101). Every card as first drawn fits in it; what
+/// the person opens (a fold, a long list scrolled) may go past it.
+pub const PHONE_HEIGHT: u32 = 600;
+
 /// The live view's own rules, as it has a script of its own: the pointer
 /// drawn over its picture and the ring of a click (specs/049, ADR 0050
 /// d6). Carried only where a live view is: its shell, its larger window
@@ -39,6 +45,17 @@ pub const LIVE_STYLE: &str = include_str!("live.css");
 /// for them.
 pub const FORECAST_STYLE: &str = include_str!("forecast.css");
 
+/// A route's own rules (specs/098, ADR 0095): its layout, its icons, the
+/// map's box and its plain line. Carried only by a card declared to draw
+/// a map (`CardDecl::map`): its shell, with the map's files, and its
+/// stills. No other card pays for them.
+pub const ROUTE_STYLE: &str = include_str!("route.css");
+
+/// A job's list's own rules (specs/100): what changes by kind, and the
+/// rows, one line each, in a box that scrolls. Carried by an ask's shell,
+/// since a list is an ask, and by a list's stills. No other card pays.
+pub const LIST_STYLE: &str = include_str!("list.css");
+
 /// The rules a card's shell carries beyond the shared style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Own {
@@ -48,6 +65,11 @@ pub enum Own {
     Live,
     /// A forecast's ([`FORECAST_STYLE`]).
     Forecast,
+    /// A route's ([`ROUTE_STYLE`]), with the map's files and script
+    /// (ADR 0095).
+    Map,
+    /// An ask's: a list's ([`LIST_STYLE`]).
+    Ask,
 }
 
 /// The theme variables a card's style reads from Open WebUI's, by name.
@@ -151,15 +173,34 @@ impl Card {
     /// Whether it draws a forecast, anywhere: then its page needs the
     /// forecast's rules.
     pub fn has_forecast(&self) -> bool {
-        fn walk(bs: &[Block]) -> bool {
-            bs.iter().any(|b| match b {
-                Block::Forecast(_) => true,
-                Block::Details { blocks, .. } => walk(blocks),
-                Block::Group { blocks, edit, .. } => walk(blocks) || walk(edit),
-                _ => false,
+        self.has(&|b| matches!(b, Block::Forecast(_)))
+    }
+
+    /// Whether it draws a list's rows, anywhere: then its still needs
+    /// the list's rules.
+    pub fn has_ticks(&self) -> bool {
+        self.has(&|b| matches!(b, Block::Ticks { .. }))
+    }
+
+    /// Whether it draws a route, anywhere: then its page needs the
+    /// route's rules and the map (ADR 0095).
+    pub fn has_route(&self) -> bool {
+        self.has(&|b| matches!(b, Block::Route(_)))
+    }
+
+    fn has(&self, is: &dyn Fn(&Block) -> bool) -> bool {
+        fn walk(bs: &[Block], is: &dyn Fn(&Block) -> bool) -> bool {
+            bs.iter().any(|b| {
+                is(b)
+                    || match b {
+                        Block::Details { blocks, .. } => walk(blocks, is),
+                        Block::Group { blocks, edit, .. } => walk(blocks, is) || walk(edit, is),
+                        Block::Scroll(blocks) => walk(blocks, is),
+                        _ => false,
+                    }
             })
         }
-        walk(&self.blocks)
+        walk(&self.blocks, is)
     }
 
     /// Every action anywhere on the card, in order: what the core checks
@@ -178,6 +219,7 @@ impl Card {
                         walk(blocks, out);
                         walk(edit, out);
                     }
+                    Block::Scroll(blocks) => walk(blocks, out),
                     Block::Buttons { actions, .. } => out.extend(actions.iter()),
                     _ => {}
                 }
@@ -239,6 +281,11 @@ pub enum Block {
         blocks: Vec<Block>,
         edit: Vec<Block>,
     },
+    /// Blocks that can run long (a list of things, each with its
+    /// buttons), in a box that scrolls once it is taller than its share
+    /// of a phone's screen, so the card still fits one (specs/101). On a
+    /// person's own page it has no bound.
+    Scroll(Vec<Block>),
     /// Actions. With a `Style::Main` among them, the card's decision:
     /// set apart from the content, full width on a phone.
     Buttons {
@@ -263,9 +310,22 @@ pub enum Block {
     /// choices and its standing rule's scope): each control's name and
     /// values are the gateway's, never the text beside them.
     Pick(Vec<Pick>),
+    /// Many things to tick (a job's list, specs/100): what they change,
+    /// counted by kind, then each on one line in a box that scrolls.
+    /// Every box has the one name, and its value is the gateway's number
+    /// for the row, never text.
+    Ticks {
+        name: &'static str,
+        heading: Words,
+        tally: Vec<Tally>,
+        rows: Vec<Tick>,
+    },
     /// The weather in one place (specs/097): drawn only on a card
     /// declared to draw one, whose page carries [`FORECAST_STYLE`].
     Forecast(Forecast),
+    /// A route: where to, how long, its line and its steps (specs/098);
+    /// drawn only by a card declared to draw a map.
+    Route(Route),
 }
 
 /// A forecast as a card shows it: the weather in one place now, over the
@@ -290,6 +350,41 @@ pub struct Forecast {
     pub days: Vec<Ahead>,
     /// The quiet line at its foot: whose data, and when it was read.
     pub source: Line,
+}
+
+/// A route as a card shows it (specs/098): where to, and from; how long;
+/// the line it takes; its steps. Every number is the gateway's, typed;
+/// the places and roads are outside text; the icons are the closed set.
+pub struct Route {
+    /// Where to, as a service named it: the heading.
+    pub to: Outside,
+    /// Under it: the rest of where to, and where from.
+    pub under: Line,
+    /// How long, drawn large: "14 min", "1 h 25 min".
+    pub minutes: u32,
+    /// The mode's icon, beside the minutes.
+    pub icon: Icon,
+    /// "4.2 mi · Driving · arrive 10:58 PM".
+    pub said: Line,
+    /// A quiet line: "No live traffic".
+    pub quiet: Option<Line>,
+    /// The line it takes, (longitude, latitude), start first: the plain
+    /// line drawn on the card, and the numbers the map's script reads.
+    pub line: Vec<(f64, f64)>,
+    /// Drawn dotted: on foot.
+    pub dotted: bool,
+    /// The steps' summary ("5 steps") and the steps, folded unless
+    /// `open`.
+    pub steps_title: Words,
+    pub steps: Vec<Turn>,
+    pub open: bool,
+}
+
+/// One step of a route: its arrow, what to do, and how far it goes.
+pub struct Turn {
+    pub icon: Icon,
+    pub said: Line,
+    pub far: Option<Words>,
 }
 
 /// One hour of a forecast: when ("Now", "14"), its icon, its chance of
@@ -524,6 +619,24 @@ pub struct Pick {
     pub input: PickInput,
 }
 
+/// One kind of change a list makes, and how many rows make it.
+pub struct Tally {
+    pub label: Line,
+    pub count: i64,
+    /// A quiet warning beside it: rows to look at first.
+    pub note: Option<Words>,
+}
+
+/// One row of [`Block::Ticks`]: its number, whether it starts ticked,
+/// what it is, what it changes on one quiet line, and a note.
+pub struct Tick {
+    pub value: u32,
+    pub checked: bool,
+    pub title: Line,
+    pub line: Option<Line>,
+    pub note: Option<Words>,
+}
+
 pub enum PickInput {
     Tick {
         checked: bool,
@@ -672,7 +785,7 @@ pub enum Target {
 /// carries: the live view's, which alone opens a stream (`stream`,
 /// before `CARD_JS`) and shows images, or a forecast's.
 pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, own: Own) -> Response {
-    let live = own == Own::Live;
+    let own_is = own;
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let class = if full { " class=page" } else { "" };
     let shown = icon.unwrap_or(Icon::VerifiedUser);
@@ -688,22 +801,31 @@ pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, own: Ow
         Own::Plain => String::new(),
         Own::Live => format!("<style>{LIVE_STYLE}</style>"),
         Own::Forecast => format!("<style>{FORECAST_STYLE}</style>"),
+        Own::Ask => format!("<style>{LIST_STYLE}</style>"),
+        // MapLibre's rules, then the route's over them (ADR 0095 d2).
+        Own::Map => format!("{}<style>{ROUTE_STYLE}</style>", super::map::HEAD),
+    };
+    // A map card's second script, a module with the same nonce.
+    let map = if matches!(own_is, Own::Map) {
+        super::map::script(&nonce)
+    } else {
+        String::new()
     };
     let html = format!(
         "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>{own}\
-<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>",
+<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>{map}",
         label.html()
     );
-    let (connect, images) = if live {
-        (" ws: wss:", " img-src blob:;")
-    } else {
-        ("", "")
+    let (connect, workers, images) = match own_is {
+        Own::Live => (" ws: wss:", "", " img-src blob:;"),
+        Own::Map => (super::map::CONNECT, super::map::WORKER, super::map::IMAGES),
+        Own::Plain | Own::Forecast | Own::Ask => ("", "", ""),
     };
     let policy = format!(
         "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
-connect-src 'self'{connect}; font-src 'self';{images} base-uri 'none'; form-action 'none'"
+connect-src 'self'{connect}; font-src 'self';{workers}{images} base-uri 'none'; form-action 'none'"
     );
     (
         [
@@ -727,6 +849,61 @@ pub use hostile::{HOSTILE, hostile_card, hostile_texts};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every card in the gallery, as first drawn, fits one phone screen
+    /// (specs/101 FR-001): the committed pictures are what the cards
+    /// draw (`make screenshots-check`, CI's `card-screenshots`), so each
+    /// phone picture's height, at scale 2, is the card's. A picture of a
+    /// card with a fold open shows what the person opened to read, and
+    /// a fold is never open as a card is first drawn: it is left out.
+    #[test]
+    fn every_card_fits_one_phone_screen() {
+        let opened: std::collections::HashSet<String> =
+            crate::core::cards::gallery(crate::features::REGISTRY)
+                .iter()
+                .filter(|s| s.html().contains(" open><summary>"))
+                .map(|s| s.stem.clone())
+                .collect();
+        fn pngs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    pngs(&p, out);
+                } else if p.to_string_lossy().contains("-mobile-") {
+                    out.push(p);
+                }
+            }
+        }
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots/cards");
+        let mut all = Vec::new();
+        pngs(&root, &mut all);
+        assert!(all.len() > 100, "{} pictures", all.len());
+        let mut tall = Vec::new();
+        for p in all {
+            let name = p
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let stem = name.split("-mobile-").next().unwrap();
+            if opened.contains(stem) {
+                continue;
+            }
+            let b = std::fs::read(&p).unwrap();
+            assert_eq!(&b[12..16], b"IHDR", "{}", p.display());
+            let height = u32::from_be_bytes(b[20..24].try_into().unwrap()) / 2;
+            if height > PHONE_HEIGHT {
+                tall.push(format!("{name} {height}"));
+            }
+        }
+        tall.sort();
+        assert!(
+            tall.is_empty(),
+            "taller than a phone screen:\n{}",
+            tall.join("\n")
+        );
+    }
 
     async fn shell_of(icon: Option<Icon>, live: bool) -> (String, String) {
         let own = if live { Own::Live } else { Own::Plain };
@@ -771,6 +948,71 @@ mod tests {
         // to the next, and the stills must be the same on each.
         assert!(!LIVE_STYLE.contains("filter") && !LIVE_STYLE.contains("blur"));
         assert!(LIVE_STYLE.len() < 1024, "{} bytes", LIVE_STYLE.len());
+    }
+
+    #[tokio::test]
+    async fn only_a_route_card_carries_the_map_and_its_policy_names_what_it_needs() {
+        // specs/098 FR-009 (ADR 0095 d2, d4): MapLibre's stylesheet, then
+        // the route's rules, after the shared style; a second script, a
+        // module with the shell's own nonce, that imports the gateway's
+        // MapLibre and runs the core's map script; a policy that adds a
+        // worker from the gateway or a data: address, OpenFreeMap's host
+        // and data: and blob: pictures, and nothing else. Every other
+        // shell is as it was.
+        let (csp, page) = shell_with(Some(Icon::Directions), Own::Map).await;
+        let nonce = csp
+            .split("'nonce-")
+            .nth(1)
+            .and_then(|s| s.split('\'').next())
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            csp,
+            format!(
+                "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
+connect-src 'self' https://tiles.openfreemap.org; font-src 'self'; worker-src 'self' data:; \
+img-src data: blob:; base-uri 'none'; form-action 'none'"
+            )
+        );
+        assert!(page.contains(&format!(
+            "<style>{STYLE}</style><link rel=stylesheet href=/card-map/6.23.0/maplibre-gl.css>\
+<style>{ROUTE_STYLE}</style><link rel=stylesheet href=/theme.css>"
+        )));
+        assert!(
+            page.ends_with(&format!(
+                "</script><script type=module nonce={nonce}>\
+import * as maplibregl from \"/card-map/6.23.0/maplibre-gl.mjs\";\
+const STYLES={{light:\"https://tiles.openfreemap.org/styles/positron\",\
+dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
+                crate::core::cards::map::MAP_JS
+            )),
+            "{page}"
+        );
+        assert_eq!(page.matches("<script").count(), 2);
+        // Every other shell: no map, no new source, the policy as before.
+        for own in [Own::Plain, Own::Forecast] {
+            let (csp, other) = shell_with(Some(Icon::Key), own).await;
+            for no in ["card-map", "openfreemap", "maplibre", ".rt{"] {
+                assert!(!other.contains(no) && !csp.contains(no), "{no}");
+            }
+            assert!(
+                !csp.contains("worker-src") && !csp.contains("img-src"),
+                "{csp}"
+            );
+            assert_eq!(other.matches("<script").count(), 1);
+        }
+        assert!(!STYLE.contains(".rt"));
+        for no in [
+            "url(",
+            "@import",
+            "@font-face",
+            "<",
+            "expression(",
+            "gradient",
+        ] {
+            assert!(!ROUTE_STYLE.contains(no), "{no}");
+        }
+        assert!(ROUTE_STYLE.len() < 4 * 1024, "{} bytes", ROUTE_STYLE.len());
     }
 
     #[tokio::test]
@@ -1057,7 +1299,8 @@ mod tests {
         for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
             assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
         }
-        assert!(STYLE.len() < 12 * 1024, "{} bytes", STYLE.len());
+        // 13 KB since specs/101 (the layout that fits a phone).
+        assert!(STYLE.len() < 13 * 1024, "{} bytes", STYLE.len());
         assert!(STYLE.contains("color-scheme:light dark"));
         assert!(STYLE.contains("html,body{background:var(--bg)"));
         assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));
@@ -1066,11 +1309,10 @@ mod tests {
         assert!(STYLE.contains("button{display:inline-flex") && STYLE.contains("min-height:40px"));
         assert!(STYLE.contains("button.sm{min-height:34px"));
         assert!(STYLE.contains("#card.touch button{min-height:36px}"));
-        // A decision is set apart, and full width, stacked, on a phone.
-        assert!(STYLE.contains(".row.decide{margin:24px 0 0}"));
-        assert!(STYLE.contains(
-            "@media (max-width:519px){.row.decide{flex-direction:column;align-items:stretch}.row.decide>*{width:100%}}"
-        ));
+        // A decision is set apart, its buttons side by side and sharing
+        // the width, on a phone too (specs/101).
+        assert!(STYLE.contains(".row.decide{margin:14px 0 0}.row.decide>*{flex:1 1 7em}"));
+        assert!(!STYLE.contains("flex-direction:column"));
         // A fact is not drawn as a form: no box around a plain value.
         for no in [
             ".value",
@@ -1100,7 +1342,6 @@ mod tests {
             ".more",
             ".steps",
             ".row",
-            ".exp",
             ".form",
             "label.field",
             "label.check",

@@ -169,6 +169,7 @@ pub struct Change {
     pub done: Words,                   // "added"
     pub check: Option<Check>,          // checked!(f): before the gate, read-only
     pub counts: bool,                  // a change made; false: sesh's own record of the run
+    pub in_job: InJob,                 // Bound | Reads | Note | Listed (specs/100: listed, not made, in a job's do step)
 }
 
 pub struct Prompt {
@@ -1193,8 +1194,8 @@ owner-scoped tables under the policy and granted to
   `<feature>_<action>`; a call is one `Kernel::act` in the agent's run
   in progress, and its reply is the result under the untrusted header
   with `told` and `notices` (specs/038, ADR 0044, which removed
-  `search` and `describe`). An agent granted scripts (`scripts = true`
-  in the agents file) is also listed `execute`; from another it is
+  `search` and `describe`). An agent granted scripts (on unless the
+  agents file says `scripts = false`, ADR 0097) is also listed `execute`; from another it is
   refused and audited. `execute` runs in the agent's run in progress
   (none: nothing runs); its execution gets a capability (`agents/caps.rs`: 43
   characters, bound to the agent, the execution and the run, at most
@@ -1286,3 +1287,25 @@ owner-scoped tables under the policy and granted to
   alias without one stops the gateway. The egress port (`:7004`, §7a)
   listens on the gateway's alias on each agent's session-container
   network only.
+
+## A job's list (specs/100, ADR 0098)
+
+A change declared `InJob::Listed`, called in a job's `do` step that
+names its tool where it would ask, is appended to the run's list
+(`core/lists.rs`, table `list_rows`): checked, audited as asked, never
+run, and answered with the gateway's fixed line and the count. A
+standing rule's refusal still refuses; its allowance still makes the
+change. When the run ends the scheduler closes the list into one ask
+(identity `list:<id>`), each row with what its change was about then
+(`Listing::before`); the run ends waiting on it. Its card is the core's
+(`core/cards/list.rs`): every row ticked but one whose "before"
+couldn't be read, no standing rule. On the person's yes the kernel
+makes each ticked row as the agent that listed it, through the
+change's checks and the audit, skipping a row whose "before" changed;
+the list's entry in the run's record is settled `done` when one was
+made. A made row counts for the job's guard against a change made
+twice. Rows are deleted 30 days after their list ends.
+
+In a job's run a script may make `gateway.job_max_calls` calls (500)
+within `gateway.job_deadline_secs` (180 s); elsewhere `max_calls` (50)
+within `deadline_secs` (30 s).

@@ -61,7 +61,10 @@ sesh is developed spec-first. Before changing anything:
   against the setup's names, never shown, logged or audited.
 - `google_contacts` adds, changes and removes a contact only on the
   person's yes, every time, with no standing rule; a change carries
-  the mark of a read made in the same call. It reads no "Other
+  the mark of a read made in the same call. In a job's `do` step an add
+  or a change is listed, and the person's yes on a list's card, which
+  shows every change whole, counts as that yes for each row (ADR 0098);
+  a remove is never listed. It reads no "Other
   contacts", directory, group or photo.
 - `google_sheets` changes a spreadsheet only on the person's yes,
   every time, with no standing rule and every cell on the card. No
@@ -149,7 +152,8 @@ keeping contacts answers; ADR 0084), the links in a reply
 any other leads to the core's outside link page, `core/cards/link.rs`;
 ClearURLs' rules are data read only by `core/links/clean.rs`; ADR
 0086), asks
-(`core/asks.rs`), the audit log (`core/audit.rs`), notifications
+(`core/asks.rs`; a job's list of changes approved on one card,
+`core/lists.rs`, `core/cards/list.rs`, ADR 0098), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP
 caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`) and its
@@ -160,14 +164,16 @@ card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port 
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
 runtimes, the executor, OAuth, and the map lookup (Nominatim) that
-`places` and `weather` share, ADR 0051). A feature gets only narrowed handles: `cx.rows`,
+`places`, `weather` and `directions` share, ADR 0051; the core keeps
+to the one request a second a public service like it declares,
+`Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
 `cx.outside`, `cx.mcp`, `cx.rest`, `cx.secrets`, `cx.model`, `cx.index`,
 `cx.files`, `cx.session()`.
 
 ### Features
 
-`memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule`, `job`, `google_calendar`,
+`memory`, `library`, `web`, `wiki`, `weather`, `places`, `directions`,
+`news`, `docs`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
@@ -202,7 +208,11 @@ Every card is built from one model (`core/cards/model/`): a `Card` of
 `Block`s from a closed set, drawn only by `render.rs`, styled only by
 `style.css` and run only by `card.js` (the live view alone has a script
 and a few rules of its own: `live_view.js`, `live.css`; a card declared
-to draw a forecast carries `forecast.css`, specs/097). Every word on a card is `Words`
+to draw a forecast carries `forecast.css`, specs/097; one declared
+to draw a map carries `route.css` and the core's map script, which runs
+MapLibre, vendored and served by `core/cards/map.rs`, over OpenFreeMap's
+tiles, specs/098, ADR 0095; a card's button opens an outside address only
+under the origins its declaration names, `CardDecl::outs`, ADR 0096). Every word on a card is `Words`
 (fixed text, or a fixed template with typed slots); anything an agent
 wrote or the gateway read from outside is `Outside`, shown only through
 the one escape (`words::escape`), never as a label, a button, an
@@ -270,9 +280,10 @@ The operator's side:
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>
-  [--runtime agents-sdk] [--scripts]`, `sesh agent set|remove|list`.
-  Scripts (`execute`, and the agent's executor) are a grant, off by
-  default: `sesh agent set <id> --scripts on|off`.
+  [--runtime agents-sdk] [--no-scripts]`, `sesh agent set|remove|list`.
+  Scripts (`execute`, and the agent's executor) are a grant, on unless
+  the operator turns them off: `sesh agent set <id> --scripts on|off`
+  (ADR 0097).
 - `sesh <feature> <action> <owner> [--argument value]...`: every
   feature's commands, as the gateway lists them (e.g. `sesh library
   status <owner>`, `sesh news add <owner> --url …`); the CLI holds no
@@ -291,8 +302,9 @@ The operator's side:
   and `STUB_SCRIPT=agent` the runtime's scripted chat. In stub mode,
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
   eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34). `sesh
-  eval --scripts` grants the eval's agent scripts; a run records which
-  way it ran and `compare` says when two differ (ADR 0044 d6). `sesh
+  eval` grants the eval's agent scripts as any agent has them, and
+  `--no-scripts` runs it without; a run records which way it ran and
+  `compare` says when two differ (ADR 0044 d6, ADR 0097 d4). `sesh
   eval --only <task>` runs one task and `--only long` the twelve long
   cases (specs/093 FR-056), each three times unless `--times <n>` says
   otherwise; the harness plays a job's sittings itself and moves the

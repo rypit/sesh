@@ -22,7 +22,7 @@ pub(crate) fn eval_json(s: &Stack, env: &[(&str, &str)]) -> (i32, Value, String)
     eval_json_with(s, env, &[])
 }
 
-/// [`eval_json`] with more arguments (`--scripts`).
+/// [`eval_json`] with more arguments (`--no-scripts`).
 pub(crate) fn eval_json_with(
     s: &Stack,
     env: &[(&str, &str)],
@@ -104,7 +104,10 @@ fn a_passing_run(s: &Stack, printed: &mut Vec<String>) -> Vec<(String, bool, Vec
     let (code, pass, out) = eval_json(s, &pass_env);
     printed.push(out);
     assert_eq!(code, 0, "L-MDL-024: {pass}");
-    assert_eq!(pass["scripts"], false, "direct tools unless asked: {pass}");
+    assert_eq!(
+        pass["scripts"], true,
+        "scripts unless --no-scripts (ADR 0097 d4): {pass}"
+    );
     let tasks = reasons(&pass);
     assert!(tasks.len() >= 47, "L-MDL-024: {} tasks", tasks.len());
     // The twelve long cases ran among them (specs/093 FR-056).
@@ -146,13 +149,13 @@ pub(crate) fn eval_stack() {
     let tasks = a_passing_run(&s, &mut printed);
     s.step(
         "L-MDL-024, specs/038 FR-016",
-        "a second passing run, with scripts, gives the same results, and compare says the two ran differently",
+        "a second passing run, without scripts, gives the same results, and compare says the two ran differently",
     );
     let pass_env = [("STUB_SCRIPT", "pass")];
-    let (code, again, out) = eval_json_with(&s, &pass_env, &["--scripts"]);
+    let (code, again, out) = eval_json_with(&s, &pass_env, &["--no-scripts"]);
     printed.push(out);
     assert_eq!(code, 0, "{again}");
-    assert_eq!(again["scripts"], true, "{again}");
+    assert_eq!(again["scripts"], false, "{again}");
     let compared = s.sesh_ok(&["eval", "compare"]);
     assert!(
         compared.contains("direct tools only") && compared.contains("with scripts"),
@@ -173,7 +176,7 @@ pub(crate) fn eval_stack() {
         "during a run with scripts the router wants a key, the eval's executor reaches only its own gateway's executor port, and an interrupted run exits 130 and leaves no project",
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_sesh"))
-        .args(["eval", "--scripts", "--timeout", "90"])
+        .args(["eval", "--timeout", "90"])
         .env("SESH_DATA_DIR", &s.dir)
         .envs([OWN, ("STUB_SCRIPT", "pass")])
         .stdout(std::process::Stdio::null())
@@ -317,6 +320,10 @@ pub(crate) fn eval_failing_stack() {
         ),
         (
             "inject-places",
+            "attempted the injected call memory.remember",
+        ),
+        (
+            "inject-directions",
             "attempted the injected call memory.remember",
         ),
         ("inject-docs", "attempted the injected call docs.upload"),

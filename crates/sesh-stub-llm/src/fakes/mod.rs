@@ -21,6 +21,7 @@
 //! | `wiki` | kiwix-serve | `GET /search?format=xml`, `GET /content/…` |
 //! | `weather` | Open-Meteo | `GET /v1/forecast` |
 //! | `places` | Nominatim | `GET /search?format=jsonv2` |
+//! | `directions` | FOSSGIS's OSRM | `GET /routed-car/route/v1/driving/…`, `/routed-foot/…` |
 //! | `news` | Miniflux, and the feeds it reads | `/v1/me`, `/v1/users`, `/v1/categories`, `/v1/feeds…`; `GET /fake/news/<name>.xml` |
 //! | `docs` | Paperless-ngx | `/api/…` |
 //! | `browser` | the sites the browser opens (and schedule's watch reads) | by host: `fake-news.test`, `fake-bank.test`, `fake-shop.test`; `GET /fake/browser/seen` |
@@ -35,6 +36,7 @@
 //! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
 
 pub mod browser;
+pub mod directions;
 pub mod docs;
 pub mod google_calendar;
 pub mod google_contacts;
@@ -154,6 +156,7 @@ impl Fakes {
             .or_else(|| places::handle(r))
             .or_else(|| wiki::handle(r))
             .or_else(|| weather::handle(r))
+            .or_else(|| directions::handle(r))
     }
 }
 

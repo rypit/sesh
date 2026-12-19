@@ -152,6 +152,32 @@ fn stands(job: &Job, steps: &[Step]) -> Line {
 }
 
 /// The card of one job.
+/// A recipe's name, suggested from the job's request for the person to
+/// keep or change (specs/101): its words up to the first stop (a colon,
+/// a full stop, a semicolon or a line's end), whole words within the
+/// name's 60 characters. None when nothing is left.
+fn suggested(request: &str) -> Option<Outside> {
+    const MAX: usize = 60;
+    let head = request
+        .split([':', '.', ';', '\n', '?', '!'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let mut name = String::new();
+    for w in head.split_whitespace() {
+        let next = if name.is_empty() {
+            w.to_string()
+        } else {
+            format!("{name} {w}")
+        };
+        if next.chars().count() > MAX {
+            break;
+        }
+        name = next;
+    }
+    (!name.is_empty()).then(|| Outside::new(&name, MAX))
+}
+
 pub fn track(job: &Job, steps: &[Step]) -> Card {
     let mut c = Card::new(Icon::CheckCircle, LABEL)
         .touch()
@@ -213,31 +239,36 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
             expires: None,
         }),
         // A job that ended with every step proven offers its plan as a
-        // recipe, under a name the person types (FR-044).
+        // recipe, under a name the person types (FR-044), folded so the
+        // card fits a phone (specs/101).
         _ if super::actions::savable(job, steps) => {
-            blocks.push(Block::Note(
-                "Save this plan as a recipe to run it again by name, in a chat or on a schedule."
-                    .into(),
-            ));
-            blocks.push(Block::Form(vec![Field {
-                id: "name",
-                label: Words::new("Recipe name"),
-                input: Input::Text {
-                    value: None,
-                    max: 60,
-                },
-            }]));
-            blocks.push(Block::Buttons {
-                actions: vec![Action {
-                    verb: "save",
-                    label: Words::new("Save as recipe"),
-                    style: Style::Alt,
-                    target: Target::Post {
-                        path: "act",
-                        collect: &["name"],
+            blocks.push(Block::Details {
+                key: "recipe",
+                summary: Words::new("Save this plan as a recipe"),
+                open: false,
+                blocks: vec![
+                    Block::Note("Run it again by name, in a chat or on a schedule.".into()),
+                    Block::Form(vec![Field {
+                        id: "name",
+                        label: Words::new("Recipe name"),
+                        input: Input::Text {
+                            value: suggested(&job.request),
+                            max: 60,
+                        },
+                    }]),
+                    Block::Buttons {
+                        actions: vec![Action {
+                            verb: "save",
+                            label: Words::new("Save as recipe"),
+                            style: Style::Alt,
+                            target: Target::Post {
+                                path: "act",
+                                collect: &["name"],
+                            },
+                        }],
+                        expires: None,
                     },
-                }],
-                expires: None,
+                ],
             });
         }
         _ if job.recipe.is_some() => blocks.push(Block::Buttons {

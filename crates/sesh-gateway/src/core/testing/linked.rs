@@ -64,6 +64,7 @@ pub(crate) const SERVICE: Outside = Outside {
     hosts: Hosts::At("http://127.0.0.1:9"),
     reply_max: 64 * 1024,
     secs: 5,
+    gap_ms: 0,
 };
 
 pub(crate) const SCOPES: &[&str] = &["s.read", "s.write"];

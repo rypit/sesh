@@ -29,6 +29,7 @@ pub const PAPERLESS: Outside = Outside {
     hosts: Hosts::At("http://paperless:8000"),
     reply_max: 16 << 20,
     secs: 30,
+    gap_ms: 0,
 };
 
 /// The install's credential: the password of Paperless's admin account.

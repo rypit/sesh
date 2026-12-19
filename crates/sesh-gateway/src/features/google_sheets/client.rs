@@ -27,6 +27,7 @@ pub const SHEETS: Outside = Outside {
     hosts: Hosts::At("https://sheetsmcp.googleapis.com"),
     reply_max: 4 << 20,
     secs: 30,
+    gap_ms: 0,
 };
 
 /// What the project of the person's client must have turned on for this

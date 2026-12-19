@@ -2840,8 +2840,8 @@ mod tests {
             "{g}"
         );
         assert!(
-            g.contains("executor_listen = []"),
-            "no scripts, no executor listener (specs/038): {g}"
+            g.contains(&format!("executor_listen = [\"gateway-exec-{house}\"]")),
+            "scripts unless turned off, so its executor listener (ADR 0097): {g}"
         );
         let overlay = std::fs::read_to_string(dir.join("compose/generated.yaml")).unwrap();
         assert!(!overlay.contains(token.trim()) && !overlay.contains("sk-client"));
@@ -2933,6 +2933,8 @@ mod tests {
     fn up_starts_each_agents_browser_with_the_gateway() {
         let dir = ready("browser-up");
         crate::agent::add(&dir, "bob", &["browser".into()], "ana", None).unwrap();
+        let off = crate::agent::Identity::default().with_scripts(Some(false));
+        crate::agent::set(&dir, "ana/bob", &off).unwrap();
         let bob = id_of(&dir, "ana/bob");
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
@@ -2944,7 +2946,7 @@ mod tests {
             "{calls:?}"
         );
         let base = calls.iter().find(|c| c.contains(" litellm ")).unwrap();
-        // bob isn't granted scripts: no executor is started (specs/038).
+        // bob's scripts are off: no executor is started (specs/038).
         assert!(
             !base.contains("executor-") && !base.contains(&format!("browser-{bob}")),
             "{base}"

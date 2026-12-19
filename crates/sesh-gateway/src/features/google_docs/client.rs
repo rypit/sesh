@@ -30,6 +30,7 @@ pub const DOCS: Outside = Outside {
     hosts: Hosts::At("https://docsmcp.googleapis.com"),
     reply_max: 2 << 20,
     secs: 30,
+    gap_ms: 0,
 };
 
 /// What the project of the person's client must have turned on for this

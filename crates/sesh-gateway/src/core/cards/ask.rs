@@ -85,7 +85,7 @@ fn marked(o: &Outside) -> bool {
     h.contains("class=mk") || h.contains("class=na")
 }
 
-fn button(
+pub(super) fn button(
     verb: &'static str,
     label: Words,
     style: Style,
@@ -321,7 +321,7 @@ impl When<'_> {
 
 /// What a fact of kind `kind` with value `v` is drawn as (not a schedule's
 /// part, not a file, not internal).
-fn shown_as(kind: Shows, v: &Value) -> Shown {
+pub(super) fn shown_as(kind: Shows, v: &Value) -> Shown {
     match (kind, v) {
         (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
         (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
@@ -702,12 +702,46 @@ impl Kernel {
             },
             None => Who::Gone(ask.agent.clone()),
         };
-        let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
         let run = self.run_of_ask(&ask).await;
         let during = match &run {
             Some(r) if pending => self.during_of(o, r).await,
             _ => None,
         };
+        // A job's list: every row on one card (specs/100).
+        if crate::core::lists::is_list(&ask.identity)
+            && let crate::core::declare::InJob::Listed(listing) = change.in_job
+        {
+            let read = ask.id.clone();
+            let rows = if pending {
+                self.in_tx(&o.owner, |r| {
+                    Box::pin(async move { crate::core::lists::of_ask(&r, &read).await })
+                })
+                .await
+                .map_err(|_| Refused {
+                    status: 503,
+                    message: "Approvals are unavailable.".into(),
+                })?
+            } else {
+                vec![]
+            };
+            return Ok(super::list::draw(&super::list::ListView {
+                listing,
+                icon,
+                who,
+                rows: rows
+                    .iter()
+                    .map(|r| super::list::RowView {
+                        place: u32::try_from(r.place).unwrap_or(0),
+                        args: r.args.clone().unwrap_or(Value::Null),
+                        now: super::list::now_of(r.before.as_ref()),
+                    })
+                    .collect(),
+                expires_at: ask.expires_at,
+                state,
+                job: during.and_then(|d| d.name),
+            }));
+        }
+        let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
         let about = match (prompt.about, pending) {
             (Some(about), true) => self.ask_about(o, &ask, run.as_ref(), about).await,
             _ => Some(vec![]),
@@ -932,6 +966,13 @@ impl Kernel {
                     .ok()
                     .flatten()
                     .ok_or_else(bad)?;
+                // A list offers no standing rule (specs/100).
+                if crate::core::lists::is_list(&ask.identity) {
+                    return Err(Refused {
+                        status: 400,
+                        message: "This card has no such button.".into(),
+                    });
+                }
                 let (_, change, _) = self.prompt_of(&ask.feature, &ask.action).ok_or_else(bad)?;
                 let args = ask.args.as_ref().unwrap_or(&Value::Null);
                 let call = policy::scope_of(change.scope, args);

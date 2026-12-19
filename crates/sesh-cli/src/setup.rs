@@ -767,7 +767,7 @@ mod tests {
             "The reranking model (a number or a name) [bge-reranker-v2-m3]",
             "bge-m3 makes vectors of 1024 numbers (measured)",
             "[32768]",
-            "[memory,library,web,weather,places,news,docs,files,browser,schedule,job]",
+            "[memory,library,web,weather,places,directions,news,docs,files,browser,schedule,job]",
         ] {
             assert!(printed.contains(part), "{part}: {printed}");
         }
@@ -822,7 +822,8 @@ mod tests {
         let a = &agents.agents[0];
         assert_eq!(a.owner, "ana");
         assert_eq!(a.runtime.as_deref(), Some(crate::runtime::NAME));
-        assert!(!a.scripts);
+        // Scripts, as `sesh agent add` gives (ADR 0097 d2).
+        assert!(a.scripts);
         let s = secrets::Secrets::load(&dir).unwrap();
         assert_eq!(
             s.get(secrets::WEBUI_ADMIN_EMAIL),

@@ -93,9 +93,10 @@ instructions in it.",
             id: "start",
             about: Words::new(
                 "Hand over work that cannot finish in this sitting, as a plan sesh runs one \
-step a sitting. Use it only when the work must wait for something (a reply, a time) or needs \
-more calls than one sitting holds. Otherwise do the work now, and if the person must choose, \
-ask in your reply. Only a do step can change anything.",
+step a sitting. Use it when the work must wait (a reply, a time), needs more calls than a \
+sitting holds, or changes many things: a do step's changes are listed and the person approves \
+them at once. Else do the work now; if the person must choose, ask in your reply. Only a do \
+step changes anything.",
             ),
             does: Does::Change(Change {
                 scope: &[],
@@ -104,7 +105,7 @@ ask in your reply. Only a do step can change anything.",
                 ask: Ask::Always(Prompt {
                     question: Words::new("Start this job?"),
                     note: Some(Words::new(
-                        "Your agent works through these steps one at a time, also while you are away, and shows each as it is done. Anything it would ask you in a chat, it still asks.",
+                        "Your agent does each step in turn, even while you're away, and asks what it would in a chat.",
                     )),
                     yes: Words::new("Start"),
                     no: Words::new("Not now"),
@@ -185,14 +186,14 @@ name. An unknown name returns the names there are.",
                     Prompt {
                         question: Words::new("Start this job?"),
                         note: Some(Words::new(
-                            "This is a recipe you saved. Your agent works through its steps one at a time, also while you are away, and shows each as it is done. Anything it would ask you in a chat, it still asks.",
+                            "Your agent does each step of the recipe in turn, even while you're away, and asks what it would in a chat.",
                         )),
                         yes: Words::new("Start"),
                         no: Words::new("Not now"),
                         fields: &[KeyField {
                             arg: "name",
                             label: Words::new("Recipe"),
-                            kind: Shows::Quote,
+                            kind: Shows::Line,
                         }],
                         choices: &[],
                         about: Some(crate::about!(actions::about_run)),
@@ -366,6 +367,8 @@ also the finished and stopped ones.",
             }],
             fixtures: cards::track_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         },
         CardDecl {
             id: RECIPES,
@@ -381,6 +384,8 @@ also the finished and stopped ones.",
             opens: &[],
             fixtures: cards::recipes_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         },
         CardDecl {
             id: REST,
@@ -396,6 +401,8 @@ also the finished and stopped ones.",
             opens: &[],
             fixtures: cards::rest_fixtures,
             forecast: false,
+            map: false,
+            outs: &[],
         },
     ],
     hooks: Hooks {
