@@ -144,12 +144,20 @@ async fn served_with(section: Option<Value>) -> (World, Arc<FakeService>) {
 }
 
 async fn forecast(w: &World, args: Value) -> Result<Value, Refused> {
-    shown(w, "a1", 1, args).await.map(|(r, _)| r)
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 1), "weather", "forecast", args)
+        .await?;
+    // Asked for no card, it shows none (specs/097 FR-001).
+    assert!(o.effects.is_empty(), "{:?}", o.effects);
+    Ok(o.result)
 }
 
-/// A forecast by agent `agent` in its chat run `run`: its result, and
-/// the id of the card it shows.
+/// A forecast by agent `agent` in its chat run `run`, its card asked
+/// for: its result, and the id of the card it shows.
 async fn shown(w: &World, agent: &str, run: i64, args: Value) -> Result<(Value, String), Refused> {
+    let mut args = args;
+    args["card"] = json!(true);
     let o = w
         .kernel
         .act(&w.agent(agent, run), "weather", "forecast", args)
@@ -535,7 +543,7 @@ async fn a_reply_with_only_its_days_is_still_a_forecast_and_a_card() {
 }
 
 #[tokio::test]
-async fn every_forecast_shows_its_card_with_what_was_asked_and_only_to_its_owner() {
+async fn a_forecast_asked_with_its_card_shows_it_with_what_was_asked_and_only_to_its_owner() {
     // specs/097 FR-001 to FR-004, FR-011, SC-003, SC-004
     let (w, _svc) = served().await;
     let (r, id) = shown(
@@ -678,4 +686,40 @@ fn a_codes_icon_and_words_say_the_same_sky() {
         ("thunderstorm", Icon::Thunderstorm)
     );
     assert_eq!((summary(7), icon(None, true)), ("unknown", Icon::Cloud));
+}
+
+#[tokio::test]
+async fn a_card_is_shown_and_kept_only_when_the_agent_asks_for_one() {
+    // specs/097 FR-001, FR-003 (the owner, 2026-12-18: "only show these
+    // cards if the user asked for the weather. Agents that check the
+    // weather can request whether or not to show the card"): with no
+    // `card`, or `card: false`, the forecast is returned, no card is
+    // shown and nothing is kept; with `card: true`, one is.
+    let (w, _svc) = served().await;
+    for args in [at(json!({})), at(json!({"card": false}))] {
+        let o = w
+            .kernel
+            .act(&w.agent("a1", 1), "weather", "forecast", args)
+            .await
+            .unwrap();
+        assert!(o.effects.is_empty(), "{:?}", o.effects);
+        assert_eq!(o.result["days"][0]["summary"], "rain");
+    }
+    let kept = || async { w.db.admin_rows("SELECT id FROM weather_shown").await.len() };
+    assert_eq!(kept().await, 0);
+    shown(&w, "a1", 1, at(json!({}))).await.unwrap();
+    assert_eq!(kept().await, 1);
+    // Not a flag of any other kind.
+    for bad in [json!("yes"), json!(1), json!(null)] {
+        let e = w
+            .kernel
+            .act(
+                &w.agent("a1", 1),
+                "weather",
+                "forecast",
+                at(json!({"card": bad.clone()})),
+            )
+            .await;
+        assert_eq!(e.unwrap_err().status, 400, "{bad}");
+    }
 }

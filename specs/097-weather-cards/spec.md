@@ -25,12 +25,16 @@ remaining question was answered with the most conservative reasonable
 choice, and the reason is given. The pull request lists the ones that
 are his to change.
 
-- Q: When is the card shown? → A: With every forecast, in any run. The
-  core shows a card once a run and limits a reply's cards
-  (`Settings::per_reply`); a background run's card rides on its posted
-  result. Reason: no new tool and no new argument, so the tool list
-  (45 bytes from its limit) does not grow, and a small model need not
-  choose.
+- Q: When is the card shown? → A: Only when the agent asks for it,
+  with `card: true`, which it does when the person asked about the
+  weather. The owner, 2026-12-18: "Just want to make sure we only show
+  these cards if the user asked for the weather. Agents that check the
+  weather can request whether or not to show the card." A forecast an
+  agent checks along the way (planning a walk, a morning brief) shows
+  nothing and keeps nothing. When asked, the core's rules decide the
+  rest: a card once a run, a reply's limit (`Settings::per_reply`), a
+  background run's card on its posted result. (The first answer, a
+  card with every forecast, is replaced.)
 - Q: What does the card show? → A: Exactly the forecast the agent was
   given: the place found, the weather now, the days asked for; and the
   next twelve hours, which the agent is not given. Reason: the agent's
@@ -159,16 +163,19 @@ one thing, and it can speak for the card where the person can't see it.
 
 ### Functional Requirements
 
-- **FR-001**: `weather.forecast` MUST return, with its result, one
-  informing effect that shows its card, in any run; it stays a read,
-  offered as today, with no new argument.
+- **FR-001**: `weather.forecast` MUST take an optional `card` flag and,
+  only when it is true, return with its result one informing effect
+  that shows its card, in any run; left out or false, it shows nothing
+  and keeps nothing. It stays a read, and its words still fit the
+  tool list's limit.
 - **FR-002**: The card MUST show only what `weather` kept of that
   call: the place's name as found (outside text, or none), the units,
   the weather now, at most twelve hours and the days asked for, and
   when it was read.
 - **FR-003**: `weather` MUST keep that in a table of its own, the
   owner's alone (forced row-level security), written only after every
-  outside call, and MUST remove it a day after it was read.
+  outside call and only for a forecast whose card was asked for, and
+  MUST remove it a day after it was read.
 - **FR-004**: Neither a place's name nor its coordinates may reach the
   audit log, a log line, a notification, a card's address or a run's
   record; a card is named by an id only.
@@ -226,8 +233,8 @@ one thing, and it can speak for the card where the person can't see it.
 ## Assumptions
 
 - **The owner's to change** (the pull request lists each with its
-  alternative): the card with every forecast, and not only when asked
-  for; a day's keep; what was asked, not live; the days the agent
+  alternative): a card only when the agent asks, with the agent left
+  to judge that the person asked about the weather; a day's keep; what was asked, not live; the days the agent
   asked for, not always a week; the hours on the card but not in the
   result; the yellow dot and the blue chance of rain; the one movement.
 - Open-Meteo's `current`, `hourly`, `forecast_hours`, `is_day`,

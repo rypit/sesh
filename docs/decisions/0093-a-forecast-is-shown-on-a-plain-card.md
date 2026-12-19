@@ -33,11 +33,15 @@ must not lean on it.
 
 ## Decision
 
-1. **A forecast is shown.** `weather.forecast` returns, with its
-   result, an informing effect that shows its card, in any run. It
-   gains no argument and `weather` no tool. The core's rules decide
-   the rest, as for every card: once a run, a reply's limit, a
-   background run's card on its posted result.
+1. **A forecast is shown when the agent asks.** `weather.forecast`
+   takes an optional `card` flag, described to the agent as "Only if
+   they asked about the weather." With it true, the action returns,
+   with its result, an informing effect that shows its card, in any
+   run; without it, it shows nothing and keeps nothing. `weather`
+   gains no tool. The owner asked for this: a card only when the
+   person asked about the weather, with the agent choosing. The
+   core's rules decide the rest, as for every card: once a run, a
+   reply's limit, a background run's card on its posted result.
 2. **`weather` keeps what it showed, for a day.** One row a call in a
    table of its own, the owner's alone: where and what was asked, the
    place found and the numbers that came back, and when. The card is
@@ -88,11 +92,13 @@ must not lean on it.
   disagree with the reply above it, and the place would have to ride
   in the card's address or be kept anyway. A refresh button is the
   smaller step toward it, later.
-- **A card only when asked** (`weather.show`, or a `show` argument):
-  the agent chooses. A tool or an argument costs words the list has
-  no room for, and a small model would have one more thing to get
-  wrong. If a card with every forecast proves noisy, an argument is
-  the thing to add.
+- **A card with every forecast** (the first version of this
+  decision): no argument, and nothing for a small model to get wrong.
+  But a forecast checked along the way, for a walk or a brief, would
+  put a card in front of a person who never asked about the weather.
+  The owner chose the agent's choice.
+- **A separate tool** (`weather.show`): the same choice, but a whole
+  tool's words, which the list has no room for, and a second call.
 - **The rules in `style.css`**: nothing declared, but past the sheet's
   limit, and paid by every card.
 - **Emoji for the weather**: no font work; but drawn differently on

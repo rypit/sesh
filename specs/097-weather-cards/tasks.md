@@ -31,8 +31,13 @@ description: "Task list for spec 097: the weather on a card"
 
 - [x] T011 `crates/sesh-stub-llm/src/fakes/weather.rs`, its test failing first: asked for `current` and `hourly`, it answers them in the units asked and names them; asked for neither, it answers as before; the lighthouse keeps its instruction (FR-013).
 - [x] T012 `weather/cards.rs` fixtures: five, with invented places (clear by day, rain, snow, clear by night, the days alone by coordinates), their hours and days covering every icon; `every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` passes (FR-012).
-- [ ] T013 `make screenshots`: `docs/screenshots/cards/weather/`; every other picture unchanged (SC-001, SC-002).
+- [x] T013 `make screenshots`: `docs/screenshots/cards/weather/`; every other picture unchanged (SC-001, SC-002).
 - [x] T014 The words: `docs/architecture/solutions-architecture.md` (the weather row, the card model), `README.md`'s row, `AGENTS.md` (the card model's sheets), `contracts/feature.md` §5 and the `create-feature` skill (a card that draws a forecast), `ledger/checks.md`, `docs/decisions/README.md`.
 - [ ] T015 `make check`; the conformance walk untouched but for T005's check.
 - [ ] T016 CI: `card-screenshots`, `household_stack`, `eval_stack`.
 - [ ] T017 The person: try it on a real install against Open-Meteo itself (unreachable from where this was written), and decide the choices in the spec's Assumptions.
+
+## Phase 5: Only when asked (the owner, 2026-12-18)
+
+- [x] T018 `weather/tests.rs`, failing: with no `card` or `card: false` a forecast shows nothing and keeps no row; with `card: true` it shows one card and keeps one row; a `card` that isn't a flag is refused (FR-001, FR-003).
+- [x] T019 `weather/mod.rs`: the `card` argument ("Only if they asked about the weather."), plan D8; the tool's other words made shorter so `the_whole_tool_list_fits_a_turn` passes; the spec, plan, ADR 0093, `README.md`, the architecture's weather row and the ledger say a card is shown only when asked.

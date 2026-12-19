@@ -14,11 +14,13 @@
 //!   place found, so the agent and the person see what was matched;
 //!   none found is refused. Neither a place's name nor its coordinates
 //!   reach the audit log.
-//! - Every forecast shows its card (specs/097, ADR 0093): the weather
-//!   now, the next hours and the days asked for, drawn from what the
-//!   forecast kept for it in `weather_shown`, the owner's alone, for a
-//!   day; the same question again in a run shows the same card. The
-//!   card names nothing in its address but an id.
+//! - A forecast asked with `card: true`, which an agent sets when the
+//!   person asked about the weather, shows its card (specs/097, ADR
+//!   0093); one without shows and keeps nothing. The card holds the
+//!   weather now, the next hours and the days asked for, drawn from
+//!   what the forecast kept for it in `weather_shown`, the owner's
+//!   alone, for a day; the same question again in a run shows the same
+//!   card. The card names nothing in its address but an id.
 //! - Its ways out are its seam to Open-Meteo, `client.rs`, and the
 //!   shared map lookup.
 
@@ -48,8 +50,8 @@ precipitation and a summary, in metric or imperial units, for a place.",
     actions: &[Action {
         id: "forecast",
         about: Words::new(
-            "Forecast in metric (°C, mm) or imperial (°F, inches): the place found, the weather \
-now, then each day's date, max/min, precipitation, summary.",
+            "Forecast in metric (°C, mm) or imperial (°F, inches): place found, weather now, \
+each day's date, max/min, precipitation, summary.",
         ),
         does: Does::Read,
         surfaces: Surfaces {
@@ -129,7 +131,7 @@ pub enum Units {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forecast {
-    /// An address, town or postcode: the one they mean, else where they live from your memories.
+    /// Address, town or postcode, else their home from your memories.
     #[schemars(length(min = 1, max = 200))]
     pub place: Option<String>,
     /// With longitude, in place of `place`.
@@ -137,11 +139,13 @@ pub struct Forecast {
     pub latitude: Option<f64>,
     #[schemars(range(min = -180.0, max = 180.0))]
     pub longitude: Option<f64>,
-    /// How many days, from today (3 if left out).
+    /// Days from today (3 if left out).
     #[schemars(range(min = 1, max = 7))]
     pub days: Option<u64>,
     /// The household's if left out.
     pub units: Option<Units>,
+    /// Only if they asked about the weather.
+    pub card: Option<bool>,
 }
 
 const WHERE: Words =
@@ -168,6 +172,12 @@ fn forecast<'a>(cx: &'a mut Cx<'_>, args: Forecast) -> BoxFuture<'a, Result<Outc
         if let Some(name) = found {
             result["place"] = Value::String(name.clone());
             shown.place = Some(name);
+        }
+        // A card only when the agent asks for one, which it does when the
+        // person asked about the weather (specs/097 FR-001): a forecast
+        // checked along the way shows nothing and keeps nothing.
+        if args.card != Some(true) {
+            return Ok(Outcome::result(result));
         }
         // Every outside call is made: now what its card shows is kept.
         let id = sesh_core::util::random_hex(16)

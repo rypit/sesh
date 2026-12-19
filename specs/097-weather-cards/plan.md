@@ -84,9 +84,13 @@ first card, test-first:
   again in one run replaces what is shown and gives the same card.
   The gateway may select, insert, update `shown` and `made_at`, and
   delete.
-- **D8 The action** makes its outside calls, then writes the row, then
-  returns `Outcome::with(result, vec![Effect::Show(CardRef::about(
-  "forecast", id))])`. It stays `Does::Read`: what it writes is its
+- **D8 The action** makes its outside calls. With `card` left out or
+  false it returns `Outcome::result(result)`, writing nothing. With
+  `card: true` it writes the row, then returns `Outcome::with(result,
+  vec![Effect::Show(CardRef::about("forecast", id))])`. The argument's
+  words are "Only if they asked about the weather."; to fit the tool
+  list, the action's and its arguments' other words were made shorter
+  (40,956 of 40,960 bytes). It stays `Does::Read`: what it writes is its
   own answer, for its card, and nothing of the person's changes (ADR
   0093 d2).
 - **D9 The card `forecast`**: `Icon::PartlyCloudyDay`, label "Weather",
