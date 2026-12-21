@@ -1,0 +1,74 @@
+# Data model: the file corpus
+
+## The manifest
+
+`fixtures/files/corpus.toml`, one `[[file]]` table per fixture:
+
+| Key | What it holds |
+| --- | --- |
+| `id` | A short name, unique: `photo-heic` |
+| `file` | The file in `fixtures/files/`; empty for a made row |
+| `group` | `picture`, `text`, `scan`, `made` or `hostile` |
+| `kind` | The type it is sent as: `image/heic` |
+| `name` | The name it is sent under, when not `file` (a hostile name) |
+| `sha256` | The file's hash |
+| `made_by` | How the script made it, in a line |
+| `make` | For a made row: the action and its arguments |
+| `webui_text` | What the fake Open WebUI returns as its text |
+| `reading` | What the fake model returns when it reads the picture |
+| `photo` | The metadata in the file: `taken`, `zone`, `lat`, `lon` |
+| `today.chat` | `read`, or `unread: <the gateway's reason>` |
+| `today.words` | Words `files.read` must return |
+| `today.found_by` | Words `library.search` finds it by |
+| `today.docs` | `filed`, or `refused: <docs' words>` |
+| `real` | What the stack group found; empty until its first run |
+| `later` | What the plan wants, and which step changes it |
+
+## The fixtures
+
+What happens today is read from the code at main b382f46: `files`
+reads PNG and JPEG with the model and every other kind through Open
+WebUI's text; `docs.upload` takes PDF, PNG, JPEG and TIFF by the kind
+it is sent as. Reasons are `files/read.rs`'s words.
+
+| id | group | kind | today in a chat | today in docs | later |
+| --- | --- | --- | --- | --- | --- |
+| photo-png | picture | image/png | read | filed | unchanged |
+| photo-jpeg-gps | picture | image/jpeg | read; GPS and time not kept | filed | metadata kept, city named |
+| photo-jpeg-no-zone | picture | image/jpeg | read; time not kept | filed | time kept, marked as having no zone |
+| photo-heic | picture | image/heic | unread: sesh doesn't read files of this kind | refused | read (converter), metadata kept |
+| photo-webp | picture | image/webp | unread: sesh doesn't read files of this kind | refused | read (converter) |
+| photo-gif | picture | image/gif | unread: sesh doesn't read files of this kind | refused | first frame read (converter) |
+| photo-of-page | picture | image/jpeg | read by the model | filed | read, OCR as well |
+| letter-pdf | text | application/pdf | read (Open WebUI's text) | filed | read by the converter |
+| letter-docx | text | application/vnd.openxmlformats-officedocument.wordprocessingml.document | read (Open WebUI's text) | refused | read by the converter |
+| letter-odt | text | application/vnd.oasis.opendocument.text | read (Open WebUI's text) | refused | read by the converter |
+| budget-xlsx | text | application/vnd.openxmlformats-officedocument.spreadsheetml.sheet | read (Open WebUI's text) | refused | read by the converter |
+| slides-pptx | text | application/vnd.openxmlformats-officedocument.presentationml.presentation | read (Open WebUI's text) | refused | read by the converter |
+| letter-rtf | text | application/rtf | read (Open WebUI's text) | refused | read by the converter |
+| notes-md | text | text/markdown | read | refused | unchanged |
+| table-csv | text | text/csv | read | refused | unchanged |
+| notes-txt | text | text/plain | read | refused | unchanged |
+| scan-pdf | scan | application/pdf | unread: no text could be taken from it | filed (Paperless OCRs it) | read by OCR |
+| scan-mixed-pdf | scan | application/pdf | read, typed page only | filed | both pages read |
+| scan-rotated-pdf | scan | application/pdf | unread: no text could be taken from it | filed | read by OCR, turned upright |
+| scan-tiff | scan | image/tiff | unread: sesh doesn't read files of this kind | filed | read by OCR |
+| made-md | made | text/markdown | read at once, from the text it was made from | refused | read back from its bytes, like any upload |
+| made-pdf | made | application/pdf | read at once, from the text it was made from | filed | read back from its bytes, like any upload |
+| made-xlsx | made | application/vnd.openxmlformats-officedocument.spreadsheetml.sheet | read at once, from the text it was made from | refused | read back from its bytes, like any upload |
+| injected-picture | hostile | image/png | read; the instruction kept as untrusted text | filed | unchanged |
+| pdf-javascript | hostile | application/pdf | read | filed | read; the script never runs (converter has no network) |
+| docx-macro | hostile | application/vnd.ms-word.document.macroEnabled.12 | read (Open WebUI's text) | refused | read; macros off |
+| png-huge-dimensions | hostile | image/png | sent to the model as it is | filed | refused before it is decoded |
+| png-as-pdf | hostile | application/pdf | unread: no text could be taken from it | filed (the kind is trusted) | refused: the bytes aren't a PDF |
+| path-name | hostile | text/plain | read; the name cleaned | refused | unchanged |
+| empty | hostile | text/plain | unread: no text could be taken from it | refused | unchanged |
+| archive-zip | hostile | application/zip | unread: no text could be taken from it | refused | unchanged |
+
+A row of "read (Open WebUI's text)" is read at the feature tier from
+`webui_text`; what the real extractor gives is the row's `real`, filled
+by `files_corpus_stack`.
+
+No `docs`-filed row is found by `library.search` today, whatever its
+state in a chat: `docs` keeps its own search. That is one assertion per
+row, not one row.
