@@ -81,3 +81,17 @@ A file that couldn't be read is found by `library.search` only by its
 whole name in double quotes (`"photo.heic"`), not by a word of the name:
 the index's text search takes a name like `photo.heic` as one word.
 Those rows' `found_by` is the quoted name, which records the gap.
+
+## What the real services gave
+
+`household_stack`'s first full run, 2026-12-21, wrote each row's `real`.
+Where it differs from the feature tier's stand-in:
+
+- Open WebUI refuses an empty file at upload.
+- Open WebUI takes text out of a ZIP, so `archive-zip` is read there.
+- Open WebUI reads the macro-enabled DOCX as text, but not its words:
+  `docx-macro` is read with none of `fuel dock`.
+- Paperless's OCR finds the scanned PDF, the mixed PDF and the TIFF by
+  their words, but not the scan turned a quarter (`scan-rotated-pdf`).
+- The stack's model is the stub, so a picture's reading holds none of
+  its words there.

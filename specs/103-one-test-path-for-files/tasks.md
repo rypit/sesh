@@ -24,11 +24,11 @@ description: "Task list for spec 103: one test path for every kind of file"
 ## US3: The same rows on the real services (P2)
 
 - [x] T008 `crates/sesh-cli/tests/stack/files_corpus.rs`, `main.rs`, `household.rs`: the corpus step in `household_stack` (FR-008), printing a row without `real`, and every row with `SESH_CORPUS_RECORD=1`.
-- [ ] T009 Run it once; fill each row's `real` from what it printed.
+- [x] T009 Run it once; fill each row's `real` from what it printed.
 - [x] T010 Not needed: the step joins `household_stack`, so CI's matrix and `AGENTS.md` are unchanged.
 
 ## Done
 
-- [ ] T011 `make check` (FR-009: no behaviour of `files`, `docs`, `library` or the core changes, so their own tests pass untouched).
+- [x] T011 `make check` (FR-009: no behaviour of `files`, `docs`, `library` or the core changes, so their own tests pass untouched).
 - [ ] T012 CI: every check, `household_stack` with its corpus step included.
 - [ ] T013 The owner: the choices in the spec's Clarifications, and a photo from his own phone tried on his install (not committed) to see whether its location arrives.
