@@ -619,6 +619,8 @@ async fn an_add_asks_first_with_every_field_on_its_card() {
     let posts = g.sent("POST");
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].path, "/v1/people:createContact");
+    // The contact's id is kept as the evidence of the add (specs/105).
+    assert!(g.w.made("google_contacts", "add").await.is_some());
     assert_eq!(query(&posts[0]), [("personFields", SUMMARY_MASK)]);
     assert_eq!(
         posts[0].json(),
@@ -694,6 +696,10 @@ async fn a_change_names_the_contact_and_writes_only_what_it_was_given() {
     );
 
     assert_eq!(ran(g.answer(Answer::Yes).await), "done");
+    assert_eq!(
+        g.w.made("google_contacts", "change").await.as_deref(),
+        Some("c1")
+    );
     assert_eq!(g.sent("GET").len(), 2, "read again, for its mark");
     let patch = g.sent("PATCH").pop().unwrap();
     assert_eq!(patch.path, "/v1/people/c1:updateContact");

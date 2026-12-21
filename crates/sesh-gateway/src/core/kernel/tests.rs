@@ -2285,3 +2285,224 @@ async fn an_approved_change_whose_commit_failed_settles_as_unknown() {
             .get("outcome");
     assert_eq!(outcome.as_deref(), Some("unknown"));
 }
+
+// -- The operation record (specs/105) -----------------------------------------
+
+/// The operation records, oldest first: feature, action, state, made.
+async fn operations(w: &World) -> Vec<(String, String, String, Option<String>)> {
+    w.db.admin_rows("SELECT feature, action, state, made FROM operations ORDER BY id")
+        .await
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect()
+}
+
+fn op(action: &str, state: &str, made: Option<&str>) -> (String, String, String, Option<String>) {
+    (
+        "probe".into(),
+        action.into(),
+        state.into(),
+        made.map(str::to_string),
+    )
+}
+
+#[tokio::test]
+async fn an_outside_change_is_recorded_before_it_runs_and_settled_after() {
+    // specs/105 FR-001, FR-002; US1 scenarios 1 and 4.
+    let w = w().await;
+    let a1 = w.agent("a1", 1);
+    w.kernel
+        .act(&a1, "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap();
+    // A refusal: nothing was made.
+    w.kernel
+        .act(&a1, "probe", "add", json!({"text": "eggs", "fail": true}))
+        .await
+        .unwrap_err();
+    // A read is no change: no record.
+    w.kernel.act(&a1, "probe", "list", json!({})).await.unwrap();
+    let ops = operations(&w).await;
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert_eq!((ops[0].2.as_str(), ops[1].2.as_str()), ("done", "failed"));
+    // Who and which run, never what was asked.
+    let r = &w
+        .db
+        .admin_rows("SELECT owner, agent::text AS agent, run, digest FROM operations ORDER BY id")
+        .await[0];
+    assert_eq!(r.get::<_, String>("owner"), "ana");
+    assert_eq!(r.get::<_, String>("agent"), A1);
+    assert_eq!(r.get::<_, Option<i64>>("run"), Some(1));
+    assert!(!r.get::<_, String>("digest").contains("milk"));
+    let cols: Vec<String> =
+        w.db.admin_rows(
+            "SELECT column_name::text FROM information_schema.columns \
+             WHERE table_name = 'operations' ORDER BY column_name",
+        )
+        .await
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert!(
+        !cols
+            .iter()
+            .any(|c| c.contains("arg") || c.contains("summary")),
+        "{cols:?}"
+    );
+    // A local feature's change gets none: its rows go with the change.
+    let local = Feature {
+        outside: &[],
+        credentials: &[],
+        session: None,
+        about: PROBE.about.clone(),
+        ..PROBE
+    };
+    let add = PROBE.actions.iter().find(|a| a.id == "add").unwrap();
+    let list = PROBE.actions.iter().find(|a| a.id == "list").unwrap();
+    assert!(crate::core::operations::recorded(&PROBE, add));
+    assert!(!crate::core::operations::recorded(&PROBE, list));
+    assert!(!crate::core::operations::recorded(&local, add));
+}
+
+#[tokio::test]
+async fn a_failed_commit_leaves_the_record_unknown() {
+    // specs/105 FR-002, US1 scenario 3: the record was committed before
+    // the handler, so it outlives the rollback.
+    let w = w().await;
+    commits_fail(&w).await;
+    w.kernel
+        .act(&w.agent("a1", 1), "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap_err();
+    assert_eq!(operations(&w).await, vec![op("add", "unknown", None)]);
+    // The caller was told then: no notice later.
+    let told: bool = w.db.admin_rows("SELECT told FROM operations").await[0].get(0);
+    assert!(told);
+}
+
+#[tokio::test]
+async fn a_restart_turns_a_started_change_unknown_and_tells_its_agent_once() {
+    // specs/105 FR-003, US1 scenario 2, SC-002.
+    let w = w().await;
+    w.db.admin(&format!(
+        "INSERT INTO operations (owner, agent, run, feature, action, digest, state, started_at) \
+         VALUES ('ana', '{A1}', 1, 'probe', 'add', 'd1', 'started', {START})"
+    ))
+    .await;
+    w.kernel.recover().await.unwrap();
+    assert_eq!(operations(&w).await, vec![op("add", "unknown", None)]);
+    let a1 = AgentId(A1.into());
+    let ana = Owner("ana".into());
+    let told: Vec<String> = w
+        .kernel
+        .notices(&ana, &a1)
+        .await
+        .iter()
+        .map(|n| n.text())
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "Whether your probe.add was made is unknown: it was cut off. Check before you try it again."
+        ]
+    );
+    assert!(w.kernel.notices(&ana, &a1).await.is_empty(), "said once");
+    // Another agent hears nothing of it.
+    let b1 = AgentId(B1.into());
+    assert!(w.kernel.notices(&Owner("ben".into()), &b1).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_agents_call_like_an_unknown_one_is_held_for_a_day() {
+    // specs/105 FR-004, US2 scenarios 1 to 4, SC-003.
+    let w = w().await;
+    commits_fail(&w).await;
+    let a1 = w.agent("a1", 1);
+    w.kernel
+        .act(&a1, "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap_err();
+    w.db.admin("DROP TRIGGER probe_commit_fails ON probe_items")
+        .await;
+    // The same call: held, audited, nobody asked.
+    let e = w
+        .kernel
+        .act(&a1, "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 409);
+    assert_eq!(e.message, crate::core::operations::HELD.text());
+    assert!(items(&w).await.is_empty());
+    assert!(
+        outcomes(&w)
+            .await
+            .last()
+            .is_some_and(|(o, r)| o == "refused" && r.contains("outcome unknown")),
+        "{:?}",
+        outcomes(&w).await
+    );
+    // Another call isn't held.
+    w.kernel
+        .act(&a1, "probe", "add", json!({"text": "eggs"}))
+        .await
+        .unwrap();
+    // The operator looked: theirs runs.
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "probe",
+            "add",
+            json!({"text": "milk"}),
+        )
+        .await
+        .unwrap();
+    // A day later the agent's runs too.
+    w.db.admin("UPDATE operations SET started_at = started_at - 86401 WHERE state = 'unknown'")
+        .await;
+    w.kernel
+        .act(&a1, "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap();
+    assert_eq!(items(&w).await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_changes_provider_id_is_kept_on_its_record_and_entry() {
+    // specs/105 FR-005, US3: the probe answers with its item's id, as a
+    // provider does.
+    let w = w().await;
+    w.kernel
+        .act(&w.agent("a1", 1), "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap();
+    let id: i64 = w.db.admin_rows("SELECT id FROM probe_items").await[0].get(0);
+    let made = format!("item-{id}");
+    assert_eq!(operations(&w).await, vec![op("add", "done", Some(&made))]);
+    let entry: Option<String> =
+        w.db.admin_rows("SELECT made FROM run_entries WHERE run = 1")
+            .await[0]
+            .get(0);
+    assert_eq!(entry.as_deref(), Some(made.as_str()));
+}
+
+#[tokio::test]
+async fn ended_records_go_with_the_runs() {
+    // specs/105 FR-008: kept as long as the runs, never while started.
+    let w = w().await;
+    let old = START - 31 * 86_400;
+    w.db.admin(&format!(
+        "INSERT INTO operations (owner, feature, action, digest, state, started_at, ended_at) VALUES \
+         ('ana', 'probe', 'add', 'd1', 'done', {old}, {old}), \
+         ('ana', 'probe', 'add', 'd2', 'started', {old}, NULL), \
+         ('ana', 'probe', 'add', 'd3', 'unknown', {START}, {START})"
+    ))
+    .await;
+    w.kernel.prune_runs().await.unwrap();
+    let left: Vec<String> =
+        w.db.admin_rows("SELECT digest FROM operations ORDER BY digest")
+            .await
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+    assert_eq!(left, ["d2", "d3"]);
+}

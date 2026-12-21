@@ -8,6 +8,7 @@
   ADR 0098 (decision 6, whose "still don't count" was not so in the
   code), ADR 0020 (the outcome of a change whose commit failed after it
   ran) and ADR 0074 (Open WebUI's bump is not merged by the bot)
+- **Amended by**: ADR 0101 (decisions 1 to 3: an unknown outcome is kept on an operation record, and holds an agent's same call)
 
 ## Context
 

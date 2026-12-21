@@ -236,6 +236,7 @@ impl Kernel {
             digest: None,
             summary: None,
             ask: Some(ask_id.clone()),
+            made: None,
         };
         let owner = run.owner.0.clone();
         let made = self
@@ -365,7 +366,7 @@ impl Kernel {
         let _ = self
             .in_tx(&owner, |r| {
                 Box::pin(async move {
-                    runs::settle_ask(&r, &id, outcome, confirms, Some(&summary)).await
+                    runs::settle_ask(&r, &id, outcome, confirms, Some(&summary), None).await
                 })
             })
             .await;

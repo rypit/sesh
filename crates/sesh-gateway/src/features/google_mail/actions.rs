@@ -385,7 +385,7 @@ pub fn draft<'a>(cx: &'a mut Cx<'_>, a: Letter) -> BoxFuture<'a, Result<Outcome,
                 )
                 .await?;
         }
-        Ok(Outcome::result(json!({"drafted": made})))
+        Ok(Outcome::result(json!({ "drafted": made })).made_id(&made))
     })
 }
 
@@ -401,7 +401,7 @@ pub fn send<'a>(cx: &'a mut Cx<'_>, a: Letter) -> BoxFuture<'a, Result<Outcome, 
         let args = posted(cx, &a, true).await?;
         let r = client::call(cx, client::SEND_MESSAGE, args).await?;
         let made = client::made(&r).ok_or(Refusal::Outside(UNREADABLE))?;
-        Ok(Outcome::result(json!({"sent": made})))
+        Ok(Outcome::result(json!({ "sent": made })).made_id(&made))
     })
 }
 

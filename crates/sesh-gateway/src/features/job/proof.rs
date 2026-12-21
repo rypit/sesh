@@ -6,7 +6,10 @@
 //!   not already hold. A failed or empty read is never proof, and
 //!   neither is the same result from the same tool, whatever the
 //!   arguments.
-//! - `do`: the step's tool ran in the step and its outcome is done.
+//! - `do`: the step's tool ran in the step and its outcome is done; a
+//!   tool whose reply doesn't show its change took effect (a page's
+//!   click or submit) needs, after it, a read in the step that brought
+//!   back something new: somebody looked (specs/105 FR-006).
 //! - `write`: the step has a note.
 //! - Final Review: its run ended with a reply.
 //! - `ask` and `wait` are proven by what the person and the clock did
@@ -29,10 +32,13 @@ pub enum Proof {
         before: u32,
         empty: u32,
     },
-    /// The step's tool ran and its outcome is done.
+    /// The step's tool ran and its outcome is done; `looked` when its
+    /// tool doesn't confirm and a read after it showed the result.
     Do {
         tool: String,
         before: bool,
+        #[serde(default)]
+        looked: bool,
     },
     /// The person answered.
     Ask,
@@ -67,8 +73,17 @@ impl Proof {
                 }
                 out
             }
-            Proof::Do { before: false, .. } => vec![Words::new("done")],
-            Proof::Do { before: true, .. } => vec![Words::new("done before the job started")],
+            Proof::Do { before, looked, .. } => {
+                let mut out = vec![Words::new(if *before {
+                    "done before the job started"
+                } else {
+                    "done"
+                })];
+                if *looked {
+                    out.push(Words::new("and the result was looked at"));
+                }
+                out
+            }
             Proof::Ask => vec![Words::new("the person answered")],
             Proof::Waited { hours: 1 } => vec![Words::new("waited 1 hour")],
             Proof::Waited { hours } => vec![n("waited {} hours", *hours)],
@@ -106,6 +121,9 @@ pub enum Why {
     Broke,
     /// Final Review's run ended with no reply.
     NoResult,
+    /// A change whose reply doesn't show it took effect, and nobody
+    /// looked at the result (specs/105 FR-006).
+    NotLooked,
 }
 
 impl Why {
@@ -119,6 +137,7 @@ impl Why {
             Why::NoArrival => "no_arrival",
             Why::Broke => "broke",
             Why::NoResult => "no_result",
+            Why::NotLooked => "not_looked",
         }
     }
 
@@ -132,6 +151,7 @@ impl Why {
             Why::NoArrival,
             Why::Broke,
             Why::NoResult,
+            Why::NotLooked,
         ]
         .into_iter()
         .find(|w| w.as_str() == s)
@@ -148,6 +168,9 @@ impl Why {
             Why::NoArrival => "nothing arrived in time",
             Why::Broke => "its run failed before it ended",
             Why::NoResult => "no result was written",
+            Why::NotLooked => {
+                "the change was made, but nobody looked at the result; look at it before saying it is done"
+            }
         })
     }
 }
@@ -190,8 +213,17 @@ pub fn find(all: &[Call], runs: &[i64], taken: Option<i64>) -> Result<Proof, Why
 /// A do step's proof from the job's record: `tool` ran in one of the
 /// step's `runs` and its outcome is done. A change the job had made
 /// already (the guard answered the step's call, FR-038) is its proof
-/// too: it can't be made again.
-pub fn made(all: &[Made], runs: &[i64], taken: Option<i64>, tool: &str) -> Result<Proof, Why> {
+/// too: it can't be made again. When none of its done entries
+/// confirms (its reply doesn't show it took effect), a read among the
+/// step's `calls` after the tool's last change must have brought back
+/// something new (specs/105 FR-006).
+pub fn made(
+    all: &[Made],
+    calls: &[Call],
+    runs: &[i64],
+    taken: Option<i64>,
+    tool: &str,
+) -> Result<Proof, Why> {
     let of_tool = |m: &&Made| m.tool == tool;
     let mut done: Vec<&Made> = all
         .iter()
@@ -212,9 +244,21 @@ pub fn made(all: &[Made], runs: &[i64], taken: Option<i64>, tool: &str) -> Resul
     if done.is_empty() {
         return Err(Why::NotMade);
     }
+    let looked = !done.iter().any(|m| m.confirms);
+    if looked {
+        let after = calls
+            .iter()
+            .rposition(|c| c.tool == tool && !c.reads)
+            .map_or(0, |i| i + 1);
+        let saw = (after..calls.len()).any(|i| runs.contains(&calls[i].run) && new_at(calls, i));
+        if !saw {
+            return Err(Why::NotLooked);
+        }
+    }
     Ok(Proof::Do {
         tool: tool.to_string(),
         before: done.iter().all(|m| Some(m.run) == taken),
+        looked,
     })
 }
 
@@ -358,8 +402,9 @@ mod tests {
             run: 3,
             tool: "list_add".into(),
             outcome: "done".into(),
+            confirms: true,
         }];
-        let p = made(&made_, &[3, 5], Some(3), "list_add").unwrap();
+        let p = made(&made_, &[], &[3, 5], Some(3), "list_add").unwrap();
         assert_eq!(p.text(), "list_add done before the job started");
     }
 
@@ -370,6 +415,7 @@ mod tests {
             run,
             tool: tool.into(),
             outcome: outcome.into(),
+            confirms: true,
         };
         let all = [
             m(5, "list_add", "asked"),
@@ -377,10 +423,71 @@ mod tests {
             m(5, "list_remove", "done"),
             m(4, "list_add", "done"),
         ];
-        assert_eq!(made(&all, &[5], None, "list_add"), Err(Why::NotMade));
+        assert_eq!(made(&all, &[], &[5], None, "list_add"), Err(Why::NotMade));
         let all = [m(5, "list_add", "asked"), m(5, "list_add", "done")];
-        let p = made(&all, &[5], None, "list_add").unwrap();
+        let p = made(&all, &[], &[5], None, "list_add").unwrap();
         assert_eq!(p.text(), "list_add done");
+    }
+
+    #[test]
+    fn a_do_step_whose_tool_doesnt_confirm_needs_a_look() {
+        // specs/105 FR-006, US4: a click that succeeded says only that the
+        // page answered.
+        let clicked = [Made {
+            run: 5,
+            tool: "browser_submit".into(),
+            outcome: "done".into(),
+            confirms: false,
+        }];
+        let change = |id, run| Call {
+            reads: false,
+            ..call(id, run, "browser_submit", "none", "s1")
+        };
+        // Made, and nothing read after it: not proven.
+        let all = [call(1, 5, "browser_read", "none", "p0"), change(2, 5)];
+        assert_eq!(
+            made(&clicked, &all, &[5], None, "browser_submit"),
+            Err(Why::NotLooked)
+        );
+        // A read after it that brought back the same page: still not.
+        let all = [
+            call(1, 5, "browser_read", "none", "p0"),
+            change(2, 5),
+            call(3, 5, "browser_read", "none", "p0"),
+        ];
+        assert_eq!(
+            made(&clicked, &all, &[5], None, "browser_submit"),
+            Err(Why::NotLooked)
+        );
+        // A read after it that brought something new, in a later sitting
+        // of the step: proven, and the proof says it looked.
+        let all = [
+            call(1, 5, "browser_read", "none", "p0"),
+            change(2, 5),
+            call(3, 6, "browser_read", "none", "p1"),
+        ];
+        let p = made(&clicked, &all, &[5, 6], None, "browser_submit").unwrap();
+        assert_eq!(
+            p.text(),
+            "browser_submit done, and the result was looked at"
+        );
+        // A look outside the step's sittings doesn't count.
+        assert_eq!(
+            made(&clicked, &all, &[5], None, "browser_submit"),
+            Err(Why::NotLooked)
+        );
+        // A tool whose reply shows the change took effect needs no look.
+        let sent = [Made {
+            confirms: true,
+            tool: "google_mail_send".into(),
+            ..clicked[0].clone()
+        }];
+        let p = made(&sent, &[], &[5], None, "google_mail_send").unwrap();
+        assert_eq!(p.text(), "google_mail_send done");
+        assert_eq!(
+            Why::NotLooked.words().text(),
+            "the change was made, but nobody looked at the result; look at it before saying it is done"
+        );
     }
 
     #[test]

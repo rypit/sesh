@@ -432,6 +432,7 @@ fn the_status_line_comes_from_the_record_alone() {
         confirms,
         digest: (action != "list").then(|| digest.into()),
         summary: None,
+        made: None,
         ask: None,
     };
     let s = Status::of(&[e("list", "done", false, "")]);

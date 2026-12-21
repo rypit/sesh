@@ -44,6 +44,7 @@ use super::declare::{Action, Ask as AskRule, Call, Carry, Change, Check, Does, F
 use super::directory::Directory;
 use super::effects::{Notifier, Sessions};
 use super::input;
+use super::operations::Settled;
 use super::policy::{self, Decision, Effect as RuleEffect, MadeBy, NewRule, Rule};
 use super::runs::{self, Run, SourceKind};
 use super::seams::model::Channel;
@@ -102,6 +103,9 @@ pub struct Settings {
     pub deferred_lease_secs: i64,
     /// How long ended runs and their records are kept once posted.
     pub runs_keep_days: i64,
+    /// How long an agent's call like one whose outcome is unknown is
+    /// held (specs/105 FR-004).
+    pub unknown_hold_secs: i64,
     /// The index's settings (`[gateway.search]`).
     pub search: sesh_core::SearchSettings,
     /// How long a file reference lives.
@@ -165,6 +169,7 @@ impl Default for Settings {
             deferred_backoff_secs: 30,
             deferred_lease_secs: 1800,
             runs_keep_days: 30,
+            unknown_hold_secs: 86_400,
             search: sesh_core::SearchSettings::default(),
             ref_ttl_secs: 3600,
             login_card_secs: 900,
@@ -466,6 +471,8 @@ pub(in crate::core) struct Rec {
     pub ask: Option<String>,
     /// Its entry is written.
     pub written: bool,
+    /// The provider's id of what the call made (specs/105 FR-005).
+    pub made: Option<String>,
 }
 
 impl Rec {
@@ -501,6 +508,7 @@ impl Rec {
             digest: self.digest.clone(),
             summary: summary.filter(|_| !self.run.is_chat()),
             ask: self.ask.clone(),
+            made: self.made.clone(),
         }
     }
 
@@ -515,7 +523,17 @@ impl Rec {
     ) -> Result<(), data::Error> {
         let summary = summary.filter(|_| !self.run.is_chat());
         match &self.ask {
-            Some(ask) => runs::settle_ask(rows, ask, outcome, confirms, summary.as_deref()).await?,
+            Some(ask) => {
+                runs::settle_ask(
+                    rows,
+                    ask,
+                    outcome,
+                    confirms,
+                    summary.as_deref(),
+                    self.made.as_deref(),
+                )
+                .await?
+            }
             None => {
                 let e = self.entry(outcome, confirms, summary, at);
                 runs::add_entry(rows, self.run.owner.as_str(), &e).await?
@@ -817,6 +835,7 @@ impl Kernel {
                 digest: change.then(|| runs::digest(f.id, a.id, &args)),
                 ask: None,
                 written: false,
+                made: None,
             });
         }
         check_args(a, &args)?;
@@ -855,6 +874,29 @@ impl Kernel {
             }
             if let Some(o) = self.repeated(a, r, entry).await? {
                 return Ok(o);
+            }
+            // The same call as one whose outcome is unknown waits for
+            // somebody to look (specs/105 FR-004): the person and the
+            // operator are never held.
+            if super::operations::recorded(f, a)
+                && let Some(digest) = r.digest.clone()
+            {
+                let since = self.now() - self.settings.unknown_hold_secs;
+                let held = self
+                    .in_tx(&d.owner, |rows| {
+                        Box::pin(async move {
+                            super::operations::held(&rows, f.id, a.id, &digest, since).await
+                        })
+                    })
+                    .await
+                    .map_err(|_| stop_same(503, DB_DOWN))?;
+                if held {
+                    return Err(stop(
+                        409,
+                        super::operations::HELD.text(),
+                        super::operations::HELD_REASON,
+                    ));
+                }
             }
         }
         let mut note = None;
@@ -1604,9 +1646,57 @@ impl Kernel {
             }
             _ => confirmed,
         };
-        let mut conn = self.pool.conn().await.map_err(|_| down())?;
+        // A change that reaches outside is written down, and committed,
+        // before it runs: whatever happens next, sesh knows it was under
+        // way (specs/105 FR-001). Without the record it doesn't run.
+        let op = if super::operations::recorded(f, a) {
+            let (agent, run) = match actor {
+                Actor::Agent { agent, run } => (Some(agent.clone()), Some(run.0)),
+                _ => (None, None),
+            };
+            let digest = runs::digest(f.id, a.id, &args);
+            let whose = owner.clone();
+            let id = self
+                .in_tx(owner, |rows| {
+                    Box::pin(async move {
+                        super::operations::start(
+                            &rows,
+                            &super::operations::Start {
+                                owner: &whose,
+                                agent: agent.as_ref(),
+                                run,
+                                feature: f.id,
+                                action: a.id,
+                                digest: &digest,
+                                now,
+                            },
+                        )
+                        .await
+                    })
+                })
+                .await
+                .map_err(|_| down())?;
+            Some(id)
+        } else {
+            None
+        };
+        let mut conn = match self.pool.conn().await {
+            Ok(c) => c,
+            Err(_) => {
+                self.settle_op(owner, op, Settled::Failed, None, false)
+                    .await;
+                return Err(down());
+            }
+        };
         let scope = Scope::owner(owner.as_str()).map_err(|_| down())?;
-        let tx = conn.begin(scope).await.map_err(|_| down())?;
+        let tx = match conn.begin(scope).await {
+            Ok(t) => t,
+            Err(_) => {
+                self.settle_op(owner, op, Settled::Failed, None, false)
+                    .await;
+                return Err(down());
+            }
+        };
         let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         // The call as made, should a service ask the person to confirm it.
         let made = args.clone();
@@ -1673,6 +1763,11 @@ impl Kernel {
                 let summary = Some(runs::bounded(&o.result.to_string()));
                 let confirms = rec.confirms && !waits;
                 let word = if waits { "asked" } else { "done" };
+                rec.made = o
+                    .made
+                    .as_deref()
+                    .filter(|_| !waits)
+                    .map(super::operations::bounded);
                 match rec.write(&tx.rows(), word, confirms, summary, now).await {
                     Ok(()) => Ok((o, Some(rec))),
                     Err(e) => Err((Refusal::Data(e), None)),
@@ -1684,6 +1779,15 @@ impl Kernel {
         match r {
             Ok((o, rec)) => match tx.commit().await {
                 Ok(()) => {
+                    drop(conn);
+                    // Asked to connect or confirm: nothing was made yet.
+                    let how = if waits {
+                        Settled::Failed
+                    } else {
+                        Settled::Done
+                    };
+                    let made = o.made.as_deref().filter(|_| !waits);
+                    self.settle_op(owner, op, how, made, false).await;
                     if added.load(Ordering::SeqCst) {
                         self.deferred_added.notify_one();
                     }
@@ -1696,6 +1800,9 @@ impl Kernel {
                 // transaction, for the guard against making it twice.
                 Err(e) if matches!(a.does, Does::Change(_)) && reaches_outside(f) => {
                     drop(conn);
+                    // The caller is told now: no notice later.
+                    self.settle_op(owner, op, Settled::Unknown, None, true)
+                        .await;
                     if let Some(rec) = rec {
                         let _ = self.write_rec(rec, "unknown", false, None).await;
                     }
@@ -1714,6 +1821,8 @@ impl Kernel {
             Err((why, rec)) => {
                 let _ = tx.rollback().await;
                 drop(conn);
+                self.settle_op(owner, op, Settled::Failed, None, false)
+                    .await;
                 if let Some(rec) = rec {
                     let outcome = match &why {
                         Refusal::Data(_) => "failed",
@@ -2079,6 +2188,7 @@ impl Kernel {
                 digest: None,
                 ask: Some(ask.id.clone()),
                 written: false,
+                made: None,
             }),
             Err(_) => None,
         };
@@ -2237,6 +2347,7 @@ impl Kernel {
                 digest: change.then(|| runs::digest(f.id, a.id, &c.args)),
                 ask: None,
                 written: false,
+                made: None,
             });
         let ran = self
             .run(
@@ -2278,6 +2389,29 @@ impl Kernel {
     }
 
     /// Writes a call's entry in a transaction of its own.
+    /// Settles operation record `op`, if the call has one, in its own
+    /// transaction. A record that can't be settled stays started, and
+    /// the next start-up makes it unknown: never wrongly done.
+    async fn settle_op(
+        &self,
+        owner: &Owner,
+        op: Option<i64>,
+        how: Settled,
+        made: Option<&str>,
+        told: bool,
+    ) {
+        let Some(id) = op else { return };
+        let now = self.now();
+        let made = made.map(str::to_string);
+        let _ = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move {
+                    super::operations::settle(&rows, id, how, made.as_deref(), told, now).await
+                })
+            })
+            .await;
+    }
+
     async fn write_rec(
         &self,
         rec: &mut Rec,
@@ -2539,6 +2673,8 @@ impl Kernel {
         let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let n = asks::recover(&tx.rows(), self.now()).await?;
+        // What was under way outside is unknown now (specs/105 FR-003).
+        super::operations::recover(&tx.rows(), self.now()).await?;
         tx.commit().await?;
         Ok(n)
     }

@@ -375,6 +375,19 @@ impl TestCard {
 }
 
 impl World {
+    /// The provider's id the newest done record of `feature.action`
+    /// kept (specs/105 FR-005), if any.
+    pub async fn made(&self, feature: &str, action: &str) -> Option<String> {
+        self.db
+            .admin_rows(&format!(
+                "SELECT made FROM operations WHERE feature = '{feature}' \
+                 AND action = '{action}' AND state = 'done' ORDER BY id DESC LIMIT 1"
+            ))
+            .await
+            .first()
+            .and_then(|r| r.get(0))
+    }
+
     /// `owner`'s card `feature/card`, about `about`, put up for `agent`:
     /// a grant issued as the core issues one for a delivered card.
     pub async fn card(

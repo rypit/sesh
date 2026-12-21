@@ -515,6 +515,22 @@ impl Kernel {
                 ))
             })
             .collect();
+        // Its changes a restart left unknown, said once (specs/105 FR-003).
+        let a = agent.clone();
+        let unknown = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { super::operations::take_unknown(&rows, &a).await })
+            })
+            .await
+            .unwrap_or_default();
+        out.extend(unknown.into_iter().filter_map(|(f, a)| {
+            let f = self.registry.iter().find(|x| x.id == f)?;
+            let a = f.actions.iter().find(|x| x.id == a)?;
+            Some(Words::fill(
+                super::operations::UNKNOWN_OPERATION,
+                vec![Slot::Words(Words::new(f.id)), Slot::Words(Words::new(a.id))],
+            ))
+        }));
         out.extend(self.sessions.take(agent));
         out
     }

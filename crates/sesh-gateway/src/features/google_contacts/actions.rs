@@ -284,7 +284,7 @@ pub fn add<'a>(cx: &'a mut Cx<'_>, a: New) -> BoxFuture<'a, Result<Outcome, Refu
     Box::pin(async move {
         let f = of_new(&a)?;
         let made = client::create(cx, &f).await?;
-        Ok(Outcome::result(json!({"added": made})))
+        Ok(Outcome::result(json!({ "added": made })).made_id(&made))
     })
 }
 
@@ -297,7 +297,7 @@ pub fn change<'a>(cx: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<Outcome
         let f = of_change(&a)?;
         let was = client::read(cx, &a.id).await?;
         let now = client::update(cx, &a.id, &was, &f).await?;
-        Ok(Outcome::result(json!({"changed": now})))
+        Ok(Outcome::result(json!({ "changed": now })).made_id(&now))
     })
 }
 

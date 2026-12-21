@@ -108,8 +108,10 @@ is two parts:
   kernel runs every action from every surface: it authorises the actor
   (an agent, a person on a card, the operator, the core itself), derives
   the owner, applies a gate only to an agent's change, audits a change
-  before it acts, executes in one transaction bound to the owner and
-  records. Around it: runs (a chat, a schedule, a job or a person's
+  before it acts, records a change that reaches outside before it runs
+  and settles it after (done, failed or unknown, with the provider's id;
+  a restart leaves it unknown and the agent is told; ADR 0101), executes
+  in one transaction bound to the owner and records. Around it: runs (a chat, a schedule, a job or a person's
   answer starts one; one background run at a time for each agent, never
   during a chat's: a chat makes its agent's background run make way, and
   the scheduler starts each run on its own and waits on none, ADR 0100)

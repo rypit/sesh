@@ -614,6 +614,7 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
     assert_eq!(g.calls(), 0, "a new document's card asks Drive nothing");
 
     assert_eq!(ran(g.approved("create", create).await), "done");
+    assert!(g.w.made("google_docs", "create").await.is_some());
     assert_eq!(
         g.sent("create_file"),
         json!({"title": "Packing list", "textContent": "Tent\n\nStove",
