@@ -1031,6 +1031,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_handler_that_runs_past_its_lease_is_stopped_and_tried_again() {
+        // specs/102 FR-005: no handler outlives its lease, so an item is
+        // never run twice at once.
+        let w = world(REG, |s| {
+            s.deferred_tries = 3;
+            s.deferred_backoff_secs = 10;
+            s.deferred_lease_secs = 1;
+        })
+        .await;
+        w.kernel
+            .act(
+                &w.agent("a1", 1),
+                "probe",
+                "later",
+                json!({"item": "slow-1"}),
+            )
+            .await
+            .unwrap();
+        let ran = w.kernel.run_deferred().await;
+        assert_eq!((ran.done, ran.retried), (0, 1));
+        assert_eq!(n(&w, "SELECT count(*) FROM probe_marks").await, 0);
+        assert_eq!(
+            n(&w, "SELECT count(*) FROM deferred WHERE state = 'waiting'").await,
+            1
+        );
+    }
+
+    #[tokio::test]
     async fn housekeeping_is_called_once_per_owner_as_the_core() {
         let w = w().await;
         assert_eq!(w.kernel.housekeep(&PROBE).await, 0);

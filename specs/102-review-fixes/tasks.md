@@ -4,7 +4,7 @@ description: "Task list for spec 102: fixes from the architectural reviews"
 
 # Tasks: Fixes from the architectural reviews
 
-**Input**: `specs/102-review-fixes/` (spec, plan), ADR 0099
+**Input**: `specs/102-review-fixes/` (spec, plan, checklists), ADR 0099
 
 **Tests**: test-first (the constitution). Run one `cargo test` process at a time.
 
@@ -20,7 +20,7 @@ description: "Task list for spec 102: fixes from the architectural reviews"
 
 ## Phase 3: Deferred leases (FR-005)
 
-- [x] T005 `core/deferred.rs` tests, failing first: `work_running_past_its_lease_is_due_again_without_a_restart`.
+- [x] T005 `core/deferred.rs` tests, failing first: `work_running_past_its_lease_is_due_again_without_a_restart` (US3 scenarios 1, 2) and `a_handler_that_runs_past_its_lease_is_stopped_and_tried_again` (US3 scenario 3; the probe's `slow…` item).
 - [x] T006 `core/tables.rs` (`claimed_at`), `core/kernel/mod.rs` (`deferred_lease_secs`), `core/deferred.rs` (`claim`, `run_item`). T005 passes.
 
 ## Phase 4: Open WebUI's bumps (FR-006)
