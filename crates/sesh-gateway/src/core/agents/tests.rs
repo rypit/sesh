@@ -262,6 +262,24 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
     assert!(!all.contains(&cap), "no capability in the audit log");
 }
 
+#[tokio::test]
+async fn a_flood_of_refused_calls_is_audited_once_a_window() {
+    // L-AUD-009, L-AUD-032: the executor port collapses its refusals as
+    // the agent port does, so an untrusted executor can't flood the log.
+    let w = world(REG, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    let home = Some(IpAddr::from([127, 0, 0, 1]));
+    let list = call("probe", "list", json!({}));
+    for _ in 0..200 {
+        assert_eq!(s.call(home, Some("forged"), false, &list).await.status, 403);
+        assert_eq!(s.call(home, None, true, &list).await.status, 403);
+    }
+    let rows = w.db.audit_rows().await;
+    let count = |reason: &str| rows.iter().filter(|r| r["reason"] == reason).count();
+    assert_eq!(count("invalid capability"), 1, "{rows:#?}");
+    assert_eq!(count("an agent's token on the executor port"), 1, "{rows:#?}");
+}
+
 #[derive(Default)]
 struct Pointed(Mutex<Vec<String>>, Mutex<Vec<String>>);
 
