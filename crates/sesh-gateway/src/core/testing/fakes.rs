@@ -239,6 +239,10 @@ impl SecretStore for FakeStore {
 pub(crate) struct FakeRouter {
     pub seen: Mutex<Vec<(String, axum::http::HeaderMap, Value)>>,
     pub chat: Mutex<Value>,
+    /// Chat replies chosen by the request: the first whose text is found
+    /// in the request's body answers it, before `chat` (specs/103: a
+    /// reading per file, the image's own bytes or the document's words).
+    pub chat_by: Mutex<Vec<(String, Value)>>,
     pub status: Mutex<u16>,
     pub delay_ms: Mutex<u64>,
     in_flight: std::sync::atomic::AtomicUsize,
@@ -354,7 +358,14 @@ async fn route(
             json!({"results": docs.iter().enumerate().map(|(i, d)| json!({
                 "index": i, "relevance_score": d.len() as f64 / 1000.0})).collect::<Vec<_>>()})
         }
-        _ => r.chat.lock().unwrap().clone(),
+        _ => {
+            let text = body.to_string();
+            let by = r.chat_by.lock().unwrap();
+            match by.iter().find(|(needle, _)| text.contains(needle.as_str())) {
+                Some((_, reply)) => reply.clone(),
+                None => r.chat.lock().unwrap().clone(),
+            }
+        }
     };
     (status, axum::Json(reply))
 }

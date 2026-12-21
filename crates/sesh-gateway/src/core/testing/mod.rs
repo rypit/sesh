@@ -273,6 +273,8 @@ async fn grant(db: &tokio_postgres::Client, on: &str, rights: &str) {
     }
 }
 pub(crate) mod conformance;
+#[cfg(test)]
+pub(crate) mod corpus;
 pub(crate) mod fakes;
 #[cfg(test)]
 mod handles;

@@ -33,6 +33,8 @@ mod read;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod corpus_tests;
 
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::InJob;
