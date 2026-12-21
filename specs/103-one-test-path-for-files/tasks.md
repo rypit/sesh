@@ -1,10 +1,10 @@
 ---
-description: "Task list for spec 102: one test path for every kind of file"
+description: "Task list for spec 103: one test path for every kind of file"
 ---
 
 # Tasks: One test path for every kind of file
 
-**Input**: `specs/102-one-test-path-for-files/` (spec, plan, data model)
+**Input**: `specs/103-one-test-path-for-files/` (spec, plan, data model)
 
 **Tests**: test-first (the constitution). This spec is itself tests; each task's test fails before its fixtures or code exist.
 

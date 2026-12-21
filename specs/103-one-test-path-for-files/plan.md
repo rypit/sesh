@@ -1,7 +1,7 @@
 # Plan: One test path for every kind of file
 
-**Spec**: `specs/102-one-test-path-for-files/spec.md`
-**Data model**: `specs/102-one-test-path-for-files/data-model.md`
+**Spec**: `specs/103-one-test-path-for-files/spec.md`
+**Data model**: `specs/103-one-test-path-for-files/data-model.md`
 
 ## Where
 
