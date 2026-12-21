@@ -58,7 +58,20 @@ A stack group sends the same files through the real Open WebUI and the
 real Paperless, so what their extraction and OCR really give is
 recorded, not what a fake was told to say.
 
-**Independent test**: `files_corpus_stack` passes in CI.
+**Independent test**: `household_stack`, with its new corpus step, passes in CI.
+
+## Edge cases
+
+- A step that fails for one row doesn't stop the rows after it; the
+  table names every difference.
+- Open WebUI may keep only a name's last part: the stack step matches a
+  file by its whole cleaned name or its last part.
+- A row without `real` (a new row, or before the stack step's first
+  run) is printed by the stack step and not checked there.
+- The real extractor and OCR change with their versions: `real` is
+  written again in the pull request that moves a pin.
+- Paperless's OCR is slow: the stack step waits up to five minutes for
+  the five files it files, and records which it found.
 
 ## Clarifications
 
@@ -75,7 +88,8 @@ reason; the pull request lists the ones that are his to change.
   reaching across crates.
 - Q: Made by a script, or committed? → A: Both. `scripts/file-corpus.py`
   makes every fixture from made-up content (Python with Pillow and
-  pillow-heif for pictures, the standard library for everything else),
+  pillow-heif for pictures, python-docx, openpyxl and python-pptx for
+  Office files, the standard library for the rest),
   and the files are committed with their SHA-256 in the manifest. CI
   checks the manifest and the hashes; it doesn't run the script.
   Reason: no new tools in CI, and a fixture can't change unseen.
@@ -87,10 +101,12 @@ reason; the pull request lists the ones that are his to change.
   tier? → A: Each row says what the fake Open WebUI returns as a file's
   text (`webui_text`), as the feature tests do today. That is a stand-in;
   US3 records what the real extractor gives.
-- Q: Where do the real services run? → A: A new stack group,
-  `files_corpus_stack`, because Paperless reading a few scans takes
-  time the other groups don't have. Alternative: a step in
-  `household_stack`.
+- Q: Where do the real services run? → A: A step in `household_stack`,
+  whose start already has Open WebUI and Paperless. The repository
+  holds the stack jobs at 12 (`the_stack_jobs_are_the_groups`), and
+  there are 12, so a new check joins a group. Paperless reads the four
+  scans and one typed PDF, not every file, to keep the group's time
+  bounded. Alternative: `household_work_stack`, already the longest.
 - Q: Where is a photo's location made up? → A: At public places only
   (a harbour, a square), with times and camera names invented. No
   fixture comes from a person's own phone (ADR 0003). A real upload from
@@ -136,7 +152,9 @@ reason; the pull request lists the ones that are his to change.
   2. `files.list` shows it, its name cleaned as `block::name` cleans it;
   3. the deferred read runs, with the fake model's reading for that row;
      its state and reason are the row's;
-  4. when read, `files.read` returns text holding the row's words;
+  4. when read, `files.read` returns text holding the row's words; a
+     photo's time taken, zone and place are in neither its entry nor its
+     reading (no step keeps them today);
   5. `library.search` with kind `file` finds it by the row's words or
      its name;
   6. another person's agent (Ben's) gets no file for its id from
@@ -151,11 +169,13 @@ reason; the pull request lists the ones that are his to change.
 - **FR-007**: A row for a made file names the action and arguments
   that make it; the test makes it, then takes it through the same
   steps from step 2.
-- **FR-008**: `files_corpus_stack` sends every fixture through the real
-  Open WebUI (as a person's upload) and every fixture `docs` takes
-  through the real Paperless, and checks the manifest's `real` results:
-  what reading gave, and what `docs.search` finds after Paperless's
-  OCR. Its first run fills `real` in; later runs check it.
+- **FR-008**: A step of `household_stack` sends every fixture through
+  the real Open WebUI (as a person's upload) and the scans and the typed
+  PDF that `docs` takes through the real Paperless, and checks the
+  manifest's `real` results: what reading gave, and whether
+  `docs.search` finds it after Paperless's OCR. A row without `real` is
+  printed, with the line to write, so its first run says what to fill
+  in; `SESH_CORPUS_RECORD=1` prints every row without checking.
 - **FR-009**: No behaviour of `files`, `docs` or the core changes.
   Only tests, fixtures, the manifest, the script and the fakes' answers
   change.
@@ -166,10 +186,12 @@ reason; the pull request lists the ones that are his to change.
   main with today's gaps written as rows: HEIC, WebP, GIF and TIFF
   stored but not read in a chat; a scanned PDF not read in a chat;
   a document filed in `docs` not found by `library.search`; no photo
-  metadata kept.
+  metadata kept; a file that couldn't be read found by
+  `library.search` only by its whole name in quotes, not by a word of
+  it (`"photo.heic"` finds it, `photo` doesn't).
 - **SC-002**: Changing one row's expectation fails the test with that
   one difference in its table.
-- **SC-003**: `make check` and `files_corpus_stack` pass in CI.
+- **SC-003**: `make check` and `household_stack` pass in CI.
 
 ## Not in this spec
 

@@ -89,6 +89,7 @@ pub(crate) fn household_stack() {
     the_executor(&h);
     the_runtime(&h);
     the_router(&h);
+    super::files_corpus::the_file_corpus(&h.stack, &h.sam, SAM);
     no_secret_anywhere(&h);
 }
 

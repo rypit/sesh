@@ -120,8 +120,8 @@ impl Row {
 
 /// The manifest in `dir`.
 pub(crate) fn load(dir: &Path) -> Result<Manifest, String> {
-    let text = std::fs::read_to_string(dir.join(MANIFEST))
-        .map_err(|e| format!("{MANIFEST}: {e}"))?;
+    let text =
+        std::fs::read_to_string(dir.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
     toml::from_str(&text).map_err(|e| format!("{MANIFEST}: {e}"))
 }
 
@@ -143,7 +143,10 @@ pub(crate) fn check(dir: &Path) -> Vec<String> {
             problems.push(format!("{}: no such group, {}", r.id, r.group));
         }
         if r.made_by.trim().is_empty() || r.later.trim().is_empty() {
-            problems.push(format!("{}: says neither how it was made nor what comes later", r.id));
+            problems.push(format!(
+                "{}: says neither how it was made nor what comes later",
+                r.id
+            ));
         }
         let real = r.real.as_ref().and_then(|x| x.get("chat")?.as_str());
         for s in std::iter::once(r.today.chat.as_str()).chain(real) {
@@ -215,7 +218,12 @@ impl Differences {
     /// Notes a difference when `ok` is false.
     pub fn holds(&mut self, row: &str, step: &str, expected: impl ToString, ok: bool) {
         if !ok {
-            self.0.push([row.into(), step.into(), expected.to_string(), "not so".into()]);
+            self.0.push([
+                row.into(),
+                step.into(),
+                expected.to_string(),
+                "not so".into(),
+            ]);
         }
     }
 

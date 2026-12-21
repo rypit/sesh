@@ -21,12 +21,12 @@
 | `today.words` | Words `files.read` must return |
 | `today.found_by` | Words `library.search` finds it by |
 | `today.docs` | `filed`, or `refused: <docs' words>` |
-| `real` | What the stack group found; empty until its first run |
+| `real` | What the real services gave: `chat`, `words` found, `docs_found` (scans and the typed PDF); empty until the stack step's first run |
 | `later` | What the plan wants, and which step changes it |
 
 ## The fixtures
 
-What happens today is read from the code at main b382f46: `files`
+28 files and 3 made rows. What happens today is read from the code at main b382f46: `files`
 reads PNG and JPEG with the model and every other kind through Open
 WebUI's text; `docs.upload` takes PDF, PNG, JPEG and TIFF by the kind
 it is sent as. Reasons are `files/read.rs`'s words.
@@ -72,3 +72,8 @@ by `files_corpus_stack`.
 No `docs`-filed row is found by `library.search` today, whatever its
 state in a chat: `docs` keeps its own search. That is one assertion per
 row, not one row.
+
+A file that couldn't be read is found by `library.search` only by its
+whole name in double quotes (`"photo.heic"`), not by a word of the name:
+the index's text search takes a name like `photo.heic` as one word.
+Those rows' `found_by` is the quoted name, which records the gap.

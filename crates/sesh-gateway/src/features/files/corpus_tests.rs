@@ -107,11 +107,7 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
     for r in &rows {
         let bytes = r.bytes(&dir);
         if let Some(n) = needle(r, &bytes) {
-            w.router
-                .chat_by
-                .lock()
-                .unwrap()
-                .push((n, says(&r.reading)));
+            w.router.chat_by.lock().unwrap().push((n, says(&r.reading)));
         }
         if let Some(m) = &r.make {
             let args: Value = serde_json::from_str(&m.args).unwrap();
@@ -167,7 +163,12 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
             .unwrap_or_default();
         let text = read["text"].as_str().unwrap_or("");
         for word in &r.today.words {
-            d.holds(&r.id, "text", format!("holds {word:?}"), text.contains(word));
+            d.holds(
+                &r.id,
+                "text",
+                format!("holds {word:?}"),
+                text.contains(word),
+            );
         }
         // No step keeps a photo's metadata today: when it was taken and
         // where are in neither its entry nor its reading.
@@ -179,7 +180,12 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
             kept.extend(p.lon.map(|l| format!("{l:.3}")));
             kept.extend(p.zone.clone());
             for k in kept {
-                d.holds(&r.id, "metadata", format!("{k:?} not kept"), !seen.contains(&k));
+                d.holds(
+                    &r.id,
+                    "metadata",
+                    format!("{k:?} not kept"),
+                    !seen.contains(&k),
+                );
             }
         }
         // 5. Found by its words or its name, within the file.
@@ -197,7 +203,12 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
                 .is_some_and(|a| a.iter().any(|h| h["ref"] == json!(id)))
         })
         .unwrap_or(false);
-        d.holds(&r.id, "found", format!("found by {:?}", r.today.found_by), found);
+        d.holds(
+            &r.id,
+            "found",
+            format!("found by {:?}", r.today.found_by),
+            found,
+        );
         // 6. Ben's agent gets no file for its id.
         for action in ["read", "ref"] {
             let theirs = act(&w, &ben, "files", action, json!({"id": id})).await;
@@ -240,7 +251,12 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
             secret.push(r.sent_as());
         }
         for s in secret {
-            d.holds(&r.id, "audit", format!("{s:?} not in the audit log"), !audit.contains(s));
+            d.holds(
+                &r.id,
+                "audit",
+                format!("{s:?} not in the audit log"),
+                !audit.contains(s),
+            );
         }
     }
     d.finish();

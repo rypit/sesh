@@ -9,7 +9,7 @@
 //!
 //! | Test | Start | Checks | Its test step in CI (a pull request) |
 //! |---|---|---|---|
-//! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router | 5.5 min |
+//! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router, the file corpus through the real Open WebUI and Paperless (specs/103) | 5.5 min |
 //! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a job from its plan to its Final Review, its plan saved as a recipe and begun again by a schedule, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 11 min |
 //! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | 4.5 min |
 //! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | 4.5 min |
@@ -54,6 +54,7 @@ pub(crate) use std::time::Duration;
 
 mod browser;
 mod eval;
+mod files_corpus;
 mod household;
 mod inference;
 mod lifecycle;
@@ -65,6 +66,7 @@ pub(crate) use support::*;
 /// The stack tests' sources, for the guards below.
 const SOURCES: &[&str] = &[
     include_str!("household.rs"),
+    include_str!("files_corpus.rs"),
     include_str!("strict.rs"),
     include_str!("lifecycle.rs"),
     include_str!("inference.rs"),
