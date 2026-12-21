@@ -165,6 +165,14 @@ impl Kernel {
         let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx.rows();
+        // An item running past its lease was cut off (its handler died,
+        // or the write after it failed): it is due again (FR-005).
+        rows.execute(
+            "UPDATE deferred SET state = 'waiting' WHERE feature = $1 AND kind = $2 \
+             AND state = 'running' AND claimed_at < $3",
+            &[&f.id, &k.kind, &(now - self.settings.deferred_lease_secs)],
+        )
+        .await?;
         let running: i64 = rows
             .query_one(
                 "SELECT count(*) AS n FROM deferred WHERE feature = $1 AND kind = $2 AND state = 'running'",
@@ -178,7 +186,7 @@ impl Kernel {
         }
         let found = rows
             .query(
-                "UPDATE deferred SET state = 'running', tries = tries + 1 WHERE id IN ( \
+                "UPDATE deferred SET state = 'running', tries = tries + 1, claimed_at = $3 WHERE id IN ( \
                    SELECT id FROM deferred WHERE feature = $1 AND kind = $2 AND state = 'waiting' \
                    AND next_at <= $3 ORDER BY next_at, id LIMIT $4 FOR UPDATE SKIP LOCKED) \
                  RETURNING id, owner, item, tries",
@@ -225,7 +233,16 @@ impl Kernel {
                     self.now(),
                     added.clone(),
                 );
-                (k.handler)(&mut cx, c.item.clone()).await
+                // No longer than its lease: past it, the item is due
+                // again, and it would run twice (FR-005).
+                let lease = Duration::from_secs(self.settings.deferred_lease_secs.max(1) as u64);
+                tokio::time::timeout(lease, (k.handler)(&mut cx, c.item.clone()))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(Refusal::Unavailable(Words::new(
+                            "The deferred work ran past its lease.",
+                        )))
+                    })
             };
             if r.is_err() {
                 tx.rollback().await?;
@@ -768,7 +785,16 @@ mod tests {
         assert_eq!(
             cols,
             [
-                "id", "owner", "feature", "kind", "item", "added_at", "tries", "next_at", "state"
+                "id",
+                "owner",
+                "feature",
+                "kind",
+                "item",
+                "added_at",
+                "tries",
+                "next_at",
+                "state",
+                "claimed_at"
             ],
             "a kind and an id, never content"
         );
@@ -979,6 +1005,29 @@ mod tests {
         assert_eq!(w.kernel.run_deferred().await, Ran::default());
         assert_eq!(w.kernel.recover_deferred().await.unwrap(), 1);
         assert_eq!(w.kernel.run_deferred().await.done, 1);
+    }
+
+    #[tokio::test]
+    async fn work_running_past_its_lease_is_due_again_without_a_restart() {
+        // specs/102 FR-005: a handler that died, or a write after it that
+        // failed, leaves no item running for good.
+        let w = w().await;
+        w.kernel
+            .act(&w.agent("a1", 1), "probe", "later", json!({"item": "c-1"}))
+            .await
+            .unwrap();
+        let lease = w.kernel.settings.deferred_lease_secs;
+        w.db.admin(&format!(
+            "UPDATE deferred SET state = 'running', claimed_at = {START}"
+        ))
+        .await;
+        // Within its lease it is left alone.
+        w.clock.set(START + lease);
+        assert_eq!(w.kernel.run_deferred().await, Ran::default());
+        // Past it, the next pass runs it, with no restart.
+        w.clock.set(START + lease + 1);
+        assert_eq!(w.kernel.run_deferred().await.done, 1);
+        assert_eq!(n(&w, "SELECT count(*) FROM deferred").await, 0);
     }
 
     #[tokio::test]

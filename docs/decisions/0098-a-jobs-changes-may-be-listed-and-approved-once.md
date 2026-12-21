@@ -9,6 +9,7 @@
   time) and ADR 0069 (what "asks every time" means when the person sees
   every change on one card). ADR 0044's script grant stands; this ADR
   gives a script in a job's run its own budget.
+- **Amended by**: ADR 0099 (decision 6: a script's calls in a job's run are made not to count; before, they did)
 
 ## Context
 

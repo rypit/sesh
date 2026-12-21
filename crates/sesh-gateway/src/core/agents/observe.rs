@@ -282,6 +282,10 @@ pub struct Tool {
     /// A script: not a call of its own (its calls are counted), but not
     /// started once calls are closed.
     script: bool,
+    /// A call a script made (`/call`): in a job's run it takes no place
+    /// in the sitting, the script's own budget bounds it (specs/102
+    /// FR-001).
+    pub from_script: bool,
     /// The hash of the tool and its arguments.
     pub call: String,
     /// The first part of its arguments, kept with a held result.
@@ -308,6 +312,7 @@ impl Tool {
                 },
                 takes: f.takes.is_some_and(|t| t.hands(a.id)),
                 script: false,
+                from_script: false,
                 call,
                 args,
                 found: Some(f),
@@ -318,6 +323,7 @@ impl Tool {
                 reads: false,
                 takes: false,
                 script: false,
+                from_script: false,
                 call,
                 args,
                 found: None,
@@ -333,6 +339,7 @@ impl Tool {
             reads: false,
             takes: false,
             script: true,
+            from_script: false,
             call: sha256_hex(&format!("{}\n{code}", super::EXECUTE)),
             args: String::new(),
             found: None,
@@ -433,7 +440,11 @@ pub(in crate::core) async fn reserve(
     let (made, shut): (i64, bool) = (data::col(&r, "made")?, data::col(&r, "shut")?);
     let stop = stop.or((!tool.takes && (shut || made >= calls)).then_some(Shut::Calls));
     let closed = stop.is_some();
-    let counts = !tool.takes && !tool.script && !closed;
+    // A job's script spends its own budget, not the sitting's (specs/102
+    // FR-001); elsewhere a script's calls take their places (specs/093
+    // FR-003).
+    let budgeted = tool.from_script && run.source_kind == SourceKind::Job;
+    let counts = !tool.takes && !tool.script && !budgeted && !closed;
     let row = rows
         .query_one(
             "INSERT INTO run_calls (owner, run, at, feature, action, reads, counts, call, label) \

@@ -20,7 +20,10 @@ updates:
       base-images:
         patterns: ["*"]
   # The adopted services in deploy/compose.yaml, pinned by tag and digest.
-  # Major versions are for a person to plan, not a weekly bump.
+  # Major versions are for a person to plan, not a weekly bump. Open WebUI
+  # opens its own pull request (specs/102 FR-006): its switches are read
+  # again by a person before it can pass CI, so it never merges by itself
+  # and never holds the other services back.
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule:
@@ -28,6 +31,7 @@ updates:
     groups:
       services:
         patterns: ["*"]
+        exclude-patterns: ["*open-webui*"]
         update-types: ["minor", "patch"]
   - package-ecosystem: cargo
     directory: /

@@ -167,8 +167,9 @@ runtimes, the executor, OAuth, and the map lookup (Nominatim) that
 `places`, `weather` and `directions` share, ADR 0051; the core keeps
 to the one request a second a public service like it declares,
 `Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
-`cx.outside`, `cx.mcp`, `cx.rest`, `cx.secrets`, `cx.model`, `cx.index`,
-`cx.files`, `cx.session()`.
+`cx.later`, `cx.outside`, `cx.mcp`, `cx.rest`, `cx.grant()`, `cx.secrets`,
+`cx.model`, `cx.index`, `cx.files`, `cx.known`, `cx.session()`, and, for
+a feature that declares `takes`, the hand-over's methods (`core/takes.rs`).
 
 ### Features
 

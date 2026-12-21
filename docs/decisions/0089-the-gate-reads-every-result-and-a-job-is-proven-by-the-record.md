@@ -13,6 +13,7 @@
   keeps no summary" now holds only for an agent that cannot hand work
   over, d11 below). The number 0088 was
   used by a draft that was closed and is skipped.
+- **Amended by**: ADR 0098 (decisions 4, 5: listed changes), ADR 0099 (decision 2: a script's call in a job's run takes no place in the sitting)
 
 ## Context
 
