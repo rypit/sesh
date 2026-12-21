@@ -20,6 +20,10 @@ use std::time::Duration;
 /// counted in its own run, never in a later one.
 pub const RUN_HEADER: &str = "x-sesh-run";
 
+/// The header that names the only tools the runtime offers in a run, as
+/// a JSON list (specs/104 FR-005); with no header it offers every tool.
+pub const TOOLS_HEADER: &str = "x-sesh-tools";
+
 /// The most of a background run's reply kept.
 pub const RUN_TEXT_MAX: usize = 64 * 1024;
 /// The most of a background run's streamed reply read: its events.
@@ -92,17 +96,21 @@ impl Runtimes {
 }
 
 /// The messages a background run's request carries, in order: the
-/// identity block, the features' context, the fixed words, what was done
-/// so far, the notices, then the stored request as the person's message.
+/// identity block, the time, the features' context, the fixed words, the
+/// notices, then the stored request as the person's message with what was
+/// done so far after it, under the record's untrusted header. The time
+/// and the record are no instructions: the runtime moves the time into
+/// that message, and the system text stays the same from one sitting to
+/// the next (specs/104 FR-007, FR-008).
 pub fn run_messages(req: &RunRequest) -> Value {
     let mut m = vec![json!({"role": "system", "content": req.identity})];
+    if !req.now.is_empty() {
+        m.push(json!({"role": "system", "content": req.now}));
+    }
     if !req.context.is_empty() {
         m.push(json!({"role": "system", "content": req.context}));
     }
     m.push(json!({"role": "system", "content": req.words.text()}));
-    if !req.so_far.is_empty() {
-        m.push(json!({"role": "system", "content": req.so_far}));
-    }
     if !req.notices.is_empty() {
         let lines: Vec<String> = req
             .notices
@@ -111,11 +119,14 @@ pub fn run_messages(req: &RunRequest) -> Value {
             .collect();
         m.push(json!({"role": "system", "content": format!("Notices from the gateway:\n{}", lines.join("\n"))}));
     }
-    let asked = if req.request.is_empty() {
+    let mut asked = if req.request.is_empty() {
         "Carry on.".to_string()
     } else {
         req.request.clone()
     };
+    if !req.so_far.is_empty() {
+        asked = format!("{asked}\n\n{}", req.so_far);
+    }
     m.push(json!({"role": "user", "content": asked}));
     Value::Array(m)
 }
@@ -125,15 +136,15 @@ impl Runtime for Runtimes {
         Box::pin(async move {
             let key = self.keys.runtime(&req.agent.0).ok_or(RuntimeFailed)?;
             let body = json!({"model": req.agent.0, "stream": true, "messages": run_messages(req)});
-            let r = self
+            let mut ask = self
                 .http
                 .post(self.url(&req.agent.0, "/v1/chat/completions"))
                 .bearer_auth(key)
-                .header(RUN_HEADER, req.run.0.to_string())
-                .json(&body)
-                .send()
-                .await
-                .map_err(|_| RuntimeFailed)?;
+                .header(RUN_HEADER, req.run.0.to_string());
+            if let Some(tools) = &req.tools {
+                ask = ask.header(TOOLS_HEADER, json!(tools).to_string());
+            }
+            let r = ask.json(&body).send().await.map_err(|_| RuntimeFailed)?;
             if !r.status().is_success() {
                 return Err(RuntimeFailed);
             }
@@ -209,9 +220,11 @@ mod tests {
             identity: "IDENTITY".into(),
             words: Words::new("Do the schedule's work."),
             request: "check the ferry".into(),
-            so_far: String::new(),
+            so_far: "SO FAR".into(),
             notices: vec![],
             context: "CONTEXT".into(),
+            tools: None,
+            now: "Now: Tuesday.".into(),
         };
         let reply = rt.run(&req).await.unwrap();
         assert_eq!(reply.text, "Done it.");
@@ -219,11 +232,22 @@ mod tests {
         assert_eq!(auth, "Bearer rk-a1 1000");
         let m = body["messages"].as_array().unwrap();
         assert_eq!(m[0]["content"], "IDENTITY");
-        assert_eq!(m[1]["content"], "CONTEXT");
-        assert_eq!(m[2]["content"], "Do the schedule's work.");
+        // The time apart from the block, for the runtime to move into the
+        // user turn (specs/104 FR-007).
+        assert_eq!(m[1]["content"], "Now: Tuesday.");
+        assert_eq!(m[2]["content"], "CONTEXT");
+        assert_eq!(m[3]["content"], "Do the schedule's work.");
+        // What was done so far is the request's data, not instructions
+        // (FR-008): no system message carries it.
+        assert!(
+            m.iter().all(
+                |x| x["role"] != "system" || !x["content"].as_str().unwrap().contains("SO FAR")
+            ),
+            "{m:?}"
+        );
         assert_eq!(
             m.last().unwrap(),
-            &json!({"role": "user", "content": "check the ferry"})
+            &json!({"role": "user", "content": "check the ferry\n\nSO FAR"})
         );
         // No key for the agent: the runtime is not asked.
         let req_b1 = RunRequest {
@@ -232,5 +256,60 @@ mod tests {
         };
         assert!(rt.run(&req_b1).await.is_err());
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_tools_header_goes_with_a_named_list() {
+        // specs/104 FR-005: a job's run names its tools; any other run
+        // names none, and the runtime offers every tool.
+        let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let s2 = seen.clone();
+        let app = Router::new().route(
+            "/a1/v1/chat/completions",
+            post(move |h: HeaderMap| {
+                let s2 = s2.clone();
+                async move {
+                    let named = h.get(TOOLS_HEADER).map(|v| v.to_str().unwrap().to_string());
+                    s2.lock().unwrap().push(named);
+                    ([("content-type", "text/event-stream")], "data: [DONE]\n\n")
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let rt = Runtimes::new(
+            &format!("{base}/{{agent}}"),
+            Arc::new(Keys::fixed(&[("a1", "rk-a1")], &[])),
+        );
+        let req = RunRequest {
+            run: RunId(1000),
+            owner: Owner("ana".into()),
+            agent: AgentId("a1".into()),
+            identity: String::new(),
+            words: Words::new("Do the step."),
+            request: String::new(),
+            so_far: String::new(),
+            notices: vec![],
+            context: String::new(),
+            tools: Some(vec!["probe_list".into(), "probe_add".into()]),
+            now: String::new(),
+        };
+        rt.run(&req).await.unwrap();
+        let none = RunRequest {
+            tools: Some(vec![]),
+            ..req.clone()
+        };
+        rt.run(&none).await.unwrap();
+        let all = RunRequest { tools: None, ..req };
+        rt.run(&all).await.unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                Some(r#"["probe_list","probe_add"]"#.to_string()),
+                Some("[]".to_string()),
+                None
+            ]
+        );
     }
 }

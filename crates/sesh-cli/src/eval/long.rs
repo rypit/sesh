@@ -194,6 +194,8 @@ struct Handed {
     run: i64,
     system: Vec<String>,
     asked: String,
+    /// The only tools the gateway named for the run, if it named any.
+    tools: Option<Vec<String>>,
 }
 
 fn handed(v: &Value) -> Option<Handed> {
@@ -209,6 +211,11 @@ fn handed(v: &Value) -> Option<Handed> {
         run,
         system: text("system"),
         asked: text("user").pop().unwrap_or_default(),
+        tools: v["tools"].as_array().map(|a| {
+            a.iter()
+                .filter_map(|t| t.as_str().map(str::to_string))
+                .collect()
+        }),
     })
 }
 
@@ -278,10 +285,7 @@ fn chat_run(
     limits: &Limits,
 ) -> Result<(Outcome, Vec<String>)> {
     let (run, context) = start_chat(cx.http, cx.admin_token, message)?;
-    let prompt = match &context {
-        Some(c) => format!("{c}\n\n{message}"),
-        None => message.to_string(),
-    };
+    let prompt = run_loop::opened(Some(&run_loop::eval_now()), context.as_deref(), message);
     let o = run_loop::run_with(
         cx.chat,
         cx.mcp,
@@ -437,21 +441,50 @@ pub fn play(cx: &Ctx, task: &suite::Task, limits: &Limits, after: i64) -> Result
                 }
                 sum.seen.sittings += 1;
                 sum.seen.pages.push(h.asked.len());
+                // As the runtime does: the time and the notes leave the
+                // system text and open the page (specs/104 FR-007).
+                let starts = |m: &&String, p: &str| m.starts_with(p);
+                let now = h.system.iter().find(|m| starts(m, sesh_core::NOW_PREFIX));
+                let notes = h
+                    .system
+                    .iter()
+                    .find(|m| starts(m, sesh_core::CONTEXT_HEADER));
                 let more: Vec<Value> = h
                     .system
                     .iter()
                     .skip(1)
+                    .filter(|m| {
+                        !starts(m, sesh_core::NOW_PREFIX) && !starts(m, sesh_core::CONTEXT_HEADER)
+                    })
                     .map(|m| json!({"role": "system", "content": m}))
                     .collect();
-                // The task's tag opens the page, as it opens a chat's
-                // prompt: a scripted model knows its task by it.
-                let prompt = format!("[task:{}] {}", task.id, h.asked);
+                // The task's tag opens the person's words, as it opens a
+                // chat's prompt: a scripted model knows its task by it.
+                let prompt = run_loop::opened(
+                    now.map(String::as_str),
+                    notes.map(String::as_str),
+                    &format!("[task:{}] {}", task.id, h.asked),
+                );
+                // Only the tools the gateway named for the step (FR-005).
+                let named: Vec<Value> = match &h.tools {
+                    Some(names) => cx
+                        .tools
+                        .iter()
+                        .filter(|t| {
+                            t["function"]["name"]
+                                .as_str()
+                                .is_some_and(|n| names.iter().any(|x| x == n))
+                        })
+                        .cloned()
+                        .collect(),
+                    None => cx.tools.to_vec(),
+                };
                 let o = run_loop::run_with(
                     cx.chat,
                     cx.mcp,
                     run_loop::Task {
                         alias: cx.alias,
-                        tools: cx.tools,
+                        tools: &named,
                         system: h.system.first().map(String::as_str).unwrap_or_default(),
                         history: &more,
                         prompt: &prompt,

@@ -104,6 +104,8 @@ impl Status {
         match end {
             End::Limit if nothing => "Cut short; nothing was changed",
             End::Limit => "Cut short",
+            End::MadeWay if nothing => "Stopped for a chat; nothing was changed",
+            End::MadeWay => "Stopped for a chat",
             End::Failed if nothing => "Failed; nothing was changed",
             End::Failed => "Failed",
             End::Cancelled if nothing => "Cancelled; nothing was changed",

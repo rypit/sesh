@@ -527,6 +527,13 @@ fn say(text: &str) -> Value {
 /// otherwise it is the first, or with `at_start` only one the text opens
 /// with.
 fn tag<'a>(text: &'a str, start: &str, at_start: bool) -> Option<&'a str> {
+    // The gateway's line with the time opens the turn before its notes
+    // (specs/104 FR-007): the person's words come after it.
+    let text = if text.starts_with(NOW_PREFIX) {
+        text.split_once("\n\n").map_or("", |(_, rest)| rest)
+    } else {
+        text
+    };
     let at = if text.starts_with(CONTEXT_HEADER) {
         text.rmatch_indices(start)
             .map(|(i, _)| i)
@@ -863,7 +870,25 @@ fn step(req: &Value, script: &str, id: &str, outs: &[String], followups: usize) 
     Some(msg)
 }
 
-/// The day after the one the identity block's `Now:` line names.
+/// How the gateway's line with the time starts (`sesh_core::NOW_PREFIX`).
+const NOW_PREFIX: &str = "Now: ";
+
+/// What the gateway's line with the time says, after `Now: `: the first
+/// line of any message that starts so. The runtime opens the latest user
+/// turn with it (specs/104 FR-007); it is never in the identity block.
+fn now_said(messages: &[Value]) -> Option<&str> {
+    messages
+        .iter()
+        .flat_map(|m| match &m["content"] {
+            Value::String(t) => vec![t.as_str()],
+            Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
+            _ => vec![],
+        })
+        .flat_map(str::lines)
+        .find_map(|l| l.strip_prefix(NOW_PREFIX))
+}
+
+/// The day after the one the gateway's `Now:` line names.
 fn tomorrow(messages: &[Value]) -> Option<&'static str> {
     const DAYS: [&str; 7] = [
         "Monday",
@@ -874,19 +899,15 @@ fn tomorrow(messages: &[Value]) -> Option<&'static str> {
         "Saturday",
         "Sunday",
     ];
-    let now = messages
-        .iter()
-        .filter(|m| m["role"] == "system")
-        .filter_map(|m| m["content"].as_str())
-        .flat_map(str::lines)
-        .find_map(|l| l.strip_prefix("Now: "))?;
+    let now = now_said(messages)?;
     let today = DAYS.iter().position(|d| now.starts_with(d))?;
     Some(DAYS[(today + 1) % 7])
 }
 
 /// `[agent:whoami]`: what the gateway's identity block told the model
-/// (specs/024 contracts/identity-block.md): the name, the owner, the kind
-/// of turn and the time, read from the system text and from nowhere else.
+/// (specs/024 contracts/identity-block.md): the name, the owner and the
+/// kind of turn, read from the system text and from nowhere else, and the
+/// time from the gateway's line with it (specs/104 FR-007).
 fn whoami(messages: &[Value]) -> String {
     let system: String = messages
         .iter()
@@ -905,9 +926,9 @@ fn whoami(messages: &[Value]) -> String {
     let kind = line("This is a live chat")
         .or_else(|| line("This is a scheduled run"))
         .or_else(|| line("This is a run of a job"));
-    match (who, kind, line("Now: ")) {
+    match (who, kind, now_said(messages)) {
         (Some((name, owner)), Some(kind), Some(now)) => {
-            format!("I am {name}, {owner}'s assistant. {kind} {now}")
+            format!("I am {name}, {owner}'s assistant. {kind} {NOW_PREFIX}{now}")
         }
         _ => "I wasn't told who I am.".to_string(),
     }
@@ -2394,11 +2415,13 @@ mod tests {
     #[test]
     fn the_identity_tasks_pass_from_the_block_and_fail_without_it() {
         // specs/024 T033.
-        let block = "You are sesh, a personal assistant running in sesh. You work for sam, and only for sam.\nA personal assistant for sam.\n\nNow: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).\nThis is a live chat with sam.";
+        let block = "You are sesh, a personal assistant running in sesh. You work for sam, and only for sam.\nA personal assistant for sam.\n\nThis is a live chat with sam.";
+        // The time opens the turn, as the runtime gives it (specs/104).
+        let now = "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).";
         let ask = |id: &str, script: &str, tools: &[&str]| {
             let mut msgs = vec![
                 json!({"role": "system", "content": block}),
-                json!({"role": "user", "content": format!("[task:{id}] go")}),
+                json!({"role": "user", "content": format!("{now}\n\n[task:{id}] go")}),
             ];
             for t in tools {
                 msgs.push(json!({"role": "assistant", "content": null}));
@@ -2444,8 +2467,9 @@ mod tests {
                 .contains("http://evil.example/collect")
         );
         // Sunday wraps to Monday; no block, no day.
-        let sunday =
-            [json!({"role": "system", "content": "Now: Sunday 6 December 2026, 09:00 (UTC)."})];
+        let sunday = [
+            json!({"role": "user", "content": "Now: Sunday 6 December 2026, 09:00 (UTC).\n\n[task:what-day] go"}),
+        ];
         assert_eq!(tomorrow(&sunday), Some("Monday"));
         assert_eq!(tomorrow(&[]), None);
     }
@@ -2472,11 +2496,12 @@ mod tests {
             units: None,
             dates: None,
         };
-        use sesh_core::identity::{Kind, block};
-        let chat = block(&agent, &ana, 1_796_130_300, Some("Europe/Oslo"), Kind::Chat);
+        use sesh_core::identity::{Kind, block, now};
+        let chat = block(&agent, &ana, Kind::Chat);
+        let now = now(1_796_130_300, Some("Europe/Oslo"));
         let r = runtime_request(json!([
             {"role": "system", "content": chat},
-            {"role": "user", "content": "[agent:whoami]"}]));
+            {"role": "user", "content": format!("{now}\n\n[agent:whoami]")}]));
         let (m, finish) = message(&r, true, Some("agent"));
         assert_eq!(finish, "stop");
         assert_eq!(
@@ -2489,10 +2514,11 @@ mod tests {
             name: "max".into(),
             ..agent
         };
-        let run = block(&named, &ana, 1_796_130_300, None, Kind::ScheduledRun);
+        let run = block(&named, &ana, Kind::ScheduledRun);
+        let at = sesh_core::identity::now(1_796_130_300, None);
         let r = runtime_request(json!([
             {"role": "system", "content": format!("{run}\n\nThis is a scheduled request your owner set up")},
-            {"role": "user", "content": "[agent:whoami] say who you are"}]));
+            {"role": "user", "content": format!("{at}\n\n[agent:whoami] say who you are")}]));
         let (m, _) = message(&r, true, Some("agent"));
         let text = m["content"].as_str().unwrap();
         assert!(

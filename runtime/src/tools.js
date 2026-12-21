@@ -28,6 +28,44 @@ export function runOf(headers) {
 }
 
 /**
+ * The header the gateway names a run's only tools in, a JSON list of
+ * its tool names (specs/104 FR-005): a job's step sees only what it may
+ * use. With no header, every tool is offered.
+ */
+export const TOOLS_HEADER = "x-sesh-tools";
+
+/**
+ * The tools a turn's request names: a set of names, or undefined when it
+ * names none. What isn't a list of names names none of them: an empty
+ * set, so a bad header never offers more.
+ */
+export function namedOf(headers) {
+  const v = headers.get(TOOLS_HEADER);
+  if (v === null) return undefined;
+  try {
+    const list = JSON.parse(v);
+    if (Array.isArray(list) && list.every((n) => typeof n === "string")) return new Set(list);
+  } catch {
+    // Falls through: names none.
+  }
+  return new Set();
+}
+
+/**
+ * The SDK's tools kept to `named`, the gateway's names, when the request
+ * named any (specs/104 FR-006). The gateway still refuses a call outside
+ * the step; this keeps a small model from seeing it at all.
+ */
+export function only(tools, named) {
+  if (!named) return tools;
+  const out = {};
+  for (const [key, tool] of Object.entries(tools)) {
+    if (key.startsWith(PREFIX) && named.has(key.slice(PREFIX.length))) out[key] = tool;
+  }
+  return out;
+}
+
+/**
  * The SDK's tools for the gateway, each calling `mcp.callTool` with
  * `TOOL_TIMEOUT_MS`, and naming `run`, the turn's run, when the gateway
  * named one. Only the gateway's tools are kept.

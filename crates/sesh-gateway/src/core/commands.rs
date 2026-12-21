@@ -817,6 +817,7 @@ async fn test_run(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value
             Some(req) => json!({
                 "run": req.run.0,
                 "messages": crate::core::seams::runtime::run_messages(&req),
+                "tools": req.tools,
             }),
             None => json!({"run": null}),
         })
@@ -851,15 +852,15 @@ async fn test_run_end(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<V
         });
     };
     let reply = b["reply"].as_str().unwrap_or("").to_string();
-    // The pass that started this run is under way: it waits for the reply.
-    let pass = hand.scheduler.passes();
+    // This agent's run is under way: it waits for the reply.
+    let settled = hand.scheduler.settled(agent);
     if !hand.handed.end(run, reply) {
         return refused(Refused {
             status: 410,
             message: "that run is not waiting for a reply".into(),
         });
     }
-    hand.scheduler.after(pass).await;
+    hand.scheduler.settled_after(agent, settled).await;
     Json(json!({"ok": true})).into_response()
 }
 
@@ -1268,6 +1269,8 @@ mod tests {
             so_far: String::new(),
             notices: vec![],
             context: String::new(),
+            tools: None,
+            now: String::new(),
         };
         assert_eq!(handed.run(&req).await.unwrap().text, "from the runtime");
         assert!(handed.take(A1).is_none());

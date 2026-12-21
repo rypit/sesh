@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_TIMEOUT_MS, SCRIPT_DEADLINE_MS, LONGEST_WAIT_MS, RUN_HEADER, gatewayTools, runOf, withTimeout } from "../src/tools.js";
+import { TOOL_TIMEOUT_MS, SCRIPT_DEADLINE_MS, LONGEST_WAIT_MS, RUN_HEADER, TOOLS_HEADER, gatewayTools, namedOf, only, runOf, withTimeout } from "../src/tools.js";
 
 function fakeMcp(reply) {
   const calls = [];
@@ -154,4 +154,22 @@ test("the run is read from the gateway's header, digits only", () => {
   assert.equal(runOf(h("1042; drop")), undefined);
   assert.equal(runOf(h("")), undefined);
   assert.equal(runOf(h("9".repeat(20))), undefined);
+});
+
+test("a run that names its tools is offered only those (specs/104 FR-006)", () => {
+  const h = (v) => new Headers(v === undefined ? {} : { [TOOLS_HEADER]: v });
+  assert.equal(TOOLS_HEADER, "x-sesh-tools");
+  const tools = { tool_sesh_weather_forecast: { d: 1 }, tool_sesh_news_latest: { d: 2 } };
+  // No header: every tool, as in a chat.
+  assert.equal(namedOf(h()), undefined);
+  assert.deepEqual(only(tools, namedOf(h())), tools);
+  // A list: those alone, by the gateway's names.
+  const one = only(tools, namedOf(h('["weather_forecast","job_start"]')));
+  assert.deepEqual(Object.keys(one), ["tool_sesh_weather_forecast"]);
+  // An empty list: none (Final Review only replies).
+  assert.deepEqual(only(tools, namedOf(h("[]"))), {});
+  // What isn't a list of names offers none rather than all.
+  assert.deepEqual(only(tools, namedOf(h("not json"))), {});
+  assert.deepEqual(only(tools, namedOf(h('{"weather_forecast":1}'))), {});
+  assert.deepEqual(only(tools, namedOf(h("[1]"))), {});
 });

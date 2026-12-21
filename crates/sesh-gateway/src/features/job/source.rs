@@ -21,7 +21,7 @@ use crate::core::cards::model::words::Slot;
 use crate::core::cx::{AgentId, CardRef, Cx, Refusal, RunId};
 use crate::core::declare::Words;
 use crate::core::runs::{
-    self, Background, Called, Due, End, Ended, Own, Posting, RunSource, Stands, Tell, Waits,
+    self, Background, Called, Due, End, Ended, Own, Posting, RunSource, Stands, Tell, Tools, Waits,
 };
 use futures_util::future::BoxFuture;
 
@@ -343,9 +343,14 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
         return super::looks::ended(cx, &l, &job, step, &e).await;
     }
     let waiting = matches!(e.end, End::Waiting(_));
+    // A sitting a chat stopped is not a try either (specs/104 FR-002).
+    let made_way = e.end == End::MadeWay;
     store::sat(&cx.rows, &job.id, e.run.0, step.n).await?;
     // A sitting that ends waiting for the person's yes is not a try.
-    store::count_sitting(&cx.rows, &job.id, step.n, !waiting, cx.now).await?;
+    store::count_sitting(&cx.rows, &job.id, step.n, !waiting && !made_way, cx.now).await?;
+    if made_way {
+        return Ok(Posting::Nothing);
+    }
     let card = CardRef::about(TRACK, job.id.clone());
     if waiting {
         store::waits(&cx.rows, &job.id, step.n, Some(e.run.0)).await?;
@@ -374,6 +379,11 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
             }));
         }
         store::failed(&cx.rows, &job.id, step.n, Why::NoResult, false, cx.now).await?;
+        return Ok(Posting::Nothing);
+    }
+    // A sitting cut short by its limit sits again within the try's
+    // sittings: a slow model is not yet a failed try (specs/104 FR-009).
+    if e.end == End::Limit && step.sittings + 1 < l.sittings_a_try {
         return Ok(Posting::Nothing);
     }
     if !finished {
@@ -598,4 +608,30 @@ impl RunSource for Jobs {
     ) -> BoxFuture<'a, Result<Option<Words>, Refusal>> {
         Box::pin(allows(cx, id, call))
     }
+
+    fn tools<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        id: String,
+    ) -> BoxFuture<'a, Result<Tools, Refusal>> {
+        Box::pin(tools(cx, id))
+    }
+}
+
+/// What a run of the job is offered where it stands (specs/104 FR-005):
+/// nothing at Final Review, the step's own change at a `do` step, and
+/// the reads and notes at every step.
+async fn tools(cx: &mut Cx<'_>, id: String) -> Result<Tools, Refusal> {
+    let Some(job) = store::get(&cx.rows, &id).await? else {
+        return Ok(Tools::All);
+    };
+    let steps = store::steps(&cx.rows, &id).await?;
+    let Some(step) = steps.iter().find(|s| s.n == job.step) else {
+        return Ok(Tools::All);
+    };
+    Ok(match step.kind {
+        Kind::Final => Tools::None,
+        Kind::Do => Tools::Reads(step.tool.clone()),
+        _ => Tools::Reads(None),
+    })
 }
