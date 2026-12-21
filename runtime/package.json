@@ -9,14 +9,14 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "3.0.106",
-    "agents": "0.37.0",
-    "ai": "7.1.7",
+    "@ai-sdk/openai-compatible": "3.0.109",
+    "agents": "0.37.1",
+    "ai": "7.1.14",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "workerd": "1.20261214.1"
+    "workerd": "1.20261217.1"
   },
   "engines": {
     "node": ">=26 <27"
