@@ -1679,6 +1679,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_switch_list_is_read_from_the_pinned_open_webui() {
+        // specs/102 FR-006: a bump of Open WebUI fails here until a person
+        // has read its switches again, so it never merges by itself.
+        let list = include_str!("webui/switches.txt");
+        let read = list
+            .split_whitespace()
+            .find(|w| w.starts_with('v') && w[1..].starts_with(|c: char| c.is_ascii_digit()))
+            .map(|w| w.trim_end_matches(|c: char| !c.is_ascii_digit()))
+            .expect("webui/switches.txt names the version it was read from");
+        let pinned = crate::up::compose::COMPOSE_YAML
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("image: ghcr.io/open-webui/open-webui:")
+            })
+            .and_then(|tag| tag.split('@').next())
+            .expect("deploy/compose.yaml pins Open WebUI");
+        assert_eq!(
+            read, pinned,
+            "Open WebUI's pin moved: read its env.py, config.py and main.py again, \
+             update webui/switches.txt and its PINS, then its first line's version"
+        );
+    }
+
+    #[test]
     fn every_switch_read_in_open_webui_is_pinned_or_left_with_a_reason() {
         let list = include_str!("webui/switches.txt");
         let mut seen = vec![];

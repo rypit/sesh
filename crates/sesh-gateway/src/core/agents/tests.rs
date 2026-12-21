@@ -1509,6 +1509,54 @@ async fn a_scripts_calls_take_their_places_and_its_reply_says_where_the_sitting_
 }
 
 #[tokio::test]
+async fn in_a_jobs_run_a_scripts_calls_take_no_place_in_the_sitting() {
+    // specs/102 FR-001: a job's step may do its whole work in one script
+    // (specs/100 FR-008); the script's own budget bounds it.
+    let w = world(REG, |s| {
+        s.calls = 4;
+        s.hand_over = 2;
+    })
+    .await;
+    grant(&w, A1);
+    w.db.admin(
+        "UPDATE runs SET started_by = 'job', source_kind = 'job', source = 'job-1' WHERE id = 9",
+    )
+    .await;
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId(A1.into());
+    let script = json!(
+        (1..=6)
+            .map(|n| call("probe", "add", json!({"text": format!("item {n}")})))
+            .collect::<Vec<_>>()
+    )
+    .to_string();
+    let (err, out) = s
+        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .await;
+    assert!(!err, "{out}");
+    let b = body(&out);
+    let calls = b["result"].as_array().unwrap();
+    assert_eq!(calls.len(), 6);
+    for c in calls {
+        assert_eq!(c["status"], 200, "{c}");
+        assert_eq!(c["body"]["ok"], true, "{c}");
+    }
+    // Each call is in the record; none took a place in the sitting.
+    let rec = record(&w, 9).await;
+    assert_eq!(rec.len(), 7, "the script and its six calls: {rec:?}");
+    assert_eq!(rec.iter().filter(|r| r.1).count(), 0, "{rec:?}");
+    // The sitting's own calls are still the model's to spend.
+    for n in 1..=4 {
+        add(&s, None, &format!("direct {n}")).await;
+    }
+    // Once they are spent, a script's calls are refused as before.
+    let (err, out) = s
+        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .await;
+    assert!(err, "{out}");
+}
+
+#[tokio::test]
 async fn the_first_part_of_a_result_is_kept_where_the_work_may_be_handed_on() {
     // FR-034: a background run's results, and a chat's when its agent
     // may hand the work over; never a refusal's words.
