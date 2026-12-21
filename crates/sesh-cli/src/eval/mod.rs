@@ -1529,10 +1529,11 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         // As the runtime does (specs/071), the notes open the user's
         // turn, as data: they never join the system text.
         let (run, context) = start_chat(&http, &prepared.admin_token, &task.prompt)?;
-        let prompt = match &context {
-            Some(c) => format!("{c}\n\n{}", task.prompt),
-            None => task.prompt.clone(),
-        };
+        let prompt = run_loop::opened(
+            Some(&run_loop::eval_now()),
+            context.as_deref(),
+            &task.prompt,
+        );
         // The harness answers this task's approvals itself (research.md R8).
         let approver = &approver;
         let expected = &task.expect_approval;

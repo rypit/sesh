@@ -333,6 +333,8 @@ new one.
   after thirty days.
 - **FR-030** One background run at a time for each agent, and none
   during a chat's run, as today. A job's step is a background run.
+  (Amended by specs/104 and ADR 0100: a chat makes its agent's
+  background run make way, and a step that made way is no try.)
 
 ### Telling quick from complex
 

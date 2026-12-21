@@ -664,6 +664,18 @@ fn the_context_heading_is_one_text_everywhere() {
     );
 }
 
+#[test]
+fn the_time_lines_prefix_is_one_text_everywhere() {
+    // specs/104 FR-007: the gateway sends the time apart from its identity
+    // block, and the runtime finds that line by how it starts.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let context = std::fs::read_to_string(root.join("runtime/src/context.js")).unwrap();
+    assert!(
+        context.contains(&format!("NOW_PREFIX = \"{}\"", sesh_core::NOW_PREFIX)),
+        "runtime/src/context.js's NOW_PREFIX is not sesh_core::NOW_PREFIX"
+    );
+}
+
 /// `code` without its comments: a line's `//` onwards (outside a string)
 /// is dropped, so a document may name what the code may not.
 fn without_comments(code: &str) -> String {

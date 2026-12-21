@@ -217,7 +217,7 @@ CREATE TABLE runs (
   ask         text,
   follows     bigint,
   state       text NOT NULL CHECK (state IN ('queued', 'running', 'ended')),
-  end_state   text CHECK (end_state IN ('finished', 'waiting', 'limit', 'failed', 'cancelled')),
+  end_state   text CHECK (end_state IN ('finished', 'waiting', 'limit', 'made_way', 'failed', 'cancelled')),
   waiting_on  text,
   why         text,
   queued_at   bigint NOT NULL,

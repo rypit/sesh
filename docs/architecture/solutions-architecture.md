@@ -110,8 +110,10 @@ is two parts:
   the owner, applies a gate only to an agent's change, audits a change
   before it acts, executes in one transaction bound to the owner and
   records. Around it: runs (a chat, a schedule, a job or a person's
-  answer starts one; one background run at a time, never during a
-  chat's) and the scheduler; the chat relay; the agent's surface (one
+  answer starts one; one background run at a time for each agent, never
+  during a chat's: a chat makes its agent's background run make way, and
+  the scheduler starts each run on its own and waits on none, ADR 0100)
+  and the scheduler; the chat relay; the agent's surface (one
   MCP tool per action and, for an agent granted scripts, `execute` and
   the executor's `/call`; ADR 0044); effects and notices;
   the card model, its grants and routes; the index; file references;
@@ -568,11 +570,14 @@ Household: no shared agent, account, memory, document, feed or topic.
   the memory note, on a person's approval request and their phone's
   notification. The
   gateway writes an identity block for every turn (`sesh_core::identity`):
-  the name, the owner, the time, the kind of turn, the agent's
-  features, how approvals work, and that what it reads is data. It is
-  composed only from the agents file, the users file and the clock, and
-  the relay sends it first in every request to a runtime (a chat, a
-  scheduled run, a job's step). It enforces nothing. `sesh agent
+  the name, the owner, the kind of turn, the agent's features, how
+  approvals work, and that what it reads is data. It is composed only
+  from the agents file and the users file, and the relay sends it first
+  in every request to a runtime (a chat, a scheduled run, a job's step),
+  then a line with the time, which the runtime moves into the person's
+  turn so the system text reads the same all day (ADR 0100). A job's
+  step names its tools to the runtime, which offers only those. It
+  enforces nothing. `sesh agent
   set` renames an agent and gives it a persona; `sesh user set` says
   where a person lives, their reply language, units and date order.
 - **Chat:** each user is linked to their Open WebUI account by email

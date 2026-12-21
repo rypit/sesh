@@ -726,6 +726,67 @@ async fn a_sitting_that_used_every_call_and_found_something_sits_again() {
     assert_eq!(col(&j.w, &id, "sittings").await, "2");
 }
 
+/// A sitting the runtime doesn't answer within the run's limit.
+fn too_slow(j: &J) {
+    j.rt.then(
+        A1,
+        |_req: RunRequest| -> BoxFuture<'static, Result<Reply, RuntimeFailed>> {
+            Box::pin(async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                Ok(Reply {
+                    text: "late".into(),
+                })
+            })
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_sitting_cut_short_by_its_limit_gets_another_sitting() {
+    // specs/104 FR-009: a slow model is no failed try until the try's
+    // sittings are used.
+    let j = j_with(|s| s.run_secs = 1).await;
+    let id = started(&j, finds()).await;
+    too_slow(&j);
+    j.sched.tick().await;
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
+    assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
+    assert_eq!(step_col(&j.w, &id, 1, "sittings").await, "1");
+    too_slow(&j);
+    j.sched.tick().await;
+    assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
+    // The try's last sitting cut short is a failed try, as before.
+    too_slow(&j);
+    j.sched.tick().await;
+    assert_eq!(step_col(&j.w, &id, 1, "tries").await, "1");
+    assert_eq!(step_col(&j.w, &id, 1, "why").await, "broke");
+}
+
+#[tokio::test]
+async fn a_step_that_made_way_is_no_try() {
+    // specs/104 FR-002: a chat stopped the step's sitting; the step runs
+    // again later, with its tries and the try's sittings as they were.
+    let j = j().await;
+    let id = started(&j, finds()).await;
+    too_slow(&j);
+    let a1 = AgentId(A1.into());
+    tokio::join!(j.sched.tick(), async {
+        while j.rt.seen().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        j.w.kernel.make_way(&a1);
+    });
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
+    assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
+    assert_eq!(step_col(&j.w, &id, 1, "sittings").await, "0");
+    assert_eq!(col(&j.w, &id, "sittings").await, "1");
+    assert!(posts(&j).is_empty(), "{:?}", posts(&j));
+    // The next pass sits the same step again.
+    item(&j.w, "ridge trail").await;
+    sit(&j, vec![list()], "The ridge trail.").await;
+    assert_eq!(step_col(&j.w, &id, 1, "state").await, "proven");
+}
+
 #[tokio::test]
 async fn final_review_with_no_result_is_tried_once_more_then_the_notes_are_posted() {
     // FR-027
@@ -958,6 +1019,40 @@ async fn in_a_jobs_run_a_change_is_made_only_by_the_step_that_names_its_tool() {
         count(&j.w, "SELECT count(*) FROM probe_items WHERE text = 'coat'").await,
         1
     );
+}
+
+#[tokio::test]
+async fn a_jobs_run_names_its_steps_tools() {
+    // specs/104 FR-005, US3 scenarios 1 to 3: a small model sees only
+    // what the step may use.
+    let j = j().await;
+    item(&j.w, "ridge trail").await;
+    started(
+        &j,
+        plan(vec![
+            step("find", "Trails"),
+            step("find", "Weather"),
+            do_step("Add it", "probe_add"),
+        ]),
+    )
+    .await;
+    let named = |j: &J| j.rt.seen().last().and_then(|r| r.tools.clone());
+    sit(&j, vec![list()], "Found.").await;
+    item(&j.w, "sunny").await;
+    sit(&j, vec![list()], "Found.").await;
+    let find = named(&j).expect("a job's run names its tools");
+    assert!(find.iter().any(|t| t == "probe_list"), "{find:?}");
+    assert!(find.iter().any(|t| t == "probe_note"), "{find:?}");
+    assert!(!find.iter().any(|t| t == "probe_add"), "{find:?}");
+    assert!(!find.iter().any(|t| t.starts_with("job_")), "{find:?}");
+    assert!(!find.iter().any(|t| t == "execute"), "no scripts: {find:?}");
+    sit(&j, vec![("probe_add", json!({"text": "kept"}))], "Added.").await;
+    let doing = named(&j).expect("a do step names its tools");
+    assert!(doing.iter().any(|t| t == "probe_add"), "{doing:?}");
+    assert!(!doing.iter().any(|t| t == "probe_touch"), "{doing:?}");
+    assert!(doing.iter().any(|t| t == "probe_list"), "{doing:?}");
+    sit(&j, vec![], "All done.").await;
+    assert_eq!(named(&j), Some(vec![]), "Final Review offers no tool");
 }
 
 #[tokio::test]

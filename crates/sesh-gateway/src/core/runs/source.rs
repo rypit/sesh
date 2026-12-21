@@ -222,4 +222,29 @@ pub trait RunSource: Sync {
     ) -> BoxFuture<'a, Result<Option<Words>, Refusal>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Which tools a run of job `id` is offered where it stands (specs/104
+    /// FR-005): asked before each of its runs. Nothing it writes is kept.
+    fn tools<'a>(
+        &'a self,
+        _cx: &'a mut Cx<'_>,
+        _id: String,
+    ) -> BoxFuture<'a, Result<Tools, Refusal>> {
+        Box::pin(async { Ok(Tools::All) })
+    }
+}
+
+/// The tools a run is offered (specs/104 FR-005). The core works out the
+/// names from the agent's own tools; the runtime offers only those. What
+/// the source's [`RunSource::allows`] refuses stays refused whatever the
+/// list says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tools {
+    /// Every tool, as in a chat.
+    All,
+    /// None: the run only replies.
+    None,
+    /// The agent's reads, its notes and `execute` if granted, none of the
+    /// source's own feature's, and this one change if named.
+    Reads(Option<String>),
 }

@@ -26,7 +26,7 @@ static REG: &[&Feature] = &[&PROBE];
 /// progress (the world's chat runs ended).
 struct S {
     w: World,
-    sched: Scheduler,
+    sched: Arc<Scheduler>,
     rt: Arc<FakeRuntime>,
     chats: Arc<FakeChats>,
 }
@@ -39,7 +39,7 @@ async fn s_with(tune: impl FnOnce(&mut Settings)) -> S {
     .await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     S {
         w,
         sched,
@@ -613,6 +613,117 @@ async fn a_run_past_its_time_is_cut_short_not_failed() {
         "{}",
         posts[0].0.text
     );
+}
+
+/// Sleeps `secs`, then replies.
+fn slow(
+    secs: u64,
+) -> impl FnOnce(RunRequest) -> BoxFuture<'static, Result<Reply, RuntimeFailed>> + Send + 'static {
+    move |_| {
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            Ok(Reply::default())
+        })
+    }
+}
+
+/// The end of `agent`'s newest run, once it has one.
+async fn end_of(w: &World, agent: &str) -> Option<String> {
+    w.db.admin_rows(&format!(
+        "SELECT end_state FROM runs WHERE agent = '{agent}' ORDER BY id DESC LIMIT 1"
+    ))
+    .await
+    .first()
+    .and_then(|r| r.get("end_state"))
+}
+
+#[tokio::test]
+async fn a_chat_makes_its_agents_background_run_make_way() {
+    // specs/104 FR-001, US1 scenarios 1 and 4.
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "s1", A1, "schedule", "Slow.", None, true).await;
+    due(w, "ben", "s2", B1, "schedule", "Also slow.", None, true).await;
+    s.rt.then(A1, slow(60));
+    s.rt.then(B1, slow(3));
+    let a1 = AgentId(A1.into());
+    let (_, made) = tokio::join!(s.sched.tick(), async {
+        // a1's run has started when its runtime is asked.
+        while s.rt.seen().len() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let asked = std::time::Instant::now();
+        w.kernel.make_way(&a1);
+        while end_of(w, A1).await.is_none() {
+            assert!(asked.elapsed().as_secs() < 2, "a1's run made no way");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // b1's run goes on: nobody chats with b1.
+        let b1 = end_of(w, B1).await;
+        (end_of(w, A1).await, b1)
+    });
+    assert_eq!(made.0.as_deref(), Some("made_way"));
+    assert_eq!(made.1, None, "b1's run was still in progress");
+    assert_eq!(end_of(w, B1).await.as_deref(), Some("finished"));
+    // Nothing is posted for a run that made way, and a1's chat starts.
+    assert!(
+        !s.chats
+            .posts()
+            .iter()
+            .any(|(p, _)| p.text.contains("Cut short")),
+        "{:?}",
+        s.chats.posts()
+    );
+    w.kernel.start_chat(&a1, Some("c1")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_schedules_run_names_no_tools() {
+    // specs/104 FR-005: any run but a job's offers every tool, as today.
+    let s = s().await;
+    due(&s.w, "ana", "s1", A1, "schedule", "Look.", None, true).await;
+    s.sched.tick().await;
+    assert_eq!(s.rt.seen()[0].tools, None);
+}
+
+#[tokio::test]
+async fn a_pass_starts_another_agents_run_while_one_is_in_progress() {
+    // specs/104 FR-004, US2 scenarios 1 and 2.
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "s1", A1, "schedule", "Slow.", None, true).await;
+    s.rt.then(A1, slow(60));
+    let started = std::time::Instant::now();
+    assert_eq!(s.sched.pass().await, 1);
+    assert!(
+        started.elapsed().as_secs() < 5,
+        "the pass waited on a1's run"
+    );
+    while s.rt.seen().is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // b1's run falls due while a1's is in progress: the next pass starts
+    // it, and starts nothing more for a1.
+    due(w, "ben", "s2", B1, "schedule", "Quick.", None, true).await;
+    due(w, "ana", "s3", A1, "schedule", "Also due.", None, true).await;
+    assert_eq!(s.sched.pass().await, 1);
+    let asked = std::time::Instant::now();
+    while end_of(w, B1).await.is_none() {
+        assert!(asked.elapsed().as_secs() < 5, "b1's run never ended");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(end_of(w, B1).await.as_deref(), Some("finished"));
+    assert_eq!(end_of(w, A1).await, None, "a1's run is still in progress");
+    // Its settling is awaited by run, not by pass.
+    let settled = s.sched.settled(A1);
+    w.kernel.make_way(&AgentId(A1.into()));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        s.sched.settled_after(A1, settled),
+    )
+    .await
+    .expect("a1's run settled");
+    assert_eq!(end_of(w, A1).await.as_deref(), Some("made_way"));
 }
 
 #[tokio::test]
@@ -1741,6 +1852,49 @@ async fn a_row_whose_before_changed_is_skipped_and_a_no_makes_nothing() {
     let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
     assert_eq!(states, ["declined"]);
     assert_eq!(record(w, first).await[0].outcome, "denied");
+}
+
+#[tokio::test]
+async fn what_a_job_listed_before_it_made_way_is_its_one_ask() {
+    // specs/104 FR-001 with specs/100: a chat stops the sitting, and the
+    // rows it listed are put to the person, as when it replies.
+    let s = s().await;
+    let w = &s.w;
+    seed(w, &["a", "b"]).await;
+    due(w, "ana", "g1", A1, "job", "Drop them.", None, true).await;
+    let out = results();
+    let (k, o) = (w.kernel.clone(), out.clone());
+    s.rt.then(
+        A1,
+        move |req: RunRequest| -> BoxFuture<'static, Result<Reply, RuntimeFailed>> {
+            Box::pin(async move {
+                let who = k
+                    .agent(&crate::core::testing::world::token(A1), req.run)
+                    .unwrap();
+                for t in ["a", "b"] {
+                    let r = k.act(&who, "probe", "drop", json!({"text": t})).await;
+                    o.lock().unwrap().push(r);
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                Ok(Reply::default())
+            })
+        },
+    );
+    tokio::join!(s.sched.tick(), async {
+        while out.lock().unwrap().len() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        w.kernel.make_way(&AgentId(A1.into()));
+    });
+    assert_eq!(count(w, "SELECT count(*) FROM asks").await, 1);
+    let ask = the_ask(w).await;
+    assert_eq!(runs(w).await[0].3.as_deref(), Some("waiting"));
+    let rows = list_rows(w).await;
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter().all(|r| r.3.as_deref() == Some(&ask)),
+        "{rows:?}"
+    );
 }
 
 #[tokio::test]

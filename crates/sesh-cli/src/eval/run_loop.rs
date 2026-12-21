@@ -72,20 +72,32 @@ pub const EVAL_NOW: u64 = 1_796_130_300;
 
 /// The system prompt as a live chat gets it (specs/024 FR-015): the
 /// gateway's identity block for the eval's agent and owner, then the
-/// gateway's own instructions and the line on tool results.
+/// gateway's own instructions and the line on tool results. It holds no
+/// time: [`opened`] puts the time in the user's turn (specs/104 FR-007).
 pub fn identity_prompt(
     agent: &sesh_core::Agent,
     owner: &sesh_core::User,
     instructions: &str,
 ) -> String {
-    let block = sesh_core::identity::block(
-        agent,
-        owner,
-        EVAL_NOW,
-        None,
-        sesh_core::identity::Kind::Chat,
-    );
+    let block = sesh_core::identity::block(agent, owner, sesh_core::identity::Kind::Chat);
     format!("{block}\n\n{}", system_prompt(instructions))
+}
+
+/// The line with the time an eval's chat is told: [`EVAL_NOW`], in UTC.
+pub fn eval_now() -> String {
+    sesh_core::identity::now(EVAL_NOW, None)
+}
+
+/// The latest user turn as the runtime hands it to the model (specs/071,
+/// specs/104 FR-007): the gateway's line with the time, then its notes,
+/// then the person's words, each a paragraph.
+pub fn opened(now: Option<&str>, context: Option<&str>, words: &str) -> String {
+    [now, context, Some(words)]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 pub fn system_prompt(instructions: &str) -> String {
@@ -648,7 +660,13 @@ mod tests {
         };
         let p = identity_prompt(&agent, &sam, "Use search and describe.");
         assert!(p.starts_with("You are sesh, a personal assistant running in sesh. You work for sam, and only for sam.\n"));
-        assert!(p.contains("Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set)."));
+        // The time opens the user's turn, never the system text.
+        assert!(!p.contains("Now: "), "{p}");
+        assert_eq!(
+            opened(Some(&eval_now()), Some("NOTES"), "[task:what-day] go"),
+            "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).\n\nNOTES\n\n[task:what-day] go"
+        );
+        assert_eq!(opened(None, None, "hi"), "hi");
         assert!(p.contains("This is a live chat with sam."));
         assert!(p.ends_with(&system_prompt("Use search and describe.")));
     }

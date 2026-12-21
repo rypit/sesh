@@ -384,6 +384,9 @@ pub struct Kernel {
     pub(in crate::core) deferred_added: Notify,
     /// Woken when a run gains a delivery: the relay sends its cards.
     pub(in crate::core) delivered: Notify,
+    /// Each agent's call to make way: a chat with it stops its background
+    /// run (specs/104 FR-001).
+    pub(in crate::core) way: std::sync::Mutex<std::collections::HashMap<String, Arc<Notify>>>,
     /// Sessions given back, for the agents' next notices.
     pub(in crate::core) sessions: Sessions,
     /// Who drives each live session (`core/sessions.rs`).
@@ -627,6 +630,7 @@ impl Kernel {
             decided: Notify::new(),
             deferred_added: Notify::new(),
             delivered: Notify::new(),
+            way: Default::default(),
             sessions: Sessions::default(),
             live: Default::default(),
             egress: Default::default(),
