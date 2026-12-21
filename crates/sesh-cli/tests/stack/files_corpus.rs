@@ -60,9 +60,35 @@ fn shown(name: &str) -> [String; 2] {
     [clean(name), clean(last)]
 }
 
+/// `token`'s upload to Open WebUI, as `upload` sends it: its id, or what
+/// Open WebUI answered when it refused the file (it refuses an empty one).
+fn try_upload(token: &str, name: &str, kind: &str, bytes: &[u8]) -> Result<String, String> {
+    let boundary = "----sesh-stack";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let mut r = agent()
+        .post(&format!("{WEBUI}/api/v1/files/"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .send(&body[..])
+        .map_err(|e| e.to_string())?;
+    let text = r.body_mut().read_to_string().unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    v["id"].as_str().map(String::from).ok_or(text)
+}
+
 /// What the stack found for one row.
 #[derive(Debug, Default)]
 struct Found {
+    /// Open WebUI refused the upload: nothing else was tried.
+    refused: bool,
     chat: String,
     words: Vec<String>,
     docs_found: Option<bool>,
@@ -70,6 +96,9 @@ struct Found {
 
 impl Found {
     fn toml(&self) -> String {
+        if self.refused {
+            return "real = { upload = \"refused\" }".into();
+        }
         let words: Vec<String> = self.words.iter().map(|w| format!("{w:?}")).collect();
         let docs = self
             .docs_found
@@ -89,17 +118,25 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
         "every file of the corpus through the real Open WebUI and the gateway's reading, and the scans through Paperless's OCR",
     );
     let (dir, rows) = corpus();
-    let sent: Vec<&toml::Table> = rows
-        .iter()
-        .filter(|r| !text(r, "file").is_empty())
-        .collect();
-    for r in &sent {
+    let mut found: Vec<(String, Found)> = vec![];
+    let mut sent: Vec<&toml::Table> = vec![];
+    for r in rows.iter().filter(|r| !text(r, "file").is_empty()) {
         let name = r
             .get("name")
             .and_then(toml::Value::as_str)
             .unwrap_or(text(r, "file"));
         let bytes = std::fs::read(dir.join(text(r, "file"))).expect("a fixture");
-        upload(token, name, text(r, "kind"), &bytes);
+        match try_upload(token, name, text(r, "kind"), &bytes) {
+            Ok(_) => sent.push(r),
+            Err(why) => {
+                note(&format!("specs/103: Open WebUI refused {name}: {why}"));
+                let refused = Found {
+                    refused: true,
+                    ..Found::default()
+                };
+                found.push((text(r, "id").to_string(), refused));
+            }
+        }
     }
     let mut list = Value::Null;
     wait_until(
@@ -113,7 +150,6 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
         },
     );
     let entries = list.as_array().cloned().unwrap_or_default();
-    let mut found: Vec<(String, Found)> = vec![];
     let mut ids: Vec<(String, String)> = vec![];
     for r in &sent {
         let id = text(r, "id").to_string();
@@ -155,7 +191,7 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
             Found {
                 chat,
                 words,
-                docs_found: None,
+                ..Found::default()
             },
         ));
     }
@@ -221,6 +257,13 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
             continue;
         };
         if record {
+            continue;
+        }
+        if (text(real, "upload") == "refused") != f.refused {
+            differences.push(format!("{id}: Open WebUI refused it: {}", f.refused));
+            continue;
+        }
+        if f.refused {
             continue;
         }
         if text(real, "chat") != f.chat {

@@ -334,6 +334,7 @@ kind = "text/plain"
 sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 made_by = "an empty file"
 today = { chat = "unread: no text could be taken from it", found_by = "\"empty.txt\"", docs = "refused", words = [] }
+real = { upload = "refused" }
 later = "unchanged"
 
 [[file]]

@@ -21,7 +21,7 @@
 | `today.words` | Words `files.read` must return |
 | `today.found_by` | Words `library.search` finds it by |
 | `today.docs` | `filed`, or `refused: <docs' words>` |
-| `real` | What the real services gave: `chat`, `words` found, `docs_found` (scans and the typed PDF); empty until the stack step's first run |
+| `real` | What the real services gave: `chat`, `words` found, `docs_found` (scans and the typed PDF), or `upload = "refused"` when Open WebUI refused the file; empty until the stack step's first run |
 | `later` | What the plan wants, and which step changes it |
 
 ## The fixtures
@@ -72,6 +72,10 @@ by `files_corpus_stack`.
 No `docs`-filed row is found by `library.search` today, whatever its
 state in a chat: `docs` keeps its own search. That is one assertion per
 row, not one row.
+
+The real Open WebUI refuses an empty file at upload ("The content
+provided is empty"), so `empty` never reaches the gateway there; its
+`real` says so.
 
 A file that couldn't be read is found by `library.search` only by its
 whole name in double quotes (`"photo.heic"`), not by a word of the name:
