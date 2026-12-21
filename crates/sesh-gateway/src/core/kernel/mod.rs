@@ -96,6 +96,10 @@ pub struct Settings {
     pub deferred_tries: i32,
     /// The first retry's wait; each next one waits twice as long.
     pub deferred_backoff_secs: i64,
+    /// How long a deferred item may run: its handler is stopped then, and
+    /// an item still marked running after it is due again (specs/102
+    /// FR-005).
+    pub deferred_lease_secs: i64,
     /// How long ended runs and their records are kept once posted.
     pub runs_keep_days: i64,
     /// The index's settings (`[gateway.search]`).
@@ -159,6 +163,7 @@ impl Default for Settings {
             zone: None,
             deferred_tries: 5,
             deferred_backoff_secs: 30,
+            deferred_lease_secs: 1800,
             runs_keep_days: 30,
             search: sesh_core::SearchSettings::default(),
             ref_ttl_secs: 3600,
@@ -548,6 +553,21 @@ const DB_DOWN: &str = "the database is unavailable; nothing was done";
 const APPROVALS_DOWN: &str = "approvals unavailable; nothing was run";
 const AUDIT_DOWN: &str = "audit log unavailable; call not completed";
 /// What a change a job already made is answered with (specs/093 FR-038).
+/// What the caller is told when a change that reaches outside ran and
+/// its commit failed (specs/102 FR-003).
+pub const UNKNOWN_OUTCOME: &str = "The database failed after this change ran. Whether it was made outside is unknown; check before trying again.";
+
+/// How such a call's audit row begins: the stored call reads it as an
+/// unknown outcome (FR-004).
+pub(in crate::core) const UNKNOWN_REASON: &str =
+    "committed nothing after the handler ran; outcome unknown";
+
+/// Whether a feature may act outside the gateway: it declares an outside
+/// service, a credential or a session (specs/102 FR-003).
+pub(in crate::core) fn reaches_outside(f: &Feature) -> bool {
+    !f.outside.is_empty() || !f.credentials.is_empty() || f.session.is_some()
+}
+
 pub const ALREADY_MADE: &str = "This change was already made in this job. It was not made again.";
 const TOO_MANY: &str = "too many calls at once; nothing was done";
 
@@ -1643,26 +1663,43 @@ impl Kernel {
             },
             other => other,
         };
-        let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
+        type Ran<'r> = Result<(Outcome, Option<&'r mut Rec>), (Refusal, Option<&'r mut Rec>)>;
+        let r: Ran<'_> = match (r, rec) {
             (Ok(o), Some(rec)) => {
                 let summary = Some(runs::bounded(&o.result.to_string()));
                 let confirms = rec.confirms && !waits;
                 let word = if waits { "asked" } else { "done" };
                 match rec.write(&tx.rows(), word, confirms, summary, now).await {
-                    Ok(()) => Ok(o),
+                    Ok(()) => Ok((o, Some(rec))),
                     Err(e) => Err((Refusal::Data(e), None)),
                 }
             }
-            (Ok(o), None) => Ok(o),
+            (Ok(o), None) => Ok((o, None)),
             (Err(why), rec) => Err((why, rec)),
         };
         match r {
-            Ok(o) => match tx.commit().await {
+            Ok((o, rec)) => match tx.commit().await {
                 Ok(()) => {
                     if added.load(Ordering::SeqCst) {
                         self.deferred_added.notify_one();
                     }
                     Ok(o)
+                }
+                // The handler returned and the commit failed: its rows
+                // rolled back, but a change that reaches outside may be
+                // made there, so nobody is told nothing was (specs/102
+                // FR-003). The run keeps it as unknown, in its own
+                // transaction, for the guard against making it twice.
+                Err(e) if matches!(a.does, Does::Change(_)) && reaches_outside(f) => {
+                    drop(conn);
+                    if let Some(rec) = rec {
+                        let _ = self.write_rec(rec, "unknown", false, None).await;
+                    }
+                    Err(Failure {
+                        logged: Logged::Failed,
+                        reason: format!("{UNKNOWN_REASON}: {e}"),
+                        refused: refused(503, UNKNOWN_OUTCOME),
+                    })
                 }
                 Err(e) => Err(Failure {
                     logged: Logged::Failed,
@@ -2120,6 +2157,16 @@ impl Kernel {
             }
             // It acted but couldn't be recorded: never reported as done.
             Err(_) if entry.outcome == Logged::Allowed => "unknown",
+            // It ran, reaches outside, and its commit failed (specs/102
+            // FR-004).
+            Err(_)
+                if entry
+                    .reason
+                    .as_deref()
+                    .is_some_and(|r| r.contains(UNKNOWN_REASON)) =>
+            {
+                "unknown"
+            }
             Err(_) if entry.outcome == Logged::Failed => "failed",
             Err(_) => "refused",
         };

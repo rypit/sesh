@@ -326,6 +326,9 @@ CREATE TABLE deferred (
   tries    int NOT NULL DEFAULT 0,
   next_at  bigint NOT NULL,
   state    text NOT NULL CHECK (state IN ('waiting', 'running', 'stuck')),
+  -- When it was last marked running: past its lease it is due again
+  -- (specs/102 FR-005).
+  claimed_at bigint,
   UNIQUE (owner, feature, kind, item)
 );
 CREATE INDEX deferred_due ON deferred (feature, kind, state, next_at);

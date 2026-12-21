@@ -134,7 +134,8 @@ impl Surface {
         let run = k.running_run(&grant.agent, grant.run).await;
         let gate = match (&record, &run) {
             (Some(record), Some(run)) => {
-                let tool = Tool::of(k.registry, feature, action, &args);
+                let mut tool = Tool::of(k.registry, feature, action, &args);
+                tool.from_script = true;
                 match k.gate_before(run, &tool).await {
                     Ok(Before::Go(place)) => Some((record, run, tool, place)),
                     Ok(Before::Closed(why)) => {

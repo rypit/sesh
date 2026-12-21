@@ -1090,12 +1090,14 @@ pub(crate) fn most_marking(tag: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// Marks an item: an item named `fail…` always fails.
+/// Marks an item: an item named `fail…` always fails, and one named
+/// `slow…` takes three seconds (specs/102 FR-005).
 fn mark<'a>(cx: &'a mut Cx<'_>, item: String) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
         let tag = item.split('-').next().unwrap_or("").to_string();
         marking(&tag, 1);
-        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        let ms = if item.starts_with("slow") { 3000 } else { 40 };
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
         marking(&tag, -1);
         if item.starts_with("fail") {
             return Err(Refusal::Invalid(Words::new("It could not be marked.")));

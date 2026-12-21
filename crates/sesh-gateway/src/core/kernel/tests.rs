@@ -2205,3 +2205,83 @@ mod rule_if {
         assert_eq!(e.status, 403);
     }
 }
+
+/// Makes every later commit that added or removed a probe item fail, as a commit
+/// can after a handler returned (a deferred check, the database gone).
+async fn commits_fail(w: &World) {
+    w.db.admin(
+        "CREATE FUNCTION probe_commit_fails() RETURNS trigger LANGUAGE plpgsql AS \
+           $$ BEGIN RAISE EXCEPTION 'the commit failed'; END $$; \
+         CREATE CONSTRAINT TRIGGER probe_commit_fails AFTER INSERT OR DELETE ON probe_items \
+           DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION probe_commit_fails();",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_commit_after_a_change_that_reaches_outside_says_the_outcome_is_unknown() {
+    // specs/102 FR-003: the probe declares outside services, so its
+    // handler may have acted there before the commit failed.
+    let w = w().await;
+    commits_fail(&w).await;
+    let e = w
+        .kernel
+        .act(&w.agent("a1", 1), "probe", "add", json!({"text": "milk"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.message, UNKNOWN_OUTCOME, "{e:?}");
+    assert!(items(&w).await.is_empty(), "the local rows rolled back");
+    let kept: Vec<String> =
+        w.db.admin_rows("SELECT outcome FROM run_entries WHERE run = 1")
+            .await
+            .iter()
+            .map(|r| r.get("outcome"))
+            .collect();
+    assert_eq!(kept, ["unknown"]);
+    let audited = outcomes(&w).await;
+    assert!(
+        audited
+            .last()
+            .is_some_and(|(o, r)| o == "failed" && r.contains("outcome unknown")),
+        "{audited:?}"
+    );
+}
+
+#[test]
+fn a_feature_reaches_outside_by_what_it_declares() {
+    // specs/102 FR-003
+    assert!(reaches_outside(&PROBE));
+    let local = Feature {
+        outside: &[],
+        credentials: &[],
+        session: None,
+        about: PROBE.about.clone(),
+        ..PROBE
+    };
+    assert!(!reaches_outside(&local));
+}
+
+#[tokio::test]
+async fn an_approved_change_whose_commit_failed_settles_as_unknown() {
+    // specs/102 FR-004
+    let w = w().await;
+    let a1 = w.agent("a1", 3);
+    add(&w, &a1, "x").await;
+    let o = w
+        .kernel
+        .act(&a1, "probe", "remove", json!({"text": "x"}))
+        .await
+        .unwrap();
+    let id = ask_of(&o);
+    commits_fail(&w).await;
+    let by = w.channel.owner(&id);
+    assert_eq!(
+        w.kernel.answer(&id, &by, Answer::Yes).await.unwrap(),
+        Answered::Ran("unknown")
+    );
+    let outcome: Option<String> =
+        w.db.admin_rows(&format!("SELECT outcome FROM asks WHERE id = '{id}'"))
+            .await[0]
+            .get("outcome");
+    assert_eq!(outcome.as_deref(), Some("unknown"));
+}

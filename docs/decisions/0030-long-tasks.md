@@ -4,7 +4,7 @@
 - **Date**: 2026-12-01
 - **Feature**: specs/023-long-tasks
 - **Supersedes / Amends**: ADR 0029 (the scheduler also works long tasks; the gateway's posts carry a status line)
-- **Amended by**: ADR 0043 (decisions 6, 7: a long task is a goal and the `task` tools become `goal`; each piece is a run, steps are entries in the core's run record, and the check that a change was already made is the core's)
+- **Amended by**: ADR 0043 (decisions 6, 7: a long task is a goal and the `task` tools become `goal`; each piece is a run, steps are entries in the core's run record, and the check that a change was already made is the core's); ADR 0089 (a long task is a job, its pieces are a job's steps, and starting one asks the person first)
 
 ## Context
 
