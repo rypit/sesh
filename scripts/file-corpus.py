@@ -316,7 +316,7 @@ def fixtures():
 
     def tiff(img):
         b = io.BytesIO()
-        img.convert("1").save(b, "TIFF", compression="group4")
+        img.convert("1").save(b, "TIFF", compression="group4", dpi=(100, 100))
         return b.getvalue()
 
     def webp(img):

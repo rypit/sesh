@@ -224,7 +224,7 @@ id = "scan-tiff"
 file = "scan.tiff"
 group = "scan"
 kind = "image/tiff"
-sha256 = "6fbda55846e55770f20c8529c1f2c3fbb4094a820923108d4fcee3ad943d38d9"
+sha256 = "6eb6bc2d9ef3d617c3355477cea0610e9d144b33f763d04420c9ae156c8bf710"
 made_by = "Pillow: the invoice page as a one-bit TIFF"
 today = { chat = "unread: sesh doesn't read files of this kind", found_by = "\"scan.tiff\"", docs = "filed", words = [] }
 later = "read by OCR (converter step)"
