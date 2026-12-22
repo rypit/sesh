@@ -96,6 +96,15 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/folders/git.rs"],
         cli: &[],
     },
+    // specs/108 (research R8): a schedule's `when:` is a systemd
+    // calendar line, read by oncalendar through the schedule feature's
+    // one module for it.
+    Component {
+        name: "oncalendar",
+        markers: &["oncalendar::", "use oncalendar"],
+        gateway: &["features/schedule/when.rs"],
+        cli: &[],
+    },
     Component {
         name: "Infisical",
         markers: &[

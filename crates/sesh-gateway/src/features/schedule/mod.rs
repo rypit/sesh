@@ -29,8 +29,8 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod trigger;
-mod when;
 mod watch;
+mod when;
 
 use crate::core::cx::Cx;
 use crate::core::declare::InJob;

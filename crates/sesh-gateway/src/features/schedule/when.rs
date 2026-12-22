@@ -27,8 +27,7 @@ const NOT_A_LINE: Words = Words::new(
 const NAMES_A_ZONE: Words = Words::new(
     "when names no time zone of its own: times are in your owner's; nothing was changed.",
 );
-pub const NEVER: Words =
-    Words::new("when names no time still to come; nothing was changed.");
+pub const NEVER: Words = Words::new("when names no time still to come; nothing was changed.");
 
 fn too_often(min: u32) -> Words {
     Words::fill(
