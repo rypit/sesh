@@ -87,10 +87,12 @@ plan.
   only from the agent perspective but editable by humans with rights.
   Users have full permissions to all their files/volumes.").
   Adding a person restarts the gateway to mount their volume.
-- Q: Can a person's top folder and memory be shared? → Proposed: no,
-  as the Doc decided: `memory/` at the top level, with `profile.md`,
-  is never shareable; everything else is, folder by folder. Pending the
-  owner, since he now says users have full permissions to their files.
+- Q: Can a person's top folder and memory be shared? → A: Yes (owner,
+  2026-12-22: "Allow sharing"), replacing the Doc's "never shareable".
+  `memory/` is shared like any folder. A grantee's chats still load
+  their own profile, never the owner's; shared memory reaches them only
+  as search hits labeled with the owner's name, and a change to the
+  owner's `profile.md` always asks the owner.
 - Q: What may a person's own agents do, and can a grantee's agent be made
   to ask? → A: Owner, 2026-12-22: "By default a persons agents have read/write access to everything in
   that persons volume as well. Also should support making another
@@ -388,8 +390,8 @@ does load the person's profile.
 ### User Story 9 - Folders have roles, and can be shared (Priority: P2)
 
 The person owns their volume and can do anything in it. They can share a
-folder (a topic, or one of their top-level folders other than
-`memory/`) with another person as a
+folder (a topic, `memory/`, or any other of their folders) with
+another person as a
 reader or an editor, and say whether that person's agents may read it,
 write it, or neither. They can make any of their folders read-only to
 agents, so agents read it but only people with rights change it, on the
@@ -657,8 +659,10 @@ it sets no pass bar and fails nothing.
   agent setting. The grantee's agent learns of a shared folder only as a
   shared topic in its chat, or a search result labeled with the owner's
   name.
-- **FR-086**: Top-level `memory/` (with `profile.md`) is never shared
-  (proposed; Clarifications).
+- **FR-086**: Any folder may be shared, `memory/` included. Shared
+  memory is never loaded before a grantee's turn as their own: it is
+  reached only by search, labeled as the owner's; a change to the
+  owner's `profile.md` by anyone but the owner asks the owner.
 - **FR-087**: Removing a person removes every grant they gave or held,
   and every ask waiting on or from them.
 

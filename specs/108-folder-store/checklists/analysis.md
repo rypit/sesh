@@ -55,7 +55,7 @@ can't be met (T020), a removed topic's open chat and a repeated name
 
 ## Findings, left for the owner
 
-- The five choices in plan.md.
+- The four open choices in plan.md.
 - Settled 2026-12-22: no bars, no baseline, no CI bench group (the
   owner: measure for comparison only).
 
@@ -66,7 +66,7 @@ can't be met (T020), a removed topic's open chat and a repeated name
 | Hard forget | US4, FR-020 to FR-023 |
 | Secrets in uploads | US5, FR-031, FR-032 |
 | Schedules as files | US7, FR-042 |
-| No sharing yet, room for it | superseded by the owner, 2026-12-22: sharing with roles is in (US9); top-level memory stays unshareable (proposed) |
+| No sharing yet, room for it | superseded by the owner, 2026-12-22: sharing with roles is in (US9); memory/ shareable too (owner: "Allow sharing") |
 | Topics (Doc's layout) | US8, FR-070 to FR-076 (owner: "Include them") |
 | Edits name the version | FR-003 |
 | Caps | FR-011 |

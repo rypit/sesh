@@ -114,27 +114,31 @@ compares; the pull request carries the comparison.
 
 ## Choices for the owner
 
-Settled 2026-12-22: the benchmark has no bars; it only measures.
+Settled 2026-12-22:
 
-1. **Which topic a chat is in**: each topic is its own entry in Open
-   WebUI's model picker (research R10). Topics are in (owner,
-   2026-12-22: "Include them").
-Settled 2026-12-22: an agent's forget asks only for the profile; other
-memory is the agent's own to manage.
+- The benchmark has no bars; it only measures and compares.
+- Topics are in (US8). Which topic a chat is in: each topic is its own
+  entry in Open WebUI's model picker (research R10; proposed, not yet
+  questioned).
+- An agent's forget asks only for the profile; other memory is the
+  agent's own to manage.
+- One volume per person, with roles and sharing (US9, research R11); a
+  person's own agents read and write everything by default; a grant can
+  make another person's agents ask the owner.
+- Any folder can be shared, `memory/` included.
 
-Settled 2026-12-22: one volume per person, with roles and sharing
-(US9; research R11).
+Open:
 
-2. **Top-level memory never shared**: the Doc said a person's top
-   folder and memory are never shareable; the spec keeps `memory/` at
-   the top unshareable and lets everything else be shared.
-3. **Schedules' "when"**: a cron line (the Doc) or today's shape
+1. **Schedules' "when"**: a cron line (the Doc) or today's shape
    (`every`, `at`, `days`), which a small model writes more reliably.
-4. **index.md is cut first** when the pre-turn text is full, since recall
+2. **index.md is cut first** when the pre-turn text is full, since recall
    finds the same files; and the 4,000-character limit stays unless the
    bench shows recall needs more.
-5. **Three pull requests**, benchmark first; or folder and schedules
-   together as one.
+3. **Pull requests**: four, benchmark first (Delivery); or fewer, larger
+   ones.
+4. **plans/ stays read-only to agents**, against the default that a
+   person's agents write everything, because a job's step counts as done
+   only by the gateway's record.
 
 ## Project Structure
 

@@ -10,8 +10,9 @@
 | A grantee's agents | n/a | the least of the grantee's role, the grant's `agents` (`none`, `read`, `ask`, `write`) and the folder's agent setting; under `ask` every change waits for the owner's yes |
 | Anyone else | nothing; the folder answers as unknown | nothing |
 
-`plans/` is always `read` for agents. Top-level `memory/` is never
-shared (proposed).
+`plans/` is always `read` for agents. Any folder can be shared,
+`memory/` included; shared memory is searched, labeled as the owner's,
+never loaded as the grantee's own.
 
 ## Grants
 

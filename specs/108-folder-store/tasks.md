@@ -89,7 +89,7 @@ description: "Task list for spec 108: each person has a folder"
 - [ ] T102 [US9] `folder_grants`, `folder_settings`, `grants_for`; the check before the owner's transaction; audit to both owners. T101 passes. The conformance walk gains a grantee and a third person for every folder action.
 - [ ] T103 [US9] The folder card: files, versions, an editor's edit with its diff, the grants and the agent setting for the owner (FR-083). Fixtures; screenshots. `sesh share` and `sesh folder agents` commands.
 - [ ] T103a [US9] Tests, failing first: `an_ask_grantees_change_waits_for_the_owners_yes`, `the_ask_goes_to_the_owner_never_the_grantee`, `no_standing_rule_covers_a_grantees_ask`, `a_profile_or_skill_change_under_ask_asks_once` (scenario 3a; FR-088). Then the ask through `core/asks.rs` to the owner, its card, fixtures and screenshots.
-- [ ] T104 [US9] Tests, failing first: `no_agent_action_touches_a_grant` (scenario 5; FR-085), `top_level_memory_cant_be_shared` (FR-086), `removing_a_person_removes_their_grants` (FR-087).
+- [ ] T104 [US9] Tests, failing first: `no_agent_action_touches_a_grant` (scenario 5; FR-085), `shared_memory_is_labeled_as_the_owners_and_never_loaded_as_the_grantees`, `a_grantees_change_to_the_owners_profile_asks_the_owner` (FR-086), `removing_a_person_removes_their_grants` (FR-087).
 - [ ] T105 [US9] `core/relay/tests.rs`, failing first: `a_shared_topic_is_in_the_grantees_picker_and_leaves_on_revoke`, `a_shared_topic_chat_loads_the_grantees_profile_not_the_owners` (scenario 6). Then the code.
 - [ ] T106 [US9] Stack step in `household_stack`: two people, a shared topic, a reader, an editor, a revoke.
 
