@@ -92,7 +92,10 @@ sha256 = "0579d130cd09b0f82428c7c4bf7b0235a4e50d8a77bc0c9c22cfe9078745dc02"
 made_by = "Pillow: a printed invoice's first lines, slightly turned, as a phone photo"
 reading = "TEXT: Sjoholm Marine Service Invoice 4471 Engine service, sjark Terna\nDESCRIPTION: A photo of an invoice.\nSUBJECTS: invoice, engine service"
 converter = { is = "picture", ocr_text = "Sjoholm Marine Service\nInvoice 4471\nEngine service, sjark Terna\nOil and filter change: 1,180 kr\nTotal due: 2,640 kr" }
-today = { chat = "read", words = ["Invoice 4471"], found_by = "Sjoholm" }
+# Found by "Marine": Tesseract reads the turned photo's "S" as "5"
+# ("5joholm Marine Service"), and whether the meaning search finds it
+# instead depends on when its embedding is made (specs/107 CI).
+today = { chat = "read", words = ["Invoice 4471"], found_by = "Marine" }
 later = "done (specs/106)"
 real = { chat = "read", words = [], found = true }
 
