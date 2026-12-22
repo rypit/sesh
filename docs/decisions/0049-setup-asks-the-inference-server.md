@@ -4,6 +4,7 @@
 - **Date**: 2026-12-12
 - **Feature**: specs/048-guided-setup
 - **Supersedes / Amends**: ADR 0035 d5 (the vector size is measured, and a context limit the server reports is offered, at `sesh setup`; `sesh init` is as it was)
+- **Amended by**: ADR 0103 (`sesh setup` shows the install profiles and takes one)
 
 ## Context
 

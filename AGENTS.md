@@ -245,6 +245,14 @@ gateway writes no text beside a card: the card says what it is.
 
 ## The rest of the stack
 
+- What runs follows what the agents use (ADR 0103): each feature
+  declares its profile (`Feature.profile`: essential, personal,
+  complete) and `sesh-gateway features` lists each profile and what
+  each feature reaches; `sesh up` starts SearXNG, Miniflux and the
+  converter (`layout::OPTIONAL`) only for a component some agent's
+  features reach, and removes them otherwise. `sesh agent add
+  --profile` grants a profile. Every container keeps at most three
+  10 MB logs (`compose::LOGGING`, `x-logging`).
 - Open WebUI is the chat; its own ways out are pinned off in
   `webui::PINS` (`crates/sesh-cli/src/webui.rs`, with
   `crates/sesh-cli/src/webui/switches.txt`), which `sesh doctor`'s
@@ -294,7 +302,7 @@ The operator's side:
   reaches the inference server, by the OpenAI-compatible API only.
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
-  user's: `sesh agent add <id> --features <a,b> --owner <user>
+  user's: `sesh agent add <id> --features <a,b> [--profile <p>] --owner <user>
   [--runtime agents-sdk] [--no-scripts]`, `sesh agent set|remove|list`.
   Scripts (`execute`, and the agent's executor) are a grant, on unless
   the operator turns them off: `sesh agent set <id> --scripts on|off`

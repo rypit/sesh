@@ -208,7 +208,7 @@ through its service; it is refused with that reason.
   kept whether Miniflux runs or not.
 - **FR-012**: An ADR MUST record that the stack's optional services
   follow the agents' features (a change to what runs), and the
-  architecture document and its diagram MUST say so.
+  architecture document MUST say so.
 
 ### Key Entities
 

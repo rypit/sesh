@@ -119,11 +119,13 @@ the row's `apply` is not `Settings`, the rotation is refused with
 
 ### D8. ADR and docs (FR-012)
 
-ADR 0103 "The stack follows what its agents use". The architecture
-document's component table marks the three services optional, and
-`docs/architecture/README.md`'s diagram note and `diagram.jsx` /
-`docs/architecture.svg` label them "when an agent uses it" (the two
-stay identical). AGENTS.md's stack section says so in one line.
+ADR 0103 "The stack follows what its agents use", amending ADR 0043
+d10 and ADR 0049. The architecture document's component table marks
+the three services as running only while an agent's features reach
+them, and its Docker row says so and names the log limit. AGENTS.md's
+stack section says so. The diagram is unchanged: no component is
+added, removed or renamed, and what talks to what is the same; only
+when three of them run changes.
 
 ## Project Structure
 
