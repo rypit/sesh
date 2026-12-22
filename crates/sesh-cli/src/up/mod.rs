@@ -1400,12 +1400,10 @@ mod tests {
             vec!["sesh-embed", "sesh-rerank", "sesh-vision"]
         );
         assert_eq!(g.search.embed_tag().as_deref(), Some("stub-embed/384"));
-        assert_eq!(
-            (
-                &g.features["memory"]["min_similarity"],
-                g.search.min_similarity
-            ),
-            (&json!(0.2), 0.2)
+        assert_eq!(g.search.min_similarity, 0.2);
+        assert!(
+            !g.features.contains_key("memory"),
+            "memory has no setting of its own for it"
         );
     }
 

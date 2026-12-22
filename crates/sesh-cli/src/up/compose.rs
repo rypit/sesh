@@ -403,15 +403,8 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
             g.search.passage_prefix = passage.into();
         } else {
             // The stub's hashed words score unrelated text near 0, not 0.7:
-            // the core's search, and the memory feature's own setting.
+            // the core's search, which memory's recall uses too.
             g.search.min_similarity = 0.2;
-            let memory = g
-                .features
-                .entry("memory".into())
-                .or_insert_with(|| serde_json::json!({}));
-            if memory.get("min_similarity").is_none() {
-                memory["min_similarity"] = serde_json::json!(0.2);
-            }
         }
     }
     g

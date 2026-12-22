@@ -519,7 +519,10 @@ async fn put_index(
         .put(super::index::Put {
             kind,
             r#ref: rel,
-            title: rel,
+            // No title: a path alone, as a passage of its own, comes close
+            // in meaning to anything (specs/108); the path is the hit's
+            // reference and its way to read on.
+            title: "",
             fields: serde_json::json!({}),
             body: text,
             ttl: None,

@@ -1244,6 +1244,48 @@ struct Partial {
     transcripts: Vec<(String, Value)>,
 }
 
+/// The first JSON object in a tool's text (the gateway may add its own
+/// lines around a result).
+fn first_object(text: &str) -> Option<Value> {
+    let at = text.find('{')?;
+    serde_json::Deserializer::from_str(&text[at..])
+        .into_iter::<Value>()
+        .next()?
+        .ok()
+}
+
+/// A setup's call as it is made: a memory file another task already made
+/// (an earlier task's chat may have written `profile.md`) gets the
+/// setup's text added to its end, by an edit of the version just read,
+/// instead of an add the folder would refuse (specs/108).
+fn setup_call(mcp: &dyn Mcp, tool: &str, args: Value) -> (String, Value) {
+    if tool != "memory_add" {
+        return (tool.to_string(), args);
+    }
+    let (Some(path), Some(text)) = (args["path"].as_str(), args["text"].as_str()) else {
+        return (tool.to_string(), args);
+    };
+    let Ok(r) = mcp.call_tool("memory_read", &json!({"path": path})) else {
+        return (tool.to_string(), args);
+    };
+    let found = (!r.is_error).then(|| first_object(&r.text)).flatten();
+    let (Some(now), Some(version)) = (
+        found.as_ref().and_then(|v| v["text"].as_str()),
+        found.as_ref().and_then(|v| v["version"].as_str()),
+    ) else {
+        return (tool.to_string(), args);
+    };
+    let mut replace = now.to_string();
+    if !replace.is_empty() && !replace.ends_with('\n') {
+        replace.push('\n');
+    }
+    replace.push_str(text);
+    (
+        "memory_edit".to_string(),
+        json!({"path": path, "version": version, "find": now, "replace": replace}),
+    )
+}
+
 /// Calls one tool as the eval agent in a chat of its own, which ends
 /// after it: a task's setup, which earlier chats would have done.
 fn setup_chat(
@@ -1255,6 +1297,8 @@ fn setup_chat(
 ) -> Result<()> {
     let args: Value = serde_json::from_str(args).context("a setup's arguments are JSON")?;
     let (run, _) = start_chat(http, admin_token, "")?;
+    let (tool, args) = setup_call(mcp, tool, args);
+    let tool = tool.as_str();
     let r = match approve {
         Some(a) => std::thread::scope(|s| {
             let answering = s.spawn(a);
@@ -1707,6 +1751,52 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_setups_memory_add_on_a_file_that_is_there_adds_to_its_end() {
+        // specs/108: an earlier task's chat may have made profile.md.
+        use crate::host::fake::FakeMcp;
+        use crate::host::mcp::ToolResult;
+        let there = FakeMcp {
+            tools: vec![],
+            calls: Default::default(),
+            answer: Box::new(|_, _| {
+                ToolResult {
+                is_error: false,
+                text: "{\"path\":\"profile.md\",\"text\":\"Is vegetarian.\",\"version\":\"v1\"}\nA line of the gateway's.".into(),
+            }
+            }),
+        };
+        let (tool, args) = super::setup_call(
+            &there,
+            "memory_add",
+            serde_json::json!({"path": "profile.md", "text": "Lives in Tromsø.\n"}),
+        );
+        assert_eq!(tool, "memory_edit");
+        assert_eq!(
+            args,
+            serde_json::json!({"path": "profile.md", "version": "v1",
+                "find": "Is vegetarian.", "replace": "Is vegetarian.\nLives in Tromsø.\n"})
+        );
+        let gone = FakeMcp {
+            tools: vec![],
+            calls: Default::default(),
+            answer: Box::new(|_, _| ToolResult {
+                is_error: true,
+                text: "There is no such file.".into(),
+            }),
+        };
+        let add = serde_json::json!({"path": "profile.md", "text": "x"});
+        assert_eq!(
+            super::setup_call(&gone, "memory_add", add.clone()),
+            ("memory_add".to_string(), add)
+        );
+        let other = serde_json::json!({"q": 1});
+        assert_eq!(
+            super::setup_call(&gone, "web_search", other.clone()),
+            ("web_search".to_string(), other)
+        );
+    }
+
     use super::*;
 
     #[test]

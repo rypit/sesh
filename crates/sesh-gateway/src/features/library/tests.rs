@@ -202,7 +202,8 @@ async fn a_reply_carries_the_place_only_where_there_is_more_to_read() {
     );
     assert_eq!(note["matched"], json!(["words"]));
     let fact = r.iter().find(|h| h["kind"] == "memory").unwrap();
-    assert_eq!(fact["title"], "n2-0.md", "its file");
+    assert_eq!(fact["ref"], "n2-0.md", "its file");
+    assert!(fact.get("title").is_none(), "a path is no title of its own");
     assert_eq!(fact["read"], "memory.read({path: \"n2-0.md\"})");
     assert_eq!(
         (&v["more"], &v["reranked"], &v["meaning"]),
@@ -356,7 +357,7 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
     assert_eq!(
         s,
         json!({
-            "counts": [{"kind": "memory", "items": 2, "passages": 4, "waiting": 4, "expiring": 0}],
+            "counts": [{"kind": "memory", "items": 2, "passages": 2, "waiting": 2, "expiring": 0}],
             "meaning": {"model": "fake", "dimensions": 3},
             "reranking": false,
         })
@@ -366,9 +367,9 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
     assert_eq!(s["counts"][0]["waiting"], 0);
     // A rebuild marks hers, and only hers; search answers meanwhile.
     let r = call(&w, &ana, "rebuild", json!({})).await.unwrap();
-    assert_eq!(r, json!({"marked": 4}), "a file's path and its text");
+    assert_eq!(r, json!({"marked": 2}), "each file's text");
     let s = call(&w, &ana, "status", json!({})).await.unwrap();
-    assert_eq!(s["counts"][0]["waiting"], 4);
+    assert_eq!(s["counts"][0]["waiting"], 2);
     let ben = call(&w, &w.operator("ben").await, "status", json!({}))
         .await
         .unwrap();
