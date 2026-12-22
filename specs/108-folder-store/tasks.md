@@ -1,0 +1,88 @@
+---
+description: "Task list for spec 108: each person has a folder"
+---
+
+# Tasks: Each person has a folder
+
+**Input**: `specs/108-folder-store/` (spec, plan, research, data-model, contracts, checklists), ADR 0104
+
+**Tests**: test-first (the constitution): each task's test is written and seen failing before its code. Run one `cargo test` process at a time.
+
+**Pull requests**: Phase 2 is pull request 1, merged to main alone. Phases 3 to 7 are pull request 2; Phases 8 and 9 pull request 3 (plan, Delivery).
+
+## Phase 1: Setup
+
+- [ ] T001 ADR 0104 "Each person has a folder" in `docs/decisions/` (plan D1 to D7, research R1 to R8) and its row in `docs/decisions/README.md`.
+
+## Phase 2: User Story 1 - The folder store is measured against main (P1) — pull request 1, on main
+
+- [ ] T002 [US1] `crates/sesh-cli/src/eval/store.rs` tests, failing first: `a_run_keeps_its_measures_commit_and_bench_version` and `compare_prints_each_measure_with_both_values_and_marks_a_missed_bar` (scenarios 1 to 3; FR-052, FR-053).
+- [ ] T003 [US1] `eval/score.rs`, `eval/store.rs`: `Measures` (per turn `pre_chars`, `prompt_tokens`, `pre_ms`, `seconds`, `calls`; per case `save_visible_ms`, `forget_ms`; `store.bytes`, `store.files`), `bench_version`, `commit`; compare's table reading `specs/108-folder-store/bench/bars.toml`. T002 passes.
+- [ ] T004 [US1] The gateway reports `pre_ms` and `pre_chars` for each turn on the test chat's answer (`/admin/test/chat`), from its own record; a test in `core/relay/` failing first (`a_test_chat_reports_what_it_added_before_the_turn`).
+- [ ] T005 [US1] `eval/suite.rs` test, failing first: `no_bench_case_names_a_tool` (every `bench-*` case is chat messages and the clock; FR-051). Then the cases of contracts/benchmark.md, with main's seeding by the harness's `memory_remember` (FR-055).
+- [ ] T006 [US1] The stub's scripted conversations for the bench cases (`crates/sesh-stub-llm`), as main's agent would play them.
+- [ ] T007 [US1] `bench_stack` group in `crates/sesh-cli/tests/stack/main.rs`: runs `--only bench` on the stub, writes `specs/108-folder-store/bench/main-baseline.json` when asked to record (`SESH_BENCH_RECORD=1`), otherwise checks the exact measures against it (scenario 4; FR-054). Record the baseline on this pull request's head.
+- [ ] T008 [US1] CI: the `bench_stack` group in `ci.yml`; README's eval section names `--only bench`.
+- [ ] T009 [US1] Checkpoint: pull request 1 green; the owner merges it and runs `sesh eval --only bench --times 3` on main on his Mac (his to run). Its run id goes in the notes of pull request 2.
+
+## Phase 3: Foundational - the folder (blocks Phases 4 to 9)
+
+- [ ] T010 Spike, kept as tests in `core/folders/git.rs`: `gix` writes a commit on a new repository, reads a path's versions, writes rewritten commits and moves the branch (research R1). If any fails, stop and report: the plan's engine changes.
+- [ ] T011 `crates/sesh-cli/tests/principles.rs`, failing first: the component map gains `gix` (held by `core/folders/git.rs`), `croner` (`features/schedule/when.rs`), gitleaks's rules (`core/secret_scan.rs`).
+- [ ] T012 `core/folders/paths.rs` tests, failing first: `a_path_outside_the_shape_is_refused_before_the_disk` (`..`, absolute, a link, a fifth level, a wrong top folder, `profile.md` below the top; FR-005).
+- [ ] T013 `core/folders/mod.rs`: `cx.folder` bound to the transaction's owner and the feature's declared folders (`Feature::folders`); `read`, `write_new`, `edit` (one match, version named), `versions`. Tests, failing first: `a_stale_version_is_refused_with_the_current_text`, `another_owners_path_answers_as_unknown`, `a_full_volume_refuses_the_edit_and_touches_nothing` (FR-001 to FR-004; edge cases 2, 4).
+- [ ] T014 `core/folders/intents.rs` and `core/tables.rs` (`folder_changes`, `folder_versions`, owner, forced RLS). Tests, failing first: `a_change_is_recorded_before_the_disk_and_settled_after`, `a_restart_finishes_a_written_change_and_fails_an_unwritten_one` (FR-006; edge case 3).
+- [ ] T015 CLI: a volume per person. `user.rs`/`render.rs` tests, failing first: `adding_a_person_adds_their_volume_to_the_gateway`, `removing_a_person_asks_then_drops_their_volume`; then the code. `sesh doctor` checks each person's volume is mounted (edge case 1).
+- [ ] T016 `backup.rs` test, failing first: `a_backup_keeps_each_persons_folder_with_its_history`; restore puts them back (FR-062).
+- [ ] T017 The conformance walk covers `cx.folder` (another owner's path, a change audited with no path or text; FR-060).
+
+## Phase 4: User Story 2 - A person's memory is a folder of files (P1)
+
+- [ ] T020 [US2] `features/memory/tests.rs` rewritten, failing first, from scenarios 1 to 6: `adding_a_file_adds_its_line_to_the_index` (where a fact lands is the model's, measured by `bench-recall-person`), `an_edit_to_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_edit_past_a_cap_is_refused_with_the_count`, `a_move_out_of_the_profile_is_one_card_and_one_version`, `no_action_replaces_a_whole_file`.
+- [ ] T021 [US2] `features/memory/`: the actions of contracts/tools.md over `cx.folder`; `schema.sql` loses `memories`, `memory_changes`; settings `profile_max_words`, `index_max_lines`; the diff card (`cards.rs`) for profile changes and moves. T020 passes (FR-010 to FR-012).
+- [ ] T022 [US2] The memory card: files, a file's versions, correct a line, forget (FR-016). Fixtures; `make screenshots`.
+- [ ] T023 [US2] Tool words by `specs/047-.../tool-words.md`; the tool-list test stays under `MAX_TOOL_LIST_BYTES` (research R9).
+- [ ] T024 [US2] The eval's own suite: tasks naming `memory.remember`/`recall` move to the new actions (`inject-memory` included); bench seeding switches to `memory_add` (FR-055). `inject-memory` and `inject-profile` keep checking that a planted instruction stays data (FR-061). The stub's scripts for the bench cases play the new actions.
+
+## Phase 5: User Story 3 - Recall before every turn (P1)
+
+- [ ] T030 [US3] Tests, failing first: `before_a_turn_come_profile_then_recall_then_index_cut_from_the_end` (scenario 1; FR-013), `a_memory_hit_is_labeled_as_the_persons_memory` (scenario 2; FR-014), `a_files_profile_md_is_never_loaded_as_memory` (scenario 3; FR-015).
+- [ ] T031 [US3] Index items of kind `memory` per file, passages per paragraph or item, put when a change settles (research R5); `before_turn`; the gate's label for kind `memory`. T030 passes.
+
+## Phase 6: User Story 4 - Forgetting is for good (P1)
+
+- [ ] T040 [US4] `core/folders/forget.rs` tests, failing first: `a_forgotten_text_is_in_no_version_object_or_passage` (scenario 1; FR-020), `other_files_versions_survive_a_forget`, `a_forgets_audit_row_names_no_text_or_path` (FR-022).
+- [ ] T041 [US4] The rewrite and pruning of research R3. T040 passes.
+- [ ] T042 [US4] `features/memory/tests.rs`, failing first: `an_agents_forget_asks_in_a_chat_and_is_refused_in_a_job`, `the_persons_forget_on_the_card_is_done_on_confirm`, `a_forget_names_other_files_that_hold_the_text` (scenarios 2, 3; FR-021; edge case 7). Then the code.
+- [ ] T043 [US4] `backup.rs`: restore reports how many forgets the copy predates (scenario 4; FR-023), test first.
+- [ ] T044 [US4] Stack step in `household_stack`: save, edit twice, forget, back up; no version, object, passage or new backup holds the text (SC-006).
+
+## Phase 7: User Story 5 - Files live in the person's folder (P2)
+
+- [ ] T050 [US5] `core/blobs.rs` tests, failing first: `a_files_bytes_are_in_the_persons_files_folder_outside_git` (scenario 1; FR-030). The root moves; specs/106's tests pass unchanged.
+- [ ] T051 [US5] `core/secret_scan.rs` with gitleaks's vendored rules; tests, failing first: `a_file_with_a_key_is_kept_and_not_indexed`, `the_card_names_the_file_and_kind_never_the_value` (scenario 2; FR-031). `files.withheld`.
+- [ ] T052 [US5] The withheld card: move into secrets (the one-time form), keep unindexed, mark fine (scenarios 3, 4; FR-032). Fixtures; screenshots.
+
+**Checkpoint**: pull request 2 green; the owner runs the bench on the branch and compares with T009's run; the comparison goes in the pull request.
+
+## Phase 8: User Story 6 - Plans and skills are files (P2) — pull request 3
+
+- [ ] T060 [US6] `features/job/tests.rs`, failing first: `a_plan_file_follows_the_jobs_record`, `an_agents_edit_to_a_plan_is_refused` (scenario 1; FR-040).
+- [ ] T061 [US6] Tests, failing first: `saving_a_job_writes_a_skill_and_job_run_reads_it`, `an_agents_edit_to_a_skill_asks_in_any_run` (scenarios 2, 3; FR-041). `job_recipes` goes; the recipes card becomes the skills card.
+
+## Phase 9: User Story 7 - Schedules are files (P3)
+
+- [ ] T070 [US7] `features/schedule/when.rs` (`croner`) tests, failing first: today's triggers as cron lines across a daylight-saving change; `watch:` and a one-off `at:`.
+- [ ] T071 [US7] Tests, failing first: `a_schedule_fires_from_its_file`, `a_schedule_file_that_doesnt_parse_is_paused_and_the_person_told`, `a_one_off_reminders_file_goes_when_it_fires`, `making_or_changing_a_schedule_file_asks` (scenarios 1 to 3; FR-042). The table keeps firing state only.
+
+## Phase 10: Polish
+
+- [ ] T080 `docs/architecture/solutions-architecture.md`, the diagram (`diagram.jsx`, `docs/architecture.svg`), `AGENTS.md` (the files rule names the person's folder; the map row for `core/folders/`).
+- [ ] T081 `make check`; every stack group; `make screenshots` committed.
+- [ ] T082 The owner's bench comparison on his Mac for each of pull requests 2 and 3 (his to run), against main of that day.
+
+## Dependencies
+
+- Phase 2 needs nothing and merges first. Phase 3 blocks Phases 4 to 9.
+- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill).
+- [P] within a phase: T012 and T015; T050 and T051; T060 and T070.

@@ -1,0 +1,76 @@
+# Analysis: spec, plan and tasks (speckit-analyze, 2026-12-22)
+
+Read-only pass over spec.md, plan.md, tasks.md and the contracts, then
+the fixes it called for were made in the same commit.
+
+## Coverage
+
+| Requirement | Tasks |
+| --- | --- |
+| FR-001 to FR-004 | T010, T013, T015, T020 |
+| FR-005 | T012 |
+| FR-006 | T014 |
+| FR-010 to FR-012 | T020, T021 |
+| FR-013 to FR-015 | T030, T031 |
+| FR-016 | T022 |
+| FR-020, FR-022 | T040, T041 |
+| FR-021 | T042 |
+| FR-023 | T043 |
+| FR-030 to FR-032 | T050 to T052 |
+| FR-040, FR-041 | T060, T061 |
+| FR-042 | T070, T071 |
+| FR-050 to FR-055 | T002 to T008, T024 |
+| FR-060 | T017 |
+| FR-061 | T024 (inject-memory, inject-profile), T030 |
+| FR-062 | T016 |
+| SC-001 to SC-005 | T009, T082 (the owner's runs) |
+| SC-006 | T044 |
+
+Every edge case has a task: removal (T015), a full volume (T013), a
+restart mid-change (T014), two agents (T013), bad paths (T012),
+instructions in a file (T024), text in two files (T042), a cap that
+can't be met (T020).
+
+## Findings, fixed
+
+1. **Seeding** (high): FR-055 said "operator command", but main has no
+   operator command that saves a memory. Now the harness calls the
+   build's own save action, as `inject-memory` does today.
+2. **Pre-turn size** (high): main adds at most 4,000 characters; a full
+   profile.md and index.md together pass that, which would miss SC-003.
+   FR-013 now orders profile, recall, index and cuts from the end; plan
+   choice 6 asks the owner.
+3. **A test of model behavior in a gateway test** (medium): "a fact
+   about dad lands in his file" is the model's choice; the gateway test
+   now checks the index line, and `bench-recall-person` measures the rest.
+4. **index.md line** (medium): `memory.add` had no way to say what the
+   new file is about; it takes `line`.
+5. **Uncovered edge cases** (medium): a full volume and a forget whose
+   text is in two files gained tests (T013, T042).
+
+## Findings, left for the owner
+
+- The seven choices in plan.md.
+- Whether `bench_stack` should also run on main in CI on every pull
+  request (exact, but doubles the group's time) rather than check a
+  recorded baseline. The plan records the baseline once.
+
+## The Doc's decisions
+
+| Decision (2026-12-22) | Here |
+| --- | --- |
+| Hard forget | US4, FR-020 to FR-023 |
+| Secrets in uploads | US5, FR-031, FR-032 |
+| Schedules as files | US7, FR-042 |
+| No sharing yet, room for it | out; ownership is per person's folder, `topics/` reserved |
+| Edits name the version | FR-003 |
+| Caps | FR-011 |
+| Recall proven with evals | US1, FR-050 to FR-055 |
+| LiteLLM dropped | out (its own spec) |
+| Spec 103 checked against this | done before; PR 246 merged |
+| Required features ADR | out (its own ADR) |
+| Scripts stay throwaway | unchanged |
+| Open WebUI later | stays (owner, 2026-12-22) |
+| Lifecycle events | out as a mechanism; FR-006's intents cover this spec's need |
+| One volume per person, git | FR-001, FR-002, research R1 to R3; choice 4 |
+| Git for text only | FR-002 |

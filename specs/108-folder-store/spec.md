@@ -1,0 +1,494 @@
+# Feature Specification: Each person has a folder
+
+**Feature Branch**: `claude/project-thread-493ia5`
+
+**Created**: 2026-12-22
+
+**Status**: Draft
+
+**Input**: The owner's design talk-through of 2026-12-22, kept as the
+Claude Doc "sesh: simpler architecture with folders", whose Decisions
+section he settled that night: a folder for each person with `memory/`,
+`files/`, `plans/`, `skills/` and `schedules/`; memory as files reached
+through the library; a hard forget; edits that name the version they
+read; caps on the files loaded every turn; recall proven with eval
+cases; one volume per person, backed by git, for text files only; one
+schedule file each; no sharing yet, with room for it; Open WebUI stays
+as the chat for the first pass. Then, 2026-12-22, on starting this spec:
+"Ok so we're going to want to benchmark this vs the current main. Keep
+that in mind as we speckit this out", and "Also for now we are going to
+retain open web ui". Standing: "please remember to always use speckit".
+
+## What this spec covers
+
+In: the person's folder and how it is versioned; memory as files in it
+(replacing the `memories` table); recall over it before every turn; the
+hard forget; files' bytes in the folder (moved from the gateway's files
+volume of specs/106); the check for secrets in a file before it is
+indexed; plans and skills as files (replacing the recipes table); one
+schedule file each; and a benchmark that compares the folder store with
+main, landed on main first so main has a baseline.
+
+Out, each its own spec later: topics and topic chats (they need a way to
+pair a chat with a topic folder, which Open WebUI doesn't give; the
+folder leaves `topics/` for them); sharing; moving off Open WebUI;
+dropping LiteLLM; features broadcasting lifecycle events as a general
+mechanism (this spec needs only the core's own change records); the ADR
+naming the required features; what sesh remembers by default; git LFS
+for binaries; saved scripts.
+
+## Clarifications
+
+### Session 2026-12-22
+
+- Q: Does Open WebUI stay? → A: Yes, as the chat (owner, 2026-12-22).
+  Nothing here changes how a chat reaches the gateway.
+- Q: Is the folder store judged against main? → A: Yes (owner,
+  2026-12-22): a benchmark runs the same cases against main and against
+  this branch, and its numbers decide whether the branch is ready.
+- Q: Old memories, recipes and schedules on an install? → A: None are
+  carried over. sesh has no users yet and is built as if fresh (ADR 0043
+  d30): the old tables go and nothing reads them.
+
+The answers below are this spec's proposals, marked so until the owner
+answers. Each is listed again under "Choices for the owner" in the
+plan.
+
+- Q: Topics in this spec? → Proposed: no. A topic chat needs a pairing
+  of an Open WebUI chat with a folder; that belongs with the chat move.
+  The folder layout reserves `topics/`.
+- Q: Benchmark pass bar? → Proposed: SC-001 to SC-006 below.
+- Q: Does an agent's forget ask the person? → Proposed: yes, always. A
+  hard forget can't be undone, so a page the agent read must not be able
+  to make it wipe a memory. The person's own forget on their card acts
+  at once.
+- Q: One volume per person or one volume with a folder per person? →
+  The Doc's decision is one volume per person, and this spec follows it.
+  The plan sets out the cost (the gateway restarts to mount a new
+  person's volume) and the alternative.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - The folder store is measured against main (Priority: P1)
+
+The owner runs one command on main and the same command on this branch,
+with the same model, and gets a side-by-side report: how often recall
+found what was saved days earlier, how the whole eval suite did, how much
+text each turn carries before the model sees the message, how long a
+turn takes to start, and how long saving and forgetting take. The report
+marks every number that moved past its bar.
+
+**Why this priority**: the owner asked for it before anything is built,
+and the benchmark has to exist on main to measure main. It lands first,
+as its own pull request.
+
+**Independent Test**: on main, `sesh eval --only bench` runs, saves a
+run with its measures, and `sesh eval compare` of two such runs prints
+each measure with both values and the difference.
+
+**Acceptance Scenarios**:
+
+1. **Given** main with the benchmark merged, **When** the owner runs it
+   on his model, **Then** a run is saved with the commit it ran on, the
+   model, the benchmark's version and every measure.
+2. **Given** a run from main and a run from this branch, **When** they
+   are compared, **Then** each recall case shows passes of runs on both
+   sides, each measure shows both values and the difference, and each
+   bar that was missed is named.
+3. **Given** two runs of different benchmark versions, **When** compared,
+   **Then** the report says so first, as the suite-version note does
+   today.
+4. **Given** the stub model in CI, **When** the stack benchmark runs,
+   **Then** its exact measures (characters added per turn, files and
+   bytes kept, calls per case) are checked against the baseline recorded
+   from main, and timings are reported but not gated.
+
+---
+
+### User Story 2 - A person's memory is a folder of files (Priority: P1)
+
+The person's agent keeps what it learns as small Markdown files in the
+person's `memory/` folder: `profile.md` (who they are, about 300 words at
+most), `index.md` (one line for each other memory file, about 100 lines
+at most), and files such as `people/dad.md`. The agent reads a file,
+then changes it with small find-and-replace edits that name the version
+it read. A change to `profile.md` waits for the person's yes on a diff
+card. The person sees their memory as files on a card, can correct and
+forget, and every change is a version they can look back through.
+
+**Why this priority**: memory is the first thing the folder holds and
+what the benchmark's recall cases measure.
+
+**Independent Test**: an agent saves a fact about the person's dad; a
+`people/dad.md` exists with it, `index.md` lists the file, a version is
+recorded, and another person's agent can neither read nor name it.
+
+**Acceptance Scenarios**:
+
+1. **Given** a fact about someone in the person's life, **When** the
+   agent saves it, **Then** it lands in that person's file under
+   `memory/people/` (made if new) and `index.md` gains or keeps one line
+   for the file.
+2. **Given** a file the agent read at version A that has since become B,
+   **When** the agent sends an edit naming A, **Then** the edit is
+   refused with B's text and nothing is written.
+3. **Given** an edit to `profile.md`, **When** the agent sends it in a
+   chat, **Then** a diff card asks the person; it is written only on
+   their yes. In a schedule's or job's run it is refused, as profile
+   changes are today (specs/062).
+4. **Given** an edit that would take `profile.md` past about 300 words
+   or `index.md` past about 100 lines, **When** it is sent, **Then** it
+   is refused with how far over it is; the agent moves detail into a
+   memory file and leaves a pointer, and the person sees the whole move
+   as one diff card.
+5. **Given** an agent's request to replace a whole file, **When** sent,
+   **Then** there is no such action: only new files are written whole.
+6. **Given** any change, **When** it is written, **Then** it is one
+   version of that file, with who made it, where and when, never its
+   text in the audit log.
+
+---
+
+### User Story 3 - Recall finds the person's memory before every turn (Priority: P1)
+
+Before each turn the core gives the agent `profile.md`, `index.md` and
+what a library search of the person's memory folder finds for the
+message, labeled as the person's own memory. The agent can search more
+through the library. A saved web page or mail can never pass itself off
+as the person's memory.
+
+**Why this priority**: recall is what makes memory useful, and it is
+what main does today with facts; the folder store has to do at least as
+well.
+
+**Independent Test**: save a fact in one chat, move the clock three
+days, ask about it in a new chat; the reply has it, and the pre-turn
+context shows it under the memory label.
+
+**Acceptance Scenarios**:
+
+1. **Given** a turn, **When** it starts, **Then** the profile, the memory
+   search's hits and the index lines come, in that order, labeled as the
+   person's own memory, within memory's pre-turn limit (4,000 characters
+   today); what doesn't fit is cut from the end, so the index goes
+   before recall and recall before the profile.
+2. **Given** a library search, **When** it returns a hit from the memory
+   folder, **Then** the hit is labeled as the person's memory; a hit
+   from files, mail or pages is labeled as what it is.
+3. **Given** a file under `files/` named `profile.md`, **When** the turn
+   starts, **Then** it is not loaded: memory and skills load only from
+   their own folders, never from a search hit.
+
+---
+
+### User Story 4 - Forgetting is for good (Priority: P1)
+
+The person forgets a fact, or a whole memory file. It leaves the current
+file, every older version of the file and the index at once, and no
+backup taken after it holds it. The audit record says that something was
+forgotten, when and by whom, never what.
+
+**Why this priority**: the owner chose a hard forget; with versions kept
+in git, a plain delete would leave the text in history.
+
+**Independent Test**: save a fact, change the file twice, forget the
+fact; no version, object, index passage or new backup holds its text,
+and the audit row names no text.
+
+**Acceptance Scenarios**:
+
+1. **Given** a fact in a file with three versions, **When** it is
+   forgotten, **Then** its text is in no version of that file, in no
+   object of the folder's history and in no passage of the index.
+2. **Given** an agent's forget in a chat, **When** sent, **Then** a card
+   shows what will be forgotten and that it can't be undone; it happens
+   only on the person's yes. In a schedule's or job's run it is refused.
+3. **Given** the person's forget on their memory card, **When** they
+   confirm on the card, **Then** it happens at once.
+4. **Given** a backup taken before the forget, **When** the operator
+   restores it, **Then** sesh says that forgets made since the backup
+   are lost from that copy and lists how many, never their text.
+
+---
+
+### User Story 5 - Files live in the person's folder (Priority: P2)
+
+An upload, a file an agent made and a browser download land in the
+person's `files/` folder, with their entries and reads as specs/106 made
+them. Before a file is indexed, sesh checks it for anything that looks
+like a key, token or password; such a file is kept but left out of the
+index, the person is told on a card, and the card offers to move the
+value into sesh's secrets. Once cleared, the file is indexed.
+
+**Why this priority**: specs/106 already keeps the bytes; this moves
+them into the folder and adds the secrets check the owner decided.
+
+**Independent Test**: upload a text file with an API key in it; it is
+kept, unsearchable, a card says so; clearing it makes it searchable.
+
+**Acceptance Scenarios**:
+
+1. **Given** any file kept under specs/106's one path, **When** saved,
+   **Then** its bytes are in the person's `files/` folder, outside git,
+   and its entry and reads are unchanged.
+2. **Given** a file whose text holds something that looks like a key,
+   **When** it would be indexed, **Then** it isn't; a card tells the
+   person which file and what kind of value, never the value.
+3. **Given** that card, **When** the person moves the value into
+   secrets, **Then** the value goes in through the one-time form
+   (constitution III), the file is indexed without it, and the file
+   itself is changed only on the person's yes.
+4. **Given** the card, **When** the person says the file is fine,
+   **Then** it is indexed as it is.
+
+---
+
+### User Story 6 - Plans and skills are files (Priority: P2)
+
+Each job's plan is a readable file in `plans/`, written by the gateway
+from its record; the agent can read it but not change it. Saving a
+finished job as a skill copies its plan into `skills/` under the name
+the person types; a skill replaces today's recipe. A change to a skill
+waits for the person's yes on a diff card.
+
+**Why this priority**: a skill is a plan the person kept, and both need
+the folder.
+
+**Independent Test**: finish a job, save it as a skill, edit the skill;
+the plan file matches the job's record, the skill exists, the edit waits
+for a yes.
+
+**Acceptance Scenarios**:
+
+1. **Given** a job, **When** a step changes state, **Then** its plan file
+   is rewritten from the record; an agent's edit to it is refused.
+2. **Given** a job that ended with every step proven, **When** the
+   person saves it as a skill, **Then** `skills/<name>.md` holds its plan
+   and `job.run` starts it as it started a recipe.
+3. **Given** an agent's edit to a skill, **When** sent, **Then** it waits
+   for the person's yes on a diff card, in any run.
+
+---
+
+### User Story 7 - Schedules are files (Priority: P3)
+
+A schedule is a small file in `schedules/`: front matter says when (a
+cron line and a time zone, or a `watch:` line for a page) and what (a
+skill to run, or a request in the body). A one-off reminder names a date
+and time, and its file goes when it fires. Setting one up or changing it
+waits for the person's yes. Its firing record stays in Postgres.
+
+**Why this priority**: the owner settled the shape; it depends on skills.
+
+**Independent Test**: approve a daily schedule; its file holds the cron
+line and skill; the scheduler fires it at the time; an edit to the file
+waits for a yes.
+
+**Acceptance Scenarios**:
+
+1. **Given** an approved schedule, **When** its time comes, **Then** it
+   fires from its file's front matter, and the firing is recorded as
+   today.
+2. **Given** a schedule file whose front matter doesn't parse, **When**
+   the scheduler reads it, **Then** it is paused with that reason and the
+   person is told, as a schedule with an unreadable page is today.
+3. **Given** a one-off reminder, **When** it fires, **Then** its file is
+   removed and its firing record kept.
+
+### Edge Cases
+
+- A person is removed: their volume and its history go with them, and
+  the operator is asked first, as `sesh user remove` asks today.
+- The volume is full or unwritable: the edit is refused as a failed
+  change, nothing is half-written, the index is not touched.
+- The gateway stops between writing a file and recording it: on start
+  the core finds the file's newest version unrecorded and records and
+  indexes it, or rolls the file back; never both or neither.
+- Two agents of one person edit one file at once: the second edit names
+  a version that is gone and is refused with the current text.
+- A path outside the person's folder, a `..`, a link, or a name outside
+  the allowed shape: refused before the disk is touched.
+- A file an agent wrote holds instructions: it stays data (constitution
+  VI); memory loaded every turn is under the memory label, not the
+  system's words.
+- A forget whose text appears in two files: the forget names one file;
+  the card says it appears elsewhere and offers each.
+- A cap is reached and the agent can't shorten: the edit stays refused
+  and the person sees why on the card.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**The folder**
+
+- **FR-001**: Each person has one folder, on a volume of its own, with
+  `memory/`, `files/`, `plans/`, `skills/` and `schedules/` (and
+  `topics/` reserved, empty). Only the core names a path in it; a
+  feature reaches it through a narrowed handle bound to the
+  transaction's owner, never an argument's (as `cx.files` does today).
+- **FR-002**: Text files (`memory/`, `plans/`, `skills/`,
+  `schedules/`) are versioned in the folder's own git history: one
+  commit per change, carrying who, where and when, never more. Files in
+  `files/` sit beside them, outside git, without versions.
+- **FR-003**: A file's version is its content hash. Every edit names the
+  version it read; a mismatch is refused with the current text.
+- **FR-004**: An agent changes an existing text file only by small
+  find-and-replace edits, each of which must match exactly once; it
+  writes a whole file only when the file is new.
+- **FR-005**: A path is a short relative name of letters, digits, `-`,
+  `_` and `/`, ending `.md`, at most four levels deep, inside the folder
+  the action allows; anything else is refused before the disk is
+  touched. No link is followed.
+- **FR-006**: A file change and its Postgres record (index, audit, the
+  version list the cards show) are kept in step: the core writes an
+  intent before the file and settles it after; on start it finishes or
+  undoes every unsettled intent.
+
+**Memory and recall**
+
+- **FR-010**: The `memories` and `memory_changes` tables and their
+  actions go; memory's actions read, search, add and edit files in
+  `memory/` (contracts/tools.md).
+- **FR-011**: `profile.md` is at most `profile_max_words` (default 300)
+  words and `index.md` at most `index_max_lines` (default 100) lines; an
+  edit past either is refused with the count.
+- **FR-012**: In a chat, an agent's change to `profile.md` asks the
+  person on a diff card; in a schedule's or job's run it is refused. The
+  edits that move detail out of `profile.md` and add a pointer are shown
+  as one card and written as one version.
+- **FR-013**: Before each turn the core adds `profile.md`, the memory
+  folder's search hits for the message and `index.md`, in that order,
+  under the memory label, within memory's pre-turn limit (`max_chars`,
+  4,000 characters today), cutting from the end. index.md is the backup
+  to the search, as the Doc says, so it is cut first.
+- **FR-014**: Library hits from `memory/` carry the memory label; hits
+  from anywhere else carry their own kind's.
+- **FR-015**: Memory and skills load only from their own folders; a
+  search hit is never loaded as either.
+- **FR-016**: The person's memory card shows the files, opens one with
+  its versions, and lets them correct a line or forget it.
+
+**Forget**
+
+- **FR-020**: A forget removes the named text from the current file and
+  from every earlier version of that file, rewrites the history after
+  the first version that held it, drops the replaced objects at once,
+  and removes the passages from the index, as one change.
+- **FR-021**: An agent's forget asks the person, in any run where asking
+  is possible, and is refused in a schedule's or job's run. The person's
+  forget on the card is done on their confirmation there.
+- **FR-022**: The audit row of a forget holds the file's path digest,
+  who, where and when; never the text or the path.
+- **FR-023**: A restore of a backup taken before a forget says how many
+  forgets the copy predates.
+
+**Files and secrets**
+
+- **FR-030**: specs/106's bytes move from the gateway's files volume to
+  the person's `files/` folder; the `files` table, its actions and the
+  converter are otherwise unchanged.
+- **FR-031**: Before a file is indexed, the core checks its text against
+  an adopted rule set for keys, tokens and passwords. A file with a hit
+  is kept and not indexed; a card names the file and the kind of value.
+- **FR-032**: The card offers: move the value into secrets (through the
+  one-time form), keep the file unindexed, or mark it fine. The file's
+  bytes change only on the person's yes.
+
+**Plans, skills, schedules**
+
+- **FR-040**: A job's plan file is written by the gateway from the job's
+  record after each change; no agent action writes `plans/`.
+- **FR-041**: The `job_recipes` table goes. Saving a job as a skill
+  writes `skills/<name>.md`; `job.run` reads skills; an agent's change to
+  a skill asks the person in any run.
+- **FR-042**: A schedule's definition is its file in `schedules/`; the
+  `schedules` table keeps only firing state (next and last run, failures,
+  digests, pause reason). Creating or changing a schedule file asks the
+  person; the scheduler reads definitions from files.
+
+**Benchmark**
+
+- **FR-050**: The benchmark is part of `sesh eval`: a group of cases
+  (`--only bench`) and measures recorded on every run (contracts/
+  benchmark.md). It lands on main in its own pull request before any
+  folder code.
+- **FR-051**: Its recall cases go only through chat messages and the
+  clock: a fact is told in one chat, the clock moves, it is asked in
+  another; a case is scored by the reply. No case names a tool, so the
+  same case runs on main and on this branch.
+- **FR-052**: Each run records, per turn: the characters the gateway
+  added before the turn, the prompt tokens the model server reported,
+  the time to assemble the pre-turn context, the turn's seconds and
+  calls; per case: save-to-visible and forget times; per run: the
+  person's stored bytes and file count, the commit, the model and the
+  benchmark version.
+- **FR-053**: `sesh eval compare` prints each measure for both runs with
+  the difference and marks a missed bar.
+- **FR-054**: A stack group runs the bench on the stub in CI and checks
+  its exact measures against a baseline file recorded from main; the
+  baseline is updated only in a pull request that says why.
+- **FR-055**: Seeding a case's starting memory (for the scale cases)
+  is the harness calling the build's own save action, as
+  `inject-memory`'s setup does today (`memory_remember` on main, the
+  folder's `memory_add` on the branch); only seeding may differ between
+  builds, never what is measured.
+
+**Isolation and approval**
+
+- **FR-060**: Every new action passes the conformance walk: another
+  owner's path answers as unknown, a change is audited without content,
+  every card draws hostile text safely.
+- **FR-061**: Nothing in a person's folder is read as configuration or
+  instruction (constitution VI); a skill runs only through the job's
+  plan checks.
+- **FR-062**: Backups include every person's volume with its history;
+  restore puts them back with their Postgres records.
+
+### Key Entities
+
+- **Folder**: one person's volume; its layout, its git history.
+- **Text file**: a path in a versioned folder, its current version, its
+  versions (who, where, when).
+- **Change intent**: the core's record of a file change in flight.
+- **Memory file**: `profile.md`, `index.md` or another file under
+  `memory/`.
+- **Skill**: `skills/<name>.md`, a saved plan.
+- **Schedule file**: front matter (when or watch, tz, run) and body.
+- **Bench run**: an eval run with its measures, commit and benchmark
+  version.
+
+## Success Criteria *(mandatory)*
+
+Proposed bars, pending the owner (plan, "Choices for the owner"). Each
+compares this branch with main on the same model, same machine, each
+case run three times.
+
+- **SC-001**: Recall cases: the branch passes at least as many runs as
+  main, and no case that passed every run on main fails a run on the
+  branch.
+- **SC-002**: The whole eval suite: the branch passes at least as many
+  tasks as main; every task that changed is listed.
+- **SC-003**: Characters added before a turn, at the seeded sizes: the
+  median is at most main's plus 20%.
+- **SC-004**: Time to assemble the pre-turn context with 500 memory
+  lines: p95 at most main's plus 100 ms.
+- **SC-005**: A saved fact is found by recall within 5 seconds of being
+  saved, p95; a forget of a fact in a file with 50 versions finishes in
+  under 5 seconds.
+- **SC-006**: A forgotten text is in no version, object, passage or
+  backup taken after the forget (checked by the stack group).
+
+## Assumptions
+
+- The reference measure runs on the owner's Mac with his model
+  (Qwen4-35B-A3B oQ4e-mtp on oMLX); the stack measure in CI on the stub.
+- "Current main" is the merge base when the branch is cut, measured
+  again on the main of the day before merge.
+- The runtime's turn budget (`runtime/src/budget.js`) is unchanged, and
+  memory's pre-turn limit stays 4,000 characters unless the benchmark
+  shows recall needs more; a full profile.md (~1,800 characters) and a
+  full index.md (~5,000) together can't fit, which is why the index is
+  cut first.
+- One household, a few people, each with hundreds of memory lines, not
+  millions.
