@@ -226,6 +226,36 @@ pub const NO_WAY_OUT: &[&str] = &[
     "miniflux",
 ];
 
+/// The stack's services that run only when an agent's features reach
+/// their component (specs/107, ADR 0103): each component, and the
+/// services that run for it, its proxy included. `sesh-gateway features`
+/// says what each feature reaches; the CLI starts the services for what
+/// the agents' features reach, and stops the rest.
+pub const OPTIONAL: &[(&str, &[&str])] = &[
+    ("searxng", &["searxng", "searxng-out"]),
+    ("miniflux", &["miniflux", "feeds-out"]),
+    ("converter", &["converter"]),
+];
+
+/// The optional services for the components `reached`, in table order.
+pub fn optional_services(reached: &[String]) -> Vec<&'static str> {
+    OPTIONAL
+        .iter()
+        .filter(|(c, _)| reached.iter().any(|r| r == c))
+        .flat_map(|(_, s)| s.iter().copied())
+        .collect()
+}
+
+/// The optional services the components `reached` leave out.
+pub fn left_out(reached: &[String]) -> Vec<&'static str> {
+    let on = optional_services(reached);
+    OPTIONAL
+        .iter()
+        .flat_map(|(_, s)| s.iter().copied())
+        .filter(|s| !on.contains(s))
+        .collect()
+}
+
 /// Every service, in a stable order.
 pub fn services(stub: bool) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
@@ -539,6 +569,31 @@ pub const DB_LOGINS: &[(&str, &str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// specs/107 T004: the services that follow features, and only those.
+    #[test]
+    fn optional_services_follow_what_is_reached() {
+        let r = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(optional_services(&r(&["searxng"])), ["searxng", "searxng-out"]);
+        assert_eq!(
+            optional_services(&r(&["open-meteo", "converter", "miniflux"])),
+            ["miniflux", "feeds-out", "converter"]
+        );
+        assert!(optional_services(&r(&[])).is_empty());
+        assert_eq!(
+            left_out(&r(&["miniflux"])),
+            ["searxng", "searxng-out", "converter"]
+        );
+        // Each is a service of the stack, and none is the core's.
+        let all = services(false);
+        for (c, svcs) in OPTIONAL {
+            assert!(svcs.contains(c), "{c} runs for itself");
+            for s in *svcs {
+                assert!(all.contains(s), "{s}");
+                assert!(!["gateway", "postgres", "ntfy", "open-webui"].contains(s));
+            }
+        }
+    }
 
     #[test]
     fn sesh_runs_no_embedding_service_of_its_own() {

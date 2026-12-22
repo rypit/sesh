@@ -127,6 +127,25 @@ pub fn recorded_schema(compose: &dyn Compose) -> Result<Recorded> {
 }
 
 /// Runs one step and records it, in one transaction.
+/// The stack's optional services to run for the agents' features, and
+/// those to remove (specs/107, ADR 0103): what any agent's features reach,
+/// as the gateway image says.
+pub fn needed(
+    agents: &sesh_core::AgentsFile,
+    served: &crate::gateway_image::Served,
+) -> (Vec<&'static str>, Vec<&'static str>) {
+    let reached = served.reached_by(
+        agents
+            .agents
+            .iter()
+            .flat_map(|a| a.features.iter().map(String::as_str)),
+    );
+    (
+        crate::layout::optional_services(&reached),
+        crate::layout::left_out(&reached),
+    )
+}
+
 pub fn step_sql(step: &crate::gateway_image::Step) -> Result<String> {
     if !sesh_core::valid_feature_id(&step.part) {
         bail!("a schema part's name isn't plain: {:?}", step.part);
@@ -558,23 +577,26 @@ impl<'a> Up<'a> {
             .filter(|a| a.scripts)
             .map(|a| format!("executor-{}", a.id))
             .collect();
+        // specs/107: the services that run only when an agent's features
+        // reach them; those no agent reaches are removed.
+        let served = crate::gateway_image::features(compose)?;
+        let (on, off) = needed(&self.agents, &served);
+        if !off.is_empty() {
+            compose.remove(&off)?;
+        }
         let mut base: Vec<&str> = vec![
             "redis-openwebui",
             "redis-infisical",
             "litellm",
-            "searxng",
             "infisical",
             "ntfy",
-            "converter",
-            "miniflux",
             // Their ports and ways out (specs/073): Compose would start
             // each with its service; named, so each is waited for too.
             "router-port",
             "ntfy-port",
             "ntfy-out",
-            "searxng-out",
-            "feeds-out",
         ];
+        base.extend(on.iter().copied());
         if crate::ways_out::household_router_out(&self.config)?.is_some() {
             base.push(crate::layout::ROUTER_OUT);
         }
@@ -1676,6 +1698,36 @@ mod tests {
     /// Each service's `networks:` list in a Compose text (`["default"]`
     /// when it has none), and each top-level network's `internal` flag.
     /// Each service's text in a Compose file's `services:` section.
+    /// specs/107 T006 (FR-005): no service the core needs waits on an
+    /// optional one, so the gateway starts without them; an optional
+    /// service may wait on its own proxy only.
+    #[test]
+    fn nothing_waits_on_an_optional_service() {
+        let optional: Vec<&str> = crate::layout::OPTIONAL
+            .iter()
+            .flat_map(|(_, s)| s.iter().copied())
+            .collect();
+        for (svc, block) in service_blocks(COMPOSE_YAML) {
+            let Some(i) = block.find("    depends_on:\n") else {
+                continue;
+            };
+            let deps: Vec<&str> = block[i..]
+                .lines()
+                .skip(1)
+                .take_while(|l| l.starts_with("      "))
+                .filter_map(|l| l.strip_prefix("      ")?.strip_suffix(':'))
+                .collect();
+            for d in deps {
+                if optional.contains(&d) {
+                    let same = crate::layout::OPTIONAL
+                        .iter()
+                        .any(|(_, s)| s.contains(&d) && s.contains(&svc.as_str()));
+                    assert!(same, "{svc} waits on {d}");
+                }
+            }
+        }
+    }
+
     fn service_blocks(y: &str) -> std::collections::BTreeMap<String, String> {
         let start = y.find("\nservices:\n").map(|i| i + 1).unwrap_or(0);
         let end = ["\nvolumes:\n", "\nnetworks:\n"]
@@ -2678,6 +2730,45 @@ mod tests {
             .clone()
     }
 
+    /// specs/107 T005: the optional services follow what the agents'
+    /// features reach; Miniflux's database is made either way (FR-011).
+    #[test]
+    fn the_optional_services_follow_the_agents_features() {
+        let dir = ready("optional");
+        crate::agent::add(&dir, "alice", &["memory".into()], "ana", None).unwrap();
+        let compose = fake();
+        run(&dir, &compose, &router()).unwrap();
+        let calls = compose.calls.borrow().clone();
+        assert!(
+            calls.contains(&"rm searxng searxng-out miniflux feeds-out converter".to_string()),
+            "{calls:#?}"
+        );
+        for c in calls.iter().filter(|c| c.starts_with("up ") || c.starts_with("start ")) {
+            for s in ["searxng", "searxng-out", "miniflux", "feeds-out", "converter"] {
+                assert!(!c.split(' ').any(|w| w == s), "{c}");
+            }
+        }
+        assert!(calls.iter().any(|c| c == "up gateway"), "{calls:#?}");
+        // Miniflux's login and database are made from the fixed list,
+        // whatever the agents use (FR-011).
+        assert!(SERVICE_DATABASES.iter().any(|(svc, _)| *svc == "miniflux"));
+
+        // An agent with news: Miniflux and its proxy run; nothing is removed
+        // but what no agent reaches.
+        crate::agent::add(&dir, "reader", &["news".into(), "files".into()], "ana", None).unwrap();
+        let compose = fake();
+        run(&dir, &compose, &router()).unwrap();
+        let calls = compose.calls.borrow().clone();
+        assert!(calls.contains(&"rm searxng searxng-out".to_string()), "{calls:#?}");
+        let up = calls
+            .iter()
+            .find(|c| c.starts_with("up redis-openwebui"))
+            .unwrap();
+        for s in ["miniflux", "feeds-out", "converter"] {
+            assert!(up.split(' ').any(|w| w == s), "{up}");
+        }
+    }
+
     #[test]
     fn first_up_makes_the_databases_then_starts_services_and_webui_last() {
         let dir = ready("first");
@@ -2711,13 +2802,18 @@ mod tests {
                 "sql gateway",
                 "sql gateway",
                 "reload postgres",
+                // specs/107: what the agents' features reach. Alice's web
+                // reaches SearXNG; no agent reaches Miniflux or the
+                // converter, so they and Miniflux's proxy are removed.
+                "image_output sesh-gateway:dev features",
+                "rm miniflux feeds-out converter",
                 // Everything is set going without being waited for. Open
                 // WebUI joins as soon as the router answers and its key
                 // exists, and starts while the rest come up.
-                "start redis-openwebui redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "start redis-openwebui redis-infisical litellm infisical ntfy router-port ntfy-port ntfy-out searxng searxng-out executor-alice stub-llm",
                 "up litellm",
                 "start open-webui",
-                "up redis-openwebui redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "up redis-openwebui redis-infisical litellm infisical ntfy router-port ntfy-port ntfy-out searxng searxng-out executor-alice stub-llm",
                 // Infisical's loopback port, open only while sesh sets the
                 // store up (specs/067).
                 "up infisical-port",

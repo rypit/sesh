@@ -392,10 +392,10 @@ services:
       retries: 20
       start_period: 60s
       start_interval: 1s
+    # Not on SearXNG, Miniflux or the converter: each runs only when an
+    # agent's features reach it (specs/107, ADR 0103).
     depends_on:
       postgres:
-        condition: service_healthy
-      searxng:
         condition: service_healthy
       ntfy:
         condition: service_healthy

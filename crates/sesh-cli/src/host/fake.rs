@@ -201,6 +201,16 @@ impl Compose for FakeCompose {
         Ok(())
     }
 
+    fn remove(&self, services: &[&str]) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("rm {}", services.join(" ")));
+        self.services
+            .borrow_mut()
+            .retain(|s| !services.contains(&s.service.as_str()));
+        Ok(())
+    }
+
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {
         self.calls
             .borrow_mut()

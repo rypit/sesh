@@ -95,6 +95,9 @@ pub trait Compose {
     fn volume_exists(&self, volume: &str) -> Result<bool>;
     /// Stops services, leaving their containers and volumes.
     fn stop(&self, services: &[&str]) -> Result<()>;
+    /// Stops services and removes their containers, leaving their volumes:
+    /// a service no agent uses any more (specs/107).
+    fn remove(&self, services: &[&str]) -> Result<()>;
     /// Removes a stopped service's containers and the project volume.
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()>;
     /// Runs a command in a service and streams its stdout, binary-safe,
@@ -470,6 +473,12 @@ impl Compose for DockerCompose {
 
     fn stop(&self, services: &[&str]) -> Result<()> {
         let mut args = vec!["stop"];
+        args.extend_from_slice(services);
+        self.run(&args).map(|_| ())
+    }
+
+    fn remove(&self, services: &[&str]) -> Result<()> {
+        let mut args = vec!["rm", "-f", "-s"];
         args.extend_from_slice(services);
         self.run(&args).map(|_| ())
     }
