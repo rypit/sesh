@@ -287,6 +287,7 @@ pub(crate) async fn world_serving(
             )),
             converter: converter.clone(),
             blobs: Arc::new(crate::core::blobs::Blobs::at(&files_dir)),
+            folders: Arc::new(crate::core::folders::Folders::at(&files_dir)),
         }),
     );
     // Each agent's chat runs, in progress.

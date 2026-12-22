@@ -223,6 +223,47 @@ pub(crate) static PROBE: Feature = Feature {
             run: crate::typed!(send),
         },
         Action {
+            id: "file",
+            about: Words::new("Writes a file in the notes folder."),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Never,
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("written"),
+                check: None,
+                counts: true,
+                in_job: InJob::Bound,
+            }),
+            surfaces: BOTH,
+            run: crate::typed!(file),
+        },
+        Action {
+            id: "read_file",
+            about: Words::new("Reads a file in the notes folder."),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: crate::typed!(read_file),
+        },
+        Action {
+            id: "forget_file",
+            about: Words::new("Forgets a text from a file in the notes folder."),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Never,
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("forgotten"),
+                check: None,
+                counts: true,
+                in_job: InJob::Bound,
+            }),
+            surfaces: BOTH,
+            run: crate::typed!(forget_file),
+        },
+        Action {
             id: "touch",
             about: Words::new("Marks the items with this text as seen."),
             does: Does::Change(Change {
@@ -557,6 +598,10 @@ pub(crate) static PROBE: Feature = Feature {
     searches: Searches::Own,
     files: Some(&FILES),
     shelf: false,
+    folders: &[crate::core::declare::FolderDecl {
+        top: "notes",
+        kind: Some("note"),
+    }],
     deferred: &[Deferred {
         kind: "mark",
         at_most: 2,
@@ -996,6 +1041,90 @@ fn send<'a>(cx: &'a mut Cx<'_>, args: Send) -> BoxFuture<'a, Result<Outcome, Ref
             )
             .await?;
         Ok(Outcome::result(json!({"sent": true})))
+    })
+}
+
+/// `file`'s arguments: a path under `notes/`, the version it was read
+/// at (none for a new file), its text; `fail` refuses after the write.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FileArgs {
+    #[schemars(length(min = 1, max = 200))]
+    path: String,
+    #[schemars(length(min = 1, max = 64))]
+    from: Option<String>,
+    #[schemars(length(min = 0, max = 2000))]
+    body: String,
+    #[serde(default)]
+    fail: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FilePath {
+    #[schemars(length(min = 1, max = 200))]
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForgetArgs {
+    #[schemars(length(min = 1, max = 200))]
+    path: String,
+    #[schemars(length(min = 1, max = 64))]
+    version: String,
+    #[schemars(length(min = 1, max = 2000))]
+    body: String,
+}
+
+fn file<'a>(cx: &'a mut Cx<'_>, args: FileArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let v = cx
+            .folder()
+            .write(
+                "edit",
+                &[crate::core::folders::Write {
+                    top: "notes",
+                    path: &args.path,
+                    from: args.from.as_deref(),
+                    text: &args.body,
+                }],
+            )
+            .await?;
+        if args.fail {
+            return Err(Refusal::Invalid(Words::new("Refused after the write.")));
+        }
+        Ok(Outcome::result(json!({"version": v[0]})))
+    })
+}
+
+fn read_file<'a>(cx: &'a mut Cx<'_>, args: FilePath) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let fo = cx.folder();
+        let t = fo.read("notes", &args.path).await?;
+        let list = fo.list("notes").await?;
+        let versions = fo.versions("notes", &args.path).await?;
+        Ok(Outcome::result(json!({
+            "text": t.as_ref().map(|t| t.text.clone()),
+            "version": t.map(|t| t.version),
+            "files": list.iter().map(|l| json!([l.path, l.at])).collect::<Vec<_>>(),
+            "versions": versions.iter().map(|w| json!([w.version, w.place])).collect::<Vec<_>>(),
+        })))
+    })
+}
+
+fn forget_file<'a>(
+    cx: &'a mut Cx<'_>,
+    args: ForgetArgs,
+) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let f = cx
+            .folder()
+            .forget("notes", &args.path, &args.version, &args.body)
+            .await?;
+        Ok(Outcome::result(
+            json!({"version": f.version, "versions": f.versions}),
+        ))
     })
 }
 

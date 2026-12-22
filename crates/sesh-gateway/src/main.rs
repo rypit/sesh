@@ -29,6 +29,8 @@
 //!   default loopback and the default route's address
 //! - `SESH_CONVERTER_URL`: the converter, which reads every file
 //!   (default `http://converter:8000`; specs/106)
+//! - `SESH_FOLDERS_DIR`: where each person's volume is mounted, one
+//!   folder each (default `/folders`; specs/108, ADR 0104)
 //! - `SESH_FILES_DIR`: the volume where files' bytes are kept (default
 //!   `/var/lib/sesh/files`; specs/106, ADR 0102)
 //! - `SESH_EXECUTOR_LISTEN`: the executor port's address when
@@ -328,6 +330,9 @@ async fn main() -> anyhow::Result<()> {
             )),
             blobs: Arc::new(sesh_gateway::core::blobs::Blobs::at(
                 env("SESH_FILES_DIR").unwrap_or_else(|| "/var/lib/sesh/files".into()),
+            )),
+            folders: Arc::new(sesh_gateway::core::folders::Folders::mounted(
+                env("SESH_FOLDERS_DIR").unwrap_or_else(|| "/folders".into()),
             )),
         }),
     );

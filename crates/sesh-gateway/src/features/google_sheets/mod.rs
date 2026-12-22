@@ -352,6 +352,7 @@ sees the change.",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: None,
     empties: &[crate::core::declare::Empty {

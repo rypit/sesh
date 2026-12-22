@@ -459,6 +459,7 @@ last_end, run_now, rings, job)",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: Some(&source::SOURCE),
     empties: &[crate::core::declare::Empty {

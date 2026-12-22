@@ -69,6 +69,13 @@ fn id(s: &str) -> Result<ObjectId, GitError> {
     ObjectId::from_hex(s.as_bytes()).map_err(|_| GitError::Disk)
 }
 
+/// The version (blob id) `text` would have, computed without writing.
+pub fn blob_id(text: &[u8]) -> String {
+    gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::object::Kind::Blob, text)
+        .map(hex)
+        .unwrap_or_default()
+}
+
 fn signature(at: i64) -> gix::actor::Signature {
     gix::actor::Signature {
         name: "sesh".into(),
@@ -302,12 +309,14 @@ impl Repo {
         let mut last: Option<ObjectId> = None;
         for c in chain.iter().rev() {
             let blob = self.flatten(self.tree_of(*c)?)?.remove(path);
-            if blob.is_some() && blob != last {
+            if let Some(b) = blob
+                && blob != last
+            {
                 let commit = self.repo.find_commit(*c)?;
                 let decoded = commit.decode()?;
                 out.push(Version {
                     commit: hex(c),
-                    blob: hex(blob.unwrap()),
+                    blob: hex(b),
                     at: decoded.time()?.seconds,
                     message: decoded.message.to_string(),
                 });

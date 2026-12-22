@@ -79,6 +79,7 @@ found) and up to 10 places, each's name, coordinates and distance_km or distance
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: None,
     empties: &[],

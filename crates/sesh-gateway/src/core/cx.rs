@@ -94,6 +94,7 @@ pub struct Cx<'a> {
     pub(in crate::core) confirmed: Option<super::mcp_out::Confirmed>,
     feature: &'static Feature,
     k: &'a Kernel,
+    added: Arc<AtomicBool>,
 }
 
 /// What the person chose on an ask's card (contract §3): the core checked
@@ -272,11 +273,12 @@ impl<'a> Cx<'a> {
                     _ => None,
                 },
             ),
-            files: Files::new(k, f, owner, actor, rows, now, added),
+            files: Files::new(k, f, owner, actor, rows, now, added.clone()),
             chosen: None,
             confirmed: None,
             feature: f,
             k,
+            added,
         }
     }
 
@@ -288,6 +290,21 @@ impl<'a> Cx<'a> {
             owner: self.owner,
             rows: self.rows,
         }
+    }
+
+    /// The person's folder: the top folders the feature declares, of this
+    /// owner, in this transaction (specs/108, ADR 0104).
+    pub fn folder(&self) -> super::folders::Folder<'_> {
+        super::folders::Folder::new(
+            self.k,
+            self.feature,
+            self.owner,
+            self.actor,
+            self.run.as_ref(),
+            self.rows,
+            self.now,
+            self.added.clone(),
+        )
     }
 
     /// The kernel, for the core's own handles that build on a `Cx`.

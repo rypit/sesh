@@ -45,6 +45,12 @@
 //!   agent's call (`core/confirm.rs`): the call, the service's message
 //!   made plain, and its opaque state only while it waits (a check
 //!   constraint).
+//! - `folder_changes` (specs/108 R4) holds each change to a person's
+//!   folder, written and committed before the disk and settled after: the
+//!   path's digest, never the path; the versions it goes from and to.
+//! - `folder_versions` (specs/108) holds who made each version of a
+//!   folder file and where, by the path's digest: what the cards show
+//!   without reading git.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -76,6 +82,8 @@ pub static SCHEMA: Schema = Schema {
         "notify_prefs",
         "site_logins",
         "confirmations",
+        "folder_changes",
+        "folder_versions",
     ],
     grants: &[
         Rights {
@@ -126,6 +134,8 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE site_logins"),
         Rights::all("TABLE confirmations"),
+        Rights::all("TABLE folder_changes"),
+        Rights::all("TABLE folder_versions"),
     ],
 };
 
@@ -528,4 +538,36 @@ CREATE TABLE confirmations (
 CREATE INDEX confirmations_waiting ON confirmations (agent, expires_at) WHERE status = 'pending';
 CREATE INDEX confirmations_allowed ON confirmations (agent) WHERE status = 'allowed' AND state IS NOT NULL;
 REVOKE ALL ON confirmations FROM PUBLIC;
+
+-- A change to a person's folder (specs/108 R4, ADR 0104): written and
+-- committed before the disk, settled after. Never a path or text.
+CREATE TABLE folder_changes (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner        text NOT NULL,
+  feature      text NOT NULL,
+  top          text NOT NULL CHECK (top ~ '^[a-z0-9_-]{1,48}$'),
+  path_digest  text NOT NULL CHECK (path_digest ~ '^[0-9a-f]{32}$'),
+  from_version text CHECK (from_version IS NULL OR from_version ~ '^[0-9a-f]{40}$'),
+  to_version   text CHECK (to_version IS NULL OR to_version ~ '^[0-9a-f]{40}$'),
+  action       text NOT NULL CHECK (action ~ '^[a-z_]{1,32}$'),
+  state        text NOT NULL CHECK (state IN ('started', 'done', 'failed')),
+  at           bigint NOT NULL,
+  ended_at     bigint
+);
+CREATE INDEX folder_changes_started ON folder_changes (state) WHERE state = 'started';
+REVOKE ALL ON folder_changes FROM PUBLIC;
+
+-- Who made each version of a folder file, and where.
+CREATE TABLE folder_versions (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner       text NOT NULL,
+  path_digest text NOT NULL CHECK (path_digest ~ '^[0-9a-f]{32}$'),
+  version     text NOT NULL CHECK (version ~ '^[0-9a-f]{40}$'),
+  agent       uuid,
+  place       text NOT NULL CHECK (place IN ('chat', 'schedule', 'job', 'card', 'operator', 'core')),
+  run         bigint,
+  at          bigint NOT NULL
+);
+CREATE INDEX folder_versions_path ON folder_versions (owner, path_digest, at DESC);
+REVOKE ALL ON folder_versions FROM PUBLIC;
 "#;

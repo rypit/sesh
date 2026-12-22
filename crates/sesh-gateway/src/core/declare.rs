@@ -53,6 +53,10 @@ pub struct Feature {
     /// It reaches the person's own files where the core keeps them (their
     /// chat app), as the person: `cx.files.stored()` and the rest.
     pub shelf: bool,
+    /// The top folders of the person's folder it reads and changes
+    /// through `cx.folder()` (specs/108, ADR 0104), each with the index
+    /// kind its files are put under, if any.
+    pub folders: &'static [FolderDecl],
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
     /// What it makes due for the scheduler: a schedule's or a job's runs
@@ -78,6 +82,17 @@ pub struct Feature {
     /// takes an id must have one.
     #[cfg(test)]
     pub seed: Option<&'static dyn Seed>,
+}
+
+/// A top folder a feature reaches in the person's folder (specs/108).
+#[derive(Clone, Copy, Debug)]
+pub struct FolderDecl {
+    /// `memory`, `skills`: lower-case letters.
+    pub top: &'static str,
+    /// The index kind each of its files is put under when it changes,
+    /// one item a file, its path the item's reference; `None` keeps them
+    /// out of the index.
+    pub kind: Option<&'static str>,
 }
 
 impl Feature {
@@ -1202,6 +1217,7 @@ mod tests {
         searches: Searches::Own,
         files: None,
         shelf: false,
+        folders: &[],
         deferred: &[],
         runs: None,
         empties: &[],
