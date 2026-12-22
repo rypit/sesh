@@ -264,6 +264,7 @@ impl Stack {
             "compose.relax.yaml",
             "compose.inference.yaml",
             "generated.yaml",
+            "folders.yaml",
             "ways-out.yaml",
         ] {
             if c.join(f).exists() {
