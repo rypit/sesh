@@ -51,9 +51,10 @@ each.
 - **IV. Per-user isolation**: every path comes from the transaction's
   owner (`cx.folder`), never an argument; negative tests for another
   owner's path, version and forget in the conformance walk. PASS.
-- **V. Side effects need approval**: profile, skill and schedule changes
-  and an agent's forget ask; memory adds and edits outside the profile
-  don't, as `memory.remember` doesn't today. PASS.
+- **V. Side effects need approval**: profile changes (a forget from the
+  profile included), skill and schedule changes ask; other memory adds,
+  edits and forgets don't, as `memory.remember` and `memory.forget` of an
+  ordinary fact don't today (owner, 2026-12-22). PASS.
 - **VI. Agent content is data**: memory loads under the memory label;
   skills run only through the plan's checks; a search hit is never
   loaded as memory or a skill (FR-015). PASS.
@@ -109,17 +110,18 @@ Settled 2026-12-22: the benchmark has no bars; it only measures.
 1. **Which topic a chat is in**: each topic is its own entry in Open
    WebUI's model picker (research R10). Topics are in (owner,
    2026-12-22: "Include them").
-2. **An agent's forget asks** the person every time (a hard forget can't
-   be undone). The person's own forget on the card acts at once.
-3. **One volume per person** (the Doc's decision) costs a gateway restart
+Settled 2026-12-22: an agent's forget asks only for the profile; other
+memory is the agent's own to manage.
+
+2. **One volume per person** (the Doc's decision) costs a gateway restart
    when a person is added; one volume with a folder each (as today)
    doesn't, with the same isolation. Keep the decision, or switch?
-4. **Schedules' "when"**: a cron line (the Doc) or today's shape
+3. **Schedules' "when"**: a cron line (the Doc) or today's shape
    (`every`, `at`, `days`), which a small model writes more reliably.
-5. **index.md is cut first** when the pre-turn text is full, since recall
+4. **index.md is cut first** when the pre-turn text is full, since recall
    finds the same files; and the 4,000-character limit stays unless the
    bench shows recall needs more.
-6. **Three pull requests**, benchmark first; or folder and schedules
+5. **Three pull requests**, benchmark first; or folder and schedules
    together as one.
 
 ## Project Structure

@@ -53,7 +53,7 @@ description: "Task list for spec 108: each person has a folder"
 
 - [ ] T040 [US4] `core/folders/forget.rs` tests, failing first: `a_forgotten_text_is_in_no_version_object_or_passage` (scenario 1; FR-020), `other_files_versions_survive_a_forget`, `a_forgets_audit_row_names_no_text_or_path` (FR-022).
 - [ ] T041 [US4] The rewrite and pruning of research R3. T040 passes.
-- [ ] T042 [US4] `features/memory/tests.rs`, failing first: `an_agents_forget_asks_in_a_chat_and_is_refused_in_a_job`, `the_persons_forget_on_the_card_is_done_on_confirm`, `a_forget_names_other_files_that_hold_the_text` (scenarios 2, 3; FR-021; edge case 7). Then the code.
+- [ ] T042 [US4] `features/memory/tests.rs`, failing first: `an_agents_forget_from_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_agents_forget_from_another_file_doesnt_ask`, `the_persons_forget_on_the_card_is_done_on_confirm`, `a_forget_names_other_files_that_hold_the_text` (scenarios 2, 3; FR-021; edge case 7). Then the code.
 - [ ] T043 [US4] `backup.rs`: restore reports how many forgets the copy predates (scenario 4; FR-023), test first.
 - [ ] T044 [US4] Stack step in `household_stack`: save, edit twice, forget, back up; no version, object, passage or new backup holds the text (SC-003).
 

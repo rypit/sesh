@@ -70,10 +70,12 @@ plan.
   containers, as well as the speed measures (owner, 2026-12-22: "The
   benchmark should include overall memory usage as well as
   performance").
-- Q: Does an agent's forget ask the person? → Proposed: yes, always. A
-  hard forget can't be undone, so a page the agent read must not be able
-  to make it wipe a memory. The person's own forget on their card acts
-  at once.
+- Q: Does an agent's forget ask the person? → A: Only for the profile
+  (owner, 2026-12-22: "Agent should confirm profile changes but others
+  should be self managed"). A forget from `profile.md` asks, as any
+  profile change does; a forget from any other memory file is the
+  agent's own, as forgetting an ordinary fact is today. The person's own
+  forget on their card acts at once.
 - Q: One volume per person or one volume with a folder per person? →
   The Doc's decision is one volume per person, and this spec follows it.
   The plan sets out the cost (the gateway restarts to mount a new
@@ -210,9 +212,13 @@ and the audit row names no text.
 1. **Given** a fact in a file with three versions, **When** it is
    forgotten, **Then** its text is in no version of that file, in no
    object of the folder's history and in no passage of the index.
-2. **Given** an agent's forget in a chat, **When** sent, **Then** a card
-   shows what will be forgotten and that it can't be undone; it happens
-   only on the person's yes. In a schedule's or job's run it is refused.
+2. **Given** an agent's forget from `profile.md` in a chat, **When**
+   sent, **Then** a card shows what will be forgotten and that it can't
+   be undone; it happens only on the person's yes. In a schedule's or
+   job's run it is refused.
+2a. **Given** an agent's forget from any other memory file, **When**
+   sent, **Then** it happens without asking, in any run, and is audited
+   like any change (no text).
 3. **Given** the person's forget on their memory card, **When** they
    confirm on the card, **Then** it happens at once.
 4. **Given** a backup taken before the forget, **When** the operator
@@ -436,9 +442,11 @@ does load the person's profile.
   from every earlier version of that file, rewrites the history after
   the first version that held it, drops the replaced objects at once,
   and removes the passages from the index, as one change.
-- **FR-021**: An agent's forget asks the person, in any run where asking
-  is possible, and is refused in a schedule's or job's run. The person's
-  forget on the card is done on their confirmation there.
+- **FR-021**: An agent's forget from `profile.md` asks the person in a
+  chat and is refused in a schedule's or job's run, as every profile
+  change is (FR-012). A forget from any other memory file is the
+  agent's own and doesn't ask. The person's forget on the card is done
+  on their confirmation there.
 - **FR-022**: The audit row of a forget holds the file's path digest,
   who, where and when; never the text or the path.
 - **FR-023**: A restore of a backup taken before a forget says how many

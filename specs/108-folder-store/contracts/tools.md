@@ -9,7 +9,7 @@ Every path is relative to `memory/` (contracts/folder.md).
 | `memory.add` `{path, line, text}` | tool, command | change: makes a new file, and puts `line` (what the file is about, one line) in `index.md`, as one version | `profile.md` can't be added (it exists); never otherwise |
 | `memory.edit` `{path, version, find, replace}` | tool, command | change: replaces `find` (which must appear exactly once) | `profile.md`: asks in a chat on a diff card, refused in a schedule's or job's run |
 | `memory.move` `{path, version, find, to, line}` | tool | change: moves `find` out of `path` into file `to` (made if new) and puts `line` in its place; one version, one card | as `edit` for `profile.md` |
-| `memory.forget` `{path, version, text}` | tool, command, card | change: the hard forget (research R3) | an agent's asks in a chat, refused in a schedule's or job's run; the person's on the card is done on their confirm |
+| `memory.forget` `{path, version, text}` | tool, command, card | change: the hard forget (research R3) | from `profile.md`: asks in a chat, refused in a schedule's or job's run; from any other file: never; the person's on the card is done on their confirm |
 | `memory.show` `{}` | tool | the memory card | never |
 | `memory.list`, `memory.versions`, `memory.reindex` | command | the operator's | never |
 
