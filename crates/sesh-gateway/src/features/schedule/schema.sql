@@ -2,35 +2,40 @@
 -- core puts them under the owner policy and grants what the declaration
 -- names. A row's owner is the transaction's: no statement names one.
 
--- A standing request the person approved. Its agent, name, request,
--- trigger and chat are never changed (the gateway may update only the
--- columns its declaration names), and the gateway can't delete one.
+-- A standing request the person approved. What it does and when is its
+-- file in the person's `schedules/` folder (specs/108 US7); this row is
+-- the person's own choices on its cards and its firing state. Its
+-- agent, its file and its chat are never changed (the gateway may update
+-- only the columns its declaration names), and the gateway can't delete
+-- one.
 CREATE TABLE schedules (
     id             text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
     owner          text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
     agent          uuid NOT NULL,
-    name           text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
-    -- What it does each time is the request, or the name of the person's
-    -- saved work it begins in place of a run (specs/093 FR-040): one of
-    -- the two, never changed. With a recipe the request is empty.
-    request        text NOT NULL CHECK (char_length(request) <= 2000),
-    trigger        jsonb NOT NULL,
-    recipe         text CHECK (recipe IS NULL OR char_length(recipe) BETWEEN 1 AND 60),
-    CHECK ((recipe IS NULL) <> (request = '')),
-    -- What its last firing began from that name: no time fires while
-    -- this is unfinished (FR-043).
+    -- Its file, by its path's digest: no path, no name.
+    path_digest    text NOT NULL CHECK (path_digest ~ '^[0-9a-f]{32}$'),
+    -- The version of its file the person said yes to: the proposal's, or
+    -- their last approved change's. No time fires another (FR-046), and
+    -- its card reads this version from the folder's history once the
+    -- file is gone (FR-047).
+    version        text NOT NULL CHECK (version ~ '^[0-9a-f]{40}$'),
+    -- What its last firing began from its skill: no time fires while
+    -- this is unfinished (specs/093 FR-043).
     job            text CHECK (job IS NULL OR char_length(job) BETWEEN 1 AND 64),
     -- Where results go: a stored chat of the owner's, or none for their
     -- main chat with the agent.
     chat           text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
     state          text NOT NULL CHECK (state IN ('active', 'paused', 'cancelled', 'ended')),
     -- Why it is paused: by the person, by the operator, after failures in
-    -- a row, its agent gone, its page unreadable, or its recipe gone.
+    -- a row, its agent gone, its skill gone, or its file not the version
+    -- the person approved (gone, changed or unreadable).
     paused_why     text NOT NULL DEFAULT ''
                    CHECK (paused_why IN ('', 'person', 'operator', 'failures', 'agent_gone',
-                                         'recipe_gone')),
-    -- Who ended it: the person, the operator, or its end date.
-    ended_by       text NOT NULL DEFAULT '' CHECK (ended_by IN ('', 'person', 'operator', 'date')),
+                                         'skill_gone', 'file')),
+    -- Who ended it: the person, the operator, its end date, or its one
+    -- time having come.
+    ended_by       text NOT NULL DEFAULT ''
+                   CHECK (ended_by IN ('', 'person', 'operator', 'date', 'once')),
     next_run_at    bigint,
     -- When the scheduler was first told the time `next_run_at` is due.
     offered_at     bigint,

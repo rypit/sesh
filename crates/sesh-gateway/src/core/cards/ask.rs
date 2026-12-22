@@ -185,117 +185,40 @@ pub(in crate::core) fn file_refs(v: &Value) -> Vec<Option<&str>> {
     }
 }
 
-/// The days of the week as a schedule takes them, Monday first, and how a
-/// card says each, alone and as one of several.
-const DAYS: [(&str, &str); 7] = [
-    ("mon", "Mondays"),
-    ("tue", "Tuesdays"),
-    ("wed", "Wednesdays"),
-    ("thu", "Thursdays"),
-    ("fri", "Fridays"),
-    ("sat", "Saturdays"),
-    ("sun", "Sundays"),
-];
-
-/// "HH:MM", as a time of day.
-fn clock_of(v: &Value) -> Option<(u8, u8)> {
-    let (h, m) = v.as_str()?.split_once(':')?;
-    let (h, m): (u8, u8) = (h.parse().ok()?, m.parse().ok()?);
-    (h < 24 && m < 60).then_some((h, m))
-}
-
-/// Days of the week, `mon` to `sun`, as which of the seven.
-fn days_of(v: &Value) -> Option<[bool; 7]> {
-    let mut on = [false; 7];
-    for d in v.as_array()? {
-        let i = DAYS.iter().position(|(k, _)| Some(*k) == d.as_str())?;
-        on[i] = true;
-    }
-    on.iter().any(|x| *x).then_some(on)
-}
-
-/// Which days, in words: "Every day", "Weekdays", "Fridays", "Mondays and
-/// Thursdays".
-fn days_words(on: [bool; 7]) -> Line {
-    if on.iter().all(|x| *x) {
-        return Line::from("Every day");
-    }
-    if on == [true, true, true, true, true, false, false] {
-        return Line::from("Weekdays");
-    }
-    if on == [false, false, false, false, false, true, true] {
-        return Line::from("Weekends");
-    }
-    let names: Vec<&'static str> = DAYS
-        .iter()
-        .zip(on)
-        .filter(|(_, x)| *x)
-        .map(|((_, n), _)| *n)
-        .collect();
+/// Instants with commas between, as a line of times; `None` if any
+/// part isn't one.
+fn times_of(v: &str) -> Option<Line> {
     let mut l = Line::new();
-    for (i, n) in names.iter().enumerate() {
+    for (i, t) in v.split(',').enumerate() {
+        let t: i64 = t.trim().parse().ok()?;
         if i > 0 {
-            l = l.then(if i + 1 == names.len() { " and " } else { ", " });
+            l = l.then(", ");
         }
-        l = l.then(Words::new(n));
+        l = l.and(Line::from(Words::fill(
+            "{}",
+            vec![Slot::Time(Time::new(t, TimeStyle::DateTime))],
+        )));
     }
-    l
-}
-
-/// How often, in words: "Every hour", "Every 6 hours".
-fn every_words(minutes: u64) -> Option<Words> {
-    let n = i64::try_from(minutes).ok().filter(|n| *n > 0)?;
-    Some(match n {
-        60 => Words::new("Every hour"),
-        1440 => Words::new("Every day"),
-        n if n % 1440 == 0 => Words::fill("Every {} days", vec![Slot::Num(n / 1440)]),
-        n if n % 60 == 0 => Words::fill("Every {} hours", vec![Slot::Num(n / 60)]),
-        n => Words::fill("Every {} minutes", vec![Slot::Num(n)]),
-    })
+    Some(l)
 }
 
 /// A schedule's parts as the call or its stored row gives them.
 #[derive(Default)]
 struct When<'v> {
     name: Option<Outside>,
-    every: Option<&'v Value>,
-    at: Option<&'v Value>,
-    days: Option<&'v Value>,
     until: Option<&'v Value>,
     runs: Option<String>,
 }
 
 impl When<'_> {
     fn any(&self) -> bool {
-        self.name.is_some()
-            || self.every.is_some()
-            || self.at.is_some()
-            || self.days.is_some()
-            || self.until.is_some()
-            || self.runs.is_some()
+        self.name.is_some() || self.until.is_some() || self.runs.is_some()
     }
 
     /// The schedule in words, or `None` if a part isn't one a card can
     /// say (then each part is shown as it came).
     fn said(&self) -> Option<Line> {
         let mut parts: Vec<Line> = vec![];
-        let days = match self.days {
-            Some(d) => Some(days_of(d)?),
-            None => None,
-        };
-        match (self.at.map(clock_of), days) {
-            (Some(None), _) => return None,
-            (Some(Some((h, m))), d) => parts.push(
-                d.map(days_words)
-                    .unwrap_or_else(|| Line::from("Every day"))
-                    .then(Words::fill(" at {}", vec![Slot::Clock(h, m)])),
-            ),
-            (None, Some(d)) => parts.push(days_words(d)),
-            (None, None) => {}
-        }
-        if let Some(e) = self.every {
-            parts.push(Line::from(every_words(e.as_u64()?)?));
-        }
         if let Some(r) = &self.runs {
             let mut c = r.chars();
             let first: String = c
@@ -326,6 +249,10 @@ pub(super) fn shown_as(kind: Shows, v: &Value) -> Shown {
         (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
         (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
         (Shows::Steps, Value::String(s)) => Shown::Track(s.lines().map(planned).collect()),
+        (Shows::Times, Value::String(s)) => match times_of(s) {
+            Some(l) => Shown::Line(l),
+            None => Shown::Lines(value_lines(v, kind.escape())),
+        },
         _ => Shown::Lines(value_lines(v, kind.escape())),
     }
 }
@@ -472,9 +399,6 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
                             other => Outside::whole(&other.to_string(), FieldKind::Other),
                         })
                     }
-                    Shows::Every => when.every = Some(a),
-                    Shows::At => when.at = Some(a),
-                    Shows::Days => when.days = Some(a),
                     Shows::Until => when.until = Some(a),
                     _ => when.runs = a.as_str().map(str::to_string),
                 }

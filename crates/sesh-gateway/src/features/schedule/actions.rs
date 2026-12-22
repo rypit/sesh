@@ -3,7 +3,14 @@
 //! - `propose` is the agent's, and only ever runs as the stored call of
 //!   the person's yes, with where results go as the person chose it
 //!   (`cx.chosen`): never from the arguments. It is checked before
-//!   anyone is asked, and again when it runs.
+//!   anyone is asked, and again when it runs. The yes writes the
+//!   schedule's file in the person's `schedules/` folder and its row,
+//!   which keeps that file's version (specs/108 US7).
+//! - `edit` is the agent's too: one find-and-replace in a schedule's
+//!   file, put to the person every time with what it takes out, what it
+//!   puts in and its next times after the change. Their yes writes the
+//!   new version and moves the row to it; nothing else changes what a
+//!   schedule does or when.
 //! - `cancel` is also the agent's, when the person asks it to: it always
 //!   asks them, naming the schedule from its stored row (`about_cancel`),
 //!   and offers no standing rule. On the card and by the operator it
@@ -13,12 +20,14 @@
 //!   the operator's (commands): no tool.
 //! - `nothing` is a scheduled run's "nothing worth telling this time".
 
+use super::file::{self, Def, Parts};
 use super::store::{self, Move, New, Schedule};
-use super::trigger::{self, Asked, Day, Trigger};
+use super::when::{self, When};
 use super::{LIST, Limits, limits, watch};
 use crate::core::cards::model::words::{Slot, Time, TimeStyle};
 use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
-use crate::core::declare::{Described, Words};
+use crate::core::declare::{Described, Shows, Words};
+use crate::core::folders::{Write, paths, replaced};
 use crate::core::input::NoArgs;
 use crate::core::notify::NotifySettings;
 use crate::core::runs::{Background, SourceKind, Tell};
@@ -38,35 +47,41 @@ pub const RINGS: &str = "rings";
 // -- Arguments ----------------------------------------------------------------
 
 /// `propose`'s arguments: a name, what it does (the request, or one of
-/// the owner's recipes by name) and one of three triggers
-/// (`every_minutes`; `at` with `days`; `watch` with `every_minutes`).
+/// the owner's skills by name) and when (a systemd calendar line).
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Propose {
     #[schemars(length(min = 1, max = 60))]
     pub title: String,
-    /// What you will be asked each time, written to make sense with nobody
-    /// present.
+    /// What you will be asked each time, written to make sense with nobody present.
     #[schemars(length(min = 1, max = 2000))]
     pub request: Option<String>,
-    /// In place of `request`: one of your owner's recipes, by name, to start each time.
+    /// Or one of your owner's skills, by name, to start each time.
     #[schemars(length(min = 1, max = 60))]
-    pub recipe: Option<String>,
-    /// Run every this many minutes; with `watch`, check the page this often.
-    #[schemars(range(min = 1, max = 10080))]
-    pub every_minutes: Option<u32>,
-    /// Run at this local time of day, like 07:00.
-    #[schemars(length(min = 1, max = 40))]
-    pub at: Option<String>,
-    /// With `at`: the days it runs on (every day if left out).
-    #[schemars(length(max = 7))]
-    pub days: Option<Vec<Day>>,
-    /// Run only when this public web page's text changes.
+    pub skill: Option<String>,
+    /// A systemd calendar line in your owner's time: Mon..Fri 07:00, *:0/30 (every half hour), 2026-12-24 09:00 (once).
+    #[schemars(length(min = 1, max = 120))]
+    pub when: String,
+    /// A public web page: run only when its text changed, looked at on each time.
     #[schemars(length(min = 1, max = 2000))]
     pub watch: Option<String>,
     /// The last day it runs, like 2026-12-31.
     #[schemars(length(min = 1, max = 40))]
     pub ends: Option<String>,
+}
+
+/// `edit`'s arguments.
+#[derive(Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    #[schemars(length(min = 1, max = 64))]
+    pub id: String,
+    #[schemars(length(min = 1, max = 64))]
+    pub version: String,
+    #[schemars(length(min = 1, max = 4000))]
+    pub find: String,
+    #[schemars(length(min = 0, max = 4000))]
+    pub replace: String,
 }
 
 /// One schedule, by its id.
@@ -119,10 +134,28 @@ const UNLINKED: Words = Words::new(
 the operator links them with sesh user link. Nothing was proposed.",
 );
 const ONE_WHAT: Words = Words::new(
-    "A schedule needs a title and either a request or a recipe, not both; nothing was proposed.",
+    "A schedule needs a title and either a request or a skill, not both; nothing was proposed.",
 );
-const NO_RECIPE: Words =
-    Words::new("Your owner has no recipe with that name; nothing was proposed.");
+const NO_SKILL: Words = Words::new("Your owner has no skill with that name; nothing was changed.");
+const NAME_TAKEN: Words = Words::new(
+    "Your owner has a schedule with that name already. Choose another title; nothing was proposed.",
+);
+const TOO_LATE: Words =
+    Words::new("when names no time before the schedule ends; nothing was changed.");
+const STALE: Words = Words::new(
+    "The schedule changed since you read it, so nothing was changed. Read it again with schedule.list full.",
+);
+const NOT_APPROVED: Words = Words::new(
+    "That schedule's file isn't the one your owner approved, so it can't be changed or run. Your owner cancels it and sets it up again; nothing was changed.",
+);
+const NO_FILE: Words = Words::new(
+    "With that change the schedule's file would no longer read (name, when, tz, and a request or a skill); nothing was changed.",
+);
+const RENAMED: Words = Words::new(
+    "A schedule's name can't be changed; nothing was changed. Propose one under the new name.",
+);
+const ONLY_ON_YES_EDIT: Words =
+    Words::new("A schedule is changed only by your owner's approval; nothing was changed.");
 const NOT_LIVE: Words = Words::new("That schedule has ended; nothing was changed.");
 const NOT_PAUSED: Words = Words::new("That schedule isn't paused; nothing was changed.");
 const NOT_ACTIVE: Words = Words::new("That schedule isn't running; nothing was changed.");
@@ -147,15 +180,129 @@ pub fn local(cx: &Cx<'_>, t: i64) -> String {
         .unwrap_or_default()
 }
 
+// -- A schedule's file ---------------------------------------------------------
+
+/// The household's time zone by its name, as a file's `tz:` writes it.
+fn zone(cx: &Cx<'_>) -> String {
+    cx.time_zone().iana_name().unwrap_or("UTC").to_string()
+}
+
+fn digest_of(slug: &str) -> String {
+    paths::digest(&format!("{}/{}", file::TOP, file::path(slug)))
+}
+
+/// What the version of its file a schedule's row names says: the
+/// definition the person approved, read from the folder's history
+/// whether or not the file is still there. `None` when it can't be read.
+pub(super) async fn def_of(cx: &Cx<'_>, s: &Schedule) -> Result<Option<Def>, Refusal> {
+    Ok(cx
+        .folder()
+        .kept(file::TOP, &s.version)
+        .await?
+        .as_deref()
+        .and_then(file::read))
+}
+
+/// A schedule's approved definition, where its file is, and whether the
+/// folder holds that file at the version the person approved.
+pub(super) struct Loaded {
+    pub def: Option<Def>,
+    /// Its file's path under `schedules/`, when the approved version
+    /// names the file the row is for.
+    pub path: Option<String>,
+    /// The folder's file is the approved version: only then does it
+    /// fire, or change.
+    pub current: bool,
+}
+
+pub(super) async fn load(cx: &Cx<'_>, s: &Schedule) -> Result<Loaded, Refusal> {
+    let def = def_of(cx, s).await?;
+    let path = def
+        .as_ref()
+        .map(|d| file::path(&file::slug(&d.name)))
+        .filter(|p| paths::digest(&format!("{}/{p}", file::TOP)) == s.path_digest);
+    let current = match &path {
+        Some(p) => cx
+            .folder()
+            .read(file::TOP, p)
+            .await?
+            .is_some_and(|t| t.version == s.version),
+        None => false,
+    };
+    Ok(Loaded { def, path, current })
+}
+
+/// A schedule's file is taken out of the folder: it was cancelled, it
+/// ended, or its one time came (FR-047). Its row keeps the version.
+pub(super) async fn file_goes(cx: &Cx<'_>, s: &Schedule, action: &str) -> Result<(), Refusal> {
+    if let Some(p) = load(cx, s).await?.path {
+        cx.folder().remove(action, file::TOP, &p).await?;
+    }
+    Ok(())
+}
+
+/// The next three times of `def` after now, none past `ends_at`, as
+/// `Shows::Times` reads them.
+fn next_three(cx: &Cx<'_>, def: &Def, ends_at: i64) -> String {
+    def.upcoming(cx.now, 3)
+        .into_iter()
+        .filter(|t| *t <= ends_at)
+        .map(|t| t.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// When a schedule runs, and its next three times: what its cards say.
+fn runs(cx: &Cx<'_>, def: &Def, ends_at: i64) -> Vec<Described> {
+    vec![
+        Described {
+            label: Words::new("Runs"),
+            value: def.when.words(),
+            kind: Shows::Runs,
+        },
+        Described {
+            label: Words::new("Next"),
+            value: next_three(cx, def, ends_at),
+            kind: Shows::Times,
+        },
+    ]
+}
+
+/// A definition checked as a schedule's: its times come no closer than
+/// the operator's shortest interval and one comes before it ends, its
+/// watched page is on the public internet, and its skill is the
+/// owner's.
+async fn sound(cx: &Cx<'_>, l: &Limits, def: &Def, ends_at: i64) -> Result<i64, Refusal> {
+    def.when
+        .checked(cx.now, &def.tz, l.min_minutes)
+        .map_err(Refusal::Invalid)?;
+    let next = def
+        .next_after(cx.now)
+        .ok_or(Refusal::Invalid(when::NEVER))?;
+    if next > ends_at {
+        return Err(Refusal::Invalid(TOO_LATE));
+    }
+    if let Some(url) = &def.watch {
+        watch::address_ok(url).await.map_err(Refusal::Invalid)?;
+    }
+    if let Some(skill) = &def.skill
+        && !cx.work_known(skill).await?
+    {
+        return Err(Refusal::Invalid(NO_SKILL));
+    }
+    Ok(next)
+}
+
 // -- Propose --------------------------------------------------------------------
 
 /// A proposal as the gateway reads it.
 pub struct Read {
-    pub name: String,
-    /// Empty with a recipe.
-    pub request: String,
-    pub recipe: Option<String>,
-    pub trigger: Trigger,
+    /// Its file's name, made from its title.
+    pub slug: String,
+    /// Its file, whole.
+    pub text: String,
+    pub def: Def,
+    pub next: i64,
     pub ends_at: i64,
 }
 
@@ -164,35 +311,41 @@ pub struct Read {
 async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
     let name = a.title.trim();
     let request = a.request.as_deref().map(str::trim).unwrap_or_default();
-    let recipe = a.recipe.as_deref().map(str::trim).unwrap_or_default();
-    // What it does is words or a recipe's name: one of the two (FR-040).
-    if name.is_empty() || request.is_empty() == recipe.is_empty() {
+    let skill = a.skill.as_deref().map(str::trim).unwrap_or_default();
+    // What it does is words or a skill's name: one of the two.
+    if name.is_empty() || request.is_empty() == skill.is_empty() {
         return Err(Refusal::Invalid(ONE_WHAT));
     }
-    let trigger = Trigger::of(
-        Asked {
-            every_minutes: a.every_minutes,
-            at: a.at.as_deref(),
-            days: a.days.as_deref(),
-            watch: a.watch.as_deref(),
-        },
-        l.min_minutes,
-    )
-    .map_err(Refusal::Invalid)?;
+    // Said first for a line that is none, in its own words.
+    When::parse(&a.when).map_err(Refusal::Invalid)?;
     let latest = cx.now + l.max_days * 86_400;
     let ends_at = match &a.ends {
         None => latest,
         Some(d) => {
-            let end = trigger::end_of_day(d, &cx.time_zone()).ok_or(Refusal::Invalid(BAD_DATE))?;
+            let end = end_of_day(d, &cx.time_zone()).ok_or(Refusal::Invalid(BAD_DATE))?;
             if end <= cx.now {
                 return Err(Refusal::Invalid(PAST));
             }
             end.min(latest)
         }
     };
-    if let Some(url) = trigger.watched() {
-        watch::address_ok(url).await.map_err(Refusal::Invalid)?;
+    let skill = (!skill.is_empty()).then(|| file::slug(skill));
+    let text = file::write(&Parts {
+        name,
+        when: &a.when,
+        zone: &zone(cx),
+        watch: a.watch.as_deref().map(str::trim),
+        skill: skill.as_deref(),
+        request,
+    });
+    // A watch that is no address is said as one, not as a bad file.
+    if let Some(url) = a.watch.as_deref() {
+        watch::address_ok(url.trim())
+            .await
+            .map_err(Refusal::Invalid)?;
     }
+    let def = file::read(&text).ok_or(Refusal::Invalid(NO_FILE))?;
+    let next = sound(cx, l, &def, ends_at).await?;
     if !cx.owner_linked() {
         return Err(Refusal::Invalid(UNLINKED));
     }
@@ -200,18 +353,33 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
     if n >= l.max_per_owner {
         return Err(full(l.max_per_owner));
     }
-    // A recipe is the owner's own, by its name: one that isn't there is
-    // refused before anyone is asked.
-    if !recipe.is_empty() && !cx.work_known(recipe).await? {
-        return Err(Refusal::Invalid(NO_RECIPE));
+    // One name once a person: a live schedule's file is in the folder.
+    let slug = file::slug(name);
+    if cx
+        .folder()
+        .read(file::TOP, &file::path(&slug))
+        .await?
+        .is_some()
+    {
+        return Err(Refusal::Conflict(NAME_TAKEN));
     }
     Ok(Read {
-        name: name.to_string(),
-        request: request.to_string(),
-        recipe: (!recipe.is_empty()).then(|| recipe.to_string()),
-        trigger,
+        slug,
+        text,
+        def,
+        next,
         ends_at,
     })
+}
+
+/// The end of a local date (`2026-12-31`) in `tz`, if it is one.
+fn end_of_day(date: &str, tz: &jiff::tz::TimeZone) -> Option<i64> {
+    date.parse::<jiff::civil::Date>()
+        .ok()?
+        .at(23, 59, 59, 0)
+        .to_zoned_datetime(tz.clone())
+        .ok()
+        .map(|z| z.timestamp().as_second())
 }
 
 /// `propose`'s check, before anyone is asked (L-APR-057).
@@ -222,8 +390,22 @@ pub fn check_propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> BoxFuture<'a, Result
     })
 }
 
+/// What `propose` asks about: when it runs, in words, and its next three
+/// times (specs/108 FR-043).
+pub fn about_propose<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Propose,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let p = read(cx, &l, &a).await?;
+        Ok(runs(cx, &p.def, p.ends_at))
+    })
+}
+
 /// `schedule.propose`: made only by the person's yes, with the chat they
-/// chose for its results. The card about it rides on the reply.
+/// chose for its results. Its file is written and its row keeps that
+/// file's version. The card about it rides on the reply.
 pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
     Box::pin(async move {
         let Some(chosen) = cx.chosen.clone() else {
@@ -237,19 +419,28 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
         let id = sesh_core::util::random_hex(16).map_err(|_| {
             Refusal::Unavailable(Words::new("No id could be made; nothing was made."))
         })?;
-        let next = p.trigger.next_after(cx.now, &cx.time_zone());
+        let version = cx
+            .folder()
+            .write(
+                "propose",
+                &[Write {
+                    top: file::TOP,
+                    path: &file::path(&p.slug),
+                    from: None,
+                    text: &p.text,
+                }],
+            )
+            .await?;
         let chat = chosen.post_in(WHERE);
         store::insert(
             &cx.rows,
             &New {
                 id: &id,
                 agent: &agent.0,
-                name: &p.name,
-                request: &p.request,
-                trigger: &p.trigger,
-                recipe: p.recipe.as_deref(),
+                path_digest: &digest_of(&p.slug),
+                version: &version[0],
                 chat: chat.as_deref(),
-                next_run_at: next,
+                next_run_at: p.next,
                 ends_at: p.ends_at,
                 rings: chosen.flag(RINGS),
                 now: cx.now,
@@ -259,9 +450,9 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
         Ok(Outcome::with(
             json!({
                 "id": id,
-                "name": p.name,
-                "runs": p.trigger.words(),
-                "next_run": local(cx, next),
+                "name": p.def.name,
+                "runs": p.def.when.words(),
+                "next_run": local(cx, p.next),
                 "ends": local(cx, p.ends_at),
                 "note": "Approved and set up. The card on your reply shows your owner the schedule; a short reply is enough.",
             }),
@@ -270,13 +461,147 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
     })
 }
 
+// -- Edit -------------------------------------------------------------------------
+
+/// An edit, checked.
+struct Edited {
+    schedule: Schedule,
+    /// Its file's path under `schedules/`.
+    path: String,
+    /// The file after the edit, and what it then says.
+    text: String,
+    def: Def,
+    next: i64,
+}
+
+/// The schedule an edit names and its file after the edit, checked: the
+/// schedule is live and its file is the version the person approved and
+/// the agent read, `find` is there once, and what is left is a sound
+/// schedule of the same name. Nothing is written.
+async fn edited(cx: &Cx<'_>, a: &Edit) -> Result<Edited, Refusal> {
+    let l = limits(cx);
+    let s = known(cx, &a.id).await?;
+    if !s.live() {
+        return Err(Refusal::Conflict(NOT_LIVE));
+    }
+    if s.version != a.version {
+        return Err(Refusal::Conflict(STALE));
+    }
+    let loaded = load(cx, &s).await?;
+    let (Some(old), Some(path), true) = (&loaded.def, &loaded.path, loaded.current) else {
+        return Err(Refusal::Conflict(NOT_APPROVED));
+    };
+    let Some(before) = cx.folder().kept(file::TOP, &s.version).await? else {
+        return Err(Refusal::Conflict(NOT_APPROVED));
+    };
+    let text = replaced(&before, &a.find, &a.replace)?;
+    let def = file::read(&text).ok_or(Refusal::Invalid(NO_FILE))?;
+    if file::slug(&def.name) != file::slug(&old.name) {
+        return Err(Refusal::Invalid(RENAMED));
+    }
+    let next = sound(cx, &l, &def, s.ends_at).await?;
+    Ok(Edited {
+        path: path.clone(),
+        schedule: s,
+        text,
+        def,
+        next,
+    })
+}
+
+/// `edit`'s check, before anyone is asked.
+pub fn check_edit<'a>(cx: &'a mut Cx<'_>, a: Edit) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move { edited(cx, &a).await.map(|_| ()) })
+}
+
+/// What `edit` asks about: the schedule by the name its file gives, and
+/// when it would run with the change made.
+pub fn about_edit<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Edit,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let e = edited(cx, &a).await?;
+        let mut out = vec![Described {
+            label: Words::new("Schedule"),
+            value: e.def.name.clone(),
+            kind: Shows::Name,
+        }];
+        out.extend(runs(cx, &e.def, e.schedule.ends_at));
+        Ok(out)
+    })
+}
+
+/// `schedule.edit`: one find-and-replace in a schedule's file, made only
+/// by the person's yes, in any run, and checked again when it runs. The
+/// row moves to the new version with it.
+pub fn edit<'a>(cx: &'a mut Cx<'_>, a: Edit) -> Run<'a> {
+    Box::pin(async move {
+        if cx.chosen.is_none() || !matches!(cx.actor, Actor::Agent { .. }) {
+            return Err(Refusal::Invalid(ONLY_ON_YES_EDIT));
+        }
+        let e = edited(cx, &a).await?;
+        let v = cx
+            .folder()
+            .write(
+                "edit",
+                &[Write {
+                    top: file::TOP,
+                    path: &e.path,
+                    from: Some(&e.schedule.version),
+                    text: &e.text,
+                }],
+            )
+            .await?;
+        if !store::approved(
+            &cx.rows,
+            &e.schedule.id,
+            &e.schedule.version,
+            &v[0],
+            Some(e.next),
+        )
+        .await?
+        {
+            return Err(Refusal::Conflict(STALE));
+        }
+        Ok(Outcome::with(
+            json!({
+                "id": e.schedule.id,
+                "version": v[0],
+                "runs": e.def.when.words(),
+                "next_run": local(cx, e.next),
+            }),
+            vec![Effect::Show(CardRef::about(LIST, e.schedule.id.clone()))],
+        ))
+    })
+}
+
 // -- Reads ------------------------------------------------------------------------
 
-fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
+/// A schedule with what its approved file says.
+pub(super) struct Shown {
+    pub row: Schedule,
+    /// None when the version the row names can't be read.
+    pub def: Option<Def>,
+}
+
+/// The owner's schedules with their definitions: the live ones, or all.
+pub(super) async fn shown(cx: &Cx<'_>, all: bool) -> Result<Vec<Shown>, Refusal> {
+    let mut out = vec![];
+    for row in store::list(&cx.rows, all).await? {
+        let def = def_of(cx, &row).await?;
+        out.push(Shown { row, def });
+    }
+    Ok(out)
+}
+
+async fn schedule_json(cx: &Cx<'_>, sh: &Shown, full: bool) -> Result<Value, Refusal> {
+    let s = &sh.row;
     let mut v = json!({
         "id": s.id,
-        "name": s.name,
-        "runs": s.trigger.as_ref().map(Trigger::words),
+        // The person's name for it: data.
+        "name": sh.def.as_ref().map(|d| d.name.clone()),
+        "runs": sh.def.as_ref().map(|d| d.when.words()),
         "next_run": s.next_run_at.map(|t| local(cx, t)),
         "ends": local(cx, s.ends_at),
         "state": s.state,
@@ -287,23 +612,29 @@ fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
     if full {
         // What the agent wrote and the person approved: data, like any
         // stored text.
-        v["request"] = json!(s.request);
-        v["recipe"] = json!(s.recipe);
-        v["watches"] = json!(s.trigger.as_ref().and_then(Trigger::watched));
+        v["request"] = json!(sh.def.as_ref().map(|d| d.request.clone()));
+        v["skill"] = json!(sh.def.as_ref().and_then(|d| d.skill.clone()));
+        v["watches"] = json!(sh.def.as_ref().and_then(|d| d.watch.clone()));
+        v["when"] = json!(sh.def.as_ref().map(|d| d.line.clone()));
+        // Its file and the version an edit names, while it is live.
+        if s.live() {
+            v["text"] = json!(cx.folder().kept(file::TOP, &s.version).await?);
+            v["version"] = json!(s.version);
+        }
     }
-    v
+    Ok(v)
 }
 
 /// `schedule.list` (and `sesh schedule list <owner>`): the owner's
-/// schedules; what each asks only with `full`.
+/// schedules; what each asks, and its file, only with `full`.
 pub fn list<'a>(cx: &'a mut Cx<'_>, a: List) -> Run<'a> {
     Box::pin(async move {
-        let all = store::list(&cx.rows, a.all).await?;
-        Ok(Outcome::result(json!(
-            all.iter()
-                .map(|s| schedule_json(cx, s, a.full))
-                .collect::<Vec<_>>()
-        )))
+        let all = shown(cx, a.all).await?;
+        let mut out = vec![];
+        for sh in &all {
+            out.push(schedule_json(cx, sh, a.full).await?);
+        }
+        Ok(Outcome::result(json!(out)))
     })
 }
 
@@ -312,15 +643,15 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, a: List) -> Run<'a> {
 /// made: the core says where the card went.
 pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let all = store::list(&cx.rows, false).await?;
+        let all = shown(cx, false).await?;
         let rows = all
             .iter()
-            .map(|s| {
+            .map(|sh| {
                 json!({
-                    "id": s.id,
-                    "name": s.name,
-                    "state": s.state,
-                    "next_run": s.next_run_at.map(|t| local(cx, t)),
+                    "id": sh.row.id,
+                    "name": sh.def.as_ref().map(|d| d.name.clone()),
+                    "state": sh.row.state,
+                    "next_run": sh.row.next_run_at.map(|t| local(cx, t)),
                 })
             })
             .collect();
@@ -401,11 +732,19 @@ pub fn pause<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
 pub fn resume<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
-        let next = s
-            .trigger
-            .as_ref()
-            .map(|t| t.next_after(cx.now, &cx.time_zone()))
-            .unwrap_or(cx.now);
+        if s.state != "paused" {
+            return Err(Refusal::Conflict(NOT_PAUSED));
+        }
+        // Only the file the person approved runs again (FR-046).
+        let loaded = load(cx, &s).await?;
+        let (Some(def), true) = (&loaded.def, loaded.current) else {
+            return Err(Refusal::Conflict(NOT_APPROVED));
+        };
+        let Some(next) = def.next_after(cx.now) else {
+            return Err(Refusal::Conflict(Words::new(
+                "That schedule has no time still to come; nothing was changed.",
+            )));
+        };
         let Some(s) = store::change(&cx.rows, &s.id, Move::Resume { next_run_at: next }).await?
         else {
             return Err(Refusal::Conflict(NOT_PAUSED));
@@ -472,33 +811,39 @@ pub fn about_cancel<'a>(
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
-        let mut out = vec![
+        let Some(def) = def_of(cx, &s).await? else {
+            // Its file can't be read: it is named by what the card can
+            // still say.
+            return Ok(vec![Described {
+                label: Words::new("Schedule"),
+                value: "One whose file can no longer be read".into(),
+                kind: Shows::Line,
+            }]);
+        };
+        Ok(vec![
             Described {
                 label: Words::new("Schedule"),
-                value: s.name.clone(),
-                kind: crate::core::declare::Shows::Name,
+                value: def.name.clone(),
+                kind: Shows::Name,
             },
-            match &s.recipe {
+            match &def.skill {
                 Some(r) => Described {
-                    label: Words::new("Each time, it starts your recipe"),
+                    label: Words::new("Each time, it starts your skill"),
                     value: r.clone(),
-                    kind: crate::core::declare::Shows::Line,
+                    kind: Shows::Line,
                 },
                 None => Described {
                     label: Words::new("Each time, your agent is asked"),
-                    value: s.request.clone(),
-                    kind: crate::core::declare::Shows::Quote,
+                    value: def.request.clone(),
+                    kind: Shows::Quote,
                 },
             },
-        ];
-        if let Some(t) = &s.trigger {
-            out.push(Described {
+            Described {
                 label: Words::new("Runs"),
-                value: t.words(),
-                kind: crate::core::declare::Shows::Runs,
-            });
-        }
-        Ok(out)
+                value: def.when.words(),
+                kind: Shows::Runs,
+            },
+        ])
     })
 }
 
@@ -512,6 +857,8 @@ pub fn cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
             return Err(Refusal::Conflict(NOT_LIVE));
         };
         cx.cancel_runs(Background::Schedule, &s.id).await?;
+        // Its file goes with it; its row keeps what it was (FR-047).
+        file_goes(cx, &s, "cancel").await?;
         tell_if_operator(
             cx,
             &s,

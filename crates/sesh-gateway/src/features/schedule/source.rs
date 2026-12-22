@@ -2,8 +2,15 @@
 //! d19): what is due for one owner at each pass of the scheduler, and what
 //! a run's end means for its schedule.
 //!
-//! - A schedule past its end date ends, said in its chat; one in its last
-//!   week is offered an extension once, by a note and a notification.
+//! - What a schedule does and when is its file, read at the version its
+//!   row names: the one the person approved. Its time fires only while
+//!   the folder's file is that version; a file that is gone, changed or
+//!   unreadable pauses it (`file`), and the person is told (specs/108
+//!   FR-046).
+//! - A schedule past its end date ends, said in its chat, and its file
+//!   is removed; so does one whose only time has come (FR-047). One in
+//!   its last week is offered an extension once, by a note and a
+//!   notification.
 //! - A watched page is read first: the first check and an unchanged page
 //!   start no run; a changed one runs once, and its digest is kept only
 //!   when that run did not fail. A page that can't be read counts as a
@@ -13,17 +20,18 @@
 //!   one by one.
 //! - A time that comes while the work its last run handed over is
 //!   unfinished is skipped and counted (specs/093 FR-043).
-//! - One that runs a recipe starts no run: its time begins the person's
-//!   saved work of that name through the core (`cx.work_begin`), with no
+//! - One that runs a skill starts no run: its time begins the person's
+//!   skill of that name through the core (`cx.work_begin`), with no
 //!   model run to plan it and no second ask, since the person approved
-//!   the schedule with the recipe's name on its card (FR-042). The
-//!   recipe gone, it pauses and says so; no time fires while what its
-//!   last one began is unfinished (FR-043).
+//!   the schedule with the skill's name on its card (specs/093 FR-042).
+//!   The skill gone, it pauses and says so; no time fires while what its
+//!   last one began is unfinished (specs/093 FR-043).
 //! - Failures in a row pause it, said in its chat and by a notification.
 //! - Its agent gone, it pauses.
 
+use super::actions::{Loaded, def_of, file_goes, load};
+use super::file::Def;
 use super::store::{self, Move, Ran, Schedule};
-use super::trigger::following;
 use super::watch::{self, Checked};
 use super::{LIST, limits};
 use crate::core::cards::model::words::{Slot, Time, TimeStyle};
@@ -49,13 +57,20 @@ pub struct Schedules;
 
 pub static SOURCE: Schedules = Schedules;
 
-fn due_of(s: &Schedule) -> Due {
+/// After a run or check that was due at `due` and looked at `now`: when
+/// the schedule is next due, if it ever is. Missed times are not made up
+/// one by one: the next time is counted from now.
+fn following(def: &Def, due: i64, now: i64) -> Option<i64> {
+    def.next_after(due.max(now))
+}
+
+fn due_of(s: &Schedule, def: &Def) -> Due {
     Due {
         kind: Background::Schedule,
         id: s.id.clone(),
         agent: AgentId(s.agent.clone()),
         words: RUN_WORDS,
-        request: s.request.clone(),
+        request: def.request.clone(),
         chat: s.chat.clone(),
         look: None,
     }
@@ -88,11 +103,25 @@ async fn pause(cx: &Cx<'_>, s: &Schedule, why: &str, words: Words) -> Result<(),
     Ok(())
 }
 
-/// Said when the recipe a schedule runs is no longer the person's.
-const RECIPE_GONE: Words = Words::new(
-    "This schedule is paused: the recipe it runs was removed. Cancel it, or save a recipe with \
+/// Said when the skill a schedule runs is no longer the person's.
+const SKILL_GONE: Words = Words::new(
+    "This schedule is paused: the skill it runs was removed. Cancel it, or save a skill with \
 that name again and resume it.",
 );
+
+/// Said when a schedule's file is not the version the person approved.
+const FILE_CHANGED: Words = Words::new(
+    "This schedule is paused: its file in your folder is missing or isn't the one you approved, \
+so it didn't run. Put the file back as it was and resume it, or cancel it and set it up again.",
+);
+
+/// The schedule's only time has come: it ends and its file goes.
+async fn once(cx: &Cx<'_>, s: &Schedule) -> Result<(), Refusal> {
+    if store::change(&cx.rows, &s.id, Move::Once).await?.is_some() {
+        file_goes(cx, s, "end").await?;
+    }
+    Ok(())
+}
 
 fn failures_words(n: i32) -> Words {
     Words::fill(
@@ -103,24 +132,32 @@ fn failures_words(n: i32) -> Words {
 
 async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
     let l = limits(cx);
-    let tz = cx.time_zone();
     let live = store::list(&cx.rows, false).await?;
-    // The watched pages that are due, read before anything is written.
+    // What each one that is due says, read from the folder at the
+    // version its row names; and the watched pages among them, read
+    // before anything is written.
+    let mut files: Vec<(String, Loaded)> = vec![];
     let mut pages = vec![];
     for s in &live {
-        let due_now = s.state == "active" && s.next_run_at.is_some_and(|t| t <= now);
+        let due_now = s.state == "active" && (s.run_now || s.next_run_at.is_some_and(|t| t <= now));
+        if !due_now || s.ends_at <= now {
+            continue;
+        }
+        let loaded = load(cx, s).await?;
         if let (true, Some(url), "") = (
-            due_now && s.ends_at > now,
-            s.trigger.as_ref().and_then(|t| t.watched()),
+            loaded.current && s.next_run_at.is_some_and(|t| t <= now),
+            loaded.def.as_ref().and_then(|d| d.watch.as_deref()),
             s.seen_digest.as_str(),
         ) {
             pages.push((s.id.clone(), watch::read(cx, url).await));
         }
+        files.push((s.id.clone(), loaded));
     }
     let mut out = vec![];
     for s in live {
         if s.ends_at <= now {
             if store::change(&cx.rows, &s.id, Move::End).await?.is_some() {
+                file_goes(cx, &s, "end").await?;
                 note(
                     cx,
                     &s,
@@ -132,10 +169,14 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             continue;
         }
         // In its last week, an extension is offered once. One made for a
-        // week or less isn't: its end was the person's own choice.
+        // week or less isn't: its end was the person's own choice. Nor
+        // is one with no time after its end to extend to.
         if !s.extend_offered
             && s.period_secs > WEEK
             && s.ends_at - now <= WEEK
+            && def_of(cx, &s)
+                .await?
+                .is_some_and(|d| d.next_after(s.ends_at).is_some())
             && store::offered_extension(&cx.rows, &s.id).await?
         {
             note(
@@ -149,13 +190,17 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             )
             .await?;
         }
-        let Some(trigger) = s.trigger.clone() else {
-            continue;
-        };
         let Some(next) = s.next_run_at else { continue };
         if s.state != "active" || (next > now && !s.run_now) {
             continue;
         }
+        // Only the file the person approved fires (FR-046).
+        let loaded = files.iter().find(|(id, _)| *id == s.id).map(|(_, l)| l);
+        let Some(def) = loaded.filter(|l| l.current).and_then(|l| l.def.as_ref()) else {
+            pause(cx, &s, "file", FILE_CHANGED).await?;
+            continue;
+        };
+        let after = following(def, next, now);
         let mut r = Ran {
             next_run_at: Some(next),
             offered_at: s.offered_at,
@@ -172,11 +217,14 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             None => false,
         };
         if began || cx.work_left_by(&s.id).await? {
-            r.next_run_at = Some(following(&trigger, next, now, &tz));
+            r.next_run_at = after;
             r.offered_at = None;
             r.skipped += 1;
             r.run_now = false;
             store::ran(&cx.rows, &s.id, &r).await?;
+            if after.is_none() {
+                once(cx, &s).await?;
+            }
             continue;
         }
         // Offered before and still not started when its next time came:
@@ -184,9 +232,9 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
         if !s.run_now
             && let Some(offered) = s.offered_at
             && offered < now
-            && trigger.next_after(next, &tz) <= now
+            && def.next_after(next).is_some_and(|t| t <= now)
         {
-            r.next_run_at = Some(following(&trigger, next, now, &tz));
+            r.next_run_at = after;
             r.offered_at = None;
             r.skipped += 1;
             store::ran(&cx.rows, &s.id, &r).await?;
@@ -202,7 +250,7 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             match watch::compare(read, &s.page_digest) {
                 Checked::Changed(d) => changed = d,
                 found => {
-                    r.next_run_at = Some(following(&trigger, next, now, &tz));
+                    r.next_run_at = after;
                     r.offered_at = None;
                     let first;
                     match found {
@@ -217,15 +265,17 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
                     store::ran(&cx.rows, &s.id, &r).await?;
                     if r.failures >= l.pause_after {
                         pause(cx, &s, "failures", failures_words(r.failures)).await?;
+                    } else if after.is_none() {
+                        once(cx, &s).await?;
                     }
                     continue;
                 }
             }
         }
-        // What it does is a recipe: its time begins that saved work, and
+        // What it does is a skill: its time begins that saved work, and
         // no run is started.
-        if let Some(name) = &s.recipe {
-            r.next_run_at = Some(following(&trigger, next, now, &tz));
+        if let Some(name) = &def.skill {
+            r.next_run_at = after;
             r.offered_at = None;
             r.run_now = false;
             if !changed.is_empty() {
@@ -243,10 +293,13 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
                     store::ran(&cx.rows, &s.id, &r).await?;
                     store::began(&cx.rows, &s.id, &job).await?;
                     store::ended(&cx.rows, &s.id, now, End::Finished.as_str()).await?;
+                    if after.is_none() {
+                        once(cx, &s).await?;
+                    }
                 }
                 Err(Refusal::NotFound) => {
                     store::ran(&cx.rows, &s.id, &r).await?;
-                    pause(cx, &s, "recipe_gone", RECIPE_GONE).await?;
+                    pause(cx, &s, "skill_gone", SKILL_GONE).await?;
                 }
                 Err(Refusal::Data(e)) => return Err(Refusal::Data(e)),
                 Err(_) => {
@@ -267,14 +320,13 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             r.offered_at = Some(now);
         }
         store::ran(&cx.rows, &s.id, &r).await?;
-        out.push(due_of(&s));
+        out.push(due_of(&s, def));
     }
     Ok(out)
 }
 
 async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     let l = limits(cx);
-    let tz = cx.time_zone();
     let quiet = store::was_quiet(&cx.rows, e.run.0).await?;
     let Some(s) = store::get(&cx.rows, &e.id).await? else {
         return Ok(Posting::Nothing);
@@ -293,8 +345,11 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
         return Ok(Posting::Nothing);
     }
     let failed = e.end == End::Failed;
-    let next = match (s.next_run_at, &s.trigger) {
-        (Some(t), Some(trigger)) if t <= cx.now => Some(following(trigger, t, cx.now, &tz)),
+    // What it says is read at the version the run was started from: the
+    // one the row names.
+    let def = def_of(cx, &s).await?;
+    let next = match (s.next_run_at, &def) {
+        (Some(t), Some(def)) if t <= cx.now => following(def, t, cx.now),
         (t, _) => t,
     };
     // A changed page is the known one once its run has happened; after a
@@ -319,7 +374,20 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
         },
     )
     .await?;
-    if failures >= l.pause_after {
+    if next.is_none() && s.live() {
+        // Its only time has come and its run is over: it ends, and its
+        // file goes. A run that failed is said, since nothing was posted.
+        once(cx, &s).await?;
+        if failed {
+            note(
+                cx,
+                &s,
+                Words::new("This schedule's one run failed. It won't run again."),
+                true,
+            )
+            .await?;
+        }
+    } else if failures >= l.pause_after {
         pause(cx, &s, "failures", failures_words(failures)).await?;
     }
     Ok(match e.end {
@@ -343,10 +411,10 @@ impl RunSource for Schedules {
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>> {
         Box::pin(async move {
-            Ok(store::get(&cx.rows, &id)
-                .await?
-                .filter(Schedule::live)
-                .map(|s| due_of(&s)))
+            let Some(s) = store::get(&cx.rows, &id).await?.filter(Schedule::live) else {
+                return Ok(None);
+            };
+            Ok(def_of(cx, &s).await?.map(|def| due_of(&s, &def)))
         })
     }
 
@@ -356,7 +424,12 @@ impl RunSource for Schedules {
         _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
-        Box::pin(async move { Ok(store::get(&cx.rows, &id).await?.map(|x| x.name)) })
+        Box::pin(async move {
+            let Some(s) = store::get(&cx.rows, &id).await? else {
+                return Ok(None);
+            };
+            Ok(def_of(cx, &s).await?.map(|def| def.name))
+        })
     }
 
     fn ended<'a>(
