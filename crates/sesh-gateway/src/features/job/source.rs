@@ -507,24 +507,30 @@ impl crate::core::takes::Works for Jobs {
         cx: &'a mut Cx<'_>,
         name: &'a str,
     ) -> BoxFuture<'a, Result<bool, Refusal>> {
-        Box::pin(async move { Ok(store::recipe_named(&cx.rows, name).await?.is_some()) })
+        Box::pin(async move { Ok(super::actions::kept(cx, name).await?.is_some()) })
     }
 
-    /// A schedule fires a recipe (FR-042): the job starts from the
-    /// recipe's plan as it stands, checked as any plan is, with no model
-    /// run to plan it and no second ask. The schedule's own card carried
-    /// the recipe's name to the person.
+    /// A schedule fires a skill (specs/093 FR-042): the job starts from
+    /// the skill's plan as its file stands, checked as any plan is, with
+    /// no model run to plan it and no second ask. The schedule's own card
+    /// carried the skill's name to the person.
     fn begin<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
         b: &'a crate::core::takes::Begin,
     ) -> BoxFuture<'a, Result<String, Refusal>> {
         Box::pin(async move {
-            let Some(r) = store::recipe_named(&cx.rows, &b.name).await? else {
+            let Some(k) = super::actions::kept(cx, &b.name).await? else {
                 return Err(Refusal::NotFound);
             };
+            // A file that is no plan starts nothing (specs/108 US6).
+            let Some(s) = &k.skill else {
+                return Err(Refusal::Invalid(Words::new(
+                    "That skill's file can no longer be read as a plan. Nothing was started.",
+                )));
+            };
             let l = limits(cx);
-            let planned = super::actions::recipe_plan(cx, &l, &b.agent, &r)?;
+            let planned = super::actions::skill_plan(cx, &l, &b.agent, s)?;
             if store::unfinished(&cx.rows).await? >= l.unfinished {
                 return Err(Refusal::Conflict(Words::fill(
                     "You have {} jobs that are not finished, the most you may. Nothing was started.",
@@ -534,25 +540,26 @@ impl crate::core::takes::Works for Jobs {
             let id = sesh_core::util::random_hex(16).map_err(|_| {
                 Refusal::Unavailable(Words::new("No id could be made; nothing was started."))
             })?;
+            let skill = k.digest();
             store::insert(
                 &cx.rows,
                 &store::New {
                     id: &id,
                     agent: &b.agent.0,
                     chat: b.chat.as_deref(),
-                    request: &r.request,
+                    request: &s.request,
                     steps: &planned,
-                    recipe: Some(&r.id),
+                    skill: Some(&skill),
                     now: cx.now,
                 },
             )
             .await?;
-            store::recipe_used(&cx.rows, &r.id).await?;
+            store::skill_used(&cx.rows, &skill).await?;
             cx.tell(Tell {
                 agent: b.agent.clone(),
                 chat: b.chat.clone(),
                 words: Words::new(
-                    "This job started from your recipe, at the time you set for it. Its steps run one a sitting, and the card in this message follows it.",
+                    "This job started from your skill, at the time you set for it. Its steps run one a sitting, and the card in this message follows it.",
                 ),
                 card: Some(CardRef::about(TRACK, id.clone())),
                 notify: false,

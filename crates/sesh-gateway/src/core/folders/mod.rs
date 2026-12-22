@@ -56,6 +56,22 @@ pub fn without(t: &str, text: &str) -> String {
     t.replace(&format!("{text}\n"), "").replace(text, "")
 }
 
+const FIND_MISSING: Words =
+    Words::new("find isn't in the file; nothing was changed. Read the file again.");
+const FIND_MANY: Words = Words::new(
+    "find appears more than once in the file; nothing was changed. Include more of the text around it.",
+);
+
+/// `text` with `find` replaced by `by`, if `find` appears exactly once
+/// (FR-004): the one edit an agent makes to a file that exists.
+pub fn replaced(text: &str, find: &str, by: &str) -> Result<String, Refusal> {
+    match text.matches(find).count() {
+        0 => Err(Refusal::Invalid(FIND_MISSING)),
+        1 => Ok(text.replacen(find, by, 1)),
+        _ => Err(Refusal::Invalid(FIND_MANY)),
+    }
+}
+
 impl Folders {
     /// Volumes mounted under `root`: a person's must be there.
     pub fn mounted(root: impl Into<PathBuf>) -> Folders {

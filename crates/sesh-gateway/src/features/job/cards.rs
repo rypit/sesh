@@ -5,9 +5,10 @@
 //! gateway's. No button approves a change: they stop the job, answer its
 //! question, or retry or skip the step it is stuck at.
 
+use super::actions::Shown;
 use super::plan::Kind;
 use super::proof::Proof;
-use super::store::{self, Job, Recipe, Rest, Step};
+use super::store::{self, Counts, Job, Rest, Step};
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
 use crate::core::cards::model::{
     Action, Block, Card, Field, Input, Mark, Row, RowId, Stage, Style, Target,
@@ -152,7 +153,7 @@ fn stands(job: &Job, steps: &[Step]) -> Line {
 }
 
 /// The card of one job.
-/// A recipe's name, suggested from the job's request for the person to
+/// A skill's name, suggested from the job's request for the person to
 /// keep or change (specs/101): its words up to the first stop (a colon,
 /// a full stop, a semicolon or a line's end), whole words within the
 /// name's 60 characters. None when nothing is left.
@@ -239,18 +240,18 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
             expires: None,
         }),
         // A job that ended with every step proven offers its plan as a
-        // recipe, under a name the person types (FR-044), folded so the
+        // skill, under a name the person types (FR-044), folded so the
         // card fits a phone (specs/101).
         _ if super::actions::savable(job, steps) => {
             blocks.push(Block::Details {
-                key: "recipe",
-                summary: Words::new("Save this plan as a recipe"),
+                key: "skill",
+                summary: Words::new("Save this plan as a skill"),
                 open: false,
                 blocks: vec![
                     Block::Note("Run it again by name, in a chat or on a schedule.".into()),
                     Block::Form(vec![Field {
                         id: "name",
-                        label: Words::new("Recipe name"),
+                        label: Words::new("Skill name"),
                         input: Input::Text {
                             value: suggested(&job.request),
                             max: 60,
@@ -259,7 +260,7 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
                     Block::Buttons {
                         actions: vec![Action {
                             verb: "save",
-                            label: Words::new("Save as recipe"),
+                            label: Words::new("Save as skill"),
                             style: Style::Alt,
                             target: Target::Post {
                                 path: "act",
@@ -271,10 +272,10 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
                 ],
             });
         }
-        _ if job.recipe.is_some() => blocks.push(Block::Buttons {
+        _ if job.skill.is_some() => blocks.push(Block::Buttons {
             actions: vec![Action {
-                verb: "recipes",
-                label: Words::new("Your recipes"),
+                verb: "skills",
+                label: Words::new("Your skills"),
                 style: Style::Small,
                 target: Target::Open,
             }],
@@ -325,11 +326,11 @@ pub fn draw_track<'a>(
     })
 }
 
-// -- The recipes card (FR-045, FR-048) --------------------------------------------
+// -- The skills card (specs/108 US6; specs/093 FR-045, FR-048) ---------------------
 
-pub const RECIPES_LABEL: Words = Words::new("Recipes");
+pub const SKILLS_LABEL: Words = Words::new("Skills");
 
-/// The most recipes the card lists.
+/// The most skills the card lists.
 const SHOWN: usize = 50;
 
 fn times(n: i32) -> Words {
@@ -339,88 +340,105 @@ fn times(n: i32) -> Words {
     }
 }
 
-/// One recipe: the person's name for it, how it has done, and Remove.
-fn recipe_row(r: &Recipe) -> Row {
+/// One skill: the person's name for it, how it has done, and Remove.
+fn skill_row(s: &Shown) -> Row {
     let mut sub = Line::new();
-    // Two jobs in a row that did not end with every step proven: said
-    // first (FR-048).
-    if r.fails >= 2 {
-        sub = sub.then(Words::fill(
-            "Did not end fully proven the last {} times · ",
-            vec![Slot::Num(i64::from(r.fails))],
+    if !s.reads {
+        // Its file is no plan any more: said in place of its counts.
+        sub = sub.then("Its file can no longer be read as a plan");
+    } else {
+        // Two jobs in a row that did not end with every step proven:
+        // said first (FR-048).
+        if s.counts.fails >= 2 {
+            sub = sub.then(Words::fill(
+                "Did not end fully proven the last {} times · ",
+                vec![Slot::Num(i64::from(s.counts.fails))],
+            ));
+        }
+        sub = sub.then(times(s.counts.used)).then(" · ").then(Words::fill(
+            "{} ended with every step proven",
+            vec![Slot::Num(i64::from(s.counts.proven))],
         ));
     }
-    sub = sub.then(times(r.used)).then(" · ").then(Words::fill(
-        "{} ended with every step proven",
-        vec![Slot::Num(i64::from(r.proven))],
-    ));
     Row {
-        title: Line::from(Outside::new(&r.name, 60)),
+        title: Line::from(Outside::new(&s.name, 60)),
         sub: Some(sub),
         actions: vec![Action {
             verb: "remove",
             label: Words::new("Remove"),
             style: Style::Danger {
-                ask: Words::new("Remove this recipe? A schedule that runs it is paused."),
+                ask: Words::new("Remove this skill? A schedule that runs it is paused."),
                 go: Words::new("Remove it"),
                 keep: Words::new("Keep it"),
             },
             target: ACT,
         }],
         more: vec![],
-        id: RowId::new(&r.id),
+        id: RowId::new(&s.slug),
     }
 }
 
-/// The person's recipes.
-pub fn recipes(all: &[Recipe]) -> Card {
-    let c = Card::new(Icon::CheckCircle, RECIPES_LABEL)
+/// The person's skills.
+pub fn skills(all: &[Shown]) -> Card {
+    let c = Card::new(Icon::CheckCircle, SKILLS_LABEL)
         .touch()
-        .with(Block::Heading("Your recipes".into()));
+        .with(Block::Heading("Your skills".into()));
     if all.is_empty() {
         return c.with(Block::Note(
-            "You have no recipes. A job that ends with every step proven offers to save its plan as one.".into(),
+            "You have no skills. A job that ends with every step proven offers to save its plan as one.".into(),
         ));
     }
     c.with(Block::Note(
-        "A recipe is a plan your agent wrote that once ran to the end. Ask your agent to run one by its name, and you are asked before it starts. A schedule you approve with a recipe starts it each time.".into(),
+        "A skill is a plan your agent wrote that once ran to the end, kept as a file in your folder. Ask your agent to run one by its name, and you are asked before it starts. A schedule you approve with a skill starts it each time.".into(),
     ))
     .with(Block::List {
-        rows: all.iter().take(SHOWN).map(recipe_row).collect(),
+        rows: all.iter().take(SHOWN).map(skill_row).collect(),
         more: all.len().saturating_sub(SHOWN) as u32,
     })
 }
 
-pub fn draw_recipes<'a>(
+pub fn draw_skills<'a>(
     cx: &'a mut Cx<'_>,
     _: Option<String>,
 ) -> BoxFuture<'a, Result<Card, Refusal>> {
-    Box::pin(async move { Ok(recipes(&store::recipes(&cx.rows).await?)) })
+    Box::pin(async move { Ok(skills(&super::actions::all(cx).await?)) })
 }
 
-pub fn recipes_fixtures(t: &Texts) -> Vec<Fixture> {
-    let of = |n: u8, name: &'static str, used, proven, fails| Recipe {
-        id: format!("{n:032x}"),
+pub fn skills_fixtures(t: &Texts) -> Vec<Fixture> {
+    let of = |slug: &'static str, name: &'static str, used, proven, fails| Shown {
+        slug: slug.into(),
         name: t.t(name),
         request: t.t("Plan Saturday's hike."),
-        steps: serde_json::Value::Null,
-        used,
-        proven,
-        fails,
-        made_at: DAY,
+        steps: 3,
+        counts: Counts {
+            used,
+            proven,
+            fails,
+        },
+        reads: true,
     };
     vec![
         Fixture {
             state: None,
-            card: recipes(&[
-                of(1, "Saturday hike", 6, 5, 0),
-                of(2, "Month-end invoices", 3, 1, 2),
-                of(3, "Weekly shop", 1, 0, 1),
+            card: skills(&[
+                of("saturday-hike", "Saturday hike", 6, 5, 0),
+                of("month-end-invoices", "Month-end invoices", 3, 1, 2),
+                of("weekly-shop", "Weekly shop", 1, 0, 1),
             ]),
         },
         Fixture {
             state: Some("none"),
-            card: recipes(&[]),
+            card: skills(&[]),
+        },
+        Fixture {
+            state: Some("unreadable"),
+            card: skills(&[
+                of("saturday-hike", "Saturday hike", 6, 5, 0),
+                Shown {
+                    reads: false,
+                    ..of("weekly-shop", "weekly-shop", 1, 0, 1)
+                },
+            ]),
         },
     ]
 }
@@ -544,7 +562,7 @@ fn job(t: &Texts, state: &str, step: i32, why: &str) -> Job {
         step,
         sittings: step,
         taken_run: None,
-        recipe: None,
+        skill: None,
         ended_why: why.into(),
         made_at: DAY - 3_600,
         moved_at: DAY,
@@ -691,7 +709,7 @@ pub fn track_fixtures(t: &Texts) -> Vec<Fixture> {
         fixture(
             "saved",
             Job {
-                recipe: Some("0123456789abcdef0123456789abcdef".into()),
+                skill: Some("0123456789abcdef0123456789abcdef".into()),
                 ..job(t, "done", 6, "")
             },
             plan(t, 6),

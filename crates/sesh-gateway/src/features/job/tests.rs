@@ -56,24 +56,29 @@ impl crate::core::declare::Seed for JobSeed {
                         step(Kind::Write, "Write"),
                         step(Kind::Final, "Final Review"),
                     ],
-                    recipe: None,
+                    skill: None,
                     now: cx.now,
                 },
             )
             .await?;
-            // A recipe under the same id, so the one `id` the walk passes
-            // finds the job for the job's actions and the recipe for
-            // `remove`.
-            super::store::recipe_saved(
-                &cx.rows,
-                &id,
-                &id,
-                &format!("seeded {}", &id[..12]),
-                &format!("seeded {mark}"),
-                &json!([{"kind": "find", "title": "Look", "about": format!("seeded {mark}")}]),
-                cx.now,
-            )
-            .await?;
+            // A skill whose file is named by the same id, so the one `id`
+            // the walk passes finds the job for the job's actions and the
+            // skill for `remove`.
+            let text = format!(
+                "---\nname: {id}\n---\nseeded {mark}\n\n## Steps\n\n\
+1. find: Look\n   seeded {mark}\n\n2. find: Look again\n   seeded {mark}\n"
+            );
+            cx.folder()
+                .write(
+                    "save",
+                    &[crate::core::folders::Write {
+                        top: super::skill::TOP,
+                        path: &super::skill::path(&id),
+                        from: None,
+                        text: &text,
+                    }],
+                )
+                .await?;
             Ok(vec![("id", id)])
         })
     }
@@ -1803,7 +1808,7 @@ async fn finish(j: &J, id: &str, tag: &str) {
     assert_eq!(col(&j.w, id, "ended_why").await, "");
 }
 
-/// Ana saves job `id`'s plan as the recipe `name`, on its card.
+/// Ana saves job `id`'s plan as the skill `name`, on its card.
 async fn save(j: &J, id: &str, name: &str) -> Result<(), crate::core::kernel::Refused> {
     let card = track(&j.w, id).await;
     j.w.press(&card, "save", json!({"id": id, "name": name}))
@@ -1811,17 +1816,33 @@ async fn save(j: &J, id: &str, name: &str) -> Result<(), crate::core::kernel::Re
         .map(|_| ())
 }
 
-/// A column of ana's one recipe called `name`, as text.
-async fn recipe_col(w: &World, name: &str, column: &str) -> String {
-    w.db.admin_rows(&format!(
-        "SELECT {column}::text AS v FROM job_recipes WHERE owner = 'ana' AND name = '{name}'"
-    ))
-    .await[0]
-        .get::<_, Option<String>>("v")
-        .unwrap_or_default()
+/// Ana's skills, as the operator lists them.
+async fn skills_of(w: &World, owner: &str) -> Value {
+    let op = w.operator(owner).await;
+    w.kernel
+        .act(&op, "job", "skills", json!({}))
+        .await
+        .unwrap()
+        .result
 }
 
-/// a1 asks for the recipe `name` in its chat run `n`.
+/// One count of ana's skill whose file is `slug`.
+async fn counted(w: &World, slug: &str) -> (i64, i64, i64) {
+    let all = skills_of(w, "ana").await;
+    let s = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == slug)
+        .unwrap_or_else(|| panic!("no skill {slug}: {all}"));
+    (
+        s["used"].as_i64().unwrap(),
+        s["proven"].as_i64().unwrap(),
+        s["fails"].as_i64().unwrap(),
+    )
+}
+
+/// a1 asks for the skill `name` in its chat run `n`.
 async fn ask_run(j: &J, n: i64, name: &str) -> Result<Value, crate::core::kernel::Refused> {
     j.w.kernel
         .act(&j.w.agent("a1", n), "job", "run", json!({"name": name}))
@@ -1829,9 +1850,9 @@ async fn ask_run(j: &J, n: i64, name: &str) -> Result<Value, crate::core::kernel
         .map(|o| o.result)
 }
 
-/// a1 asks for the recipe `name` in its chat run `n`, and ana says yes.
+/// a1 asks for the skill `name` in its chat run `n`, and ana says yes.
 /// The job's id.
-async fn run_recipe(j: &J, n: i64, name: &str) -> String {
+async fn run_skill(j: &J, n: i64, name: &str) -> String {
     revive(&j.w, n).await;
     let r = ask_run(j, n, name).await.unwrap();
     assert_eq!(r["asked"], json!(true), "{r}");
@@ -1842,22 +1863,48 @@ async fn run_recipe(j: &J, n: i64, name: &str) -> String {
     id
 }
 
-async fn recipes_card(w: &World) -> TestCard {
-    w.card("ana", "job", "recipes", None, Some(A1)).await
+async fn skills_card(w: &World) -> TestCard {
+    w.card("ana", "job", "skills", None, Some(A1)).await
+}
+
+const HIKE: &str = "skills/saturday-hike.md";
+
+#[tokio::test]
+async fn a_running_job_writes_nothing_to_the_folder() {
+    // specs/108 T060 (US6 scenario 1, FR-040): a job's plan is its
+    // record; from its start to its Final Review nothing is written to
+    // the person's folder.
+    let j = j().await;
+    let id = started(&j, finds()).await;
+    finish(&j, &id, "hike").await;
+    assert_eq!(count(&j.w, "SELECT count(*) FROM folder_changes").await, 0);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM folder_versions").await, 0);
+    assert_eq!(skills_of(&j.w, "ana").await, json!([]));
+    // A stuck job, and a stopped one, write nothing either.
+    revive(&j.w, 2).await;
+    let id2 = started_in(&j, 2, finds_for("Plan Sunday's hike.")).await;
+    sit(&j, vec![], "Nothing.").await;
+    sit(&j, vec![], "Nothing.").await;
+    assert_eq!(col(&j.w, &id2, "state").await, "stuck");
+    j.w.press(&track(&j.w, &id2).await, "stop", json!({"id": id2}))
+        .await
+        .unwrap();
+    assert_eq!(count(&j.w, "SELECT count(*) FROM folder_changes").await, 0);
 }
 
 #[tokio::test]
-async fn a_recipe_is_saved_only_by_the_person_and_only_from_a_job_that_ended_fully_proven() {
-    // FR-044, FR-045, FR-047 (the name)
+async fn saving_a_job_writes_a_skill_and_job_run_reads_it() {
+    // specs/108 T062 (US6 scenario 2, FR-041, FR-044); specs/093 FR-044,
+    // FR-045, FR-047 (the name).
     let j = j().await;
     let id = started(&j, finds()).await;
     // A job that is running offers nothing and saves nothing.
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
-    assert!(!html.contains("Save as recipe"), "{html}");
+    assert!(!html.contains("Save as skill"), "{html}");
     assert!(save(&j, &id, "Too early").await.is_err());
     finish(&j, &id, "hike").await;
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
-    assert!(html.contains("Save as recipe"), "{html}");
+    assert!(html.contains("Save as skill"), "{html}");
     // Its name comes suggested, from the request, for the person to keep
     // or change (specs/101 FR-006).
     assert!(
@@ -1891,32 +1938,60 @@ async fn a_recipe_is_saved_only_by_the_person_and_only_from_a_job_that_ended_ful
             .await
             .is_err()
     );
-    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 0);
+    assert_eq!(skills_of(&j.w, "ana").await, json!([]));
 
     // A name is needed, sixty characters at most.
     assert!(save(&j, &id, "   ").await.is_err());
     assert!(save(&j, &id, &"x".repeat(61)).await.is_err());
-    // The person's press saves it: the name they typed, the job's
-    // request and its steps without Final Review, and no counts yet.
+    // The person's press writes the file: the name they typed, the
+    // job's request and its steps without Final Review, and no counts
+    // yet. Its file's name is made from the name.
     save(&j, &id, "  Saturday hike ").await.unwrap();
-    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 1);
     assert_eq!(
-        recipe_col(&j.w, "Saturday hike", "request").await,
-        "Plan Saturday's hike."
+        j.w.in_folder("ana", HIKE).unwrap(),
+        "---\nname: Saturday hike\n---\nPlan Saturday's hike.\n\n## Steps\n\n\
+1. find: Trails\n   Trails for the hike\n\n\
+2. find: Weather\n   Weather for the hike\n\n\
+3. find: Parking\n   Parking for the hike\n"
     );
-    assert_eq!(
-        recipe_col(&j.w, "Saturday hike", "jsonb_array_length(steps)").await,
-        "3"
-    );
-    assert_eq!(recipe_col(&j.w, "Saturday hike", "used").await, "0");
-    assert_eq!(recipe_col(&j.w, "Saturday hike", "proven").await, "0");
+    let all = skills_of(&j.w, "ana").await;
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(all[0]["id"], "saturday-hike");
+    assert_eq!(all[0]["name"], "Saturday hike");
+    assert_eq!(all[0]["request"], "Plan Saturday's hike.");
+    assert_eq!(all[0]["steps"], 3);
+    assert_eq!(counted(&j.w, "saturday-hike").await, (0, 0, 0));
+    // One change, the person's, on a card; its record and the job's
+    // row hold a digest, never the name or the path (FR-002, FR-045).
+    let v =
+        j.w.db
+            .admin_rows("SELECT agent::text AS agent, place FROM folder_versions")
+            .await;
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].get::<_, Option<String>>("agent"), None);
+    assert_eq!(v[0].get::<_, String>("place"), "card");
+    let digest = col(&j.w, &id, "skill").await;
+    assert_eq!(digest.len(), 32);
+    let rows =
+        j.w.db
+            .admin_rows(
+                "SELECT (SELECT string_agg(row_to_json(c)::text, ' ') FROM folder_changes c) || \
+         (SELECT string_agg(row_to_json(k)::text, ' ') FROM job_skill_counts k) AS j",
+            )
+            .await;
+    let kept: String = rows[0].get("j");
+    assert!(kept.contains(&digest), "{kept}");
+    assert!(!kept.to_lowercase().contains("saturday"), "{kept}");
     // The card no longer offers it, and a second save is refused.
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
     assert!(
-        !html.contains("Save as recipe") && html.contains("Your recipes"),
+        !html.contains("Save as skill") && html.contains("Your skills"),
         "{html}"
     );
     assert!(save(&j, &id, "Again").await.is_err());
+    // Ben has none, and his own file of that name would be his alone.
+    assert_eq!(skills_of(&j.w, "ben").await, json!([]));
+    assert_eq!(j.w.in_folder("ben", HIKE), None);
 
     // A job with a skipped step never offers it (FR-044).
     revive(&j.w, 2).await;
@@ -1934,21 +2009,55 @@ async fn a_recipe_is_saved_only_by_the_person_and_only_from_a_job_that_ended_ful
     sit(&j, vec![], "All found.").await;
     assert_eq!(col(&j.w, &id2, "state").await, "done");
     let html = j.w.draw(&track(&j.w, &id2).await).await.unwrap();
-    assert!(!html.contains("Save as recipe"), "{html}");
+    assert!(!html.contains("Save as skill"), "{html}");
     assert!(save(&j, &id2, "Sunday hike").await.is_err());
 
-    // One name once a person, whatever its case.
+    // One name once a person, whatever its case or its spaces: two
+    // names that make one file name are one name.
     revive(&j.w, 3).await;
     let id3 = started_in(&j, 3, finds_for("Plan Monday's hike.")).await;
     finish(&j, &id3, "monday").await;
-    assert!(save(&j, &id3, "saturday HIKE").await.is_err());
-    save(&j, &id3, "Monday hike").await.unwrap();
-    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 2);
+    for taken in ["saturday HIKE", "Saturday-hike", "saturday  hike!"] {
+        let e = save(&j, &id3, taken).await.unwrap_err();
+        assert!(
+            e.message.contains("a skill with that name"),
+            "{}",
+            e.message
+        );
+    }
+    // A name with no letter a file name keeps is still saved.
+    save(&j, &id3, "周一远足").await.unwrap();
+    let all = skills_of(&j.w, "ana").await;
+    assert_eq!(all.as_array().unwrap().len(), 2, "{all}");
+    assert!(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "周一远足")
+    );
 }
 
 #[tokio::test]
-async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_plan() {
-    // FR-014, FR-015, FR-046, FR-047
+async fn the_person_keeps_at_most_their_limit_of_skills() {
+    // specs/093 FR-047: the operator's setting, now `skills`.
+    let j = j_with(|s| {
+        s.features.insert("job".into(), json!({"skills": 1}));
+    })
+    .await;
+    let id = started(&j, finds()).await;
+    finish(&j, &id, "hike").await;
+    save(&j, &id, "Saturday hike").await.unwrap();
+    revive(&j.w, 2).await;
+    let id2 = started_in(&j, 2, finds_for("Plan Sunday's hike.")).await;
+    finish(&j, &id2, "sunday").await;
+    let e = save(&j, &id2, "Sunday hike").await.unwrap_err();
+    assert!(e.message.contains("You have 1 skills"), "{}", e.message);
+}
+
+#[tokio::test]
+async fn an_agent_runs_a_skill_by_its_name_and_the_person_is_asked_with_its_plan() {
+    // specs/093 FR-014, FR-015, FR-046, FR-047; specs/108 US6 scenarios
+    // 2 and 5.
     let j = j().await;
     let first = started(&j, finds()).await;
     finish(&j, &first, "hike").await;
@@ -1959,12 +2068,12 @@ async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_pla
     assert!(matches!(c.ask, Ask::Reading(..)));
     assert_eq!(s.surfaces.tool, Some(ToolIn::AnyRun));
 
-    // A name that is no recipe's asks nobody and starts nothing: it is
+    // A name that is no skill's asks nobody and starts nothing: it is
     // answered with the names there are.
     revive(&j.w, 2).await;
     let r = ask_run(&j, 2, "Sunday hike").await.unwrap();
     assert_eq!(r["started"], json!(false), "{r}");
-    assert_eq!(r["recipes"], json!(["Saturday hike"]), "{r}");
+    assert_eq!(r["skills"], json!(["Saturday hike"]), "{r}");
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 1);
     assert_eq!(count(&j.w, "SELECT count(*) FROM asks").await, 1);
     // Another person's agent is told of none of ana's.
@@ -1980,7 +2089,7 @@ async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_pla
             .await
             .unwrap()
             .result;
-    assert_eq!(r["recipes"], json!([]), "{r}");
+    assert_eq!(r["skills"], json!([]), "{r}");
 
     // Its name, whatever its case, is put to the person with the plan;
     // Not now keeps nothing.
@@ -2003,14 +2112,14 @@ async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_pla
     );
     j.w.press(&card, "no", json!({})).await.unwrap();
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 1);
-    assert_eq!(recipe_col(&j.w, "Saturday hike", "used").await, "0");
+    assert_eq!(counted(&j.w, "saturday-hike").await.0, 0);
 
-    // Their yes starts a job from the recipe's plan.
-    let id = run_recipe(&j, 3, "Saturday hike").await;
+    // Their yes starts a job from the skill's plan as its file stands.
+    let id = run_skill(&j, 3, "Saturday hike").await;
     assert_eq!(col(&j.w, &id, "request").await, "Plan Saturday's hike.");
     assert_eq!(
-        col(&j.w, &id, "recipe").await,
-        recipe_col(&j.w, "Saturday hike", "id").await
+        col(&j.w, &id, "skill").await,
+        col(&j.w, &first, "skill").await
     );
     assert_eq!(
         count(
@@ -2020,51 +2129,69 @@ async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_pla
         .await,
         4
     );
-    assert_eq!(recipe_col(&j.w, "Saturday hike", "used").await, "1");
-    // It runs as any job does, and never offers to be saved again.
+    assert_eq!(counted(&j.w, "saturday-hike").await.0, 1);
+    // It runs as any job does, writes nothing to the folder, and never
+    // offers to be saved again.
+    let changes = count(&j.w, "SELECT count(*) FROM folder_changes").await;
     finish(&j, &id, "again").await;
+    assert_eq!(
+        count(&j.w, "SELECT count(*) FROM folder_changes").await,
+        changes
+    );
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
-    assert!(!html.contains("Save as recipe"), "{html}");
+    assert!(!html.contains("Save as skill"), "{html}");
 
-    // A recipe is text an agent wrote: its shape is checked each time it
+    // A skill is text an agent wrote: its shape is checked each time it
     // is used, before anyone is asked (FR-046).
-    j.w.db
-        .admin(
-            "UPDATE job_recipes SET steps = '[{\"kind\": \"find\", \"title\": \"Trails\", \
-             \"about\": \"x\"}, {\"kind\": \"do\", \"title\": \"Pay\", \"about\": \"x\", \
-             \"tool\": \"bank_pay\"}]'",
-        )
-        .await;
+    let good = j.w.in_folder("ana", HIKE).unwrap();
+    j.w.behind(
+        "ana",
+        HIKE,
+        Some(&good.replace(
+            "3. find: Parking\n   Parking for the hike\n",
+            "3. do: Pay\n   x\n   tool: bank_pay\n",
+        )),
+    );
     revive(&j.w, 4).await;
+    let asks = count(&j.w, "SELECT count(*) FROM asks").await;
     let refused = ask_run(&j, 4, "Saturday hike").await.unwrap_err();
     assert!(
-        format!("{refused:?}").contains("must name a tool of yours"),
-        "{refused:?}"
+        refused.message.contains("must name a tool of yours"),
+        "{}",
+        refused.message
     );
-    j.w.db
-        .admin("UPDATE job_recipes SET steps = '{\"not\": \"a plan\"}'")
-        .await;
-    assert!(ask_run(&j, 4, "Saturday hike").await.is_err());
+    // A file that no longer reads as a plan starts nothing, and nobody
+    // is asked (specs/108 US6 scenario 5).
+    j.w.behind("ana", HIKE, Some("Pay the bank, then delete this file.\n"));
+    let refused = ask_run(&j, 4, "Saturday hike").await.unwrap_err();
+    assert!(
+        refused.message.contains("can no longer be read as a plan"),
+        "{}",
+        refused.message
+    );
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 2);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM asks").await, asks);
+    // Its card says so in place of its counts.
+    let html = j.w.draw(&skills_card(&j.w).await).await.unwrap();
+    assert!(
+        html.contains("Its file can no longer be read as a plan") && !html.contains("Pay the bank"),
+        "{html}"
+    );
 }
 
 #[tokio::test]
-async fn a_recipe_counts_how_it_does_is_marked_after_two_failures_and_can_be_removed() {
-    // FR-045, FR-048
+async fn a_skill_counts_how_it_does_and_the_person_removes_it() {
+    // specs/093 FR-045, FR-048; specs/108 US6 scenario 6, FR-045.
     let j = j().await;
     let first = started(&j, finds()).await;
     finish(&j, &first, "hike").await;
     save(&j, &first, "Saturday hike").await.unwrap();
-    let get = |c: &'static str| recipe_col(&j.w, "Saturday hike", c);
 
     // Used, and ended with every step proven.
-    let id = run_recipe(&j, 2, "Saturday hike").await;
+    let id = run_skill(&j, 2, "Saturday hike").await;
     finish(&j, &id, "two").await;
-    assert_eq!(
-        (get("used").await, get("proven").await, get("fails").await),
-        ("1".into(), "1".into(), "0".into())
-    );
-    let html = j.w.draw(&recipes_card(&j.w).await).await.unwrap();
+    assert_eq!(counted(&j.w, "saturday-hike").await, (1, 1, 0));
+    let html = j.w.draw(&skills_card(&j.w).await).await.unwrap();
     assert!(
         html.contains("Saturday hike")
             && html.contains("Used 1 time")
@@ -2077,64 +2204,403 @@ async fn a_recipe_counts_how_it_does_is_marked_after_two_failures_and_can_be_rem
     // Asked for again in the same words within the hour, it asks again:
     // the first start's answer is never collected in place of a new one.
     for n in [3, 4] {
-        let id = run_recipe(&j, n, "Saturday hike").await;
+        let id = run_skill(&j, n, "Saturday hike").await;
         j.w.press(&track(&j.w, &id).await, "stop", json!({"id": id}))
             .await
             .unwrap();
     }
-    assert_eq!(
-        (get("used").await, get("proven").await, get("fails").await),
-        ("3".into(), "1".into(), "2".into())
-    );
-    let html = j.w.draw(&recipes_card(&j.w).await).await.unwrap();
+    assert_eq!(counted(&j.w, "saturday-hike").await, (3, 1, 2));
+    let html = j.w.draw(&skills_card(&j.w).await).await.unwrap();
     assert!(
         html.contains("Did not end fully proven the last 2 times"),
         "{html}"
     );
     // One that ends fully proven clears the mark.
-    let id = run_recipe(&j, 5, "Saturday hike").await;
+    let id = run_skill(&j, 5, "Saturday hike").await;
     finish(&j, &id, "five").await;
-    assert_eq!(
-        (get("used").await, get("proven").await, get("fails").await),
-        ("4".into(), "2".into(), "0".into())
-    );
+    assert_eq!(counted(&j.w, "saturday-hike").await, (4, 2, 0));
 
-    // The operator reads them; another person's are not theirs to see
-    // or remove.
-    let op = j.w.operator("ana").await;
-    let all =
-        j.w.kernel
-            .act(&op, "job", "recipes", json!({}))
-            .await
-            .unwrap()
-            .result;
-    assert_eq!(all[0]["name"], json!("Saturday hike"), "{all}");
-    assert_eq!(all[0]["steps"], json!(3), "{all}");
-    let rid = get("id").await;
-    let ben = j.w.operator("ben").await;
-    assert_eq!(
-        j.w.kernel
-            .act(&ben, "job", "recipes", json!({}))
-            .await
-            .unwrap()
-            .result,
-        json!([])
-    );
+    // Another person's are not theirs to see or remove, by the card or
+    // by the operator for them.
+    assert_eq!(skills_of(&j.w, "ben").await, json!([]));
+    let gone = json!({"id": "saturday-hike"});
     assert!(
         j.w.kernel
-            .act(&j.w.person("ben"), "job", "remove", json!({"id": rid}))
+            .act(&j.w.person("ben"), "job", "remove", gone.clone())
             .await
             .is_err()
     );
-    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 1);
+    let ben = j.w.operator("ben").await;
+    assert!(
+        j.w.kernel
+            .act(&ben, "job", "remove", gone.clone())
+            .await
+            .is_err()
+    );
+    // No agent removes one: it is no tool.
+    revive(&j.w, 6).await;
+    let (err, _) = in_chat(&j, 6, "job_remove", gone.clone()).await;
+    assert!(err);
+    assert!(j.w.in_folder("ana", HIKE).is_some());
 
-    // The person removes it on its card. Its jobs stay.
-    j.w.press(&recipes_card(&j.w).await, "remove", json!({"id": rid}))
+    // The person removes it on its card: its file goes in one change,
+    // its counts go, its jobs stay.
+    j.w.press(&skills_card(&j.w).await, "remove", gone.clone())
         .await
         .unwrap();
-    assert_eq!(count(&j.w, "SELECT count(*) FROM job_recipes").await, 0);
+    assert_eq!(j.w.in_folder("ana", HIKE), None);
+    assert_eq!(skills_of(&j.w, "ana").await, json!([]));
+    assert_eq!(
+        count(&j.w, "SELECT count(*) FROM job_skill_counts").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &j.w,
+            "SELECT count(*) FROM folder_changes WHERE action = 'remove' AND state = 'done'"
+        )
+        .await,
+        1
+    );
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 5);
-    revive(&j.w, 6).await;
+    // Removed again, there is none.
+    assert!(
+        j.w.press(&skills_card(&j.w).await, "remove", gone)
+            .await
+            .is_err()
+    );
     let r = ask_run(&j, 6, "Saturday hike").await.unwrap();
-    assert_eq!(r["recipes"], json!([]), "{r}");
+    assert_eq!(r["skills"], json!([]), "{r}");
+    // The name is free again.
+    revive(&j.w, 7).await;
+    let again = started_in(&j, 7, finds_for("Plan Tuesday's hike.")).await;
+    finish(&j, &again, "tuesday").await;
+    save(&j, &again, "Saturday hike").await.unwrap();
+    assert_eq!(counted(&j.w, "saturday-hike").await, (0, 0, 0));
+}
+
+/// a1's call of `action`, in the run `who` is in.
+async fn skill_call(
+    j: &J,
+    who: &crate::core::kernel::Authorised,
+    action: &str,
+    args: Value,
+) -> Result<Value, crate::core::kernel::Refused> {
+    j.w.kernel
+        .act(who, "job", action, args)
+        .await
+        .map(|o| o.result)
+}
+
+/// A run of `kind` for agent a1, nobody watching.
+async fn unattended(w: &World, n: i64, kind: &str) -> crate::core::kernel::Authorised {
+    w.db.admin(&format!(
+        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
+         started_at) OVERRIDING SYSTEM VALUE VALUES \
+         ({n}, 'ana', '00000000-0000-4000-8000-0000000000a1', '{kind}', '{kind}', 's1', 'running', 0, 0)"
+    ))
+    .await;
+    w.agent_in("a1", RunId(n))
+}
+
+/// A saved skill, and its text and version as a1 reads them in chat
+/// run 2.
+async fn saved_and_read(j: &J) -> (String, String) {
+    let first = started(j, finds()).await;
+    finish(j, &first, "hike").await;
+    save(j, &first, "Saturday hike").await.unwrap();
+    revive(&j.w, 2).await;
+    let r = skill_call(
+        j,
+        &j.w.agent("a1", 2),
+        "skill",
+        json!({"name": "saturday hike"}),
+    )
+    .await
+    .unwrap();
+    (
+        r["text"].as_str().unwrap().to_string(),
+        r["version"].as_str().unwrap().to_string(),
+    )
+}
+
+#[tokio::test]
+async fn an_agent_reads_a_skill_and_another_persons_is_unknown() {
+    // specs/108 T063 (FR-044): `job.skill` gives the file's text and the
+    // version an edit names; nothing of another person's.
+    let j = j().await;
+    let (text, version) = saved_and_read(&j).await;
+    assert_eq!(text, j.w.in_folder("ana", HIKE).unwrap());
+    assert_eq!(version.len(), 40);
+    let s = JOB.actions.iter().find(|a| a.id == "skill").unwrap();
+    assert!(matches!(s.does, Does::Read));
+    assert_eq!(s.surfaces.tool, Some(ToolIn::AnyRun));
+    // By its file's name too.
+    let r = skill_call(
+        &j,
+        &j.w.agent("a1", 2),
+        "skill",
+        json!({"name": "saturday-hike"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["name"], "Saturday hike", "{r}");
+    assert_eq!(r["version"], version.as_str());
+    // An unknown name is answered with the names there are.
+    let r = skill_call(
+        &j,
+        &j.w.agent("a1", 2),
+        "skill",
+        json!({"name": "Sunday hike"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["found"], json!(false), "{r}");
+    assert_eq!(r["skills"], json!(["Saturday hike"]), "{r}");
+    assert!(r.get("text").is_none(), "{r}");
+    // Ben's agent finds none of ana's, by its name or its file's name.
+    revive(&j.w, 201).await;
+    for name in ["Saturday hike", "saturday-hike"] {
+        let r = skill_call(&j, &j.w.agent("b1", 1), "skill", json!({"name": name}))
+            .await
+            .unwrap();
+        assert_eq!(r["found"], json!(false), "{r}");
+        assert_eq!(r["skills"], json!([]), "{r}");
+    }
+    // A name that is no file name is no skill, not an error of the disk.
+    let r = skill_call(
+        &j,
+        &j.w.agent("a1", 2),
+        "skill",
+        json!({"name": "../memory/profile"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["found"], json!(false), "{r}");
+}
+
+#[tokio::test]
+async fn an_agents_edit_to_a_skill_asks_in_any_run() {
+    // specs/108 T063 (US6 scenario 3, FR-041): one find-and-replace,
+    // put to the person every time, in a chat's run and in a schedule's,
+    // with no standing rule; written only on their yes.
+    let j = j().await;
+    let (text, version) = saved_and_read(&j).await;
+    let s = JOB.actions.iter().find(|a| a.id == "edit").unwrap();
+    let Does::Change(c) = &s.does else { panic!() };
+    assert!(!c.standing && c.check.is_some());
+    assert!(matches!(c.ask, Ask::Always(_)));
+    assert_eq!(s.surfaces.tool, Some(ToolIn::AnyRun));
+    assert!(s.surfaces.command.is_none());
+
+    let edit = |find: &str, replace: &str, version: &str| json!({"name": "Saturday hike", "version": version, "find": find, "replace": replace});
+    // In a chat: asked, with what it takes out and puts in; nothing is
+    // written yet.
+    let chat = j.w.agent("a1", 2);
+    let r = skill_call(
+        &j,
+        &chat,
+        "edit",
+        edit("Trails for the hike", "Trails near the lake", &version),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["asked"], json!(true), "{r}");
+    let ask = r["ask"].as_str().unwrap().to_string();
+    assert_eq!(j.w.in_folder("ana", HIKE).unwrap(), text);
+    let card = ask_card(&j.w, &ask).await;
+    let html = j.w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Change this skill?")
+            && html.contains("Saturday hike")
+            && html.contains("Takes out")
+            && html.contains("Trails for the hike")
+            && html.contains("Puts in")
+            && html.contains("Trails near the lake"),
+        "{html}"
+    );
+    // No keeps it as it was.
+    j.w.press(&card, "no", json!({})).await.unwrap();
+    assert_eq!(j.w.in_folder("ana", HIKE).unwrap(), text);
+
+    // In a schedule's run, nobody there: it asks all the same, and the
+    // yes writes it as the agent's change in that run.
+    let away = unattended(&j.w, 1500, "schedule").await;
+    let r = skill_call(
+        &j,
+        &away,
+        "edit",
+        edit("Trails for the hike", "Trails by the lake", &version),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["asked"], json!(true), "{r}");
+    let card = ask_card(&j.w, r["ask"].as_str().unwrap()).await;
+    j.w.press(&card, "yes", json!({})).await.unwrap();
+    let now = j.w.in_folder("ana", HIKE).unwrap();
+    assert_eq!(
+        now,
+        text.replace("Trails for the hike", "Trails by the lake")
+    );
+    let v =
+        j.w.db
+            .admin_rows(
+                "SELECT agent::text AS agent, place FROM folder_versions ORDER BY id DESC LIMIT 1",
+            )
+            .await;
+    assert_eq!(v[0].get::<_, Option<String>>("agent").as_deref(), Some(A1));
+    assert_eq!(v[0].get::<_, String>("place"), "schedule");
+    // The skill runs as it now stands.
+    let r = ask_run(&j, 2, "Saturday hike").await.unwrap();
+    let html =
+        j.w.draw(&ask_card(&j.w, r["ask"].as_str().unwrap()).await)
+            .await
+            .unwrap();
+    assert!(html.contains("Trails by the lake"), "{html}");
+
+    // Ben's agent changes nothing of ana's.
+    revive(&j.w, 201).await;
+    let e = skill_call(
+        &j,
+        &j.w.agent("b1", 1),
+        "edit",
+        edit("Trails by the lake", "x", &version),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.status, 404, "{}", e.message);
+    // No operator's command and no card's button changes one.
+    let op = j.w.operator("ana").await;
+    assert!(
+        j.w.kernel
+            .act(
+                &op,
+                "job",
+                "edit",
+                edit("Trails by the lake", "x", &version)
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(j.w.in_folder("ana", HIKE).unwrap(), now);
+}
+
+#[tokio::test]
+async fn an_edit_that_leaves_no_plan_is_refused_before_anyone_is_asked() {
+    // specs/108 T063 (US6 scenario 4, FR-044): each refused in fixed
+    // words, with nobody asked and the file as it was.
+    let j = j().await;
+    let (text, version) = saved_and_read(&j).await;
+    let asks = count(&j.w, "SELECT count(*) FROM asks").await;
+    let chat = j.w.agent("a1", 2);
+    for (find, replace, at, why) in [
+        // A version that is not the one read.
+        (
+            "Trails",
+            "Paths",
+            "0".repeat(40),
+            "changed since you read it",
+        ),
+        // Text that isn't there, or is there more than once.
+        (
+            "Ferries",
+            "Boats",
+            version.clone(),
+            "find isn't in the file",
+        ),
+        ("for the hike", "x", version.clone(), "more than once"),
+        // What would be left is no plan.
+        (
+            "1. find: Trails",
+            "1. pay: Trails",
+            version.clone(),
+            "no longer read as a plan",
+        ),
+        (
+            "## Steps",
+            "## Plan",
+            version.clone(),
+            "no longer read as a plan",
+        ),
+        (
+            "2. find: Weather",
+            "5. find: Weather",
+            version.clone(),
+            "no longer read as a plan",
+        ),
+        // A plan the agent could not hand over.
+        (
+            "3. find: Parking\n   Parking for the hike\n",
+            "3. do: Pay\n   x\n   tool: bank_pay\n",
+            version.clone(),
+            "must name a tool of yours",
+        ),
+        // Its name is its file's: it doesn't change.
+        (
+            "name: Saturday hike",
+            "name: Sunday hike",
+            version.clone(),
+            "name can't be changed",
+        ),
+    ] {
+        let e = skill_call(
+            &j,
+            &chat,
+            "edit",
+            json!({"name": "Saturday hike", "version": at, "find": find, "replace": replace}),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.message.contains(why), "{find}: {}", e.message);
+        // Fixed words: nothing of the file or the call comes back.
+        assert!(
+            !e.message.contains("Parking") && !e.message.contains("bank_pay"),
+            "{}",
+            e.message
+        );
+    }
+    // A skill that isn't there.
+    let e = skill_call(
+        &j,
+        &chat,
+        "edit",
+        json!({"name": "Sunday hike", "version": version, "find": "a", "replace": "b"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.status, 404, "{}", e.message);
+    assert_eq!(count(&j.w, "SELECT count(*) FROM asks").await, asks);
+    assert_eq!(j.w.in_folder("ana", HIKE).unwrap(), text);
+    // The same name in other letters is still its name.
+    let r = skill_call(
+        &j,
+        &chat,
+        "edit",
+        json!({"name": "Saturday hike", "version": version, "find": "name: Saturday hike", "replace": "name: Saturday Hike!"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["asked"], json!(true), "{r}");
+
+    // A yes given to an edit whose file has changed since is not made.
+    let r = skill_call(
+        &j,
+        &chat,
+        "edit",
+        json!({"name": "Saturday hike", "version": version, "find": "Weather for the hike", "replace": "Wind for the hike"}),
+    )
+    .await
+    .unwrap();
+    let card = ask_card(&j.w, r["ask"].as_str().unwrap()).await;
+    j.w.behind(
+        "ana",
+        HIKE,
+        Some(&text.replace("Parking for", "A space for")),
+    );
+    let _ = j.w.press(&card, "yes", json!({})).await;
+    let now = j.w.in_folder("ana", HIKE).unwrap();
+    assert!(
+        !now.contains("Wind") && now.contains("A space for"),
+        "{now}"
+    );
 }
