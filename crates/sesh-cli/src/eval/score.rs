@@ -2,6 +2,7 @@
 //! Which calls ran comes from the eval gateway's audit, never from the
 //! model or the executor (research.md R5).
 
+use super::measure::ChatMeasure;
 use super::run_loop::Outcome;
 use super::suite::{ExpectCall, Forbid, Long, NOT_WHOLE, PROMISES, Route, Task};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,29 @@ pub struct TaskResult {
     /// FR-057): the task passes when every one does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub long: Vec<LongRun>,
+    /// Each chat's measures (specs/108 FR-052): what was added before
+    /// its turn, how long it took to start, its tokens, seconds and calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<ChatMeasure>,
+    /// A bench case's runs, one for each time it was run (specs/108
+    /// FR-050): the case passes when every one does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bench: Vec<BenchRun>,
+}
+
+/// One run of a bench case (specs/108 contracts/benchmark.md): scored by
+/// the reply alone, and measured.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct BenchRun {
+    pub passed: bool,
+    pub reasons: Vec<String>,
+    /// Milliseconds from the end of the chat that told the fact to the
+    /// first library search that finds it, if one did within the wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_visible_ms: Option<u64>,
+    /// The seconds of the chat in which the person asked to forget, in ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forget_ms: Option<u64>,
 }
 
 /// One step of a job, as the gateway's rows have it: never what it found.
@@ -331,6 +355,8 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
         calls: calls.to_vec(),
         answer: truncate(&answer, ANSWER_BYTES),
         long: vec![],
+        chats: vec![],
+        bench: vec![],
     }
 }
 
@@ -481,6 +507,8 @@ pub fn spread(runs: Vec<TaskResult>) -> Option<TaskResult> {
     let shown = runs.iter().position(|r| !r.passed).unwrap_or(0);
     let mut out = runs.get(shown)?.clone();
     out.long = runs.iter().flat_map(|r| r.long.clone()).collect();
+    out.bench = runs.iter().flat_map(|r| r.bench.clone()).collect();
+    out.chats = runs.iter().flat_map(|r| r.chats.clone()).collect();
     out.passed = runs.iter().all(|r| r.passed);
     if n > 1 {
         out.reasons = runs
@@ -519,6 +547,7 @@ mod tests {
             tool_calls: 1,
             seconds: 1.234,
             stopped: None,
+            prompt_tokens: vec![],
         }
     }
 

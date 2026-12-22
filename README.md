@@ -298,6 +298,16 @@ and that agent gets no executor. `sesh eval --no-scripts` runs the eval
 without them, so `sesh eval compare` shows what scripts are worth for
 your model.
 
+`sesh eval --only bench` runs the bench: cases that tell the agent a
+fact in one chat, move the eval gateway's clock on, and ask for it in
+another, with no case naming a tool, so the same cases measure two
+builds that keep memory differently. Every run also measures each
+chat (the notes added before the turn, the time to start it, the
+prompt's tokens) and each container's memory and CPU while it runs.
+`sesh eval --label main` names a run, and `sesh eval compare` shows two
+runs' measures side by side with the difference. The bench measures; it
+passes or fails nothing.
+
 ## Repository
 
 This repo is the project monorepo (code, deployment and specs; operator

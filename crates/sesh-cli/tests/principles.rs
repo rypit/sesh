@@ -893,8 +893,13 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // ADR 0089 d12): its harness reads the job's rows and presses its
     // cards, as the suite's tasks name their features.
     ("job", &["eval/long.rs"]),
-    // Stub mode's threshold for its stand-in models' scores.
-    ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
+    // Stub mode's threshold for its stand-in models' scores; the bench
+    // sees a told fact found by the library's search of the person's
+    // memory, and sizes what memory keeps (specs/108 FR-052).
+    (
+        "memory",
+        &["webui.rs", "identity.rs", "up/compose.rs", "eval/bench.rs"],
+    ),
     // Other things by the same word: Open WebUI's own switches, the
     // backup's and `sesh up`'s `files`.
     ("files", &["webui.rs", "backup.rs", "up/mod.rs"]),

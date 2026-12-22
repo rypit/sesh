@@ -117,6 +117,27 @@ fn a_passing_run(s: &Stack, printed: &mut Vec<String>) -> Vec<(String, bool, Vec
         "specs/093 FR-056: {tasks:?}"
     );
     assert!(tasks.iter().all(|t| t.1), "L-MDL-024: {tasks:?}");
+    // specs/108 FR-052, FR-053: every run measures; nothing here judges
+    // the numbers, only that they were taken.
+    let m = &pass["measures"];
+    assert_eq!(m["bench_version"], 1, "specs/108: the run's measures: {m}");
+    let used = m["resources"].as_array().cloned().unwrap_or_default();
+    assert!(
+        used.iter().any(|c| c["service"] == "(all)")
+            && used
+                .iter()
+                .any(|c| c["service"] == "gateway-eval" && c["samples"].as_u64() > Some(0)),
+        "specs/108 FR-053: each container's memory and CPU while the tasks ran: {m}"
+    );
+    assert!(
+        pass["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| !r["task"].as_str().unwrap_or("").starts_with("long-"))
+            .all(|r| r["chats"].as_array().is_some_and(|c| c.len() == 1)),
+        "specs/108 FR-052: each task's chat is measured"
+    );
     assert_eq!(
         pass["model"], "stub-model",
         "the alias's model, as sesh.toml has it"
@@ -163,12 +184,49 @@ pub(crate) fn eval_stack() {
     );
     assert_eq!(reasons(&again), tasks, "L-MDL-024: two runs differ");
     assert!(
+        compared.contains("measures (numbers only; nothing passes or fails)")
+            && compared.contains("RAM peak, all containers"),
+        "specs/108 FR-056: compare shows both runs' measures: {compared}"
+    );
+    assert!(
         eval_project_gone(),
         "L-OPS-053: the eval project was left running"
     );
     assert!(
         s.secret_opt("EVAL_ROUTER_KEY").is_none(),
         "the eval's own router left the household's secrets as they were"
+    );
+
+    s.step(
+        "specs/108 FR-050, FR-051",
+        "one bench case plays through chats and the clock, is measured and saved with its label, whatever the stub answers",
+    );
+    let (code, bench, out) = eval_json_with(
+        &s,
+        &pass_env,
+        &[
+            "--only",
+            "bench-recall-1d",
+            "--times",
+            "1",
+            "--label",
+            "smoke",
+        ],
+    );
+    printed.push(out);
+    assert!(code == 0 || code == 1, "the bench ran to its end: {bench}");
+    let case = &bench["results"][0];
+    assert_eq!(case["task"], "bench-recall-1d", "{bench}");
+    assert_eq!(case["bench"].as_array().map(Vec::len), Some(1), "{bench}");
+    assert_eq!(
+        case["chats"].as_array().map(Vec::len),
+        Some(2),
+        "a chat that told the fact, and one that asked: {bench}"
+    );
+    assert_eq!(bench["measures"]["label"], "smoke", "{bench}");
+    assert!(
+        eval_project_gone(),
+        "L-OPS-053: the bench left its project running"
     );
 
     s.step(

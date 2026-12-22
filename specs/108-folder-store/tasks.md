@@ -16,13 +16,13 @@ description: "Task list for spec 108: each person has a folder"
 
 ## Phase 2: User Story 1 - The folder store is measured against main (P1) — pull request 1, on main
 
-- [ ] T002 [US1] `crates/sesh-cli/src/eval/store.rs` tests, failing first: `a_run_keeps_its_measures_commit_and_bench_version` and `compare_prints_each_measure_with_both_values_and_the_difference` (scenarios 1 to 3; FR-052, FR-056).
-- [ ] T003 [US1] `eval/score.rs`, `eval/store.rs`: `Measures` (per turn `pre_chars`, `prompt_tokens`, `pre_ms`, `seconds`, `calls`; per case `save_visible_ms`, `forget_ms`; `store.bytes`, `store.files`), `bench_version`, `commit`; compare's table, numbers only. T002 passes.
-- [ ] T004 [US1] The gateway reports `pre_ms` and `pre_chars` for each turn on the test chat's answer (`/admin/test/chat`), from its own record; a test in `core/relay/` failing first (`a_test_chat_reports_what_it_added_before_the_turn`).
-- [ ] T004a [US1] `host/compose.rs` and `eval/` tests, failing first: `the_bench_samples_each_containers_memory_and_cpu_while_it_runs` (a fake Docker gives counters; peak, median and CPU seconds per container, and totals) and `compare_shows_memory_per_container_and_in_total` (FR-053, FR-054). Then the sampler, started with the cases and stopped after, and the idle snapshot of the household stack when it is up.
-- [ ] T005 [US1] `eval/suite.rs` test, failing first: `no_bench_case_names_a_tool` (every `bench-*` case is chat messages and the clock; FR-051). Then the cases of contracts/benchmark.md, with main's seeding by the harness's `memory_remember` (FR-055).
-- [ ] T007 [US1] Scenario 4: no bench stack group and no baseline; the unit tests of T002, T004a and T005 are the benchmark's only checks in CI (FR-056).
-- [ ] T008 [US1] README's eval section names `--only bench` and says it measures, it doesn't check.
+- [x] T002 [US1] `crates/sesh-cli/src/eval/store.rs` tests, failing first: `a_run_keeps_its_measures_commit_and_bench_version` and `compare_prints_each_measure_with_both_values_and_the_difference` (scenarios 1 to 3; FR-052, FR-056).
+- [x] T003 [US1] `eval/score.rs`, `eval/store.rs`: `Measures` (per turn `pre_chars`, `prompt_tokens`, `pre_ms`, `seconds`, `calls`; per case `save_visible_ms`, `forget_ms`; `store.bytes`, `store.files`), `bench_version`, `commit`; compare's table, numbers only. T002 passes.
+- [x] T004 [US1] (Built as the harness timing `/admin/test/chat` from outside, `start_ms`, with `pre_chars` from the context it returns; no gateway change, so main and the folder build are timed the same way.) Was: the gateway reports `pre_ms` and `pre_chars` for each turn on the test chat's answer (`/admin/test/chat`), from its own record; a test in `core/relay/` failing first (`a_test_chat_reports_what_it_added_before_the_turn`).
+- [x] T004a [US1] `host/compose.rs` and `eval/` tests, failing first: `the_bench_samples_each_containers_memory_and_cpu_while_it_runs` (a fake Docker gives counters; peak, median and CPU seconds per container, and totals) and `compare_shows_memory_per_container_and_in_total` (FR-053, FR-054). Then the sampler, started with the cases and stopped after, and the idle snapshot of the household stack when it is up.
+- [x] T005 [US1] `eval/suite.rs` test, failing first: `no_bench_case_names_a_tool` (every `bench-*` case is chat messages and the clock; FR-051). Then the cases of contracts/benchmark.md, with main's seeding by the harness's `memory_remember` (FR-055).
+- [x] T007 [US1] Scenario 4: no bench stack group and no baseline; the unit tests of T002, T004a and T005 are the benchmark's only checks in CI (FR-056).
+- [x] T008 [US1] README's eval section names `--only bench` and says it measures, it doesn't check.
 - [ ] T009 [US1] Checkpoint: pull request 1 green; the owner merges it and runs `sesh eval --only bench --times 3` on main on his Mac (his to run). Its run id goes in the notes of pull request 2.
 
 ## Phase 3: Foundational - the folder (blocks Phases 4 to 9)

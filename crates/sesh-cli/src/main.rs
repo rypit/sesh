@@ -126,12 +126,15 @@ enum Command {
         /// Run the eval's agent without scripts (and without an executor), to compare with a run with them, which is the default.
         #[arg(long)]
         no_scripts: bool,
-        /// Run only these: `long` for the long tasks, or one task's id.
+        /// Run only these: `long` for the long tasks, `bench` for the bench (specs/108), or one task's id.
         #[arg(long)]
         only: Option<String>,
-        /// Times each long task is run (default 3); its result is the spread.
+        /// Times each long task and bench case is run (default 3); its result is the spread.
         #[arg(long)]
         times: Option<u32>,
+        /// Your own name for the run (e.g. main), shown by `sesh eval compare`.
+        #[arg(long)]
+        label: Option<String>,
     },
     /// Read the audit log (what agents did, and what was refused), or prune it.
     #[command(args_conflicts_with_subcommands = true)]
@@ -586,6 +589,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             no_scripts,
             only,
             times,
+            label,
         } => {
             let opts = eval::Options {
                 alias,
@@ -597,6 +601,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 scripts: !no_scripts,
                 only,
                 times,
+                label,
             };
             return eval_command(&dir, command, opts);
         }
