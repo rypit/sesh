@@ -3,6 +3,11 @@
 #   docker build -f deploy/sesh.Dockerfile --target stub -t sesh-stub-llm:dev .
 services:
   stub-llm:
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     image: sesh-stub-llm:dev
     environment:
       STUB_TOOLS: ${STUB_TOOLS:-on}

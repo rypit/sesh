@@ -14,6 +14,11 @@ services:
 
   # The untrusted executor: its only network holds the eval gateway (ADR 0004).
   executor-eval:
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     image: ${SESH_EXECUTOR_IMAGE:-sesh-executor:dev}
     environment:
       SESH_GATEWAY_ADDRESS: gateway-eval:7001

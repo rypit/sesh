@@ -767,7 +767,10 @@ mod tests {
         ] {
             assert!(shown.contains(part), "{part}: {shown}");
         }
-        assert_eq!(ask("essential\n").0.unwrap(), served().profile("essential").unwrap());
+        assert_eq!(
+            ask("essential\n").0.unwrap(),
+            served().profile("essential").unwrap()
+        );
         assert_eq!(ask("web,news\n").0.unwrap(), ["web", "news"]);
         assert_eq!(ask("all\n").0.unwrap(), served().features);
         assert_eq!(ask("\n").0.unwrap(), default_features(&served()));

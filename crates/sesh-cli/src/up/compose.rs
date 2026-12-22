@@ -174,6 +174,11 @@ pub(super) fn has_zim_files(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Every container's log limit, for a Compose file sesh writes (specs/107
+/// FR-009): three files of 10 MB, the oldest dropped. `compose.yaml`
+/// shares the same as its `x-logging` anchor.
+pub const LOGGING: &str = "    logging:\n      driver: json-file\n      options:\n        max-size: 10m\n        max-file: \"3\"\n";
+
 /// The Docker bridge option that gives an internal network no address on
 /// the host's side (specs/054, ADR 0052; Docker Engine 28+).
 pub const ISOLATED: &str = "com.docker.network.bridge.gateway_mode_ipv4: isolated";
@@ -250,7 +255,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     for a in agents.agents.iter().filter(|a| a.scripts) {
         let n = &a.id;
         services.push_str(&format!(
-            "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
+            "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n{LOGGING}    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
         ));
         networks.push_str(&internal_network(&format!("exec-{n}")));
         // The gateway's executor listener binds only here (#25).
@@ -260,7 +265,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     }
     if kiwix {
         services.push_str(&format!(
-            "  kiwix:\n    image: {KIWIX_IMAGE}\n    command: [\"*.zim\"]\n    volumes:\n      - ${{SESH_DATA_DIR:?}}/kiwix:/data:ro\n    networks: [search]\n    read_only: true\n    tmpfs: [/tmp]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -q -O /dev/null http://127.0.0.1:8080/\"]\n      interval: 10s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
+            "  kiwix:\n    image: {KIWIX_IMAGE}\n{LOGGING}    command: [\"*.zim\"]\n    volumes:\n      - ${{SESH_DATA_DIR:?}}/kiwix:/data:ro\n    networks: [search]\n    read_only: true\n    tmpfs: [/tmp]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -q -O /dev/null http://127.0.0.1:8080/\"]\n      interval: 10s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
         ));
     }
     let mut out = String::from(
@@ -318,7 +323,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
 /// service block, for the generated overlay.
 pub fn browser_compose_service(agent: &str) -> String {
     format!(
-        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
+        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n{LOGGING}    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
     )
 }
 

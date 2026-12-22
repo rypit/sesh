@@ -16,6 +16,14 @@
 
 name: sesh
 
+# Every container keeps at most three logs of 10 MB, the oldest dropped
+# (specs/107 FR-009), so a chatty service can't fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 # Redis, one instance per client (specs/007 research.md R3, ADR 0010):
 # each has its own password, volume and internal network shared only
 # with that client, and is on no other network.
@@ -91,6 +99,7 @@ x-proxy: &proxy
 
 services:
   postgres:
+    logging: *logging
     image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     environment:
       POSTGRES_USER: sesh
@@ -128,6 +137,7 @@ services:
 
   redis-openwebui:
     <<: *redis
+    logging: *logging
     environment:
       REDIS_PASSWORD: ${REDIS_OPENWEBUI_PASSWORD:?run sesh init}
     volumes:
@@ -136,6 +146,7 @@ services:
 
   redis-infisical:
     <<: *redis
+    logging: *logging
     environment:
       REDIS_PASSWORD: ${REDIS_INFISICAL_PASSWORD:?run sesh init}
     volumes:
@@ -143,6 +154,7 @@ services:
     networks: [infisical-redis]
 
   litellm:
+    logging: *logging
     image: ghcr.io/berriai/litellm:1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
@@ -190,12 +202,14 @@ services:
   # The router's port on the host's loopback (specs/073, ADR 0071).
   router-port:
     <<: *forwarder
+    logging: *logging
     command: ["forward", "8080", "litellm:4000"]
     ports:
       - "127.0.0.1:${SESH_ROUTER_PORT:-4000}:8080"
     networks: [router-front, router-edge]
 
   open-webui:
+    logging: *logging
     image: ghcr.io/open-webui/open-webui:v0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076
     environment:
       # Environment always wins over values stored in Open WebUI's database.
@@ -319,12 +333,14 @@ services:
   # Open WebUI's port on the host's loopback (specs/054, ADR 0052).
   webui-port:
     <<: *forwarder
+    logging: *logging
     command: ["forward", "8080", "open-webui:8080"]
     ports:
       - "127.0.0.1:${SESH_WEBUI_PORT:-3000}:8080"
     networks: [webui-front, webui-edge]
 
   gateway:
+    logging: *logging
     image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
     environment:
       SESH_GATEWAY_CONFIG: /etc/sesh/gateway.toml
@@ -406,6 +422,7 @@ services:
   # loopback port, which `infisical-port` holds only while the CLI talks
   # to Infisical (specs/067): Infisical itself has no way out (specs/054).
   infisical:
+    logging: *logging
     image: infisical/infisical:v0.167.28@sha256:05737a6b2b5893f153bd7c627abf9c3b318da0ab9dbad7352572fa3b838edf7a
     environment:
       ENCRYPTION_KEY: ${INFISICAL_ENCRYPTION_KEY:?run sesh init}
@@ -445,6 +462,7 @@ services:
   # profile keeps any other `up` from starting it.
   infisical-port:
     <<: *forwarder
+    logging: *logging
     profiles: [secret-setup]
     command: ["forward", "8080", "infisical:8080"]
     ports:
@@ -454,6 +472,7 @@ services:
   # The approval channel (specs/004 research.md R3): the gateway may only
   # publish to the person's topic, the person may only read it.
   ntfy:
+    logging: *logging
     image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
     command: ["serve", "--config", "/etc/ntfy/server.yml"]
     # Its upstream push relay, if any, only through `ntfy-out`, which
@@ -492,6 +511,7 @@ services:
   # ntfy's port on the host's loopback (specs/073, ADR 0071).
   ntfy-port:
     <<: *forwarder
+    logging: *logging
     command: ["forward", "8080", "ntfy:80"]
     ports:
       - "127.0.0.1:${SESH_NTFY_PORT:-8090}:8080"
@@ -501,6 +521,7 @@ services:
   # sets the command from sesh.toml (compose/ways-out.yaml).
   ntfy-out:
     <<: *proxy
+    logging: *logging
     command: ["proxy", "3128", "none"]
     networks: [ntfy-proxy, ntfy-egress]
 
@@ -511,6 +532,7 @@ services:
   # secrets and a read-only root; each request in its own scratch
   # directory on a tmpfs.
   converter:
+    logging: *logging
     image: ${SESH_CONVERTER_IMAGE:-sesh-converter:dev}
     environment:
       SESH_CONVERTER_SCRATCH: /tmp
@@ -535,6 +557,7 @@ services:
   # `feeds-out` (specs/073), and the internal `feeds-db` reaches Postgres.
   # Never on `default`.
   miniflux:
+    logging: *logging
     image: miniflux/miniflux:2.3.6@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf
     environment:
       # Its own login, owning only its database (specs/006 research.md R2).
@@ -578,6 +601,7 @@ services:
   # (compose/ways-out.yaml, specs/081).
   feeds-out:
     <<: *proxy
+    logging: *logging
     command: ["proxy", "3128", "public"]
     networks: [feeds-proxy, feeds-egress]
 
@@ -585,6 +609,7 @@ services:
   # internal); it reaches search engines only through `searxng-out`
   # (settings.yml's `outgoing.proxies`, specs/073).
   searxng:
+    logging: *logging
     image: searxng/searxng:2026.12.6-760026281@sha256:834fdc3d76da13e1a8e37a76209d327051d0a222ceed5a96d5e55de25fd173fa
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?run sesh init}
@@ -620,6 +645,7 @@ services:
   # specs/081).
   searxng-out:
     <<: *proxy
+    logging: *logging
     command: ["proxy", "3128", "public:brave.com", "public:duckduckgo.com", "public:wikipedia.org"]
     networks: [searxng-proxy, searxng-egress]
 

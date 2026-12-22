@@ -16,6 +16,7 @@
 //! way, so the router checks its certificate, but `router-out` forwards
 //! to the address `sesh up` found for it (specs/084, #197).
 
+use crate::up::compose::LOGGING;
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 
 use anyhow::{Context, Result, bail};
@@ -277,7 +278,7 @@ fn overlay_with(
         ),
     };
     out.push_str(&format!(
-        "  {ROUTER_OUT}:\n    image: ${{SESH_GATEWAY_IMAGE:-sesh-gateway:dev}}\n    command: [\"forward\", \"{port}\", \"{}:{port}\"]\n{extra_hosts}{networks}    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 64m\n    pids_limit: 64\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 20\n      start_period: 30s\n      start_interval: 1s\n    restart: unless-stopped\n",
+        "  {ROUTER_OUT}:\n    image: ${{SESH_GATEWAY_IMAGE:-sesh-gateway:dev}}\n{LOGGING}    command: [\"forward\", \"{port}\", \"{}:{port}\"]\n{extra_hosts}{networks}    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 64m\n    pids_limit: 64\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 20\n      start_period: 30s\n      start_interval: 1s\n    restart: unless-stopped\n",
         target
     ));
     out.push_str(&format!(
@@ -304,7 +305,7 @@ mod tests {
         // writes for the default engines.
         let y = crate::up::compose::COMPOSE_YAML;
         let line = format!(
-            "  searxng-out:\n    <<: *proxy\n    command: [\"proxy\", \"3128\", {SEARXNG_DEFAULT}]\n"
+            "  searxng-out:\n    <<: *proxy\n    logging: *logging\n    command: [\"proxy\", \"3128\", {SEARXNG_DEFAULT}]\n"
         );
         assert!(y.contains(&line), "compose.yaml's searxng-out isn't {line}");
     }

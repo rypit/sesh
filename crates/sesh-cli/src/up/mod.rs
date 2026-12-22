@@ -1808,6 +1808,56 @@ mod tests {
         }
     }
 
+    /// specs/107 T011 (FR-009): every container sesh defines, in every
+    /// Compose file it ships or writes, keeps at most three 10 MB logs.
+    #[test]
+    fn every_container_caps_its_log() {
+        let shared = "x-logging: &logging\n  driver: json-file\n  options:\n    max-size: 10m\n    max-file: \"3\"\n";
+        assert!(COMPOSE_YAML.contains(shared), "compose.yaml's anchor");
+        assert!(
+            compose::LOGGING.contains("max-size: 10m")
+                && compose::LOGGING.contains("max-file: \"3\"")
+        );
+        let mut agents = runtime_agents();
+        agents.agents[0].scripts = true;
+        agents.agents[0].features.push("browser".into());
+        let overlay = compose::generated_overlay(&agents, true);
+        let ways_out =
+            crate::ways_out::overlay(&Config::new("http://192.168.1.20:8000/v1", "m")).unwrap();
+        let mut seen = 0;
+        for (file, y) in [
+            ("compose.yaml", COMPOSE_YAML),
+            ("compose.stub.yaml", COMPOSE_STUB_YAML),
+            ("compose.relax.yaml", COMPOSE_RELAX_YAML),
+            (
+                "compose.inference.yaml",
+                crate::inference_stack::COMPOSE_INFERENCE_YAML,
+            ),
+            ("eval/compose.yaml", crate::eval::EVAL_COMPOSE),
+            ("eval/compose.router.yaml", crate::eval::EVAL_ROUTER_COMPOSE),
+            (
+                "eval/compose.scripts.yaml",
+                crate::eval::EVAL_SCRIPTS_COMPOSE,
+            ),
+            ("ways-out.yaml", ways_out.as_str()),
+            ("generated.yaml", overlay.as_str()),
+        ] {
+            for (name, block) in service_blocks(y) {
+                // Only a block that defines a container; one that only
+                // changes another file's keeps that one's log limit.
+                let defines = block.contains("    image:") || block.contains("    <<: *");
+                if !defines {
+                    continue;
+                }
+                seen += 1;
+                let ok =
+                    block.contains("    logging: *logging\n") || block.contains(compose::LOGGING);
+                assert!(ok, "{file}: {name} has no log limit");
+            }
+        }
+        assert!(seen >= 25, "{seen}");
+    }
+
     fn compose_layout(
         y: &str,
     ) -> (

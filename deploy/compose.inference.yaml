@@ -7,6 +7,11 @@ services:
   # chat and images :8001, embeddings :8002, rerank :8003. No secret,
   # no route out; only the router reaches it.
   inference:
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     image: sesh-inference:dev
     networks: [inference]
     read_only: true
