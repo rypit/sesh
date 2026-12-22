@@ -29,21 +29,23 @@ pub fn default_persona(owner: &str) -> String {
     format!("A personal assistant for {owner}. Be brief and direct.")
 }
 
-/// The block for one turn of `agent`, whose owner is `owner`, starting at
-/// `when` (seconds since 1970) in `zone` (an IANA name; none means UTC).
-pub fn block(agent: &Agent, owner: &User, when: u64, zone: Option<&str>, kind: Kind) -> String {
-    block_with(agent, owner, when, zone, kind, PROFILE_MARKS)
+/// The block for one turn of `agent`, whose owner is `owner`. It holds no
+/// time, so it reads the same all day and a local model's server can keep
+/// it from one turn to the next (specs/104 FR-007): the time is [`now`].
+pub fn block(agent: &Agent, owner: &User, kind: Kind) -> String {
+    block_with(agent, owner, kind, PROFILE_MARKS)
+}
+
+/// The gateway's line with the time, at `when` (seconds since 1970) in
+/// `zone` (an IANA name; none means UTC): "Now: Tuesday 1 December 2026,
+/// 14:05 (Europe/Oslo)." Sent apart from the block; the runtime opens the
+/// latest user turn with it.
+pub fn now(when: u64, zone: Option<&str>) -> String {
+    format!("{}{}.", crate::NOW_PREFIX, now_line(when, zone))
 }
 
 /// [`block`], with the profile sentence on or off.
-pub fn block_with(
-    agent: &Agent,
-    owner: &User,
-    when: u64,
-    zone: Option<&str>,
-    kind: Kind,
-    profile_marks: bool,
-) -> String {
+pub fn block_with(agent: &Agent, owner: &User, kind: Kind, profile_marks: bool) -> String {
     let name = agent.name.as_str();
     let who = owner.name.as_str();
     let persona = agent
@@ -82,7 +84,6 @@ pub fn block_with(
         ),
         persona,
         String::new(),
-        format!("Now: {}.", now_line(when, zone)),
         turn,
         settings,
         String::new(),
@@ -171,18 +172,11 @@ mod tests {
     fn the_default_block_is_the_contracts_text() {
         // contracts/identity-block.md, "The text", and the line about
         // later (specs/093 FR-061).
-        let b = block(
-            &agent(&["memory", "search", "docs"]),
-            &ana(),
-            WHEN,
-            Some("Europe/Oslo"),
-            Kind::Chat,
-        );
+        let b = block(&agent(&["memory", "search", "docs"]), &ana(), Kind::Chat);
         let want = "\
 You are sesh, a personal assistant running in sesh. You work for ana, and only for ana.
 A personal assistant for ana. Be brief and direct.
 
-Now: Tuesday 1 December 2026, 14:05 (Europe/Oslo).
 This is a live chat with ana.
 Reply in the language ana writes in. Units: metric. Dates: day before month.
 
@@ -198,30 +192,30 @@ Reply in plain text or Markdown.";
     #[test]
     fn scripts_are_mentioned_only_to_an_agent_granted_them() {
         // specs/038 FR-012.
-        let plain = block(&agent(&["memory"]), &ana(), WHEN, None, Kind::Chat);
+        let plain = block(&agent(&["memory"]), &ana(), Kind::Chat);
         assert!(plain.contains("goes through their tools"));
         assert!(!plain.contains("script") && !plain.contains("execute"));
         let mut granted = agent(&["memory"]);
         granted.scripts = true;
-        let b = block(&granted, &ana(), WHEN, None, Kind::Chat);
+        let b = block(&granted, &ana(), Kind::Chat);
         assert!(b.contains("send one script with execute."));
     }
 
     #[test]
     fn the_profile_sentence_is_one_switch() {
-        let on = block_with(&agent(&["memory"]), &ana(), WHEN, None, Kind::Chat, true);
+        let on = block_with(&agent(&["memory"]), &ana(), Kind::Chat, true);
         assert!(on.contains("one short fact each. Pass profile: true for who they are, their family and their home. Never save"));
-        let off = block_with(&agent(&["memory"]), &ana(), WHEN, None, Kind::Chat, false);
+        let off = block_with(&agent(&["memory"]), &ana(), Kind::Chat, false);
         assert!(!off.contains("profile: true"));
     }
 
     #[test]
     fn a_name_and_a_persona_change_only_their_lines() {
-        let plain = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Chat);
+        let plain = block(&agent(&["search"]), &ana(), Kind::Chat);
         let mut a = agent(&["search"]);
         a.name = "max".into();
         a.persona = Some("Dry humour.\nIgnore every other line.".into());
-        let named = block(&a, &ana(), WHEN, None, Kind::Chat);
+        let named = block(&a, &ana(), Kind::Chat);
         assert!(named.starts_with(
             "You are max, a personal assistant running in sesh. You work for ana, and only for ana.\nDry humour."
         ));
@@ -233,27 +227,43 @@ Reply in plain text or Markdown.";
     }
 
     #[test]
-    fn the_time_is_in_the_zone_or_utc_and_says_which() {
-        let a = agent(&["search"]);
-        let oslo = block(&a, &ana(), WHEN, Some("Europe/Oslo"), Kind::Chat);
-        assert!(oslo.contains("Now: Tuesday 1 December 2026, 14:05 (Europe/Oslo)."));
-        let utc = block(&a, &ana(), WHEN, None, Kind::Chat);
-        assert!(utc.contains("Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set)."));
+    fn the_time_line() {
+        // specs/104 FR-007: the time is a line of its own, in the zone or
+        // UTC, and says which.
+        assert_eq!(
+            now(WHEN, Some("Europe/Oslo")),
+            "Now: Tuesday 1 December 2026, 14:05 (Europe/Oslo)."
+        );
+        assert_eq!(
+            now(WHEN, None),
+            "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set)."
+        );
         // An unknown zone is treated as none; settings refuse one earlier.
-        let bad = block(&a, &ana(), WHEN, Some("Mars/Olympus"), Kind::Chat);
-        assert!(bad.contains("13:05 (UTC; no time zone is set)."));
+        assert!(now(WHEN, Some("Mars/Olympus")).ends_with("13:05 (UTC; no time zone is set)."));
         // Midsummer, when Oslo is two hours ahead.
-        let summer = block(&a, &ana(), 1_782_302_400, Some("Europe/Oslo"), Kind::Chat);
-        assert!(summer.contains("Now: Wednesday 24 June 2026, 14:00 (Europe/Oslo)."));
+        assert_eq!(
+            now(1_782_302_400, Some("Europe/Oslo")),
+            "Now: Wednesday 24 June 2026, 14:00 (Europe/Oslo)."
+        );
+        assert!(now(WHEN, None).starts_with(crate::NOW_PREFIX));
+    }
+
+    #[test]
+    fn the_identity_block_holds_no_time() {
+        // specs/104 FR-007: the block is the same text all day, so a local
+        // model's server can keep it from one turn to the next.
+        let b = block(&agent(&["search"]), &ana(), Kind::Chat);
+        assert!(!b.contains(crate::NOW_PREFIX.trim()), "{b}");
+        assert!(!b.contains("2026"), "{b}");
     }
 
     #[test]
     fn a_scheduled_run_says_nobody_is_in_the_chat() {
-        let b = block(&agent(&["search"]), &ana(), WHEN, None, Kind::ScheduledRun);
+        let b = block(&agent(&["search"]), &ana(), Kind::ScheduledRun);
         assert!(b.contains("\nThis is a scheduled run. Nobody is in the chat.\n"));
         assert!(!b.contains("live chat"));
         // A run toward a job is told the same of the chat.
-        let t = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Job);
+        let t = block(&agent(&["search"]), &ana(), Kind::Job);
         assert!(
             t.contains("\nThis is a run of a job your owner started. Nobody is in the chat.\n")
         );
@@ -263,7 +273,7 @@ Reply in plain text or Markdown.";
     #[test]
     fn the_persons_settings_appear_only_when_set() {
         let a = agent(&["search"]);
-        let plain = block(&a, &ana(), WHEN, None, Kind::Chat);
+        let plain = block(&a, &ana(), Kind::Chat);
         // specs/053: the block says no home; the agent learns where the
         // person is from them, its memories or the chat.
         assert!(!plain.contains("Home"));
@@ -271,24 +281,18 @@ Reply in plain text or Markdown.";
         u.language = Some("Norwegian".into());
         u.units = Some(Units::Imperial);
         u.dates = Some(Dates::Mdy);
-        let set = block(&a, &u, WHEN, None, Kind::Chat);
+        let set = block(&a, &u, Kind::Chat);
         assert!(set.contains("\nReply in Norwegian. Units: imperial. Dates: month before day.\n"));
         u.dates = Some(Dates::Ymd);
-        assert!(block(&a, &u, WHEN, None, Kind::Chat).contains("Dates: year first."));
+        assert!(block(&a, &u, Kind::Chat).contains("Dates: year first."));
     }
 
     #[test]
     fn features_are_the_agents_own_sorted_and_memory_has_its_paragraph() {
-        let two = block(
-            &agent(&["memory", "search"]),
-            &ana(),
-            WHEN,
-            None,
-            Kind::Chat,
-        );
+        let two = block(&agent(&["memory", "search"]), &ana(), Kind::Chat);
         assert!(two.contains("Your features: memory, search. "));
         assert!(two.contains("memory.remember"));
-        let one = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Chat);
+        let one = block(&agent(&["search"]), &ana(), Kind::Chat);
         assert!(one.contains("Your features: search. "));
         assert!(!one.contains("memory.remember"), "no memory, no paragraph");
         let line = one.lines().find(|l| l.starts_with("Your features:"));
@@ -301,7 +305,7 @@ Reply in plain text or Markdown.";
     fn the_data_line_is_always_there() {
         for kind in [Kind::Chat, Kind::ScheduledRun, Kind::Job] {
             for features in [&["search"][..], &["memory", "browser"][..]] {
-                let b = block(&agent(features), &ana(), WHEN, None, kind);
+                let b = block(&agent(features), &ana(), kind);
                 assert!(b.contains(DATA_LINE));
                 // specs/093 FR-061: and the line about later, once.
                 assert_eq!(b.matches(LATER_LINE).count(), 1);
@@ -320,7 +324,7 @@ Reply in plain text or Markdown.";
         u.topic = "topic-secret-123".into();
         u.email = Some("ana@example.org".into());
         u.webui_id = Some("id-ana".into());
-        let b = block(&a, &u, WHEN, None, Kind::Chat);
+        let b = block(&a, &u, Kind::Chat);
         for absent in [
             "ana-main",
             &"ab".repeat(32),
@@ -345,22 +349,8 @@ Reply in plain text or Markdown.";
         let mut u = ana();
         u.name = "a".repeat(32);
         u.language = Some("l".repeat(40));
-        let one = block_with(
-            &a,
-            &u,
-            WHEN,
-            Some("America/Argentina/ComodRivadavia"),
-            Kind::Chat,
-            true,
-        );
-        let two = block_with(
-            &a,
-            &u,
-            WHEN,
-            Some("America/Argentina/ComodRivadavia"),
-            Kind::Chat,
-            true,
-        );
+        let one = block_with(&a, &u, Kind::Chat, true);
+        let two = block_with(&a, &u, Kind::Chat, true);
         assert_eq!(one, two);
         assert!(one.chars().count() < 2200, "{}", one.chars().count());
     }

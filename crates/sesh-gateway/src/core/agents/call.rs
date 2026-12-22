@@ -3,7 +3,8 @@
 //! here with its execution's capability, from the agent's executor. The
 //! executor is untrusted, so everything is checked again: the capability
 //! (missing, forged, expired, revoked or used up is refused and
-//! audited), the peer's address (only the agent's own executor's; no
+//! audited, a window's first for each reason on its own and the rest as
+//! one count), the peer's address (only the agent's own executor's; no
 //! address goes into the audit log), then `Kernel::act` as that agent in
 //! the run the execution belongs to. An agent's token is not accepted in
 //! a capability's place.
@@ -88,13 +89,18 @@ impl Surface {
             e
         };
         if token {
-            let e = refused_row(Who::Core, "an agent's token on the executor port");
-            let _ = k.audit.write(&e).await;
+            let why = "an agent's token on the executor port";
+            if self.first_refusal(why).await {
+                let _ = k.audit.write(&refused_row(Who::Core, why)).await;
+            }
             return refuse(403, "agent tokens aren't accepted here");
         }
         let grant = match self.caps.use_for_call(capability) {
             Ok(g) => g,
             Err(bad) => {
+                if !self.first_refusal(bad.reason()).await {
+                    return refuse(bad.status(), bad.reason());
+                }
                 let e = refused_row(Who::Core, bad.reason());
                 return match k.audit.write(&e).await {
                     Ok(()) => refuse(bad.status(), bad.reason()),
@@ -199,6 +205,20 @@ impl Surface {
                 reply
             }
         }
+    }
+
+    /// Whether a refused token or capability is audited on its own: a
+    /// window's first for its reason. The rest are counted and written as
+    /// one row a window, as the agent port's failed logins are
+    /// (`auth.rs`); no address goes into either.
+    async fn first_refusal(&self, why: &str) -> bool {
+        let key = format!("the executor port: {why}");
+        let f = self.logins.failed(&key, std::time::Instant::now());
+        for (src, n) in f.counts {
+            let row = super::auth::failed_row(&src, Some(n), why);
+            let _ = self.kernel.audit.write(&row).await;
+        }
+        f.audit_this
     }
 
     /// Keeps the lines about the sitting (all but the label's own) for

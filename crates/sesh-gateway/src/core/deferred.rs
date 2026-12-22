@@ -637,21 +637,18 @@ pub async fn start_core_jobs(
     if let Err(e) = sched.recover().await {
         tracing::warn!(error = %e, "recovering runs at start failed");
     }
-    let started = Arc::new(AtomicBool::new(false));
     {
         let sched = sched.clone();
         sup.start(
             "scheduler",
             Arc::new(move || {
-                let (sched, started) = (sched.clone(), started.clone());
+                let sched = sched.clone();
                 Box::pin(async move {
-                    // Started again after it stopped: the background runs it
-                    // had in progress were cut off with it.
-                    if started.swap(true, Ordering::SeqCst) {
-                        let _ = sched.recover_background().await;
-                    }
+                    // Each pass starts what is due and waits for none of
+                    // it (specs/104 FR-004): a run goes on if this loop is
+                    // started again, and one that broke ends failed alone.
                     loop {
-                        sched.tick().await;
+                        sched.pass().await;
                         tokio::time::sleep(p.scheduler).await;
                     }
                 })

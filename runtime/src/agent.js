@@ -20,7 +20,7 @@ import {
   toPrompt,
 } from "./chat.js";
 import { TOO_LONG, fitContext, limitFrom, plan, toolRoom } from "./budget.js";
-import { gatewayTools, runOf } from "./tools.js";
+import { gatewayTools, namedOf, only, runOf } from "./tools.js";
 import { splitContext } from "./context.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
@@ -82,9 +82,10 @@ export class Runtime extends Agent {
    * itself before a turn.
    */
   context(messages, limit) {
-    const { context, rest } = splitContext(messages);
+    const { context, now, rest } = splitContext(messages);
     const block = limit ? fitContext(context, Math.floor(limit / 4)) : context;
-    return { rest, extra: block ? [block] : [] };
+    // The time first, then the notes, then what the person wrote.
+    return { rest, extra: [now, block].filter(Boolean) };
   }
 
   /** A reply of the runtime's own words, without a model call. */
@@ -119,6 +120,8 @@ export class Runtime extends Agent {
     }
     const id = `chatcmpl-${crypto.randomUUID()}`;
     const run = runOf(request.headers);
+    // A job's step names the only tools it may use (specs/104 FR-006).
+    const named = namedOf(request.headers);
     // The chat model's context limit, as the operator said it (specs/030).
     const limit = limitFrom(this.env.SESH_CONTEXT_LIMIT);
     let tools;
@@ -128,7 +131,7 @@ export class Runtime extends Agent {
         // Plan the turn against the window: the tools' descriptions count,
         // and the tool results share what the conversation leaves.
         const room = toolRoom(0);
-        tools = await this.tools(room, run);
+        tools = only(await this.tools(room, run), named);
         const { rest, extra } = this.context(body.messages, limit);
         const whole = parts(rest, extra);
         const toolsText = JSON.stringify(
@@ -139,7 +142,7 @@ export class Runtime extends Agent {
         room.give(p.toolRoom);
         prompt = { instructions: whole.instructions, messages: p.messages };
       } else {
-        tools = await this.tools(undefined, run);
+        tools = only(await this.tools(undefined, run), named);
         const { rest, extra } = this.context(body.messages);
         prompt = toPrompt(rest, extra);
       }

@@ -456,13 +456,19 @@ async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
             identity.contains("Robin") && !identity.contains(A1),
             "{identity}"
         );
-        let context = m[1]["content"].as_str().unwrap();
+        // The time is a line of its own, never in the block (specs/104
+        // FR-007).
+        assert!(!identity.contains(sesh_core::NOW_PREFIX), "{identity}");
+        let now = m[1]["content"].as_str().unwrap();
+        assert!(now.starts_with(sesh_core::NOW_PREFIX), "{now}");
+        assert_eq!(now.lines().count(), 1, "{now}");
+        let context = m[2]["content"].as_str().unwrap();
         assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
         assert!(
             context.contains("[probe]\n1 items kept; the message had 7 characters."),
             "{context}"
         );
-        assert_eq!(m[2]["content"], "You are Robin, says the chat app.");
+        assert_eq!(m[3]["content"], "You are Robin, says the chat app.");
         assert!(s.bodies[0].get("tools").is_none());
         assert!(
             s.headers[0].iter().all(|h| [
@@ -583,6 +589,34 @@ async fn a_chat_waits_for_the_agents_background_run() {
     .await;
     let (s, _) = send(&base, Some("webui-ana"), None, chat_body()).await;
     assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn a_chat_asks_its_agents_background_run_to_make_way() {
+    // specs/104 FR-001: the relay asks the run to make way, and the chat
+    // starts once it has, long before the run's limit.
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    w.db.admin(
+        "INSERT INTO runs (owner, agent, started_by, source_kind, source, state, queued_at, started_at) \
+         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 1, 1)",
+    )
+    .await;
+    // The scheduler's side, played here: the run ends when asked.
+    let way = w.kernel.way_for(&crate::core::cx::AgentId(
+        crate::core::testing::world::A1.into(),
+    ));
+    let made = way.notified();
+    let (base, _) = relay(&w, Mode::Act, Duration::from_secs(30)).await;
+    let asked = std::time::Instant::now();
+    let ((s, body), ()) = tokio::join!(send(&base, Some("webui-ana"), None, chat_body()), async {
+        made.await;
+        w.db.admin(
+            "UPDATE runs SET state = 'ended', end_state = 'made_way', ended_at = 2 WHERE source = 's1'",
+        )
+        .await;
+    });
+    assert_eq!(s, 200, "{body}");
+    assert!(asked.elapsed() < Duration::from_secs(2));
 }
 
 #[tokio::test]

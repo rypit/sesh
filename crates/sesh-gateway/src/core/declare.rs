@@ -1284,6 +1284,7 @@ mod tests {
                 "runs",
                 "run_entries",
                 "run_calls",
+                "operations",
                 "list_rows",
                 "deferred",
                 "card_grants",

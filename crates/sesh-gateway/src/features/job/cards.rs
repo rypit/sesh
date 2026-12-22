@@ -631,6 +631,7 @@ fn plan(t: &Texts, proven: i32) -> Vec<Step> {
         Proof::Do {
             tool: "google_calendar_add".into(),
             before: false,
+            looked: false,
         },
         Proof::Result,
     ];

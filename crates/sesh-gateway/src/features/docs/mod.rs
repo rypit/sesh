@@ -251,7 +251,8 @@ fn upload<'a>(cx: &'a mut Cx<'_>, args: Upload) -> BoxFuture<'a, Result<Outcome,
             Filed::Done(id) => {
                 return Ok(Outcome::result(
                     json!({"id": id, "title": args.title, "status": "filed"}),
-                ));
+                )
+                .made(id.to_string()));
             }
             Filed::Unreadable => return Err(client::unreadable()),
             Filed::Reading => {}

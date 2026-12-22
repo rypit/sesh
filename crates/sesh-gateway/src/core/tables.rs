@@ -11,6 +11,10 @@
 //! - `runs` and `run_entries` (contract §6) hold each run and its record,
 //!   under the owner policy; a posted run keeps no result text (a check
 //!   constraint), and only housekeeping deletes ended runs.
+//! - `operations` (specs/105) holds each change that reaches outside
+//!   sesh: whose, which run, which feature and action, a digest of the
+//!   call (never its content), its state and the provider's id, under
+//!   the owner policy; ended ones go with the runs.
 //! - `list_rows` (specs/100) holds a job's listed changes until 30 days
 //!   after their list ended, under the owner policy.
 //! - `deferred` (contract §10) holds a feature's deferred work by kind and
@@ -60,6 +64,7 @@ pub static SCHEMA: Schema = Schema {
         "runs",
         "run_entries",
         "run_calls",
+        "operations",
         "list_rows",
         "deferred",
         "card_grants",
@@ -92,6 +97,7 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE runs"),
         Rights::all("TABLE run_entries"),
         Rights::all("TABLE run_calls"),
+        Rights::all("TABLE operations"),
         Rights::all("TABLE list_rows"),
         Rights::all("TABLE deferred"),
         Rights {
@@ -217,7 +223,7 @@ CREATE TABLE runs (
   ask         text,
   follows     bigint,
   state       text NOT NULL CHECK (state IN ('queued', 'running', 'ended')),
-  end_state   text CHECK (end_state IN ('finished', 'waiting', 'limit', 'failed', 'cancelled')),
+  end_state   text CHECK (end_state IN ('finished', 'waiting', 'limit', 'made_way', 'failed', 'cancelled')),
   waiting_on  text,
   why         text,
   queued_at   bigint NOT NULL,
@@ -257,7 +263,8 @@ CREATE TABLE run_entries (
   confirms boolean NOT NULL DEFAULT false,
   digest   text,
   summary  text CHECK (summary IS NULL OR char_length(summary) <= 500),
-  ask      text
+  ask      text,
+  made     text CHECK (made IS NULL OR char_length(made) <= 200)
 );
 CREATE INDEX run_entries_run ON run_entries (run, id);
 CREATE INDEX run_entries_ask ON run_entries (ask) WHERE ask IS NOT NULL;
@@ -288,6 +295,29 @@ CREATE TABLE run_calls (
 );
 CREATE INDEX run_calls_run ON run_calls (run, id);
 REVOKE ALL ON run_calls FROM PUBLIC;
+
+-- Each change that reaches outside sesh (specs/105, ADR 0101): written
+-- and committed before the change runs, then settled. A digest of the
+-- call, never its content; the provider's id of what it made, bounded.
+-- `told`: the agent heard of an unknown outcome.
+CREATE TABLE operations (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner      text NOT NULL,
+  agent      uuid,
+  run        bigint,
+  feature    text NOT NULL,
+  action     text NOT NULL,
+  digest     text NOT NULL CHECK (char_length(digest) <= 128),
+  state      text NOT NULL CHECK (state IN ('started', 'done', 'failed', 'unknown')),
+  made       text CHECK (made IS NULL OR char_length(made) <= 200),
+  told       boolean NOT NULL DEFAULT false,
+  started_at bigint NOT NULL,
+  ended_at   bigint
+);
+CREATE INDEX operations_unknown ON operations (owner, feature, action, digest)
+  WHERE state = 'unknown';
+CREATE INDEX operations_started ON operations (state) WHERE state = 'started';
+REVOKE ALL ON operations FROM PUBLIC;
 
 -- A job's list (specs/100, ADR 0098): the changes a `do` step listed
 -- instead of making them, one row a change; the person approves them on

@@ -25,8 +25,9 @@
 //! - **What reaches the runtime**: the request without Open WebUI's tools
 //!   ([`TOOL_FIELDS`]), without any file or image part, without any
 //!   message's cards (their addresses carry secrets), with the identity
-//!   block first (`sesh_core::identity::block`), then the features'
-//!   before-a-turn context (`Kernel::before_turn`). Only the key, the
+//!   block first (`sesh_core::identity::block`), then the line with the
+//!   time (`identity::now`), then the features' before-a-turn context
+//!   (`Kernel::before_turn`). Only the key, the
 //!   body's type and what it accepts are forwarded as headers.
 //! - **What reaches the person**: the runtime's reply as a plain reply
 //!   only ([`reply`]), what was dropped audited by kind and count; the
@@ -576,6 +577,10 @@ async fn chat(
         match k.start_chat(&id, chat.as_deref()).await {
             Ok(s) => break s,
             Err(e) if e.status == 409 && tokio::time::Instant::now() < deadline => {
+                // The agent's background run makes way for its chat; asked
+                // again each time, as it may have started meanwhile
+                // (specs/104 FR-001).
+                k.make_way(&id);
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             Err(e) => {
@@ -593,13 +598,10 @@ async fn chat(
     };
     // The addresses the person wrote pass (specs/090 FR-003).
     links::note_person(&k, started.run, &body);
-    let identity = sesh_core::identity::block(
-        &record,
-        &user,
-        k.now().max(0) as u64,
-        k.settings.zone.as_deref(),
-        sesh_core::identity::Kind::Chat,
-    );
+    let identity = sesh_core::identity::block(&record, &user, sesh_core::identity::Kind::Chat);
+    // The time apart from the block, so the block reads the same all day
+    // (specs/104 FR-007): the runtime opens the person's turn with it.
+    let now = sesh_core::identity::now(k.now().max(0) as u64, k.settings.zone.as_deref());
     // Whether the person sent files or images, which never reach the
     // runtime: a hook may say what became of them.
     let attached = serde_json::from_slice::<Value>(&body)
@@ -613,7 +615,8 @@ async fn chat(
             attached,
         )
         .await;
-    let blocks: Vec<&str> = std::iter::once(identity.as_str())
+    let blocks: Vec<&str> = [identity.as_str(), now.as_str()]
+        .into_iter()
         .chain(context.as_deref())
         .collect();
     let Some(forward) = forwarded_body(&body, &blocks) else {

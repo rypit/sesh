@@ -27,7 +27,9 @@ use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
 pub use handle::{Tell, Waits};
-pub use source::{Background, Called, Due, Ended, Look, Own, Posting, RunSource, Stands, Why};
+pub use source::{
+    Background, Called, Due, Ended, Look, Own, Posting, RunSource, Stands, Tools, Why,
+};
 pub use status::{Came, Status};
 
 /// What started a run (contract §6).
@@ -93,6 +95,9 @@ pub enum End {
     Waiting(String),
     /// Past its time limit: cut short, not a failure.
     Limit,
+    /// Stopped for a chat with its agent (specs/104 FR-001): not a
+    /// failure, and nothing is posted for it.
+    MadeWay,
     Failed,
     Cancelled,
 }
@@ -103,6 +108,7 @@ impl End {
             End::Finished => "finished",
             End::Waiting(_) => "waiting",
             End::Limit => "limit",
+            End::MadeWay => "made_way",
             End::Failed => "failed",
             End::Cancelled => "cancelled",
         }
@@ -191,6 +197,7 @@ impl FromRow for Run {
                     RunState::Ended(End::Waiting(waiting_on.unwrap_or_default()))
                 }
                 (_, Some("limit")) => RunState::Ended(End::Limit),
+                (_, Some("made_way")) => RunState::Ended(End::MadeWay),
                 (_, Some("failed")) => RunState::Ended(End::Failed),
                 (_, Some("cancelled")) => RunState::Ended(End::Cancelled),
                 _ => RunState::Ended(End::Finished),
@@ -332,6 +339,8 @@ pub struct Entry {
     pub summary: Option<String>,
     /// The ask an `asked` entry waits on: its id only.
     pub ask: Option<String>,
+    /// The provider's id of what the change made, bounded (specs/105).
+    pub made: Option<String>,
 }
 
 impl FromRow for Entry {
@@ -347,6 +356,7 @@ impl FromRow for Entry {
             digest: data::col(r, "digest")?,
             summary: data::col(r, "summary")?,
             ask: data::col(r, "ask")?,
+            made: data::col(r, "made")?,
         })
     }
 }
@@ -368,7 +378,8 @@ pub fn digest(feature: &str, action: &str, args: &Value) -> String {
     ))
 }
 
-const ENTRY_COLS: &str = "run, at, feature, action, does, outcome, confirms, digest, summary, ask";
+const ENTRY_COLS: &str =
+    "run, at, feature, action, does, outcome, confirms, digest, summary, ask, made";
 
 pub(in crate::core) async fn add_entry(
     rows: &Rows<'_>,
@@ -377,7 +388,7 @@ pub(in crate::core) async fn add_entry(
 ) -> Result<(), Error> {
     rows.execute(
         "INSERT INTO run_entries (owner, run, at, feature, action, does, outcome, confirms, \
-         digest, summary, ask) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+         digest, summary, ask, made) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         &[
             &owner,
             &e.run.0,
@@ -390,6 +401,7 @@ pub(in crate::core) async fn add_entry(
             &e.digest,
             &e.summary.as_deref().map(bounded),
             &e.ask,
+            &e.made.as_deref().map(super::operations::bounded),
         ],
     )
     .await?;
@@ -404,11 +416,18 @@ pub(in crate::core) async fn settle_ask(
     outcome: &str,
     confirms: bool,
     summary: Option<&str>,
+    made: Option<&str>,
 ) -> Result<(), Error> {
     rows.execute(
-        "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4 \
+        "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4, made = $5 \
          WHERE ask = $1 AND outcome = 'asked'",
-        &[&ask, &outcome, &confirms, &summary.map(bounded)],
+        &[
+            &ask,
+            &outcome,
+            &confirms,
+            &summary.map(bounded),
+            &made.map(super::operations::bounded),
+        ],
     )
     .await?;
     Ok(())
@@ -634,6 +653,23 @@ impl Kernel {
     /// background run to end, the scheduler starts none beside any run,
     /// and the relay forwards one chat of an agent at a time), so this is
     /// the one. The newest, should there be more.
+    /// What `agent`'s background run waits on to make way for a chat.
+    pub(in crate::core) fn way_for(&self, agent: &AgentId) -> std::sync::Arc<tokio::sync::Notify> {
+        self.way
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(agent.0.clone())
+            .or_default()
+            .clone()
+    }
+
+    /// A chat with `agent` is waiting: its background run in progress, if
+    /// any, makes way (specs/104 FR-001). Nothing is kept for a run that
+    /// starts later.
+    pub fn make_way(&self, agent: &AgentId) {
+        self.way_for(agent).notify_waiters();
+    }
+
     pub async fn run_in_progress(&self, agent: &AgentId) -> Option<Run> {
         let a = self.directory.agent(&agent.0)?;
         let owner = Owner(a.owner);
@@ -796,6 +832,7 @@ impl Kernel {
     pub(in crate::core) async fn recover_runs(
         &self,
         background_only: bool,
+        agent: Option<&str>,
     ) -> Result<Vec<Run>, Error> {
         let now = self.now();
         let mut conn = self.pool.sweep().await?;
@@ -806,9 +843,9 @@ impl Kernel {
                 &format!(
                     "UPDATE runs SET state = 'ended', end_state = 'failed', why = 'interrupted', \
                      ended_at = $1 WHERE state = 'running' AND (NOT $2 OR started_by <> 'chat') \
-                     RETURNING {RUN_COLS}"
+                     AND ($3::text IS NULL OR agent::text = $3::text) RETURNING {RUN_COLS}"
                 ),
-                &[&now, &background_only],
+                &[&now, &background_only, &agent],
             )
             .await?;
         tx.commit().await?;
@@ -837,6 +874,8 @@ impl Kernel {
                 &[&before],
             )
             .await?;
+        // So are the records of what was made outside (specs/105 FR-008).
+        super::operations::prune(&tx.rows(), before).await?;
         tx.commit().await?;
         Ok(n)
     }

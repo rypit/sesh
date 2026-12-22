@@ -126,11 +126,16 @@ shapes are `contracts/core.md`; ADR 0043 holds the decisions.
 The kernel (`core/kernel/`) runs every action from every surface: it
 authorises the actor (an agent, a person on a card, the operator, the
 core), derives the owner, applies a gate only to an agent's change,
-audits a change before it acts, executes in one transaction bound to the
-owner and records. Every feature table has an `owner` column under
+audits a change before it acts, records a change that reaches outside
+before it runs and settles it after (`core/operations.rs`: done, failed
+or unknown, with the provider's id; a restart leaves it unknown and an
+agent's same call is held; ADR 0101), executes in one transaction bound
+to the owner and records. Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
 scheduler (`core/runs/`; a chat, a schedule, a job or an answer starts
-a run, one background run at a time and never during a chat's), the
+a run, one background run at a time for each agent and never during a
+chat's: a chat makes its agent's background run make way, and the
+scheduler waits on no run; ADR 0100), the
 chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
 per offered action, named `<feature>_<action>`, and, for an agent
 granted scripts, `execute` and the executor's `/call`; ADR 0044),

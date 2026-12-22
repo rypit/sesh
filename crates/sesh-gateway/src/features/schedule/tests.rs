@@ -529,6 +529,44 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
 }
 
 #[tokio::test]
+async fn a_scheduled_run_that_made_way_posts_nothing_and_waits_for_its_next_time() {
+    // specs/104 FR-003: a chat stopped it; it is no failure and tells
+    // nobody anything.
+    let s = s().await;
+    let w = &s.w;
+    let id = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    w.clock.set(START + 60);
+    s.rt.then(A1, |_| {
+        Box::pin(async {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            Ok(Reply::default())
+        })
+    });
+    let a1 = crate::core::cx::AgentId(A1.into());
+    tokio::join!(s.sched.tick(), async {
+        while s.rt.seen().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        w.kernel.make_way(&a1);
+    });
+    assert!(s.chats.posts().is_empty(), "{:?}", s.chats.posts());
+    assert_eq!(col(w, &id, "last_end").await.as_deref(), Some("made_way"));
+    assert_eq!(col(w, &id, "failures").await.as_deref(), Some("0"));
+    assert_eq!(
+        col(w, &id, "next_run_at").await,
+        Some((START + 3660).to_string())
+    );
+}
+
+#[tokio::test]
 async fn a_watched_page_runs_only_when_its_text_changes() {
     // L-RUN-020, L-RUN-021, L-CNT-020
     let s = s_with(with(json!({"pause_after": 2}))).await;

@@ -5,7 +5,10 @@
 //!   ([`RunSource`]), asked once per owner, and from the follow-up runs
 //!   an answer queued (d19). Follow-ups go first.
 //! - One background run at a time per agent, and none while that agent
-//!   has any run in progress (a chat's included).
+//!   has any run in progress (a chat's included). The core's loop starts
+//!   each on its own and waits for none ([`Scheduler::pass`]), so one
+//!   agent's long run never holds up another's (specs/104 FR-004); a
+//!   chat asks its agent's background run to make way (FR-001).
 //! - A run is started only for an agent that is still its owner's and
 //!   still granted the feature; otherwise it ends failed, the runtime is
 //!   not called, and the source is told why.
@@ -29,7 +32,7 @@ use crate::core::declare::{Feature, Words};
 use crate::core::kernel::Kernel;
 use futures_util::future::{BoxFuture, join_all};
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -62,6 +65,12 @@ pub struct RunRequest {
     /// What the features' before-a-turn hooks returned, under the core's
     /// untrusted header; empty if nothing.
     pub context: String,
+    /// The only tools the runtime offers, when named: a job's run names
+    /// its step's (specs/104 FR-005); `None` offers every tool.
+    pub tools: Option<Vec<String>>,
+    /// The gateway's line with the time (`identity::now`), apart from the
+    /// identity block (specs/104 FR-007).
+    pub now: String,
 }
 
 /// The agent's reply: its own words, posted after the core's status line.
@@ -96,6 +105,15 @@ enum Work {
     Due(Owner, &'static Feature, Due),
 }
 
+impl Work {
+    fn agent(&self) -> &str {
+        match self {
+            Work::Queued(run) => &run.agent.0,
+            Work::Due(_, _, d) => &d.agent.0,
+        }
+    }
+}
+
 pub struct Scheduler {
     pub(in crate::core) kernel: Arc<Kernel>,
     runtime: Arc<dyn Runtime>,
@@ -104,6 +122,18 @@ pub struct Scheduler {
     passing: tokio::sync::Mutex<()>,
     /// How many passes have ended.
     passed: tokio::sync::watch::Sender<u64>,
+    /// Each agent with a run the scheduler started and has not yet
+    /// settled (ended and posted), and how many of its runs have settled.
+    going: tokio::sync::watch::Sender<HashMap<String, Going>>,
+}
+
+/// An agent's runs as the scheduler sees them (specs/104 FR-004).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Going {
+    /// A run of it is in progress.
+    pub on: bool,
+    /// How many of its runs have settled.
+    pub settled: u64,
 }
 
 impl Scheduler {
@@ -114,7 +144,81 @@ impl Scheduler {
             chats,
             passing: tokio::sync::Mutex::new(()),
             passed: tokio::sync::watch::Sender::new(0),
+            going: tokio::sync::watch::Sender::new(HashMap::new()),
         }
+    }
+
+    /// How many of `agent`'s runs have settled: taken while one is in
+    /// progress, it names that run to [`Scheduler::settled_after`].
+    pub fn settled(&self, agent: &str) -> u64 {
+        self.going.borrow().get(agent).map_or(0, |g| g.settled)
+    }
+
+    /// Resolves once more than `settled` of `agent`'s runs have settled,
+    /// or at once if none of its runs is in progress.
+    pub async fn settled_after(&self, agent: &str, settled: u64) {
+        let mut seen = self.going.subscribe();
+        let _ = seen
+            .wait_for(|m| m.get(agent).is_none_or(|g| !g.on || g.settled > settled))
+            .await;
+    }
+
+    /// Marks `agent` as having a run in progress; false if it had one.
+    fn take(&self, agent: &str) -> bool {
+        self.going.send_if_modified(|m| {
+            let g = m.entry(agent.to_string()).or_default();
+            !std::mem::replace(&mut g.on, true)
+        })
+    }
+
+    /// `agent`'s run has settled.
+    fn give_back(&self, agent: &str) {
+        self.going.send_modify(|m| {
+            let g = m.entry(agent.to_string()).or_default();
+            g.on = false;
+            g.settled += 1;
+        });
+    }
+
+    /// One pass of the core's loop (specs/104 FR-004): post what waits,
+    /// and start what is due (one run per agent, none for a busy agent)
+    /// each on its own, without waiting for any. Each started run, once
+    /// ended, posts what waits. How many started.
+    pub async fn pass(self: &Arc<Self>) -> usize {
+        let work = {
+            let _one = self.passing.lock().await;
+            self.post_pending().await;
+            let work: Vec<Work> = self
+                .due_now()
+                .await
+                .into_iter()
+                .filter(|w| self.take(w.agent()))
+                .collect();
+            self.passed.send_modify(|n| *n += 1);
+            work
+        };
+        let n = work.len();
+        for w in work {
+            let (s, agent) = (self.clone(), w.agent().to_string());
+            let run = tokio::spawn({
+                let s = s.clone();
+                async move {
+                    s.start(w).await;
+                    s.post_pending().await;
+                }
+            });
+            tokio::spawn(async move {
+                if run.await.is_err() {
+                    // A run that broke the gateway's own code ends failed,
+                    // as a restart would end it; other agents' runs go on.
+                    if let Ok(cut) = s.kernel.recover_runs(true, Some(&agent)).await {
+                        s.cut_off(&cut).await;
+                    }
+                }
+                s.give_back(&agent);
+            });
+        }
+        n
     }
 
     /// How many passes have ended: taken while a pass is under way, it
@@ -140,9 +244,19 @@ impl Scheduler {
             posted: self.post_pending().await,
             ..Tick::default()
         };
-        let work = self.due_now().await;
+        let work: Vec<Work> = self
+            .due_now()
+            .await
+            .into_iter()
+            .filter(|w| self.take(w.agent()))
+            .collect();
         t.started = work.len();
-        join_all(work.into_iter().map(|w| self.start(w))).await;
+        join_all(work.into_iter().map(|w| async move {
+            let agent = w.agent().to_string();
+            self.start(w).await;
+            self.give_back(&agent);
+        }))
+        .await;
         t.posted += self.post_pending().await;
         self.passed.send_modify(|n| *n += 1);
         t
@@ -155,7 +269,10 @@ impl Scheduler {
         let mut taken: HashSet<String> = HashSet::new();
         let mut work = vec![];
         for run in self.queued().await.unwrap_or_default() {
-            if taken.contains(&run.agent.0) || self.busy(&run.owner, &run.agent).await {
+            if taken.contains(&run.agent.0)
+                || self.is_going(&run.agent.0)
+                || self.busy(&run.owner, &run.agent).await
+            {
                 continue;
             }
             taken.insert(run.agent.0.clone());
@@ -173,6 +290,7 @@ impl Scheduler {
                 for d in due {
                     if !crate::core::deferred::item_id(&d.id)
                         || taken.contains(&d.agent.0)
+                        || self.is_going(&d.agent.0)
                         || self.busy(&owner, &d.agent).await
                     {
                         continue;
@@ -183,6 +301,58 @@ impl Scheduler {
             }
         }
         work
+    }
+
+    /// The tools `run`'s source names for it (specs/104 FR-005), from the
+    /// agent's own: `None` for every tool. A source that can't answer
+    /// names none, and its own refusals stand.
+    async fn tools(&self, run: &Run, agent: &sesh_core::Agent) -> Option<Vec<String>> {
+        use super::source::{Stands, Tools};
+        let k = &self.kernel;
+        let f = run
+            .feature
+            .as_deref()
+            .and_then(|id| k.registry.iter().copied().find(|x| x.id == id))?;
+        let src = f.runs?;
+        let id = run.source.clone();
+        let tools = self
+            .with_source(&run.owner, f, move |cx| src.tools(cx, id))
+            .await
+            .unwrap_or(Tools::All);
+        let named = match tools {
+            Tools::All => return None,
+            Tools::None => return Some(vec![]),
+            Tools::Reads(named) => named,
+        };
+        let mut out = vec![];
+        for g in k.registry.iter().copied() {
+            if g.id == f.id || !agent.features.iter().any(|c| c == g.id) {
+                continue;
+            }
+            let offered = crate::core::agents::offered(&[g], agent, false);
+            for a in g.actions {
+                if !offered.iter().any(|o| o.actions.contains_key(a.id)) {
+                    continue;
+                }
+                let name = crate::core::agents::tool_name(g.id, a.id);
+                let keep = match Stands::of(a) {
+                    Stands::Read | Stands::Reads | Stands::Note => true,
+                    Stands::Bound => named.as_deref() == Some(name.as_str()),
+                };
+                if keep {
+                    out.push(name);
+                }
+            }
+        }
+        if agent.scripts {
+            out.push(crate::core::agents::EXECUTE.to_string());
+        }
+        Some(out)
+    }
+
+    /// Whether the scheduler has a run of `agent` in progress.
+    fn is_going(&self, agent: &str) -> bool {
+        self.going.borrow().get(agent).is_some_and(|g| g.on)
     }
 
     /// Whether `agent` has a run in progress.
@@ -525,13 +695,8 @@ impl Scheduler {
             run: run.id,
             owner: run.owner.clone(),
             agent: run.agent.clone(),
-            identity: sesh_core::identity::block(
-                &agent,
-                &user,
-                k.now().max(0) as u64,
-                k.settings.zone.as_deref(),
-                kind,
-            ),
+            identity: sesh_core::identity::block(&agent, &user, kind),
+            now: sesh_core::identity::now(k.now().max(0) as u64, k.settings.zone.as_deref()),
             words,
             request,
             so_far,
@@ -540,11 +705,41 @@ impl Scheduler {
                 .before_turn(&run.owner, run.id, "", false)
                 .await
                 .unwrap_or_default(),
+            tools: self.tools(run, &agent).await,
         };
         let limit = Duration::from_secs(k.settings.run_secs);
-        let ran = tokio::time::timeout(limit, self.runtime.run(&req)).await;
+        // A chat with the agent stops the run: its request to the runtime
+        // is dropped, and the runtime's turn with it (specs/104 FR-001).
+        let way = k.way_for(&run.agent);
+        let made_way = way.notified();
+        tokio::pin!(made_way);
+        made_way.as_mut().enable();
+        let ran = tokio::select! {
+            r = tokio::time::timeout(limit, self.runtime.run(&req)) => Some(r),
+            () = &mut made_way => None,
+        };
         // After the turn, before it ends: the features' hooks.
         k.after_turn(&run.owner, run.id).await;
+        let ran = match ran {
+            Some(r) => r,
+            None => {
+                // What a job listed before it made way is put to the
+                // person as one ask, as when it replies (specs/100); a
+                // change it asked for still waits for the person's yes.
+                k.close_list(run).await;
+                let id = run.id;
+                let pending = k
+                    .in_tx(&run.owner, |rows| {
+                        Box::pin(async move { super::pending_ask(&rows, id).await })
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                k.reads.forget(run.id.0);
+                let end = pending.map_or(End::MadeWay, End::Waiting);
+                return self.finish(run, end, None, "").await;
+            }
+        };
         let (end, why, text) = match ran {
             Err(_) => (End::Limit, None, String::new()),
             Ok(Err(RuntimeFailed)) => (End::Failed, Some(Why::Runtime), String::new()),
@@ -614,6 +809,7 @@ impl Scheduler {
             return;
         };
         let status = Status::of(&record);
+        let made_way = end == End::MadeWay;
         let posting = match (run.source_kind.background(), run.feature.as_deref()) {
             (None, _) => Posting::Post,
             (Some(kind), Some(feature)) => {
@@ -636,6 +832,8 @@ impl Scheduler {
             }
             (Some(_), None) => Posting::Nothing,
         };
+        // A run that made way for a chat posts nothing (FR-002, FR-003).
+        let posting = if made_way { Posting::Nothing } else { posting };
         let said = match &posting {
             Posting::Own(o) => o.body.as_deref().unwrap_or(reply),
             _ => reply,
@@ -746,15 +944,7 @@ impl Scheduler {
         let k = &self.kernel;
         k.recover().await?;
         k.recover_deferred().await?;
-        let cut = k.recover_runs(false).await?;
-        self.cut_off(&cut).await;
-        Ok(cut.len())
-    }
-
-    /// The scheduler's job started again after it stopped: the background
-    /// runs it had in progress were cut off with it. A chat's run goes on.
-    pub async fn recover_background(&self) -> Result<usize, data::Error> {
-        let cut = self.kernel.recover_runs(true).await?;
+        let cut = k.recover_runs(false, None).await?;
         self.cut_off(&cut).await;
         Ok(cut.len())
     }

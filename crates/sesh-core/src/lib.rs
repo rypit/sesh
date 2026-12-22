@@ -183,6 +183,11 @@ impl Dates {
 /// The most characters of a user's reply language.
 pub const LANGUAGE_MAX_CHARS: usize = 40;
 
+/// How the gateway's line with the time starts (specs/104 FR-007). The
+/// runtime finds that line by it and opens the latest user turn with it;
+/// its `runtime/src/context.js` holds the same text (principles.rs).
+pub const NOW_PREFIX: &str = "Now: ";
+
 /// The heading of the context the gateway adds before a turn: what each
 /// feature's before-a-turn hook returned, marked untrusted (specs/037,
 /// ADR 0043 d6). `runtime/src/context.js` holds the same text

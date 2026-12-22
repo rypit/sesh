@@ -1,5 +1,23 @@
 <!--
 Sync Impact Report
+- Version: 4.0.2 → 4.1.0 (MINOR: a principle is added; nothing is
+  weakened).
+- Added: XI. sesh knows what it did (specs/105, ADR 0101). A change that
+  reaches outside is recorded before it runs and settled after; a
+  restart leaves it unknown and the agent is told; an agent's same call
+  is held while its outcome is unknown; a job's step is proven only by
+  what establishes it was done.
+- Modified sections: none. Templates: no change.
+- Checks: `an_outside_change_is_recorded_before_it_runs_and_settled_after`,
+  `a_failed_commit_leaves_the_record_unknown`,
+  `a_restart_turns_a_started_change_unknown_and_tells_its_agent_once`,
+  `an_agents_call_like_an_unknown_one_is_held_for_a_day`
+  (`core/kernel/tests.rs`); `a_do_step_whose_tool_doesnt_confirm_needs_a_look`
+  (`features/job/proof.rs`).
+- Follow-up: asking a provider whether an unknown change was made
+  (reconcile), before sesh moves money.
+
+Previous amendment
 - Version: 4.0.1 → 4.0.2 (PATCH: wording only; no principle changes).
 - Modified: I. The control plane is the only trusted zone. Model-written
   scripts and their executor exist for every agent unless the operator
@@ -278,6 +296,23 @@ must update this constitution in the same change.
 
 *Rationale*: unverified guarantees decay.
 
+### XI. sesh knows what it did
+
+Before a change that reaches outside sesh runs, the gateway records
+that it is about to make it, durably and apart from the change itself;
+afterwards it records how it ended: made, not made, or unknown. Nothing
+in between (a failed commit, a restart) may leave sesh believing a
+change was not made when it may have been: an unknown outcome is said
+so to whoever made the call, and the same call from an agent waits
+until somebody has looked. A step of a job counts as done only on what
+establishes it: the provider's answer, or, where the tool can't show
+its effect, a look at the result. The record keeps what was done and
+its evidence, never the call's content.
+
+*Rationale*: an assistant that acts for a person must be able to say
+what it did; a change made twice, or made and then denied, is the
+worst thing it can do.
+
 ## Additional Constraints
 
 - **Platform**: the reference server is a Mac on Apple Silicon (built on
@@ -344,4 +379,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 4.0.2 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-19
+**Version**: 4.1.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-21

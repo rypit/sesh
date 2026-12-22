@@ -177,10 +177,19 @@ fn ws(c: char) -> bool {
     c.is_whitespace()
 }
 
-/// Whether `v` (spaces trimmed) names a scheme or starts as a
-/// scheme-relative address: something a browser goes off to.
+/// `v` as a browser's URL parser first takes it: leading and trailing
+/// C0 controls and spaces stripped, tabs and newlines dropped.
+fn browser_trim(v: &str) -> String {
+    v.trim_matches(|c: char| c.is_whitespace() || c <= '\u{1f}')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect()
+}
+
+/// Whether `v` (trimmed as a browser does) names a scheme or starts as
+/// a scheme-relative address: something a browser goes off to.
 pub(super) fn url_like(v: &str) -> bool {
-    let v = v.trim();
+    let v = browser_trim(v);
     if v.starts_with("//") || v.starts_with("\\\\") || v.starts_with("/\\") || v.starts_with("\\/")
     {
         return true;
@@ -203,7 +212,7 @@ pub(super) fn url_like(v: &str) -> bool {
 
 /// Whether `v` could still become [`url_like`] as more text follows.
 fn could_be(v: &str) -> bool {
-    let v = v.trim_start();
+    let v = v.trim_start_matches(|c: char| c.is_whitespace() || c <= '\u{1f}');
     if url_like(v) {
         return true;
     }
@@ -760,6 +769,26 @@ mod tests {
         ] {
             assert_eq!(values(t), Vec::<String>::new(), "{t}");
         }
+    }
+
+    #[test]
+    fn a_leading_control_character_hides_no_address() {
+        assert_eq!(
+            values("[x](\u{1}https://evil.example/?d=1)"),
+            ["\u{1}https://evil.example/?d=1"]
+        );
+        assert_eq!(
+            values("[x](\u{1f}javascript:alert(1))"),
+            ["\u{1f}javascript:alert(1)"]
+        );
+        assert_eq!(
+            values("<a href=\"\u{1}//evil.example/\">"),
+            ["\u{1}//evil.example/"]
+        );
+        assert_eq!(
+            values("[x](&#1;https://evil.example/)"),
+            ["\u{1}https://evil.example/"]
+        );
     }
 
     #[test]
