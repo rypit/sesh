@@ -54,7 +54,7 @@ written and seen failing before its code.
 ## Phase 8: Polish
 
 - [x] T022 `make check` passes locally (fmt, clippy, tests, guards)
-- [ ] T023 Push; CI green; `real` rows recorded from `household_stack`
+- [x] T023 Push; CI green; `real` rows recorded from `household_stack`
 - [x] T024 Analyze and checklist (spec kit), fixes folded in
 
 ## Dependencies
