@@ -62,7 +62,7 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 
 - [x] T050 [US5] `core/blobs.rs` tests, failing first: `a_files_bytes_are_in_the_persons_files_folder_outside_git` (scenario 1; FR-030). The root moves; specs/106's tests pass unchanged.
 - [x] T051 [US5] `core/secret_scan.rs` with gitleaks's vendored rules; tests, failing first: `a_file_with_a_key_is_kept_and_not_indexed`, `the_card_names_the_file_and_kind_never_the_value` (scenario 2; FR-031). `files.withheld`. Also: an agent reads a withheld file with each value replaced by its kind, the description's model call never sees the value, and the file isn't passed to another tool.
-- [ ] T052 [US5] The withheld card: move into secrets (the one-time form), keep unindexed, mark fine (scenarios 3, 4; FR-032). Fixtures; screenshots.
+- [x] T052 [US5] The withheld card: kept unindexed until the person marks it fine (scenarios 3, 4; FR-032). Fixtures; screenshots. The move into secrets is left out (owner, 2026-12-22: "Leave it out for now").
 
 **Checkpoint**: pull request 2 green; the owner runs the bench on the branch and compares with T009's run; the comparison goes in the pull request.
 

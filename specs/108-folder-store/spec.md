@@ -295,10 +295,10 @@ kept, unsearchable, a card says so; clearing it makes it searchable.
 2. **Given** a file whose text holds something that looks like a key,
    **When** it would be indexed, **Then** it isn't; a card tells the
    person which file and what kind of value, never the value.
-3. **Given** that card, **When** the person moves the value into
-   secrets, **Then** the value goes in through the one-time form
-   (constitution III), the file is indexed without it, and the file
-   itself is changed only on the person's yes.
+3. **Given** that card, **When** the person does nothing, **Then** the
+   file stays out of search, and an agent that reads it sees each value
+   replaced by its kind. (Moving the value into secrets is left out for
+   now, owner 2026-12-22, until a feature uses keys.)
 4. **Given** the card, **When** the person says the file is fine,
    **Then** it is indexed as it is.
 
@@ -562,9 +562,12 @@ refused while his own edit on the card works.
 - **FR-031**: Before a file is indexed, the core checks its text against
   an adopted rule set for keys, tokens and passwords. A file with a hit
   is kept and not indexed; a card names the file and the kind of value.
-- **FR-032**: The card offers: move the value into secrets (through the
-  one-time form), keep the file unindexed, or mark it fine. The file's
-  bytes change only on the person's yes.
+- **FR-032**: The card names each such file and the kinds of value found
+  in it, and offers to mark it fine; until then it stays out of search,
+  an agent reads it with each value replaced by its kind, and it isn't
+  passed to another tool. The file's bytes never change. Moving a value
+  into secrets waits for a feature that uses keys (owner, 2026-12-22:
+  "Leave it out for now").
 
 **Skills, schedules**
 

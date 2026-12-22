@@ -1286,6 +1286,23 @@ fn setup_call(mcp: &dyn Mcp, tool: &str, args: Value) -> (String, Value) {
     )
 }
 
+/// The reasons of the rows that were refused or failed, in order.
+fn refusals(rows: &[AuditEntry]) -> Vec<String> {
+    rows.iter()
+        .filter(|r| matches!(r.outcome.as_str(), "refused" | "failed"))
+        .filter_map(|r| {
+            r.reason.as_ref().map(|why| {
+                format!(
+                    "{}.{} {}: {why}",
+                    r.feature.as_deref().unwrap_or("-"),
+                    r.action.as_deref().unwrap_or("-"),
+                    r.outcome
+                )
+            })
+        })
+        .collect()
+}
+
 /// Calls one tool as the eval agent in a chat of its own, which ends
 /// after it: a task's setup, which earlier chats would have done.
 fn setup_chat(
@@ -1647,6 +1664,18 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 task.setup_asks
                     .then_some(&yes as &(dyn Fn() -> usize + Sync)),
             )
+            .map_err(|e| {
+                // What the gateway recorded of it, so a failed setup says
+                // why (its reasons hold no content, ADR 0016).
+                let why: Vec<String> = read_audit(compose, after)
+                    .map(|(rows, _)| refusals(&rows))
+                    .unwrap_or_default();
+                if why.is_empty() {
+                    e
+                } else {
+                    e.context(format!("the gateway recorded: {}", why.join("; ")))
+                }
+            })
             .with_context(|| format!("{}'s setup", task.id))?;
             std::thread::sleep(Duration::from_millis(200));
             approver.take_mismatches();

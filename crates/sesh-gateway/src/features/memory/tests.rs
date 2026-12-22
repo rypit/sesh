@@ -609,3 +609,32 @@ async fn a_files_profile_md_is_never_loaded_as_memory() {
         .unwrap_err();
     assert_eq!(e.status, 404);
 }
+
+#[tokio::test]
+async fn a_profile_add_answered_while_it_waits_is_done_in_the_same_call() {
+    // The eval's setup: the call holds while the person answers yes.
+    let w = world(REG, |s| s.hold = std::time::Duration::from_secs(10)).await;
+    let w = std::sync::Arc::new(w);
+    let (w2, channel) = (w.clone(), w.channel.clone());
+    let person = tokio::spawn(async move {
+        loop {
+            if let Some(id) = channel.all().pop() {
+                let card = w2.card("ana", "core", "ask", Some(&id), Some(A1)).await;
+                let _ = w2.draw(&card).await;
+                return w2.press(&card, "yes", json!({})).await.map(|_| ());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    });
+    let a1 = w.agent("a1", 1);
+    let r = call(
+        &w,
+        &a1,
+        "add",
+        json!({"path": "profile.md", "text": "Lives in Tromsø.\n"}),
+    )
+    .await;
+    let ran = person.await.unwrap();
+    let audit = w.db.audit_rows().await;
+    assert!(r.is_ok(), "{r:?} {ran:?} {audit:#?}");
+}

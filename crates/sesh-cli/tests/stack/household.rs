@@ -529,7 +529,7 @@ fn a_chat_end_to_end(h: &H) {
     let (out, took) = s.in_run(BEN, |m| {
         let started = std::time::Instant::now();
         let out = m.execute(
-            "async () => ({ w: await web.search({ query: \"varden beacon\" }), m: await memory.recall({ query: \"varden\" }) })",
+            "async () => ({ w: await web.search({ query: \"varden beacon\" }), m: await memory.list({}) })",
         );
         (out, started.elapsed())
     });

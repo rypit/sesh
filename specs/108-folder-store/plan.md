@@ -47,8 +47,8 @@ each.
 - **II. One way out**: agents reach the folder only through memory's,
   library's and job's actions. PASS.
 - **III. Agents never see secrets**: a file with a secret is kept out of
-  the index, so no search returns it; the value moves into secrets only
-  through the one-time form. PASS.
+  the index, so no search returns it, and an agent reads it with each
+  value replaced by its kind; it isn't passed to another tool. PASS.
 - **IV. Per-user isolation**: amended by US9 (MAJOR, T100): a person may
   share a folder by their own grant, and approve a grantee's agent's
   change to it under `ask`; nothing else is shared. Grants are
