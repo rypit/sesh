@@ -58,16 +58,15 @@ Found and fixed:
   show "none of the five". Both now say four left out, the converter
   kept.
 - **Underspecified** (FR-008, plan D5): the plan made Personal the
-  setup's default; the spec now says so.
+  setup's default, which would have granted Gmail, Calendar and
+  Contacts, grant features specs/048 FR-008 keeps out of the offered
+  answer. The default stays as specs/048 has it; the spec and plan
+  now say so.
 - **Coverage gap** (FR-011): no task checked Miniflux's database is
   still made when Miniflux is left out; T005 now does.
 
 Noted, not changed:
 
-- Setup's default was every feature but the grant features. Personal
-  includes Gmail, Calendar and Contacts, which are grant features, so
-  the default now grants them too; the person still connects each
-  account. Listed in the PR as a choice for the owner.
 - Profile membership (spec clarification) is a judgement against
   Astra's table: web and files in Personal, jobs in Personal. Listed in
   the PR as a choice for the owner.

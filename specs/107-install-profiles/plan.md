@@ -97,8 +97,9 @@ optional service (the old behaviour) and says so in its detail.
 optional when `--profile` is given. The grant is the profile's
 features, then the named ones, de-duplicated in registry order.
 `setup.rs` `features()` shows each profile with the features it adds
-and accepts `essential`, `personal`, `complete`, `all` or a list; its
-offered default becomes `personal`.
+and accepts a profile's name, `all` or a list; the answer it offers on
+Enter is unchanged (every feature that needs no grant, specs/048
+FR-008), since Personal holds grant features.
 
 ### D6. Log limits (FR-009)
 

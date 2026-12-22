@@ -446,12 +446,27 @@ fn features(io: &mut Io, served: &Served) -> Result<Vec<String>> {
             served.grants.join(", ")
         ))?;
     }
+    // specs/107: the install profiles, each with what it adds.
+    let mut before: Vec<String> = vec![];
+    for (i, (name, fs)) in served.profiles.iter().enumerate() {
+        let adds: Vec<&str> = fs
+            .iter()
+            .filter(|f| !before.contains(f))
+            .map(String::as_str)
+            .collect();
+        let verb = if i == 0 { "" } else { " adds" };
+        io.say(&format!("  {name}{verb}: {}", adds.join(", ")))?;
+        before = fs.clone();
+    }
     io.ask_checked(
-        "What it may use (names with commas, or `all`)",
+        "What it may use (a profile, names with commas, or `all`)",
         Some(&offered.join(",")),
         |a| {
             if a == "all" {
                 return Ok(served.features.clone());
+            }
+            if let Some(fs) = served.profile(a) {
+                return Ok(fs.to_vec());
             }
             let mut out: Vec<String> = vec![];
             for f in a.split(',').map(str::trim).filter(|f| !f.is_empty()) {
@@ -725,6 +740,37 @@ mod tests {
         };
         let plan = plan(dir, &mut io, http, &served(), opts, env);
         (plan, String::from_utf8(out).unwrap())
+    }
+
+    /// specs/107 T010 (FR-008): the features question shows the three
+    /// profiles, each with what it adds, and takes a profile's name; a
+    /// list and `all` are taken as before, and Enter keeps today's answer.
+    #[test]
+    fn the_features_question_offers_the_profiles() {
+        let ask = |answer: &str| {
+            let mut input = answer.as_bytes();
+            let mut out = Vec::new();
+            let mut io = Io {
+                input: &mut input,
+                out: &mut out,
+            };
+            let got = features(&mut io, &served());
+            (got, String::from_utf8(out).unwrap())
+        };
+        let (got, shown) = ask("personal\n");
+        assert_eq!(got.unwrap(), served().profile("personal").unwrap());
+        for part in [
+            "essential: memory, library, weather, places, directions, schedule",
+            "personal adds: web, files, browser, job, google_calendar, google_mail, google_contacts",
+            "complete adds: news, google_docs, google_sheets, google_slides",
+            "(a profile, names with commas, or `all`)",
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        assert_eq!(ask("essential\n").0.unwrap(), served().profile("essential").unwrap());
+        assert_eq!(ask("web,news\n").0.unwrap(), ["web", "news"]);
+        assert_eq!(ask("all\n").0.unwrap(), served().features);
+        assert_eq!(ask("\n").0.unwrap(), default_features(&served()));
     }
 
     /// The whole of a first run's answers: Enter wherever one is offered.

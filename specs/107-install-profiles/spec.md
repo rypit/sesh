@@ -197,7 +197,8 @@ through its service; it is refused with that reason.
   the union; an unknown profile fails and writes nothing.
 - **FR-008**: `sesh setup` MUST offer the three profiles for an agent's
   features, saying what each adds, and keep taking a list or `all`;
-  the answer it offers on Enter is Personal.
+  the answer it offers on Enter stays every feature that needs no
+  account connected first (specs/048 FR-008).
 - **FR-009**: Every service in every Compose file sesh ships or writes
   MUST cap its log at three files of 10 MB.
 - **FR-010**: Rotating a secret whose readers no agent's features need
