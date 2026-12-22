@@ -1356,6 +1356,11 @@ fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
                 "{name} doesn't keep Claude to its tools without a shell"
             )),
         }
+        // The tree here is what Claude wrote, beside an identity token: a
+        // toolchain it could name has no place in this job.
+        if body.contains("rustfmt") || body.contains("cargo fmt") {
+            found.push(format!("{name} formats what Claude wrote beside Claude"));
+        }
         // A run ends with Claude's turn: a helper left in the background
         // is cut off with its results unwritten.
         let helpers = tools.is_some_and(|t| t.split(',').any(|t| t.trim() == "Agent"));
@@ -1378,6 +1383,23 @@ fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
     }
     if !workflow.contains("actions/workflows/ci.yml/dispatches") {
         found.push("leaves a fix's ci unrun".to_string());
+    }
+    // Claude has no shell, so the job that pushes a fix formats it, after
+    // the patch is checked and applied, and checks it again before the
+    // push.
+    let formatted = jobs(workflow).into_iter().any(|(_, body)| {
+        let at = |s: &str| body.find(s);
+        let (Some(applied), Some(fmt), Some(push)) = (
+            at("git apply --index"),
+            at("xargs -0 -r rustfmt"),
+            at("git push origin"),
+        ) else {
+            return false;
+        };
+        applied < fmt && fmt < push && body[fmt..push].contains("scripts/vulnhunter.py check-patch")
+    });
+    if !formatted {
+        found.push("pushes a fix it didn't format and check again".to_string());
     }
     found
 }
@@ -1482,6 +1504,22 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
     assert_eq!(
         vulnhunter_workflow_breaks(&planted),
         vec!["is started by a pull request"]
+    );
+    let planted = workflow.replace("xargs -0 -r rustfmt", "xargs -0 -r true");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["pushes a fix it didn't format and check again"]
+    );
+    let planted = workflow.replacen(
+        "      - name: Say how Claude's run went\n        if: always() && steps.claude.outcome != 'skipped'\n        env:\n          EXECUTION_FILE",
+        "      - run: cargo fmt --all\n      - name: Say how Claude's run went\n        if: always() && steps.claude.outcome != 'skipped'\n        env:\n          EXECUTION_FILE",
+        2,
+    );
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b == "fix formats what Claude wrote beside Claude"),
+        "{planted}"
     );
 }
 

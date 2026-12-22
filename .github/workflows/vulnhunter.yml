@@ -396,6 +396,20 @@ jobs:
           fi
           python3 -I scripts/vulnhunter.py check-patch --patch "$dir/patch.diff"
           git apply --index "$dir/patch.diff"
+          # Claude has no shell, so nothing formatted its fix. rustfmt
+          # does it here, with the toolchain main's rust-toolchain.toml
+          # names (a fix may not touch it), on the Rust files the patch
+          # changes; it runs none of their code. A file it can't parse is
+          # pushed as written, for ci to say so. The formatted change is
+          # checked again before it is pushed.
+          rustup show active-toolchain || rustup toolchain install
+          edition=$(sed -n 's/^edition = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          git diff --cached --name-only -z --diff-filter=d -- '*.rs' \
+            | xargs -0 -r rustfmt --edition "$edition" \
+            || echo "#$ISSUE: rustfmt couldn't format the fix" >> "$GITHUB_STEP_SUMMARY"
+          git add -u
+          git diff --cached --binary > "$dir/formatted.diff"
+          python3 -I scripts/vulnhunter.py check-patch --patch "$dir/formatted.diff"
           python3 -I scripts/vulnhunter.py pr --issue "$ISSUE" --dir "$dir"
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
