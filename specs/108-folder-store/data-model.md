@@ -30,7 +30,6 @@ migration, ADR 0043 d30).
 | Key | Default | Feature |
 | --- | --- | --- |
 | `profile_max_words` | 300 | memory |
-| `index_max_lines` | 100 | memory |
 | `profile_max_facts`, `profile_max_chars` | removed | memory |
 
 ## Audit rows

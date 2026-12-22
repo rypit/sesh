@@ -88,8 +88,8 @@ each.
   (R4).
 - **D4 Forget**: history rewrite from the first version holding the
   text, then deletion of the replaced loose objects (R3).
-- **D5 Pre-turn order**: profile, recall, index, cut from the end within
-  4,000 characters.
+- **D5 Pre-turn order**: profile, recall, the memory file names (made by
+  the core), cut from the end within 4,000 characters.
 - **D6 Files**: `core/blobs.rs` keeps its interface; its root becomes the
   person's `files/`; the secrets check runs before `cx.index.put` for
   files.
@@ -128,15 +128,14 @@ Settled 2026-12-22:
   make another person's agents ask the owner.
 - Any folder can be shared, `memory/` included.
 - Schedules say when in systemd's calendar format (research R8).
+- No index.md: the core lists the memory file names before each turn;
+  the 4,000-character limit stays.
 
 Open:
 
-1. **index.md is cut first** when the pre-turn text is full, since recall
-   finds the same files; and the 4,000-character limit stays unless the
-   bench shows recall needs more.
-2. **Pull requests**: four, benchmark first (Delivery); or fewer, larger
+1. **Pull requests**: four, benchmark first (Delivery); or fewer, larger
    ones.
-3. **plans/ stays read-only to agents**, against the default that a
+2. **plans/ stays read-only to agents**, against the default that a
    person's agents write everything, because a job's step counts as done
    only by the gateway's record.
 

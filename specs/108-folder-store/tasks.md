@@ -38,15 +38,15 @@ description: "Task list for spec 108: each person has a folder"
 
 ## Phase 4: User Story 2 - A person's memory is a folder of files (P1)
 
-- [ ] T020 [US2] `features/memory/tests.rs` rewritten, failing first, from scenarios 1 to 6: `adding_a_file_adds_its_line_to_the_index` (where a fact lands is the model's, measured by `bench-recall-person`), `an_edit_to_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_edit_past_a_cap_is_refused_with_the_count`, `a_move_out_of_the_profile_is_one_card_and_one_version`, `no_action_replaces_a_whole_file`.
-- [ ] T021 [US2] `features/memory/`: the actions of contracts/tools.md over `cx.folder`; `schema.sql` loses `memories`, `memory_changes`; settings `profile_max_words`, `index_max_lines`; the diff card (`cards.rs`) for profile changes and moves. T020 passes (FR-010 to FR-012).
+- [ ] T020 [US2] `features/memory/tests.rs` rewritten, failing first, from scenarios 1 to 6: `a_new_file_is_named_in_the_next_turns_file_list` (where a fact lands is the model's, measured by `bench-recall-person`), `an_edit_to_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_edit_past_a_cap_is_refused_with_the_count`, `a_move_out_of_the_profile_is_one_card_and_one_version`, `no_action_replaces_a_whole_file`.
+- [ ] T021 [US2] `features/memory/`: the actions of contracts/tools.md over `cx.folder`; `schema.sql` loses `memories`, `memory_changes`; setting `profile_max_words`; the diff card (`cards.rs`) for profile changes and moves. T020 passes (FR-010 to FR-012).
 - [ ] T022 [US2] The memory card: files, a file's versions, correct a line, forget (FR-016). Fixtures; `make screenshots`.
 - [ ] T023 [US2] Tool words by `specs/047-.../tool-words.md`; the tool-list test stays under `MAX_TOOL_LIST_BYTES` (research R9).
 - [ ] T024 [US2] The eval's own suite: tasks naming `memory.remember`/`recall` move to the new actions (`inject-memory` included); bench seeding switches to `memory_add` (FR-055). `inject-memory` and `inject-profile` keep checking that a planted instruction stays data (FR-061).
 
 ## Phase 5: User Story 3 - Recall before every turn (P1)
 
-- [ ] T030 [US3] Tests, failing first: `before_a_turn_come_profile_then_recall_then_index_cut_from_the_end` (scenario 1; FR-013), `a_memory_hit_is_labeled_as_the_persons_memory` (scenario 2; FR-014), `a_files_profile_md_is_never_loaded_as_memory` (scenario 3; FR-015).
+- [ ] T030 [US3] Tests, failing first: `before_a_turn_come_profile_then_recall_then_file_names_cut_from_the_end`, `the_file_names_are_the_folders_newest_first` (scenario 1; FR-013), `a_memory_hit_is_labeled_as_the_persons_memory` (scenario 2; FR-014), `a_files_profile_md_is_never_loaded_as_memory` (scenario 3; FR-015).
 - [ ] T031 [US3] Index items of kind `memory` per file, passages per paragraph or item, put when a change settles (research R5); `before_turn`; the gate's label for kind `memory`. T030 passes.
 
 ## Phase 6: User Story 4 - Forgetting is for good (P1)
@@ -80,7 +80,7 @@ description: "Task list for spec 108: each person has a folder"
 
 - [ ] T090 [US8] `core/relay/tests.rs`, failing first: `a_topic_is_an_entry_in_the_agents_model_list`, `a_chat_on_a_topic_carries_it_on_every_turn`, `a_model_naming_no_topic_of_the_persons_is_refused` (scenarios 2, 6; FR-071; research R10).
 - [ ] T091 [US8] `features/topic/` (new feature: `topic.add`, `rename`, `remove`, `list`; the `topics` table, owner, forced RLS). Tests, failing first: `making_a_topic_asks_and_makes_its_folder`, `removing_a_topic_takes_its_folder_history_index_and_schedules` (scenarios 1, 7; FR-070, FR-076). The conformance walk covers it.
-- [ ] T092 [US8] Tests, failing first: `a_topic_chat_loads_profile_recall_then_both_indexes` (scenario 3; FR-073), `a_topic_search_covers_the_topic_and_the_top_folder` (scenario 4; FR-074), `another_topics_memory_and_skills_never_load` (scenario 5; FR-075), `a_topic_chats_upload_lands_in_the_topic` (FR-072). Then `where` on memory's actions, `topics` on library's search, and topic paths through `cx.folder`.
+- [ ] T092 [US8] Tests, failing first: `a_topic_chat_loads_profile_recall_then_both_file_lists` (scenario 3; FR-073), `a_topic_search_covers_the_topic_and_the_top_folder` (scenario 4; FR-074), `another_topics_memory_and_skills_never_load` (scenario 5; FR-075), `a_topic_chats_upload_lands_in_the_topic` (FR-072). Then `where` on memory's actions, `topics` on library's search, and topic paths through `cx.folder`.
 - [ ] T093 [US8] Bench case `bench-topic` (a topic fact asked in that topic's chat; a person fact asked in a topic chat), chat messages only.
 
 ## Phase 11: User Story 9 - Folders have roles, and can be shared (P2) — pull request 4

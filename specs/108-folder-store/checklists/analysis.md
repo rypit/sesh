@@ -42,20 +42,20 @@ can't be met (T020), a removed topic's open chat and a repeated name
    build's own save action, as `inject-memory` does today.
 2. **Pre-turn size** (high): main adds at most 4,000 characters; a full
    profile.md and index.md together pass that, which would grow every
-   turn's text.
-   FR-013 now orders profile, recall, index and cuts from the end; plan
-   choice 6 asks the owner.
+   turn's text. Settled by the owner dropping index.md: FR-013 now adds
+   the profile, recall, then the file names, cut from the end.
 3. **A test of model behavior in a gateway test** (medium): "a fact
    about dad lands in his file" is the model's choice; the gateway test
-   now checks the index line, and `bench-recall-person` measures the rest.
-4. **index.md line** (medium): `memory.add` had no way to say what the
-   new file is about; it takes `line`.
+   now checks the file list, and `bench-recall-person` measures the rest.
+4. **index.md** (medium): first fixed by giving `memory.add` a `line`;
+   then the owner dropped index.md (2026-12-22), and the core lists the
+   file names instead.
 5. **Uncovered edge cases** (medium): a full volume and a forget whose
    text is in two files gained tests (T013, T042).
 
 ## Findings, left for the owner
 
-- The three open choices in plan.md.
+- The two open choices in plan.md.
 - Settled 2026-12-22: no bars, no baseline, no CI bench group (the
   owner: measure for comparison only).
 

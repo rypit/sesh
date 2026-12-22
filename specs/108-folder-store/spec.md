@@ -107,6 +107,9 @@ plan.
   asks the owner, as FR-012, FR-041 and FR-042 say. `plans/` stays
   read-only to agents (proposed), since a job's step counts as done only
   by the gateway's record.
+- Q: Is there an `index.md`? → A: No (owner, 2026-12-22: "Why do we
+  need index.md", then "Replace it"). The core lists the memory files'
+  names before each turn instead: always right, kept by nobody.
 - Q: How does a schedule file say when? → A: systemd's calendar
   format (owner, 2026-12-22: "systemd calendar"), e.g. `Mon..Fri 07:00`,
   with a `tz:` line.
@@ -154,8 +157,8 @@ each measure with both values and the difference.
 
 The person's agent keeps what it learns as small Markdown files in the
 person's `memory/` folder: `profile.md` (who they are, about 300 words at
-most), `index.md` (one line for each other memory file, about 100 lines
-at most), and files such as `people/dad.md`. The agent reads a file,
+most) and files such as `people/dad.md`. There is no index file: sesh
+lists the memory files' names itself. The agent reads a file,
 then changes it with small find-and-replace edits that name the version
 it read. A change to `profile.md` waits for the person's yes on a diff
 card. The person sees their memory as files on a card, can correct and
@@ -165,15 +168,15 @@ forget, and every change is a version they can look back through.
 what the benchmark's recall cases measure.
 
 **Independent Test**: an agent saves a fact about the person's dad; a
-`people/dad.md` exists with it, `index.md` lists the file, a version is
-recorded, and another person's agent can neither read nor name it.
+`people/dad.md` exists with it, the next turn's file list names it, a
+version is recorded, and another person's agent can neither read nor name it.
 
 **Acceptance Scenarios**:
 
 1. **Given** a fact about someone in the person's life, **When** the
    agent saves it, **Then** it lands in that person's file under
-   `memory/people/` (made if new) and `index.md` gains or keeps one line
-   for the file.
+   `memory/people/` (made if new), and the file list before the next
+   turn names it.
 2. **Given** a file the agent read at version A that has since become B,
    **When** the agent sends an edit naming A, **Then** the edit is
    refused with B's text and nothing is written.
@@ -181,8 +184,8 @@ recorded, and another person's agent can neither read nor name it.
    chat, **Then** a diff card asks the person; it is written only on
    their yes. In a schedule's or job's run it is refused, as profile
    changes are today (specs/062).
-4. **Given** an edit that would take `profile.md` past about 300 words
-   or `index.md` past about 100 lines, **When** it is sent, **Then** it
+4. **Given** an edit that would take `profile.md` past about 300 words,
+   **When** it is sent, **Then** it
    is refused with how far over it is; the agent moves detail into a
    memory file and leaves a pointer, and the person sees the whole move
    as one diff card.
@@ -196,9 +199,10 @@ recorded, and another person's agent can neither read nor name it.
 
 ### User Story 3 - Recall finds the person's memory before every turn (Priority: P1)
 
-Before each turn the core gives the agent `profile.md`, `index.md` and
-what a library search of the person's memory folder finds for the
-message, labeled as the person's own memory. The agent can search more
+Before each turn the core gives the agent `profile.md`, what a library
+search of the person's memory folder finds for the message, and the
+names of the person's memory files (made by sesh, not kept by the
+agent), labeled as the person's own memory. The agent can search more
 through the library. A saved web page or mail can never pass itself off
 as the person's memory.
 
@@ -213,9 +217,9 @@ context shows it under the memory label.
 **Acceptance Scenarios**:
 
 1. **Given** a turn, **When** it starts, **Then** the profile, the memory
-   search's hits and the index lines come, in that order, labeled as the
-   person's own memory, within memory's pre-turn limit (4,000 characters
-   today); what doesn't fit is cut from the end, so the index goes
+   search's hits and the memory file names come, in that order, labeled
+   as the person's own memory, within memory's pre-turn limit (4,000
+   characters today); what doesn't fit is cut from the end, so names go
    before recall and recall before the profile.
 2. **Given** a library search, **When** it returns a hit from the memory
    folder, **Then** the hit is labeled as the person's memory; a hit
@@ -376,8 +380,8 @@ does load the person's profile.
    on every turn.
 3. **Given** a topic chat's turn, **When** it starts, **Then** the
    person's `profile.md`, recall over the topic's and the person's
-   memory, the topic's `index.md` and the person's `index.md` come, in
-   that order, within the same 4,000 characters.
+   memory, and the names of the topic's and the person's memory files
+   come, in that order, within the same 4,000 characters.
 4. **Given** a library search in a topic chat, **When** it doesn't say
    where, **Then** it searches the topic and the person's top folder;
    other topics only when it names them.
@@ -509,17 +513,19 @@ refused while his own edit on the card works.
   actions go; memory's actions read, search, add and edit files in
   `memory/` (contracts/tools.md).
 - **FR-011**: `profile.md` is at most `profile_max_words` (default 300)
-  words and `index.md` at most `index_max_lines` (default 100) lines; an
-  edit past either is refused with the count.
+  words; an edit past it is refused with the count. There is no
+  `index.md` (owner, 2026-12-22: "Replace it").
 - **FR-012**: In a chat, an agent's change to `profile.md` asks the
   person on a diff card; in a schedule's or job's run it is refused. The
   edits that move detail out of `profile.md` and add a pointer are shown
   as one card and written as one version.
 - **FR-013**: Before each turn the core adds `profile.md`, the memory
-  folder's search hits for the message and `index.md`, in that order,
-  under the memory label, within memory's pre-turn limit (`max_chars`,
-  4,000 characters today), cutting from the end. index.md is the backup
-  to the search, as the Doc says, so it is cut first.
+  folder's search hits for the message, and the names of the memory
+  files (paths only, most recently changed first, generated by the core
+  from the folder), in that order, under the memory label, within
+  memory's pre-turn limit (`max_chars`, 4,000 characters today), cutting
+  from the end. The names tell the agent what it can open when search
+  misses; nobody keeps them.
 - **FR-014**: Library hits from `memory/` carry the memory label; hits
   from anywhere else carry their own kind's.
 - **FR-015**: Memory and skills load only from their own folders; a
@@ -625,8 +631,8 @@ it sets no pass bar and fails nothing.
   its `skills/`; a schedule made there in its `schedules/`, posting to
   the chat it was made in.
 - **FR-073**: A topic chat's pre-turn text is the person's profile,
-  recall over the topic's and person's memory, the topic's index, then
-  the person's, cut from the end within 4,000 characters.
+  recall over the topic's and person's memory, then the topic's and the
+  person's memory file names, cut from the end within 4,000 characters.
 - **FR-074**: `library.search` in a topic chat searches the topic and the
   person's top folder unless it names other topics; in the main chat,
   everything of the person's.
@@ -696,8 +702,7 @@ it sets no pass bar and fails nothing.
 - **Text file**: a path in a versioned folder, its current version, its
   versions (who, where, when).
 - **Change intent**: the core's record of a file change in flight.
-- **Memory file**: `profile.md`, `index.md` or another file under
-  `memory/`.
+- **Memory file**: `profile.md` or another file under `memory/`.
 - **Skill**: `skills/<name>.md`, a saved plan.
 - **Schedule file**: front matter (when or watch, tz, run) and body.
 - **Topic**: a slug and a name, its folder, its picker entry.
@@ -729,8 +734,7 @@ comparison and decides whether the branch is ready.
   again on the main of the day before merge.
 - The runtime's turn budget (`runtime/src/budget.js`) is unchanged, and
   memory's pre-turn limit stays 4,000 characters unless the benchmark
-  shows recall needs more; a full profile.md (~1,800 characters) and a
-  full index.md (~5,000) together can't fit, which is why the index is
-  cut first.
+  shows recall needs more; a full profile.md is about 1,800 characters,
+  and the file names a few hundred.
 - One household, a few people, each with hundreds of memory lines, not
   millions.

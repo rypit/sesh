@@ -7,7 +7,6 @@
   .git/              history of the text folders (loose objects, no reflog)
   memory/
     profile.md       loaded every turn, <= profile_max_words (300) words
-    index.md         one line per other memory file, <= index_max_lines (100)
     people/<name>.md
     <subject>.md
   files/             specs/106's bytes, one file per file id; outside git
@@ -25,7 +24,7 @@ of the SHA-256 of the owner's id). No path names the owner.
 - Relative to one top folder the action allows (`memory/`, `skills/`,
   `schedules/`; `plans/` and `files/` only to the core).
 - Segments of `[a-z0-9_-]{1,48}`, at most four, the last ending `.md`;
-  `index.md` and `profile.md` only at `memory/`'s top.
+  `profile.md` only at `memory/`'s top.
 - No `..`, no absolute path, no link followed; checked before the disk.
 
 ## Versions
