@@ -64,7 +64,7 @@ written and seen failing before its code.
 - [x] T027 Files tests read the bytes from the volume; a removed file's bytes go; bytes with no entry are removed by housekeeping after an hour
 - [x] T028 `store.rs` and `schema.sql`: `files_bytes` goes; the entry keeps size and hash; `actions.rs`, `read.rs` and the `FileSource` use `cx.files`
 - [x] T029 `deploy/compose.yaml` (volume `gateway-data` at `/var/lib/sesh/files`), `sesh.Dockerfile` (the folder, owned by the gateway's user), the backup's tests (the gateway paused while its volume is copied)
-- [ ] T030 ADR 0102, the architecture document, `make check`, push, CI green
+- [x] T030 ADR 0102, the architecture document, `make check`, push, CI green
 
 ## Dependencies
 
