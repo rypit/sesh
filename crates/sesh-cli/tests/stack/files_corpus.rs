@@ -139,21 +139,29 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
             }
         }
     }
-    let mut list = Value::Null;
-    wait_until(
-        300,
-        "specs/103: every file of the corpus read or not",
-        || {
-            list = result(&s.call(agent, "files_list", json!({})));
-            list.as_array().is_some_and(|a| {
-                a.len() >= sent.len()
-                    && a.iter().all(|f| {
-                        let st = f["status"].as_str().unwrap_or_default();
-                        st != "not read yet" && !st.starts_with("reading:")
-                    })
-            })
-        },
-    );
+    let mut list;
+    // Waits for every file to be read or not; on a time-out, says what
+    // the list showed last, so a stuck file is named.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        list = result(&s.call(agent, "files_list", json!({})));
+        let done = list.as_array().is_some_and(|a| {
+            a.len() >= sent.len()
+                && a.iter().all(|f| {
+                    let st = f["status"].as_str().unwrap_or_default();
+                    st != "not read yet" && !st.starts_with("reading:")
+                })
+        });
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out after 300 s: specs/103: every file of the corpus read or not; {} sent, the list showed: {list}",
+            sent.len()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
     let entries = list.as_array().cloned().unwrap_or_default();
     let mut ids: Vec<(String, String)> = vec![];
     for r in &sent {
