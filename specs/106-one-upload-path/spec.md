@@ -260,9 +260,9 @@ they declared are gone from the stack.
 
 ## Assumptions
 
-- Bytes live in the gateway's Postgres database, under row-level
-  security, up to the 25 MB file limit that holds today (plan decision
-  2, the lean).
+- Bytes live on the gateway's own volume, one folder for each owner,
+  with each file's entry in Postgres under row-level security, up to the
+  25 MB file limit that holds today (the owner's answer, 2026-12-22).
 - Paperless is removed with no migration (0 active users; ADR 0043 d30).
 - Place names for coordinates (an offline city list), a searchable PDF
   copy, conversions and edits, and a person's files card are later
@@ -284,8 +284,8 @@ the owner to overturn on the pull request:
 
 - Q: Paperless: drop it or keep it as an optional archive? → A: Drop it
   (decision 1).
-- Q: Where do the bytes live? → A: Postgres, under row-level security
-  (decision 2).
+- Q: Where do the bytes live? → A: ~~Postgres, under row-level security
+  (decision 2)~~; the owner chose a volume (session below).
 - Q: The reader: sesh-built, or Gotenberg plus a reader? → A: sesh-built,
   one component (decision 4), in Rust, using Tesseract, Poppler, ExifTool
   and libheif inside it.
@@ -309,7 +309,17 @@ default, none needing the owner before the build:
 - Q: What does a file being read look like to the agent? → A: Its state
   is "reading", with the pages read of the pages it has, and its text so
   far.
-- Q: Does the backup grow? → A: Yes: the bytes are in the gateway's
-  database, which `sesh backup` already archives; nothing new to back up.
+- Q: Does the backup grow? → A: Yes: the bytes are on the gateway's
+  volume, which `sesh backup` archives as it does every data volume,
+  with the gateway paused while it is copied.
 - Q: Is a file's hash kept? → A: Yes, its SHA-256, so the same photo sent
   twice can be told later; nothing de-duplicates in this spec.
+
+### Session 2026-12-22, the owner on the pull request
+
+- Q: Are binaries stored in Postgres? Keep them there or move them to a
+  volume? → A: Move to a volume (RJ, 12:14 AM ET). Each file's bytes
+  live on the gateway's own volume, in a folder for its owner; its
+  entry, state, facts and text stay in Postgres under row-level
+  security. The database and its dumps stay small; the volume is backed
+  up and restored like every other data volume.

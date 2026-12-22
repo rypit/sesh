@@ -57,6 +57,15 @@ written and seen failing before its code.
 - [x] T023 Push; CI green; `real` rows recorded from `household_stack`
 - [x] T024 Analyze and checklist (spec kit), fixes folded in
 
+## Phase 9: Bytes on a volume (the owner's answer, 2026-12-22)
+
+- [x] T025 Tests in `core/blobs.rs`: save, load and drop by owner and id; another owner's folder finds nothing; an id or owner that could name another path is refused; a save leaves no half-written file; ids listed for one owner
+- [x] T026 `core/blobs.rs` (the volume, one folder for each owner, write and rename) in `Seams`; `cx.files.save_bytes`, `load_bytes`, `drop_bytes` and `saved_ids` for a feature that declares `shelf`; `main.rs` reads `SESH_FILES_DIR`
+- [x] T027 Files tests read the bytes from the volume; a removed file's bytes go; bytes with no entry are removed by housekeeping after an hour
+- [x] T028 `store.rs` and `schema.sql`: `files_bytes` goes; the entry keeps size and hash; `actions.rs`, `read.rs` and the `FileSource` use `cx.files`
+- [x] T029 `deploy/compose.yaml` (volume `gateway-data` at `/var/lib/sesh/files`), `sesh.Dockerfile` (the folder, owned by the gateway's user), the backup's tests (the gateway paused while its volume is copied)
+- [ ] T030 ADR 0102, the architecture document, `make check`, push, CI green
+
 ## Dependencies
 
 Phase 2 blocks every story. US1 blocks US2 (reading needs sesh's

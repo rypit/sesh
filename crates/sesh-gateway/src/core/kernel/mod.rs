@@ -270,6 +270,8 @@ pub struct Seams {
     pub shelf: Arc<dyn super::refs::Shelf>,
     /// The converter, which reads every file (specs/106).
     pub converter: Arc<dyn super::seams::converter::Converter>,
+    /// The gateway's volume, where files' bytes are kept (ADR 0102).
+    pub blobs: Arc<super::blobs::Blobs>,
 }
 
 impl Default for Seams {
@@ -281,6 +283,7 @@ impl Default for Seams {
             model: Arc::new(Channel::none()),
             shelf: Arc::new(super::refs::NoShelf),
             converter: Arc::new(super::seams::converter::NoConverter),
+            blobs: Arc::new(super::blobs::Blobs::none()),
         }
     }
 }

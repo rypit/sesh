@@ -7,7 +7,7 @@
 ## Summary
 
 `files` becomes the one feature for every file a person has. Its bytes
-move into the gateway's own database (a `files_bytes` table under the
+move into sesh's own store (the gateway's volume, a folder for each owner, beside the
 owner policy); a chat upload is copied in the first time sesh sees it,
 and Open WebUI is reached afterwards only to learn that the person
 deleted a file and to show a handed-over one. A new untrusted
@@ -27,7 +27,7 @@ stack tier (the real one).
 
 **Language/Version**: Rust (stable, `#![forbid(unsafe_code)]`) for the gateway, the CLI and the converter.
 **Primary Dependencies**: the gateway's own (`tokio-postgres`, `reqwest`, `serde_json`); the converter: `tiny_http`, `serde_json` (both already in the workspace), `image` (PNG, JPEG, GIF, WebP, TIFF decoding with its limits) and `zip` (reading OOXML and ODF parts), plus Debian's `tesseract-ocr` (with `eng` and `osd`), `poppler-utils`, `libimage-exiftool-perl` and `libheif-examples`, inside the converter's image only.
-**Storage**: Postgres: `files` gains columns (state `reading`, pages, kept, title, tags, facts, sha256) and `stored` becomes optional; a new `files_bytes` table holds each file's bytes. Paperless's database, role and volumes go.
+**Storage**: Postgres: `files` gains columns (state `reading`, pages, kept, title, tags, facts, sha256) and `stored` becomes optional; each file's bytes are a file on the gateway's own volume (`gateway-data`), in a folder for its owner. Paperless's database, role and volumes go.
 **Testing**: `cargo test`: the converter crate's own tests over the corpus (the parts that need no outside tool), the files feature's tests and the corpus test with a fake converter, the conformance walk; the stack tier in CI (`household_stack` runs the real converter over the corpus).
 **Target Platform**: Linux containers (the reference Mac runs them in Docker).
 **Project Type**: the gateway (web service), a new sandboxed service, the stack.
@@ -40,7 +40,7 @@ stack tier (the real one).
 - **I. The control plane is the only trusted zone**: the converter is untrusted: it holds no secret, the gateway trusts nothing it says beyond a fixed set of typed fields and text it stores as untrusted, maps its refusals to its own words, and caps every reply. PASS.
 - **II. One way out**: agents reach files only through the gateway's tools; the converter is reached only by the gateway, on an internal network. PASS.
 - **III. Agents never see secrets**: removing Paperless removes its admin credential from the gateway; the converter has none. PASS.
-- **IV. Per-user isolation**: bytes are owner-scoped rows under forced row-level security, like every feature table; another owner's id answers as unknown; the converter sees bytes only, never an owner. PASS.
+- **IV. Per-user isolation**: entries are owner-scoped rows under forced row-level security, like every feature table, and bytes sit in a folder the core picks from the transaction's owner, never from an argument; another owner's id answers as unknown; the converter sees bytes only, never an owner. PASS.
 - **V. Side effects need approval**: `files.keep` changes only the person's own files and asks nothing, as `docs.upload` didn't; a photo leaving sesh for another tool still goes through that tool's own approval, now without its location. PASS.
 - **VI. Agent-authored content never becomes trusted implicitly**: OCR text, extracted text and metadata are stored as untrusted text; the converter runs nothing in a file (no macros, no PDF JavaScript, no network). PASS.
 - **VII. Local-first**: OCR and reading move from Paperless to another local container; no place name is looked up outside. PASS.
@@ -52,10 +52,14 @@ ADR 0102 records the new component, the new store and Paperless's removal (AGENT
 
 ## Decisions
 
-### D1. The bytes are rows (FR-001 to FR-003)
+### D1. The bytes are on the gateway's volume (FR-001 to FR-003)
 
-`files_bytes (owner, id → files.id ON DELETE CASCADE, bytes bytea)`,
-under the owner policy like `files`. `files.stored` (Open WebUI's id)
+Each file's bytes are a file on the volume only the gateway mounts
+(`gateway-data`), in a folder for its owner that the core picks from the
+transaction's owner (`core/blobs.rs`, reached through `cx.files`); the
+entry stays in `files` under the owner policy. (The first build kept
+them in a `files_bytes` table; the owner chose a volume on the pull
+request, 2026-12-22.) `files.stored` (Open WebUI's id)
 becomes optional: a sent file keeps the chat app's id, to know when the
 person deletes it and to show it again; a made or passed file gets one
 only when it is handed to the person. The shelf seam loses `text` and

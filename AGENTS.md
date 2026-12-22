@@ -82,8 +82,10 @@ sesh is developed spec-first. Before changing anything:
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
   It makes no filter, forwards nothing as Gmail does, deletes nothing
   for good and reads no attachment's bytes.
-- Every file a person sends is copied into sesh's own store once and
-  read only by the converter (`sesh-converter`, untrusted, on a network
+- Every file a person sends is copied into sesh's own store once (its
+  bytes on the gateway's volume, in a folder for its owner that only
+  `core/blobs.rs` names, reached through `cx.files`) and read only by
+  the converter (`sesh-converter`, untrusted, on a network
   with the gateway alone, reached only by `core/seams/converter.rs`;
   ADR 0102). A photo's place is kept but never shown to an agent, and is
   stripped from any file that leaves sesh; nothing is sent to Open WebUI
@@ -154,7 +156,7 @@ and the core asks it whether work is unfinished or saved by a name and
 begins it for a schedule, naming no feature),
 effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
-the index (`core/index/`), file references (`core/refs.rs`), hooks
+the index (`core/index/`), file references (`core/refs.rs`), files' bytes on the gateway's volume (`core/blobs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
 (`core/commands.rs`), standing rules (`core/policy.rs`), who the

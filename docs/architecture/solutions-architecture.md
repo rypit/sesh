@@ -168,9 +168,9 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); publishers only through its proxy (ADR 0071) and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Converter | Resources | Reads every file a person sends or keeps: text, OCR for scans and long PDFs (in batches), a photo's facts; strips a photo's place before it leaves sesh | `sesh-converter`, a Rust binary over Tesseract, Poppler, ExifTool and libheif (ADR 0102) | Container, untrusted | No secret, a read-only root, a fresh scratch directory per request, no network but `convert`, shared with the gateway alone; reached only by `core/seams/converter.rs`, which keeps a fixed set of typed fields; runs nothing a file holds |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat (an address bar, the pointer, the keyboard; a pointer drawn over the picture) | Chromium (Debian), headed on a virtual display of its own (Xvfb) and undisguised, driven by the gateway over CDP (ADR 0013, ADR 0050) | Hardened container per agent, one network to the gateway; the display listens on no network | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
-| Gateway database | Resources | The core's tables and each feature's (memories, schedules, jobs, files and their bytes, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
+| Gateway database | Resources | The core's tables and each feature's (memories, schedules, jobs, files, the index); files' bytes are on the gateway's own volume (`gateway-data`), a folder for each owner (ADR 0102) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
 | Index and search | Resources | Finding anything a person has: facts, files, documents | The core's index (`core/index/`) and the `library` feature, over two tables (Postgres full-text + pgvector) (ADR 0034) | Part of the gateway | One owner per row; a feature declares what it makes findable; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
-| Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical), each reachable only from it (ADR 0010). Backs memory, files, Open WebUI, LiteLLM, Miniflux, Infisical and the audit log |
+| Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical), each reachable only from it (ADR 0010). Backs memory, files' entries, Open WebUI, LiteLLM, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models (ADR 0034). All three, the embedding model's vector size and each model's context limit are required at setup: `sesh init` writes nothing without them and `sesh up` doesn't start (ADR 0035). `sesh setup` asks the server itself for its model list and measures the embedding model's vector size, by the OpenAI-compatible API only and from the CLI's one module for it; a context limit the list carries is offered, and the operator confirms it (ADR 0049). sesh runs no model of its own |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
 
@@ -613,7 +613,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 
 Each store has one job:
 - The gateway's memory store is the single source of truth for facts about people.
-- The gateway's database holds each file's bytes (ADR 0102).
+- The gateway's volume holds each file's bytes, a folder for each owner; its entry is in the gateway's database (ADR 0102).
 - Kiwix holds reference knowledge.
 - The agent runtime keeps nothing: it is stateless per chat (ADR 0027).
 - **A turn fits its model** (specs/030): each runtime is given its chat
@@ -627,7 +627,7 @@ Each store has one job:
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
 | Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the agent runtime fetches the owner's profile and recalls for the message, through the gateway (ADR 0027, ADR 0031) |
-| Files (gateway) | Each file's bytes, what the converter read from it, a photo's facts | Owner per user, under row-level security | Gateway `files.*`, `library.search` (ADR 0102) |
+| Files (gateway) | Each file's bytes (on the gateway's volume), what the converter read from it, a photo's facts (in its database) | Owner per user: the entry under row-level security, the bytes in a folder the core picks from the owner | Gateway `files.*`, `library.search` (ADR 0102) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
 
@@ -718,9 +718,11 @@ Each store has one job:
 **Files** (ADR 0036, ADR 0102)
 
 - **sesh keeps every file.** A file sent in the chat is copied once
-  from Open WebUI into the gateway's database (`files_bytes`, owner
-  under row-level security); a written, made or passed file is kept
-  there from the start. Open WebUI keeps only the copy the person sees
+  from Open WebUI onto the gateway's own volume, in a folder for its
+  owner that only the core names (`core/blobs.rs`); a written, made or
+  passed file is kept there from the start. Its entry is in the
+  gateway's database under row-level security; bytes left with no entry
+  are removed after an hour. Open WebUI keeps only the copy the person sees
   in their chat, and is never asked for a file's text.
 - **The gateway reaches Open WebUI only as the file's owner**, with the
   key Open WebUI issued for that person, limited to that person's chat
@@ -818,7 +820,7 @@ granted scripts, its code executor).
 - **Backups** (ADR 0024, ADR 0071):
   - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz.age`
     (operator-only, mode 0600): a dump of each service's database, the
-    volumes that hold data (Open WebUI uploads,
+    volumes that hold data (files' bytes on the gateway's volume, Open WebUI uploads,
     agent runtimes' data, browser profiles; each volume's writer is
     paused while it's copied), `sesh.toml`, the secrets and their
     record, the gateway's files, and a manifest with each entry's

@@ -200,7 +200,7 @@ pub fn copy<'a>(
         let Some(e) = store::get(&cx.rows, &id).await? else {
             return Ok(());
         };
-        if store::bytes(&cx.rows, &e.id).await?.is_some() {
+        if store::bytes(&cx.rows, &cx.files, &e.id).await?.is_some() {
             return cx.later.add(READ, &e.id).await;
         }
         let Some(stored) = e.stored.clone() else {
@@ -209,11 +209,11 @@ pub fn copy<'a>(
         let max = super::limits(cx).max_pass_bytes;
         match cx.files.stored_bytes(&stored, max).await? {
             Ok(b) => {
-                store::put_bytes(&cx.rows, &e.id, &b).await?;
+                store::put_bytes(&cx.rows, &cx.files, &e.id, &b).await?;
                 cx.later.add(READ, &e.id).await
             }
             Err(ShelfError::Gone) => {
-                store::remove(&cx.rows, &e.id).await?;
+                store::remove(&cx.rows, &cx.files, &e.id).await?;
                 Ok(())
             }
             Err(ShelfError::TooLarge) => {
@@ -277,7 +277,7 @@ pub fn read<'a>(
         if !matches!(e.state, State::Waiting | State::Reading) {
             return Ok(());
         }
-        let Some(bytes) = store::bytes(&cx.rows, &e.id).await? else {
+        let Some(bytes) = store::bytes(&cx.rows, &cx.files, &e.id).await? else {
             return Ok(());
         };
         let l = super::limits(cx);

@@ -2,16 +2,29 @@
 
 ## R1. Where the bytes live
 
-- **Decision**: a `files_bytes` table in the gateway's database, one row
-  a file, under the owner policy, deleted with its entry.
-- **Rationale**: every feature table is already owner-scoped under
-  forced row-level security (`core/data.rs`); `sesh backup` already
-  archives the database; a 25 MB file is within what `bytea` and the
-  gateway's 512 MB limit handle one at a time. A volume would need its
-  own owner check, its own backup entry and its own cleanup.
-- **Alternatives**: a gateway-only volume with the owner in the row
-  (plan decision 2's other choice); keeping Open WebUI as the store
-  (the owner's "move away from openwebui" rules it out).
+- **Decision** (the owner's, 2026-12-22): a volume only the gateway
+  mounts (`gateway-data`, at `/var/lib/sesh/files`), one folder for each
+  owner (the first 32 hex digits of the SHA-256 of the owner's id) and
+  one file for each entry, named by its id. The core reaches it
+  (`core/blobs.rs`), never a feature: a feature that declares `shelf`
+  asks `cx.files` to save, load or drop a file's bytes, and the core
+  picks the folder from the transaction's owner, so another owner's id
+  finds nothing. A file is written beside its name and renamed into
+  place, so a read never sees half a file.
+- **Rationale**: the bytes stay out of the database and its dumps, so
+  Postgres keeps its memory for the index and the rows; the volume is
+  backed up like every data volume (`sesh backup` pauses the volume's
+  writer, the gateway, while it copies it). The owner check is the
+  folder plus the entry under row-level security: a read starts from an
+  entry the owner can see.
+- **Costs**: a file and its row can't change in one transaction. An
+  entry is written in the action's transaction and its bytes beside it;
+  bytes left without an entry (a transaction that didn't commit) are
+  removed by the feature's housekeeping after an hour. Removing a file
+  drops its bytes after its row.
+- **Alternatives**: a `files_bytes` table in the gateway's database
+  (the first build; the owner chose against it); keeping Open WebUI as
+  the store (the owner's "move away from openwebui" rules it out).
 
 ## R2. The reader: sesh-built, in Rust, around adopted tools
 

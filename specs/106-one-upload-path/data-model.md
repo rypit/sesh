@@ -8,7 +8,7 @@
 | owner | text | the transaction's; forced row-level security |
 | stored | text, **null allowed** | the chat app's id: set for a sent file, and for any file once handed to the person |
 | name, kind, size, origin | as today | origin `sent`, `made`, `passed` |
-| sha256 | text, 64 hex | of the bytes in `files_bytes` |
+| sha256 | text, 64 hex | of the bytes on the volume |
 | state | `waiting`, `reading`, `read`, `unread` | `reading`: a PDF with batches left |
 | why | text | the gateway's own words |
 | description, subjects, body | as today | untrusted |
@@ -27,13 +27,15 @@
 
 `UNIQUE (owner, stored)` stays; nulls don't collide.
 
-## `files_bytes` (new)
+## The bytes (the gateway's volume)
 
-| Column | Type | Note |
-| --- | --- | --- |
-| id | text, primary key, references `files(id)` on delete cascade | |
-| owner | text | owner policy |
-| bytes | bytea | at most `max_pass_bytes` |
+| Path | Note |
+| --- | --- |
+| `/var/lib/sesh/files/<owner folder>/<id>` | the folder is the first 32 hex digits of the SHA-256 of the owner's id; `id` is the entry's (`f_` and 32 hex digits); at most `max_pass_bytes` |
+
+Only the core names a path (`core/blobs.rs`), from the transaction's
+owner. A file with no entry older than an hour is removed by the
+feature's housekeeping.
 
 ## State
 

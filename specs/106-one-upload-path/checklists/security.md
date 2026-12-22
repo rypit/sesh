@@ -14,7 +14,7 @@
 
 ## The store
 
-- [x] CHK006 Is the bytes' ownership stated as the same owner policy as every feature table? [Consistency, plan D1]
+- [x] CHK006 Is the bytes' ownership stated: the entry under the owner policy, the bytes in a folder the core picks from the transaction's owner? [Consistency, plan D1]
 - [x] CHK007 Is another owner's id required to answer as an unknown one, in every action? [Coverage, spec FR-013]
 - [x] CHK008 Is what the chat app is still asked (deleted or not; showing a handed-over file) bounded? [Clarity, spec FR-002]
 

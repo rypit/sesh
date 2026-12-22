@@ -46,12 +46,9 @@ fn upload(w: &World, user: &str, name: &str, kind: &str, bytes: &[u8], text: &st
         .upload(user, name, kind, &body, text)
 }
 
-/// The bytes sesh keeps for file `id`, as the admin reads them.
+/// The bytes sesh keeps for file `id`, on the volume.
 async fn kept_bytes(w: &World, id: &str) -> Option<Vec<u8>> {
-    w.db.admin_rows(&format!("SELECT bytes FROM files_bytes WHERE id = '{id}'"))
-        .await
-        .first()
-        .map(|r| r.get("bytes"))
+    w.kept_bytes(id).await
 }
 
 /// Reads every file that waits.
@@ -1575,6 +1572,7 @@ impl crate::core::declare::Seed for FilesSeed {
             let text = format!("Seeded text {mark}");
             let (e, _) = super::store::add(
                 &cx.rows,
+                &cx.files,
                 super::store::New {
                     stored: Some(&stored),
                     name: &format!("Seeded {mark}.txt"),
@@ -1643,4 +1641,75 @@ async fn a_file_kept_while_it_is_read_keeps_its_title_in_the_index() {
             .is_some_and(|t| t.contains("Tide log")),
         "{found}"
     );
+}
+
+#[tokio::test]
+async fn a_files_bytes_are_on_the_volume_and_go_with_it() {
+    // specs/106 FR-001, the owner's answer of 2026-12-22 (T027)
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let made = ok(
+        &w,
+        &a1,
+        "write",
+        json!({"filename": "tide.txt", "text": "High tide at six."}),
+    )
+    .await;
+    let id = made["id"].as_str().unwrap().to_string();
+    // On the volume, in ana's folder; nothing in the database.
+    assert_eq!(kept_bytes(&w, &id).await.unwrap(), b"High tide at six.");
+    let folder = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    assert!(folder.join(&id).exists());
+    assert!(
+        !w.files_dir
+            .join(crate::core::blobs::owner_folder("ben"))
+            .join(&id)
+            .exists()
+    );
+    let tables =
+        w.db.admin_rows("SELECT count(*)::int AS n FROM pg_tables WHERE tablename = 'files_bytes'")
+            .await;
+    assert_eq!(tables[0].get::<_, i32>("n"), 0);
+    // Removed: its bytes go with it.
+    ok(&w, &w.operator("ana").await, "remove", json!({"id": id})).await;
+    assert!(!folder.join(&id).exists());
+}
+
+#[tokio::test]
+async fn bytes_left_with_no_entry_go_after_an_hour() {
+    // specs/106 research R1: a transaction that didn't commit leaves bytes
+    // with no entry, and housekeeping removes them once they are an hour
+    // old (T027)
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let made = ok(
+        &w,
+        &a1,
+        "write",
+        json!({"filename": "kept.txt", "text": "Still here."}),
+    )
+    .await;
+    let id = made["id"].as_str().unwrap().to_string();
+    let folder = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    let old = folder.join("f_00000000000000000000000000000001");
+    let new = folder.join("f_00000000000000000000000000000002");
+    std::fs::write(&old, b"left behind").unwrap();
+    std::fs::write(&new, b"being written").unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join(&id))
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    w.kernel.housekeep(&FILES).await;
+    assert!(!old.exists(), "bytes with no entry, an hour old, go");
+    assert!(new.exists(), "bytes with no entry yet, newer, stay");
+    assert!(folder.join(&id).exists(), "a file's own bytes stay");
 }

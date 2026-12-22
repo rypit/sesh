@@ -1,8 +1,9 @@
 //! Files (specs/028, ADR 0036; specs/037; specs/106, ADR 0102): the one
 //! feature for every file a person has, however it came. sesh keeps each
-//! file's bytes itself, owner-scoped (`files_bytes`); a file the person
-//! sends comes in through their chat app (Open WebUI), reached only as
-//! that person (`cx.files`, the core's seam), and is copied in once; a
+//! file's bytes itself, on the gateway's volume in its owner's folder
+//! (`cx.files`); a file the person sends comes in through their chat app
+//! (Open WebUI), reached only as that person (`cx.files`, the core's
+//! seam), and is copied in once; a
 //! handed-over file is shown there. Every file is read one way, by the
 //! converter (`cx.files.read_bytes`): text taken out of documents, OCR
 //! for scans and PDF pages with no text, pictures made ready for the
@@ -201,12 +202,8 @@ the chat app, and from the gateway and the index.",
             n: 1,
             sql: include_str!("schema.sql"),
         }],
-        owner_tables: &["files", "files_bytes", "files_uses"],
-        grants: &[
-            Rights::all("TABLE files"),
-            Rights::all("TABLE files_bytes"),
-            Rights::all("TABLE files_uses"),
-        ],
+        owner_tables: &["files", "files_uses"],
+        grants: &[Rights::all("TABLE files"), Rights::all("TABLE files_uses")],
     },
     outside: &[],
     credentials: &[],
@@ -380,11 +377,12 @@ impl FileSource for Source {
     ) -> BoxFuture<'a, Result<Vec<u8>, Refusal>> {
         Box::pin(async move {
             let e = store::get(&cx.rows, key).await?.ok_or(Refusal::NotFound)?;
-            let bytes = store::bytes(&cx.rows, &e.id)
-                .await?
-                .ok_or(Refusal::Unavailable(Words::new(
-                    "The file is still being copied into sesh; try again in a moment.",
-                )))?;
+            let bytes =
+                store::bytes(&cx.rows, &cx.files, &e.id)
+                    .await?
+                    .ok_or(Refusal::Unavailable(Words::new(
+                        "The file is still being copied into sesh; try again in a moment.",
+                    )))?;
             if bytes.len() > limits(cx).max_pass_bytes {
                 return Err(Refusal::Invalid(Words::new(
                     "The file is larger than sesh passes on.",

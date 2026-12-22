@@ -94,6 +94,9 @@ services:
       browser-00000000-0000-4000-8000-00000000e7a1:
         aliases: [gateway-browser-00000000-0000-4000-8000-00000000e7a1]
     read_only: true
+    # Files' bytes for the eval's one run: nothing is kept after it
+    # (specs/106, ADR 0102).
+    tmpfs: ["/var/lib/sesh/files:uid=65534,gid=65534,mode=0700"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

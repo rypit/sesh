@@ -189,6 +189,8 @@ const NO_SOURCE: Words = Words::new("This feature provides no files.");
 const NOT_AN_AGENT: Words = Words::new("A file reference is issued to an agent.");
 const BAD_FILE: Words = Words::new("A file's key, name and type must be short and plain.");
 const NO_SHELF: Words = Words::new("This feature doesn't reach the person's own files.");
+const NO_DISK: Words = Words::new("sesh couldn't reach where it keeps files; try again later.");
+const BAD_BLOB: Words = Words::new("A file's id must be one short name.");
 
 /// A feature's handle on file references, in its action's transaction.
 pub struct Files<'a> {
@@ -438,6 +440,54 @@ impl Files<'_> {
         kind: &str,
     ) -> Result<Result<Option<Vec<u8>>, Down>, Refusal> {
         Ok(self.converter()?.strip(bytes, kind).await)
+    }
+
+    /// The volume, for a feature that declares `shelf`; the owner is
+    /// always the transaction's (specs/106, ADR 0102).
+    fn blobs(&self) -> Result<&super::blobs::Blobs, Refusal> {
+        if !self.f.shelf {
+            return Err(Refusal::Invalid(NO_SHELF));
+        }
+        Ok(self.k.seams.blobs.as_ref())
+    }
+
+    /// Keeps `bytes` as this owner's file `id`.
+    pub async fn save_bytes(&self, id: &str, bytes: &[u8]) -> Result<(), Refusal> {
+        self.blobs()?
+            .save(self.owner.as_str(), id, bytes.to_vec())
+            .await
+            .map_err(blob_refusal)
+    }
+
+    /// This owner's file `id`'s bytes, if they are kept.
+    pub async fn load_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        self.blobs()?
+            .load(self.owner.as_str(), id)
+            .await
+            .map_err(blob_refusal)
+    }
+
+    /// Removes this owner's file `id`'s bytes.
+    pub async fn drop_bytes(&self, id: &str) -> Result<(), Refusal> {
+        self.blobs()?
+            .drop_one(self.owner.as_str(), id)
+            .await
+            .map_err(blob_refusal)
+    }
+
+    /// The ids of this owner's kept bytes, each with its age in seconds.
+    pub async fn saved_ids(&self) -> Result<Vec<(String, u64)>, Refusal> {
+        self.blobs()?
+            .ids(self.owner.as_str())
+            .await
+            .map_err(blob_refusal)
+    }
+}
+
+fn blob_refusal(e: super::blobs::BlobError) -> Refusal {
+    match e {
+        super::blobs::BlobError::BadId => Refusal::Invalid(BAD_BLOB),
+        _ => Refusal::Unavailable(NO_DISK),
     }
 }
 

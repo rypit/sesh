@@ -78,10 +78,7 @@ fn needle(r: &Row) -> Option<String> {
 
 /// The bytes sesh keeps for file `id`.
 async fn kept(w: &World, id: &str) -> Option<Vec<u8>> {
-    w.db.admin_rows(&format!("SELECT bytes FROM files_bytes WHERE id = '{id}'"))
-        .await
-        .first()
-        .map(|r| r.get("bytes"))
+    w.kept_bytes(id).await
 }
 
 /// FR-005, FR-006, FR-007 (specs/103); FR-001, FR-002, FR-004, FR-006 to

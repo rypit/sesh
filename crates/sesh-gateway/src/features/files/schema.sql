@@ -51,13 +51,6 @@ CREATE TABLE files (
 );
 CREATE INDEX files_by_owner ON files (owner, created_at, seq);
 
--- A file's bytes, apart from its entry so a list never reads them.
-CREATE TABLE files_bytes (
-    id    text PRIMARY KEY REFERENCES files (id) ON DELETE CASCADE,
-    owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
-    bytes bytea NOT NULL
-);
-
 -- One write, make, hand-over or keep of an agent's, in a run: what the
 -- per-run limit counts. Ids only.
 CREATE TABLE files_uses (

@@ -198,7 +198,7 @@ fn names_for(cx: &Cx<'_>) -> bool {
 
 /// Forgets an entry: it, its bytes and its index item (FR-014).
 async fn forget(cx: &Cx<'_>, e: &Entry) -> Result<(), Refusal> {
-    store::remove(&cx.rows, &e.id).await?;
+    store::remove(&cx.rows, &cx.files, &e.id).await?;
     cx.index.remove(super::FILE_KIND, &e.id).await?;
     Ok(())
 }
@@ -254,6 +254,7 @@ async fn enter_sent(cx: &Cx<'_>, f: &Stored) -> Result<Option<(Entry, bool)>, Re
     let too_big = f.size > l.max_pass_bytes as i64;
     let got = store::add(
         &cx.rows,
+        &cx.files,
         New {
             stored: Some(&f.id),
             name: &f.name,
@@ -348,6 +349,7 @@ async fn enter_made(cx: &Cx<'_>, name: &str, kind: &str, bytes: &[u8]) -> Result
     let l = limits(cx);
     let (e, _) = store::add(
         &cx.rows,
+        &cx.files,
         New {
             stored: None,
             name,
@@ -460,6 +462,7 @@ async fn enter_passed(
     let l = limits(cx);
     let (e, new) = store::add(
         &cx.rows,
+        &cx.files,
         New {
             stored: shown,
             name,
@@ -543,7 +546,7 @@ pub fn give<'a>(cx: &'a mut Cx<'_>, args: Give) -> BoxFuture<'a, Result<Outcome,
                 if shown {
                     e
                 } else {
-                    let bytes = store::bytes(&cx.rows, &e.id)
+                    let bytes = store::bytes(&cx.rows, &cx.files, &e.id)
                         .await?
                         .ok_or(Refusal::Unavailable(NOT_YET))?;
                     let f = cx
@@ -685,7 +688,8 @@ pub fn remove<'a>(cx: &'a mut Cx<'_>, args: Remove) -> BoxFuture<'a, Result<Outc
 
 /// Housekeeping, once an hour for each owner: the files past the age
 /// limit go as the operator's removal does (never with no limit set,
-/// never a kept one), and old counts of the per-run limit.
+/// never a kept one), bytes left an hour with no entry, and old counts
+/// of the per-run limit.
 pub fn housekeeping<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
         let days = limits(cx).max_age_days;
@@ -694,6 +698,7 @@ pub fn housekeeping<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>
             let old = store::older_than(&cx.rows, cutoff, 200).await?;
             remove_entries(cx, &old).await?;
         }
+        store::prune_bytes(&cx.rows, &cx.files, 3_600).await?;
         store::prune_uses(&cx.rows, cx.now.saturating_sub(86_400)).await
     })
 }

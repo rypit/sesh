@@ -797,6 +797,9 @@ mod tests {
     fn writers_and_data_volumes() {
         assert_eq!(writer_of("ntfy-media"), "ntfy");
         assert_eq!(writer_of("miniflux-data"), "miniflux");
+        // Files' bytes (specs/106, ADR 0102): copied with the gateway paused.
+        assert_eq!(writer_of("gateway-data"), "gateway");
+        assert!(is_data_volume("gateway-data"));
         assert_eq!(writer_of("browser-ana-bot-profile"), "browser-ana-bot");
         assert!(is_data_volume("open-webui-data"));
         assert!(!is_data_volume("postgres-data") && !is_data_volume("redis-infisical-data"));

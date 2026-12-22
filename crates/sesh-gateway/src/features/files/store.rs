@@ -1,9 +1,11 @@
 //! files' statements, through `cx.rows` only: the owner is the
-//! transaction's, never named here. sesh keeps every file's bytes
-//! (`files_bytes`, specs/106 FR-001).
+//! transaction's, never named here. sesh keeps every file's bytes on the
+//! gateway's volume, through `cx.files`, which picks the owner's folder
+//! (specs/106 FR-001, ADR 0102).
 
 use crate::core::cx::Refusal;
 use crate::core::data::{self, Rows};
+use crate::core::refs::Files;
 use crate::core::seams::converter::Facts;
 
 /// Where a file came from.
@@ -230,6 +232,7 @@ pub struct New<'b> {
 /// entered is that entry.
 pub async fn add(
     rows: &Rows<'_>,
+    files: &Files<'_>,
     f: New<'_>,
     now: i64,
     max: i64,
@@ -267,19 +270,20 @@ pub async fn add(
     )
     .await?;
     if let Some(b) = f.bytes {
-        put_bytes(rows, &id, b).await?;
+        put_bytes(rows, files, &id, b).await?;
     }
     Ok(get(rows, &id).await?.map(|e| (e, true)))
 }
 
-/// Keeps `bytes` as the file's own.
-pub async fn put_bytes(rows: &Rows<'_>, id: &str, bytes: &[u8]) -> Result<(), Refusal> {
-    rows.execute(
-        "INSERT INTO files_bytes (id, bytes) VALUES ($1, $2) \
-         ON CONFLICT (id) DO UPDATE SET bytes = EXCLUDED.bytes",
-        &[&id, &bytes],
-    )
-    .await?;
+/// Keeps `bytes` as the file's own, on the volume; the entry keeps their
+/// size and hash.
+pub async fn put_bytes(
+    rows: &Rows<'_>,
+    files: &Files<'_>,
+    id: &str,
+    bytes: &[u8],
+) -> Result<(), Refusal> {
+    files.save_bytes(id, bytes).await?;
     rows.execute(
         "UPDATE files SET size = $2, sha256 = $3 WHERE id = $1",
         &[&id, &(bytes.len() as i64), &sha256(bytes)],
@@ -288,13 +292,28 @@ pub async fn put_bytes(rows: &Rows<'_>, id: &str, bytes: &[u8]) -> Result<(), Re
     Ok(())
 }
 
-/// The file's bytes, if sesh has them yet.
-pub async fn bytes(rows: &Rows<'_>, id: &str) -> Result<Option<Vec<u8>>, Refusal> {
-    Ok(rows
-        .query_opt("SELECT bytes FROM files_bytes WHERE id = $1", &[&id])
-        .await?
-        .map(|r| data::col(&r, "bytes"))
-        .transpose()?)
+/// The bytes of a file the owner has, if sesh has them yet: the entry
+/// must be there first, under the owner policy.
+pub async fn bytes(
+    rows: &Rows<'_>,
+    files: &Files<'_>,
+    id: &str,
+) -> Result<Option<Vec<u8>>, Refusal> {
+    if get(rows, id).await?.is_none() {
+        return Ok(None);
+    }
+    files.load_bytes(id).await
+}
+
+/// Removes the owner's bytes that have no entry and are at least
+/// `older` seconds old: a transaction that wrote them didn't commit.
+pub async fn prune_bytes(rows: &Rows<'_>, files: &Files<'_>, older: u64) -> Result<(), Refusal> {
+    for (id, age) in files.saved_ids().await? {
+        if age >= older && get(rows, &id).await?.is_none() {
+            files.drop_bytes(&id).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Records the chat app's copy of a file.
@@ -371,11 +390,15 @@ pub async fn keep(rows: &Rows<'_>, id: &str, title: &str, tags: &[String]) -> Re
 }
 
 /// Removes the owner's entry and its bytes; whether there was one.
-pub async fn remove(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
-    Ok(rows
+pub async fn remove(rows: &Rows<'_>, files: &Files<'_>, id: &str) -> Result<bool, Refusal> {
+    let gone = rows
         .execute("DELETE FROM files WHERE id = $1", &[&id])
         .await?
-        > 0)
+        > 0;
+    if gone {
+        files.drop_bytes(id).await?;
+    }
+    Ok(gone)
 }
 
 /// How many writes, makes, hand-overs and keeps `run` has made.
