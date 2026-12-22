@@ -29,8 +29,8 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
    repository (`.git`) for its text folders (`memory/`, later `skills/`,
    `schedules/`, `topics/`), written by gitoxide through one module,
    `core/folders/git.rs`, named in the component map. No C library, no
-   `git` binary. History is one branch of first-parent commits; objects
-   stay loose and there is no reflog. A commit's message is fixed words
+   `git` binary. History is one branch of first-parent commits, never
+   rewritten; there is no reflog. A commit's message is fixed words
    the core writes (action, who, place), never text or a path.
 3. **`cx.folder`.** A feature reaches the folder only through a handle
    bound to the transaction's owner and to the top folders it declares
@@ -43,13 +43,13 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
    and the row's settling in one transaction. On start, a started row
    whose file is at its `to` is finished; one at its `from` is failed.
    No path or text is in any table but the index.
-5. **A forget rewrites history.** From the first commit whose file held
-   the text to the tip, each commit is written again with that file's
-   blob edited, the same time and message; the branch moves once; the
-   replaced commits, trees and blobs are deleted as loose objects. Other
-   files keep their blobs, so their versions stand. A backup taken
-   before a forget can still hold the text; a restore says how many
-   forgets it predates.
+5. **A forget is a plain edit.** The text leaves the file's current
+   version, in one commit, and the file is put in the index again, so no
+   agent is given it or finds it. Earlier versions and backups keep it:
+   history stays append-only (owner, 2026-12-22: "I don't think we need
+   to rewrite history when a file is forgotten", "Or a memory for that
+   matter"). The first draft rewrote the file's history and deleted the
+   replaced objects; gix could, and the owner chose not to.
 6. **Memory is Markdown files, found through the index.** `memory/`
    holds `profile.md` (loaded every turn, under a word cap) and files of
    the agent's choosing. Each file is one index item of kind `memory`.
@@ -73,5 +73,7 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
   not the trusted plane's crates.
 - The benchmark (`sesh eval --only bench`) compares the branch with main
   before it merges; nothing passes or fails on a number.
+- An earlier version keeps a forgotten text; the operator can read it
+  (`sesh memory versions`), and a backup holds it.
 - Sharing a folder (specs/108 US9) amends constitution principle IV and
   has its own ADR (0105).

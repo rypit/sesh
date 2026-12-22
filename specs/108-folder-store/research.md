@@ -31,27 +31,20 @@
   bytes today: no restart, one volume to back up. Removing a person
   deletes a folder rather than a volume. The plan lists this as a choice.
 
-## R3. A hard forget in git
+## R3. A forget, without rewriting history
 
-- **Decision**: the folder's history is one branch with first-parent
-  commits only (sesh never merges). A forget of text T in file F:
-  1. finds the first commit whose F holds T;
-  2. from there to the tip, writes for each commit a new blob of F with
-     T removed (the same edit as on the current file), a new tree, and a
-     new commit with the same author line and time, chained;
-  3. moves the branch to the new tip (one ref update: the moment the
-     forget happens);
-  4. deletes the replaced commits, trees and F's replaced blobs, which
-     sesh knows by id, as loose objects. Repositories are kept loose (no
-     packs, no reflog), so nothing else holds them.
-- **Why**: other files' versions are their blob ids and don't change, so
-  their pending edits stay valid; only F's version changes, and an edit
-  naming F's old version is refused as any stale edit is.
-- **Backups**: a backup taken after the forget can't hold T; one taken
-  before can. A restore reports how many forgets the copy predates, from
-  the audit log, which outlives it (FR-023).
-- **Not chosen**: `git filter-repo` (a Python program, history-wide);
-  keeping versions in Postgres (the Doc chose git).
+- **Decision** (owner, 2026-12-22: "I don't think we need to rewrite
+  history when a file is forgotten", "Or a memory for that matter"): a
+  forget is a plain edit. The text leaves the current file, in one
+  commit, and the file is put in the index again, so no passage holds
+  it. Earlier versions and backups keep it.
+- **Why**: agents read only a file's current text and search only the
+  index, so nothing of theirs gives it back. History stays append-only:
+  no rewritten commits, no pruned objects, no stale versions of other
+  files, and a backup never disagrees with what it was taken from.
+- **First draft, replaced**: rewrite the file's history from the first
+  commit that held the text and delete the replaced objects (a hard
+  forget). The spike proved gix could; the owner chose not to.
 
 ## R4. Keeping a file and its records in step
 

@@ -17,7 +17,6 @@
 //! instruction (constitution VI). No path or text goes in a table but the
 //! index, in a log or in the audit.
 
-pub mod forget;
 pub mod git;
 pub mod intents;
 pub mod paths;
@@ -49,6 +48,13 @@ const STALE: Words = Words::new(
 );
 const EXISTS: Words = Words::new("There is a file of that name already; nothing was changed.");
 const UNDECLARED: Words = Words::new("That folder isn't one this can reach.");
+const NOT_THERE: Words = Words::new("The file doesn't say that; nothing was forgotten.");
+
+/// `text` taken out of `t`: a whole line with its line end first, then
+/// anywhere else it stands.
+pub fn without(t: &str, text: &str) -> String {
+    t.replace(&format!("{text}\n"), "").replace(text, "")
+}
 
 impl Folders {
     /// Volumes mounted under `root`: a person's must be there.
@@ -459,17 +465,40 @@ impl<'a> Folder<'a> {
         .await
     }
 
-    /// Forgets `text` from `rel` for good (research R3): from the first
-    /// version that held it, every version is written again without it,
-    /// and the old ones are deleted. `version` is the one the caller read.
+    /// Forgets `text` from `rel` (research R3): a plain edit that takes it
+    /// out of the current version and the index. Earlier versions keep it
+    /// (owner, 2026-12-22: no history rewrite). `version` is the one the
+    /// caller read. The file's new version.
     pub async fn forget(
         &self,
         top: &str,
         rel: &str,
         version: &str,
         text: &str,
-    ) -> Result<forget::Forgot, Refusal> {
-        forget::forget(self, top, rel, version, text).await
+    ) -> Result<String, Refusal> {
+        if text.trim().is_empty() {
+            return Err(Refusal::Invalid(NOT_THERE));
+        }
+        let now = self.read(top, rel).await?.ok_or(Refusal::NotFound)?;
+        if now.version != version {
+            return Err(Refusal::Conflict(STALE));
+        }
+        if !now.text.contains(text) {
+            return Err(Refusal::Invalid(NOT_THERE));
+        }
+        let after = without(&now.text, text);
+        let v = self
+            .write(
+                "forget",
+                &[Write {
+                    top,
+                    path: rel,
+                    from: Some(version),
+                    text: &after,
+                }],
+            )
+            .await?;
+        Ok(v[0].clone())
     }
 }
 

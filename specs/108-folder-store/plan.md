@@ -12,7 +12,7 @@ being specified at the same time; ADR 0103 is left to it too.
 Measure first: `sesh eval` gains bench cases and measures, merged to
 main alone, so main can be measured. Then each person gets a volume with a
 git-versioned folder; memory becomes Markdown files in it, found by the
-library before every turn; a forget rewrites the file's history; files'
+library before every turn; a forget is a plain edit (owner: no history rewrite); files'
 bytes move into the folder with a secrets check before indexing;
 skills and schedules become files; topics are smaller copies of the
 folder, each its own entry in Open WebUI's picker. Open WebUI stays the
@@ -86,7 +86,8 @@ each.
 - **D3 Change intents**: `folder_changes`, written and committed before
   the disk, settled with the index and audit after; recovered on start
   (R4).
-- **D4 Forget**: history rewrite from the first version holding the
+- **D4 Forget**: a plain edit that takes the text out of the current
+  file and the index (owner, 2026-12-22: no history rewrite). Was: history rewrite from the first version holding the
   text, then deletion of the replaced loose objects (R3).
 - **D5 Pre-turn order**: profile, recall, the memory file names (made by
   the core), cut from the end within 4,000 characters.
@@ -139,6 +140,8 @@ Settled 2026-12-22:
   the 4,000-character limit stays.
 
 - No `plans/` folder: a job's plan stays in its record and on its card.
+- A forget doesn't rewrite history, for a file or a memory: it is a
+  plain edit; earlier versions and backups keep the text.
 
 Open: none.
 
@@ -178,7 +181,6 @@ AGENTS.md                                 # the files rule names the folder
 
 | Item | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
-| History rewrite for a forget | the owner chose a hard forget with git history | deleting only the current text leaves it in every version |
 | Change-intent table | a disk write and a Postgres transaction can't be one | without it a crash can leave the index and the file disagreeing |
 | A volume per person | the owner's decision | one volume is simpler (settled: per person) |
 | Amending principle IV | the owner asked for sharing with people and their agents | keeping no sharing would refuse what he asked |

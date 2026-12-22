@@ -1122,9 +1122,7 @@ fn forget_file<'a>(
             .folder()
             .forget("notes", &args.path, &args.version, &args.body)
             .await?;
-        Ok(Outcome::result(
-            json!({"version": f.version, "versions": f.versions}),
-        ))
+        Ok(Outcome::result(json!({"version": f})))
     })
 }
 

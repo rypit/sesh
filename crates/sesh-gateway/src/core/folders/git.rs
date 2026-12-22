@@ -1,9 +1,8 @@
 //! The one module that reaches git (specs/108 research R1, ADR 0104):
 //! each person's folder is a bare repository written by `gix`, with no C
 //! library and no `git` binary. History is one branch of first-parent
-//! commits (sesh never merges), objects are kept loose and there is no
-//! reflog, so a forget (research R3) can rewrite the commits that held a
-//! text and delete the objects it replaced, and nothing else holds them.
+//! commits (sesh never merges), never rewritten (research R3), with no
+//! reflog.
 //!
 //! Everything here is blocking: callers run it off the async threads.
 //! Every commit's message is fixed words the core gives, never a file's
@@ -14,7 +13,7 @@ use gix::objs::tree::{Entry, EntryKind};
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::refs::{FullName, Target};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The branch every folder's history is on.
 const BRANCH: &str = "refs/heads/main";
@@ -46,19 +45,9 @@ pub struct Version {
     pub message: String,
 }
 
-/// What a forget did: the new tip, the versions it replaced (old blob,
-/// new blob), and how many commits it rewrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rewritten {
-    pub tip: String,
-    pub blobs: Vec<(String, String)>,
-    pub commits: usize,
-}
-
 /// One person's folder's history.
 pub struct Repo {
     repo: gix::Repository,
-    dir: PathBuf,
 }
 
 fn hex(id: impl AsRef<gix::oid>) -> String {
@@ -97,7 +86,7 @@ impl Repo {
             std::fs::create_dir_all(dir)?;
             gix::init_bare(&git)?
         };
-        Ok(Repo { repo, dir: git })
+        Ok(Repo { repo })
     }
 
     /// The branch's tip, if anything was ever written.
@@ -326,167 +315,6 @@ impl Repo {
         out.reverse();
         Ok(out)
     }
-
-    /// Rewrites `path` in every commit from the first whose version holds
-    /// `holds` to the tip, by `edit` on each version, and moves the branch
-    /// from `expected` to the new tip. Every other file keeps its blob, so
-    /// its version doesn't change. Returns what was replaced; the caller
-    /// prunes the replaced objects with [`Repo::prune`].
-    pub fn rewrite(
-        &self,
-        expected: &str,
-        path: &str,
-        holds: &dyn Fn(&[u8]) -> bool,
-        edit: &dyn Fn(&[u8]) -> Vec<u8>,
-    ) -> Result<(Rewritten, Vec<String>), GitError> {
-        if self.tip()?.as_deref() != Some(expected) {
-            return Err(GitError::Moved);
-        }
-        let chain: Vec<ObjectId> = self.chain()?.into_iter().rev().collect();
-        let mut start = None;
-        for (i, c) in chain.iter().enumerate() {
-            if let Some(b) = self.flatten(self.tree_of(*c)?)?.get(path)
-                && let Some(t) = self.blob(&hex(b))?
-                && holds(&t)
-            {
-                start = Some(i);
-                break;
-            }
-        }
-        let Some(start) = start else {
-            return Ok((
-                Rewritten {
-                    tip: expected.to_string(),
-                    blobs: vec![],
-                    commits: 0,
-                },
-                vec![],
-            ));
-        };
-        let mut parent = if start == 0 {
-            None
-        } else {
-            Some(chain[start - 1])
-        };
-        let mut blobs: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-        let mut dropped = vec![];
-        for c in &chain[start..] {
-            let old_tree = self.tree_of(*c)?;
-            let mut files = self.flatten(old_tree)?;
-            if let Some(old) = files.get(path).copied() {
-                let new = match blobs.get(&old) {
-                    Some(n) => *n,
-                    None => {
-                        let text = self.blob(&hex(old))?.ok_or(GitError::Disk)?;
-                        let n = self.repo.write_blob(edit(&text))?.detach();
-                        blobs.insert(old, n);
-                        n
-                    }
-                };
-                files.insert(path.to_string(), new);
-            }
-            let commit = self.repo.find_commit(*c)?;
-            let decoded = commit.decode()?;
-            let at = decoded.time()?.seconds;
-            let message = decoded.message.to_string();
-            let tree = self.build(&files)?;
-            let new = self.write_commit(tree, parent, &message, at)?;
-            dropped.push(hex(c));
-            for t in self.trees(old_tree)? {
-                dropped.push(hex(t));
-            }
-            parent = Some(new);
-        }
-        let tip = parent.expect("at least one commit rewritten");
-        self.move_branch(Some(id(expected)?), tip)?;
-        // A tree or blob still reachable from the new tip stays.
-        let keep = self.reachable()?;
-        let mut gone: Vec<String> = dropped.into_iter().filter(|o| !keep.contains(o)).collect();
-        for (old, new) in &blobs {
-            if old != new && !keep.contains(&hex(old)) {
-                gone.push(hex(old));
-            }
-        }
-        gone.sort();
-        gone.dedup();
-        Ok((
-            Rewritten {
-                tip: hex(tip),
-                blobs: blobs.iter().map(|(o, n)| (hex(o), hex(n))).collect(),
-                commits: chain.len() - start,
-            },
-            gone,
-        ))
-    }
-
-    /// Every tree under (and including) `tree`.
-    fn trees(&self, tree: ObjectId) -> Result<Vec<ObjectId>, GitError> {
-        let mut out = vec![];
-        let mut todo = vec![tree];
-        while let Some(t) = todo.pop() {
-            out.push(t);
-            for e in self.repo.find_tree(t)?.decode()?.entries.iter() {
-                if e.mode.is_tree() {
-                    todo.push(e.oid.to_owned());
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// Every object reachable from the tip.
-    fn reachable(&self) -> Result<std::collections::BTreeSet<String>, GitError> {
-        let mut out = std::collections::BTreeSet::new();
-        for c in self.chain()? {
-            out.insert(hex(c));
-            let tree = self.tree_of(c)?;
-            for t in self.trees(tree)? {
-                out.insert(hex(t));
-            }
-            for b in self.flatten(tree)?.values() {
-                out.insert(hex(b));
-            }
-        }
-        Ok(out)
-    }
-
-    /// Deletes the loose objects `ids`. An object that isn't there is no
-    /// error; one in a pack can't be (sesh never packs).
-    pub fn prune(&self, ids: &[String]) -> Result<(), GitError> {
-        for o in ids {
-            if o.len() < 3 || !o.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(GitError::Disk);
-            }
-            let path = self.dir.join("objects").join(&o[..2]).join(&o[2..]);
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(GitError::Disk),
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether any object in the repository's store holds `needle`, read
-    /// loose and inflated: for tests and the doctor, never a search.
-    pub fn any_object_holds(&self, needle: &[u8]) -> Result<bool, GitError> {
-        let objects = self.dir.join("objects");
-        for d in std::fs::read_dir(&objects)?.flatten() {
-            let name = d.file_name().to_string_lossy().into_owned();
-            if name.len() != 2 {
-                continue;
-            }
-            for f in std::fs::read_dir(d.path())?.flatten() {
-                let full = format!("{name}{}", f.file_name().to_string_lossy());
-                if let Some(o) = self.repo.try_find_object(id(&full)?)?
-                    && o.data.windows(needle.len()).any(|w| w == needle)
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
-    }
 }
 
 #[cfg(test)]
@@ -586,71 +414,5 @@ mod tests {
         assert_eq!(late, Err(GitError::Moved));
         let first = r.commit(None, &[("x.md".into(), Some(b"x".to_vec()))], "add", 1);
         assert_eq!(first, Err(GitError::Moved));
-    }
-
-    #[test]
-    fn gix_writes_rewritten_commits_moves_the_branch_and_the_old_objects_go() {
-        let d = dir();
-        let r = Repo::open(&d.0).unwrap();
-        let t1 = put(&r, None, "memory/b.md", "kept\n", 50);
-        let t2 = put(&r, Some(&t1), "memory/a.md", "plain\n", 100);
-        let t3 = put(
-            &r,
-            Some(&t2),
-            "memory/a.md",
-            "plain\nThe gate code is 4471.\n",
-            200,
-        );
-        let t4 = put(&r, Some(&t3), "memory/b.md", "kept, changed\n", 300);
-        let t5 = put(
-            &r,
-            Some(&t4),
-            "memory/a.md",
-            "plain, edited\nThe gate code is 4471.\n",
-            400,
-        );
-        let b_before = r.versions("memory/b.md").unwrap();
-        let secret = b"The gate code is 4471.\n";
-        let (done, gone) = r
-            .rewrite(
-                &t5,
-                "memory/a.md",
-                &|t| t.windows(secret.len()).any(|w| w == secret),
-                &|t| {
-                    String::from_utf8_lossy(t)
-                        .replace("The gate code is 4471.\n", "")
-                        .into_bytes()
-                },
-            )
-            .unwrap();
-        assert_eq!(done.commits, 3, "t3, t4 and t5 are rewritten");
-        assert_eq!(r.tip().unwrap().as_deref(), Some(done.tip.as_str()));
-        assert!(
-            r.any_object_holds(b"gate code").unwrap(),
-            "held before the prune"
-        );
-        r.prune(&gone).unwrap();
-        // Not "4471" alone: a commit names ids in hex, which may hold it.
-        assert!(!r.any_object_holds(b"gate code").unwrap());
-        // Times and messages are kept; b's versions are the same blobs.
-        let a = r.versions("memory/a.md").unwrap();
-        assert_eq!(a.iter().map(|v| v.at).collect::<Vec<_>>(), [400, 100]);
-        let b_after = r.versions("memory/b.md").unwrap();
-        assert_eq!(
-            b_before.iter().map(|v| &v.blob).collect::<Vec<_>>(),
-            b_after.iter().map(|v| &v.blob).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            r.read("memory/a.md").unwrap().unwrap().0,
-            b"plain, edited\n"
-        );
-        // The first commit, before the text, is untouched.
-        assert_eq!(
-            r.versions("memory/b.md").unwrap().last().unwrap().commit,
-            t1
-        );
-        // A second open sees the same tip, with nothing missing.
-        let again = Repo::open(&d.0).unwrap();
-        assert_eq!(again.files().unwrap().len(), 2);
     }
 }

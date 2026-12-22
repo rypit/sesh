@@ -1,11 +1,12 @@
-//! Memory's two cards: the list of what the person's agents remember
-//! (`list`), with each fact's editor, profile mark, forgetting and
-//! history; and the note under a reply in which memories changed
-//! (`note`), whose one button puts the list in its place. Every fact is
-//! outside text; every other word is memory's own.
+//! Memory's two cards: the person's memory files (`list`), each with its
+//! text, who changed it last, and a way to correct or forget a line; and
+//! the note under a reply in which memory changed (`note`), whose one
+//! button puts the list in its place. Every path and every file's text
+//! is outside text; every other word is memory's own.
 
-use super::store::{self, Change, Fact};
-use crate::core::cards::model::words::{Line, OUTSIDE_MAX, Outside, Piece, Slot, Time, TimeStyle};
+use super::actions::row_id;
+use super::{PROFILE, TOP};
+use crate::core::cards::model::words::{Line, OUTSIDE_MAX, Outside, Slot, Time, TimeStyle};
 use crate::core::cards::model::{Action, Block, Card, Field, Input, RowId, Style, Target};
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Fixture, Icon, Texts, Words};
@@ -13,60 +14,24 @@ use futures_util::future::BoxFuture;
 
 pub const LABEL: Words = Words::new("Memory");
 
-/// The person's facts, as the list card shows them.
-pub struct Shown<'a> {
-    pub facts: &'a [Fact],
-    /// Every change kept, oldest first.
-    pub history: &'a [Change],
-    /// The profile's facts and characters.
-    pub size: (i64, i64),
-    pub bounds: Bounds,
-    /// An agent's display name, by its id; none for one that is gone.
-    pub name: &'a dyn Fn(&str) -> Option<String>,
+/// One file as the card shows it.
+pub struct File {
+    pub path: String,
+    pub version: String,
+    pub text: String,
+    /// When it last changed, and by whom: an agent's display name, the
+    /// person, the operator, or nobody known.
+    pub at: i64,
+    pub by: By,
+    pub versions: usize,
 }
 
-/// The limits the card states.
-#[derive(Clone, Copy)]
-pub struct Bounds {
-    pub max_chars: usize,
-    pub profile_facts: i64,
-    pub profile_chars: i64,
-}
-
-/// Who made a change: an agent by its display name (outside text), the
-/// person, or the operator.
-fn who(s: &Shown, c: &Change) -> Piece {
-    match (&c.agent, c.place.as_str()) {
-        (Some(a), _) => match (s.name)(a) {
-            Some(n) => Outside::new(&n, 100).into(),
-            None => "An agent that is gone".into(),
-        },
-        (None, "operator") => "The operator".into(),
-        _ => "You".into(),
-    }
-}
-
-/// One change as a sentence: "Robin updated this in a scheduled run".
-fn said(s: &Shown, c: &Change, with_chat: bool) -> Line {
-    let did = match c.kind.as_str() {
-        "added" => " added this",
-        "updated" => " updated this",
-        "edited" => " edited this",
-        "profile_on" => " put this in your profile",
-        "profile_off" => " took this out of your profile",
-        _ => " changed this",
-    };
-    let line = Line::from(who(s, c)).then(did);
-    let line = match c.place.as_str() {
-        "schedule" => line.then(" in a scheduled run"),
-        "job" => line.then(" while working on a job"),
-        "chat" if with_chat => line.then(" in a chat"),
-        _ => line,
-    };
-    line.then(Words::fill(
-        " · {}",
-        vec![Slot::Time(Time::new(c.at, TimeStyle::DateTime))],
-    ))
+/// Who made a file's last version.
+pub enum By {
+    Agent(Option<String>),
+    You,
+    Operator,
+    Sesh,
 }
 
 fn alt(verb: &'static str, label: &'static str, target: Target) -> Action {
@@ -78,88 +43,94 @@ fn alt(verb: &'static str, label: &'static str, target: Target) -> Action {
     }
 }
 
-const ACT: Target = Target::Post {
-    path: "act",
-    collect: &[],
-};
+fn who(b: &By) -> Line {
+    match b {
+        By::Agent(Some(n)) => Line::from(Outside::new(n, 100)),
+        By::Agent(None) => Line::from("An agent that is gone"),
+        By::You => Line::from("You"),
+        By::Operator => Line::from("The operator"),
+        By::Sesh => Line::from("sesh"),
+    }
+}
 
-/// One fact: its text, who changed it last, its buttons and its history;
-/// a tap away, in its place, its editor.
-fn fact(s: &Shown, f: &Fact) -> Block {
-    let changes: Vec<&Change> = s.history.iter().filter(|c| c.memory == f.id).collect();
-    // The line under a fact is about its text: who wrote or changed it
-    // last. A profile mark alone is in the history.
-    let last = changes
-        .iter()
-        .rev()
-        .find(|c| !c.kind.starts_with("profile_"))
-        .or(changes.last())
-        .map(|c| said(s, c, false))
-        .unwrap_or_else(|| {
-            Line::from("Last changed").then(Words::fill(
-                " {}",
-                vec![Slot::Time(Time::new(f.updated_at, TimeStyle::DateTime))],
-            ))
-        });
-    let mut blocks = vec![
+/// One file: its path, its text, its last change, and its two editors
+/// (correct a line, forget a line), a tap away.
+fn file(f: &File) -> Block {
+    let last = who(&f.by).then(Words::fill(
+        " changed this · {} · {} versions",
+        vec![
+            Slot::Time(Time::new(f.at, TimeStyle::DateTime)),
+            Slot::Num(f.versions as i64),
+        ],
+    ));
+    let id = RowId::new(&row_id(&f.path, &f.version));
+    let blocks = vec![
+        Block::Note(Line::from(Outside::new(&f.path, 200))),
         Block::Quote(Outside::lines(&f.text, OUTSIDE_MAX)),
         Block::Note(last),
         Block::Buttons {
             actions: vec![
-                alt("edit_open", "Edit", Target::Toggle),
-                if f.profile {
-                    alt("unmark", "Take out of my profile", ACT)
-                } else {
-                    alt("mark", "Add to my profile", ACT)
-                },
-                Action {
-                    verb: "forget",
-                    label: Words::new("Forget"),
-                    style: Style::Danger {
-                        ask: Words::new("Forget it?"),
-                        go: Words::new("Forget"),
-                        keep: Words::new("Keep"),
-                    },
-                    target: ACT,
-                },
+                alt("correct_open", "Correct a line", Target::Toggle),
+                alt("strike_open", "Forget a line", Target::Toggle),
             ],
             expires: None,
         },
     ];
-    if !changes.is_empty() {
-        blocks.push(Block::Details {
-            key: "history",
-            summary: Words::new("History"),
-            open: false,
-            blocks: vec![Block::Steps(
-                changes.iter().map(|c| said(s, c, true)).collect(),
-            )],
-        });
-    }
+    let field = |id: &'static str, label: &'static str| Field {
+        id,
+        label: Words::new(label),
+        input: Input::TextArea {
+            value: None,
+            max: 2000,
+        },
+    };
+    let Some(id) = id else {
+        return Block::Group {
+            id: RowId::new("file"),
+            blocks,
+            edit: vec![],
+        };
+    };
     Block::Group {
-        id: RowId::new(&f.id.to_string()),
+        id: Some(id),
         blocks,
         edit: vec![
-            Block::Form(vec![Field {
-                id: "text",
-                label: Words::new("The memory's text"),
-                input: Input::TextArea {
-                    value: Some(Outside::lines(&f.text, OUTSIDE_MAX)),
-                    max: u32::try_from(s.bounds.max_chars).unwrap_or(u32::MAX),
-                },
-            }]),
+            Block::Form(vec![
+                field("find", "The words as they are"),
+                field("replace", "What they should say"),
+            ]),
             Block::Buttons {
                 actions: vec![
                     Action {
-                        verb: "edit",
+                        verb: "correct",
                         label: Words::new("Save"),
                         style: Style::Main,
+                        target: Target::Post {
+                            path: "act",
+                            collect: &["find", "replace"],
+                        },
+                    },
+                    alt("correct_cancel", "Cancel", Target::Toggle),
+                ],
+                expires: None,
+            },
+            Block::Form(vec![field("text", "The words to forget")]),
+            Block::Buttons {
+                actions: vec![
+                    Action {
+                        verb: "strike",
+                        label: Words::new("Forget"),
+                        style: Style::Danger {
+                            ask: Words::new("Forget these words?"),
+                            go: Words::new("Forget"),
+                            keep: Words::new("Keep"),
+                        },
                         target: Target::Post {
                             path: "act",
                             collect: &["text"],
                         },
                     },
-                    alt("edit_cancel", "Cancel", Target::Toggle),
+                    alt("strike_cancel", "Cancel", Target::Toggle),
                 ],
                 expires: None,
             },
@@ -167,39 +138,30 @@ fn fact(s: &Shown, f: &Fact) -> Block {
     }
 }
 
-/// The list card: the profile's size, the profile's facts, then
-/// everything else. Forgetting everything is not offered here: a frame
-/// can't be asked for the words that confirm it.
-pub fn list(s: &Shown) -> Card {
+/// The list card: the profile first, then every other file, newest
+/// change first.
+pub fn list(files: &[File]) -> Card {
     let mut c = Card::new(Icon::Psychology, LABEL)
         .touch()
         .with(Block::Heading("What I remember about you".into()))
-        .with(Block::Note(Line::from(Words::fill(
-            "Your profile is what your agents are shown in every chat: {} of {} facts, {} of {} characters.",
-            vec![
-                Slot::Num(s.size.0),
-                Slot::Num(s.bounds.profile_facts),
-                Slot::Num(s.size.1),
-                Slot::Num(s.bounds.profile_chars),
-            ],
-        ))));
-    // The facts can be many: they scroll in their own box, so the card
-    // fits a phone (specs/101).
-    let mut facts = vec![];
-    for (title, in_profile) in [("Your profile", true), ("Everything else", false)] {
-        let part: Vec<&Fact> = s.facts.iter().filter(|f| f.profile == in_profile).collect();
-        if part.is_empty() {
-            continue;
-        }
-        facts.push(Block::Subheading(Words::new(title)));
-        for f in part {
-            facts.push(fact(s, f));
+        .with(Block::Note(Line::from(
+            "Your profile is what your agents are shown in every chat. Everything else they find when it helps.",
+        )));
+    let mut blocks = vec![];
+    for f in files.iter().filter(|f| f.path == PROFILE) {
+        blocks.push(Block::Subheading(Words::new("Your profile")));
+        blocks.push(file(f));
+    }
+    let rest: Vec<&File> = files.iter().filter(|f| f.path != PROFILE).collect();
+    if !rest.is_empty() {
+        blocks.push(Block::Subheading(Words::new("Everything else")));
+        for f in rest {
+            blocks.push(file(f));
         }
     }
-    if !facts.is_empty() {
-        c = c.with(Block::Scroll(facts));
-    }
-    if s.facts.is_empty() {
+    if !blocks.is_empty() {
+        c = c.with(Block::Scroll(blocks));
+    } else {
         c = c.with(Block::Note(
             "Your agents remember nothing about you yet.".into(),
         ));
@@ -208,14 +170,18 @@ pub fn list(s: &Shown) -> Card {
 }
 
 /// The note: `name`'s counts in memory's words, and the button that puts
-/// the list in its place. No fact, no link.
-pub fn note(name: &str, (added, updated, forgotten): (i64, i64, i64)) -> Card {
+/// the list in its place. No file, no link.
+pub fn note(name: &str, (added, changed, forgotten): (i64, i64, i64)) -> Card {
     let mut line = Line::from(Outside::new(name, 64));
     let mut first = true;
     for (n, one, many) in [
-        (added, " saved {} memory", " saved {} memories"),
-        (updated, " updated {} memory", " updated {} memories"),
-        (forgotten, " forgot {} memory", " forgot {} memories"),
+        (added, " made {} note", " made {} notes"),
+        (changed, " changed {} note", " changed {} notes"),
+        (
+            forgotten,
+            " forgot something from {} note",
+            " forgot something from {} notes",
+        ),
     ] {
         if n <= 0 {
             continue;
@@ -230,7 +196,7 @@ pub fn note(name: &str, (added, updated, forgotten): (i64, i64, i64)) -> Card {
         ));
     }
     if first {
-        line = line.then(" changed no memories");
+        line = line.then(" changed no notes");
     }
     Card::new(Icon::Psychology, LABEL)
         .with(Block::Heading(line.then(".")))
@@ -245,7 +211,7 @@ pub fn note(name: &str, (added, updated, forgotten): (i64, i64, i64)) -> Card {
         })
 }
 
-/// The note's counts as its `about` holds them: `added.updated.forgotten`.
+/// The note's counts as its `about` holds them: `added.changed.forgotten`.
 pub fn counts_about(c: (i64, i64, i64)) -> String {
     format!("{}.{}.{}", c.0, c.1, c.2)
 }
@@ -263,26 +229,43 @@ pub fn counts_of(about: Option<&str>) -> (i64, i64, i64) {
     }
 }
 
-// -- Drawing, from the person's rows -----------------------------------------
+// -- Drawing, from the person's folder ------------------------------------------
+
+/// The most files the card shows.
+const SHOWN: usize = 200;
 
 pub fn draw_list<'a>(
     cx: &'a mut Cx<'_>,
     _: Option<String>,
 ) -> BoxFuture<'a, Result<Card, Refusal>> {
     Box::pin(async move {
-        let l = super::limits(cx);
-        let facts = store::newest(&cx.rows, l.max_facts).await?;
-        let size = store::profile_size(&cx.rows).await?;
-        // A history that can't be read leaves the facts shown without it.
-        let history = store::history(&cx.rows).await.unwrap_or_default();
-        let name = |a: &str| cx.agent_shown(a);
-        Ok(list(&Shown {
-            facts: &facts,
-            history: &history,
-            size,
-            bounds: l.bounds(),
-            name: &name,
-        }))
+        let fo = cx.folder();
+        let listed = fo.list(TOP).await?;
+        let mut files = vec![];
+        for l in listed.into_iter().take(SHOWN) {
+            let Some(t) = fo.read(TOP, &l.path).await? else {
+                continue;
+            };
+            let versions = fo.versions(TOP, &l.path).await.unwrap_or_default();
+            let by = match versions.first() {
+                Some(w) => match (&w.agent, w.place.as_str()) {
+                    (Some(a), _) => By::Agent(cx.agent_shown(a)),
+                    (None, "operator") => By::Operator,
+                    (None, "card") => By::You,
+                    _ => By::Sesh,
+                },
+                None => By::Sesh,
+            };
+            files.push(File {
+                path: l.path,
+                version: t.version,
+                text: t.text,
+                at: l.at,
+                by,
+                versions: versions.len().max(1),
+            });
+        }
+        Ok(list(&files))
     })
 }
 
@@ -300,69 +283,55 @@ pub fn draw_note<'a>(
     })
 }
 
-// -- Fixtures ------------------------------------------------------------------
+// -- Fixtures ----------------------------------------------------------------------
 
 /// The fixtures' day: an hour and a half before the gallery's "now".
 const DAY: i64 = 1_768_462_200;
 
-fn sample(t: &Texts) -> (Vec<Fact>, Vec<Change>) {
-    let f = |id: i64, text: String, profile: bool| Fact {
-        id,
-        text,
-        profile,
-        updated_at: DAY,
-        updated: "2026-01-15".into(),
+fn sample(t: &Texts) -> Vec<File> {
+    let name = match t {
+        Texts::Hostile(h) => h.to_string(),
+        Texts::Plain => "Robin".into(),
     };
-    let facts = vec![
-        f(1, t.t("Ana's daughter Mia is allergic to peanuts."), true),
-        f(2, t.t("The bins go out on Tuesday evenings."), false),
-        f(3, t.t("Ana prefers the window seat on trains."), false),
-    ];
-    let c = |memory: i64, kind: &str, agent: Option<&str>, place: &str, at: i64| Change {
-        memory,
-        kind: kind.into(),
-        agent: agent.map(String::from),
-        place: place.into(),
-        at,
-    };
-    let history = vec![
-        c(1, "added", Some("robin"), "chat", DAY - 86_400),
-        c(1, "profile_on", None, "card", DAY - 3_600),
-        c(2, "added", Some("robin"), "schedule", DAY - 7_200),
-        c(2, "edited", None, "card", DAY),
-        c(3, "updated", None, "operator", DAY),
-    ];
-    (facts, history)
+    vec![
+        File {
+            path: t.t("profile.md"),
+            version: "1".repeat(40),
+            text: t.t(
+                "Ana lives in Lauvik, by the harbour.\nHer daughter Mia is allergic to peanuts.\n",
+            ),
+            at: DAY - 3_600,
+            by: By::You,
+            versions: 3,
+        },
+        File {
+            path: t.t("people/dad.md"),
+            version: "2".repeat(40),
+            text: t.t("Dad drives a blue truck.\nHe fishes on Sundays.\n"),
+            at: DAY - 7_200,
+            by: By::Agent(Some(name)),
+            versions: 1,
+        },
+        File {
+            path: t.t("house.md"),
+            version: "3".repeat(40),
+            text: t.t("The bins go out on Tuesday evenings.\n"),
+            at: DAY - 86_400,
+            by: By::Operator,
+            versions: 2,
+        },
+    ]
 }
 
 pub fn list_fixtures(t: &Texts) -> Vec<Fixture> {
-    let (facts, history) = sample(t);
-    let hostile = match t {
-        Texts::Hostile(h) => Some(h.to_string()),
-        Texts::Plain => None,
-    };
-    let name = move |_: &str| Some(hostile.clone().unwrap_or_else(|| "Robin".into()));
-    let bounds = super::Limits::default().bounds();
     vec![
         Fixture {
             state: Some("empty"),
-            card: list(&Shown {
-                facts: &[],
-                history: &[],
-                size: (0, 0),
-                bounds,
-                name: &name,
-            }),
+            card: list(&[]),
         },
         Fixture {
             state: None,
-            card: list(&Shown {
-                facts: &facts,
-                history: &history,
-                size: (1, 42),
-                bounds,
-                name: &name,
-            }),
+            card: list(&sample(t)),
         },
     ]
 }

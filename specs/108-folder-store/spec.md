@@ -11,7 +11,7 @@ Claude Doc "sesh: simpler architecture with folders", whose Decisions
 section he settled that night: a folder for each person with `memory/`,
 `files/`, `skills/` and `schedules/` (the Doc's `plans/` dropped by the
 owner); memory as files reached
-through the library; a hard forget; edits that name the version they
+through the library; a forget (a plain edit since 2026-12-22, below); edits that name the version they
 read; caps on the files loaded every turn; recall proven with eval
 cases; one volume per person, backed by git, for text files only; one
 schedule file each; no sharing yet, with room for it; Open WebUI stays
@@ -24,7 +24,7 @@ retain open web ui". Standing: "please remember to always use speckit".
 
 In: the person's folder and how it is versioned; memory as files in it
 (replacing the `memories` table); recall over it before every turn; the
-hard forget; files' bytes in the folder (moved from the gateway's files
+forget; files' bytes in the folder (moved from the gateway's files
 volume of specs/106); the check for secrets in a file before it is
 indexed; skills as files (replacing the recipes table); one
 schedule file each; topics, each a smaller copy of the folder with its
@@ -82,6 +82,13 @@ plan.
   profile change does; a forget from any other memory file is the
   agent's own, as forgetting an ordinary fact is today. The person's own
   forget on their card acts at once.
+- Q: Does a forget rewrite the file's history? → A: No (owner,
+  2026-12-22: "I don't think we need to rewrite history when a file is
+  forgotten", "Or a memory for that matter"). A forget is a plain edit:
+  the text leaves the current file and the index; earlier versions and
+  backups keep it. Agents read only a file's current text, so nothing
+  of theirs reads it again. This replaces the hard forget of the first
+  draft (research R3).
 - Q: One volume per person or one volume with a folder per person? →
   A: One volume per person, with roles (owner, 2026-12-22: "Volume per person with RBAC that supports sharing with other people
   and other peoples agents. Some folders should be allowed to be read
@@ -233,37 +240,35 @@ context shows it under the memory label.
 
 ---
 
-### User Story 4 - Forgetting is for good (Priority: P1)
+### User Story 4 - Forgetting takes it out of memory (Priority: P1)
 
-The person forgets a fact, or a whole memory file. It leaves the current
-file, every older version of the file and the index at once, and no
-backup taken after it holds it. The audit record says that something was
-forgotten, when and by whom, never what.
+The person, or an agent, forgets a fact. It leaves the current file and
+the index at once, so no agent is given it or finds it again. Earlier
+versions of the file and backups keep it, as they keep every version:
+the owner chose not to rewrite history (2026-12-22). The audit record
+says that something was forgotten, when and by whom, never what.
 
-**Why this priority**: the owner chose a hard forget; with versions kept
-in git, a plain delete would leave the text in history.
+**Why this priority**: forgetting is how the person keeps memory right;
+it must take effect for every agent at once.
 
-**Independent Test**: save a fact, change the file twice, forget the
-fact; no version, object, index passage or new backup holds its text,
-and the audit row names no text.
+**Independent Test**: save a fact, forget it; the current file and the
+index don't hold its text, an earlier version still does, and the audit
+row names no text.
 
 **Acceptance Scenarios**:
 
 1. **Given** a fact in a file with three versions, **When** it is
-   forgotten, **Then** its text is in no version of that file, in no
-   object of the folder's history and in no passage of the index.
+   forgotten, **Then** its text is in no passage of the index and not in
+   the file's current version; the next turn's notes and a library
+   search don't return it.
 2. **Given** an agent's forget from `profile.md` in a chat, **When**
-   sent, **Then** a card shows what will be forgotten and that it can't
-   be undone; it happens only on the person's yes. In a schedule's or
-   job's run it is refused.
+   sent, **Then** a card shows what will be forgotten; it happens only
+   on the person's yes. In a schedule's or job's run it is refused.
 2a. **Given** an agent's forget from any other memory file, **When**
    sent, **Then** it happens without asking, in any run, and is audited
    like any change (no text).
 3. **Given** the person's forget on their memory card, **When** they
    confirm on the card, **Then** it happens at once.
-4. **Given** a backup taken before the forget, **When** the operator
-   restores it, **Then** sesh says that forgets made since the backup
-   are lost from that copy and lists how many, never their text.
 
 ---
 
@@ -471,7 +476,7 @@ refused while his own edit on the card works.
   VI); memory loaded every turn is under the memory label, not the
   system's words.
 - A forget whose text appears in two files: the forget names one file;
-  the card says it appears elsewhere and offers each.
+  its answer names the other files that still hold it.
 - A topic is removed while one of its chats is open: that chat's next
   turn is refused as an unknown model, and the person is told.
 - Two topics with the same name: the second is refused; slugs are
@@ -537,19 +542,17 @@ refused while his own edit on the card works.
 
 **Forget**
 
-- **FR-020**: A forget removes the named text from the current file and
-  from every earlier version of that file, rewrites the history after
-  the first version that held it, drops the replaced objects at once,
-  and removes the passages from the index, as one change.
+- **FR-020**: A forget removes the named text from the current file, as
+  one change, and puts the file in the index again, so no passage holds
+  it. Earlier versions are left as they are (owner, 2026-12-22: no
+  history rewrite); no agent reads them.
 - **FR-021**: An agent's forget from `profile.md` asks the person in a
   chat and is refused in a schedule's or job's run, as every profile
   change is (FR-012). A forget from any other memory file is the
   agent's own and doesn't ask. The person's forget on the card is done
   on their confirmation there.
-- **FR-022**: The audit row of a forget holds the file's path digest,
-  who, where and when; never the text or the path.
-- **FR-023**: A restore of a backup taken before a forget says how many
-  forgets the copy predates.
+- **FR-022**: The audit row of a forget holds what any change's does;
+  never the text or the path. A commit's message never holds either.
 
 **Files and secrets**
 
@@ -724,9 +727,10 @@ comparison and decides whether the branch is ready.
   measure of FR-052 and FR-053 (recall, the suite, pre-turn size and
   time, save and forget times, stored bytes, RAM and CPU per container
   and in total) with both values and the difference.
-- **SC-003**: A forgotten text is in no version, object, passage or
-  backup taken after the forget (checked by the stack group). This is a
-  check of the forget, not of the benchmark.
+- **SC-003**: A forgotten text is in no passage of the index and not in
+  the file's current version, and no agent's turn or search returns it
+  (checked by the feature tests). Earlier versions keep it, by the
+  owner's choice.
 
 ## Assumptions
 

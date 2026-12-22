@@ -229,8 +229,8 @@ async fn a_restart_fails_a_change_the_folder_never_got() {
 }
 
 #[tokio::test]
-async fn a_forgotten_text_is_in_no_version_object_or_passage() {
-    // FR-020, SC-003.
+async fn a_forget_leaves_the_file_and_the_index_and_keeps_earlier_versions() {
+    // FR-020 (owner, 2026-12-22: no history rewrite).
     let w = w().await;
     let v1 = act(&w, "ana", "file", json!({"path": "b.md", "body": "kept\n"}))
         .await
@@ -240,25 +240,7 @@ async fn a_forgotten_text_is_in_no_version_object_or_passage() {
         &w,
         "ana",
         "file",
-        json!({"path": "a.md", "body": "plain\n"}),
-    )
-    .await
-    .unwrap()["version"]
-        .clone();
-    let a2 = act(
-        &w,
-        "ana",
-        "file",
-        json!({"path": "a.md", "from": a1, "body": "plain\nThe gate code is 4471.\n"}),
-    )
-    .await
-    .unwrap()["version"]
-        .clone();
-    let a3 = act(
-        &w,
-        "ana",
-        "file",
-        json!({"path": "a.md", "from": a2, "body": "plain, edited\nThe gate code is 4471.\n"}),
+        json!({"path": "a.md", "body": "plain\nThe gate code is 4471.\n"}),
     )
     .await
     .unwrap()["version"]
@@ -267,23 +249,20 @@ async fn a_forgotten_text_is_in_no_version_object_or_passage() {
         &w,
         "ana",
         "forget_file",
-        json!({"path": "a.md", "version": a3, "body": "The gate code is 4471."}),
+        json!({"path": "a.md", "version": a1, "body": "The gate code is 4471."}),
     )
     .await
     .unwrap();
-    assert_eq!(r["versions"], 2);
+    assert_ne!(r["version"], a1);
     let now = act(&w, "ana", "read_file", json!({"path": "a.md"}))
         .await
         .unwrap();
-    assert_eq!(now["text"], "plain, edited\n");
-    // No object, version or passage holds it.
-    let volume = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
-    let repo = crate::core::folders::git::Repo::open(&volume).unwrap();
-    assert!(!repo.any_object_holds(b"gate code").unwrap());
-    for v in repo.versions("notes/a.md").unwrap() {
-        let t = repo.blob(&v.blob).unwrap().unwrap();
-        assert!(!String::from_utf8_lossy(&t).contains("gate code"));
-    }
+    assert_eq!(now["text"], "plain\n");
+    assert_eq!(
+        now["versions"].as_array().unwrap().len(),
+        2,
+        "a new version"
+    );
     let passages =
         w.db.admin_rows("SELECT text FROM index_passages WHERE owner = 'ana'")
             .await;
@@ -292,21 +271,36 @@ async fn a_forgotten_text_is_in_no_version_object_or_passage() {
             .iter()
             .all(|r| !r.get::<_, String>("text").contains("gate code"))
     );
-    // Other files' versions survive the forget.
+    // The earlier version keeps it.
+    let volume = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    let repo = crate::core::folders::git::Repo::open(&volume).unwrap();
+    let old = repo.blob(a1.as_str().unwrap()).unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&old).contains("gate code"));
+    // Other files' versions are untouched; an edit naming the old version
+    // is stale.
     let b = act(&w, "ana", "read_file", json!({"path": "b.md"}))
         .await
         .unwrap();
     assert_eq!(b["version"], v1);
-    // An edit naming a version from before the forget is stale.
     let e = act(
         &w,
         "ana",
         "file",
-        json!({"path": "a.md", "from": a3, "body": "x"}),
+        json!({"path": "a.md", "from": a1, "body": "x"}),
     )
     .await
     .unwrap_err();
     assert_eq!(e.status, 409);
+    // Text the file doesn't hold forgets nothing.
+    let e = act(
+        &w,
+        "ana",
+        "forget_file",
+        json!({"path": "a.md", "version": r["version"], "body": "not there"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.status, 400);
 }
 
 #[tokio::test]
