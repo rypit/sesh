@@ -2742,8 +2742,17 @@ mod tests {
             calls.contains(&"rm searxng searxng-out miniflux feeds-out converter".to_string()),
             "{calls:#?}"
         );
-        for c in calls.iter().filter(|c| c.starts_with("up ") || c.starts_with("start ")) {
-            for s in ["searxng", "searxng-out", "miniflux", "feeds-out", "converter"] {
+        for c in calls
+            .iter()
+            .filter(|c| c.starts_with("up ") || c.starts_with("start "))
+        {
+            for s in [
+                "searxng",
+                "searxng-out",
+                "miniflux",
+                "feeds-out",
+                "converter",
+            ] {
                 assert!(!c.split(' ').any(|w| w == s), "{c}");
             }
         }
@@ -2754,11 +2763,21 @@ mod tests {
 
         // An agent with news: Miniflux and its proxy run; nothing is removed
         // but what no agent reaches.
-        crate::agent::add(&dir, "reader", &["news".into(), "files".into()], "ana", None).unwrap();
+        crate::agent::add(
+            &dir,
+            "reader",
+            &["news".into(), "files".into()],
+            "ana",
+            None,
+        )
+        .unwrap();
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         let calls = compose.calls.borrow().clone();
-        assert!(calls.contains(&"rm searxng searxng-out".to_string()), "{calls:#?}");
+        assert!(
+            calls.contains(&"rm searxng searxng-out".to_string()),
+            "{calls:#?}"
+        );
         let up = calls
             .iter()
             .find(|c| c.starts_with("up redis-openwebui"))

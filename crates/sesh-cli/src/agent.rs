@@ -108,6 +108,35 @@ pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The features an agent is granted (specs/107): those of `profile`, as
+/// the gateway lists them, then each of `features` not among them. An
+/// unknown profile names the gateway's.
+pub fn granted(
+    profile: Option<&str>,
+    features: &[String],
+    served: &crate::gateway_image::Served,
+) -> Result<Vec<String>> {
+    let mut out: Vec<String> = match profile {
+        None => vec![],
+        Some(p) => match served.profile(p) {
+            Some(f) => f.to_vec(),
+            None => {
+                let names: Vec<&str> = served.profiles.iter().map(|(n, _)| n.as_str()).collect();
+                bail!(
+                    "there's no profile {p:?}; the profiles are {}",
+                    names.join(", ")
+                )
+            }
+        },
+    };
+    for f in features {
+        if !out.contains(f) {
+            out.push(f.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// [`add_with`] for a test, with the fake gateway's features.
 #[cfg(test)]
 pub fn add(
@@ -380,6 +409,29 @@ fn restrict(_path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// specs/107 T009 (FR-007): a profile grants the gateway's list of its
+    /// features, with any named ones after; an unknown one writes nothing.
+    #[test]
+    fn a_profile_grants_its_features_and_any_named() {
+        let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES).unwrap();
+        let essential = granted(Some("essential"), &[], &served).unwrap();
+        assert_eq!(essential, served.profile("essential").unwrap());
+        let personal = granted(Some("personal"), &["news".into(), "web".into()], &served).unwrap();
+        let mut want = served.profile("personal").unwrap().to_vec();
+        want.push("news".into());
+        assert_eq!(personal, want, "news added once, web already in it");
+        assert_eq!(granted(None, &["web".into()], &served).unwrap(), ["web"]);
+        let e = granted(Some("everything"), &[], &served)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("essential, personal, complete"), "{e}");
+
+        let dir = tempdir("profile");
+        let f = granted(Some("essential"), &[], &served).unwrap();
+        add_with(&dir, "a", &f, &served, "ana", None, &Identity::default()).unwrap();
+        assert_eq!(load(&dir).unwrap().agents[0].features, essential);
+    }
 
     /// The id of the agent `reference` names.
     fn id(dir: &Path, reference: &str) -> String {

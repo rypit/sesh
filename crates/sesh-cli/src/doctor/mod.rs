@@ -967,9 +967,16 @@ mod tests {
         };
         let without = || {
             let f = healthy_stack();
-            f.services
-                .borrow_mut()
-                .retain(|s| !["miniflux", "feeds-out", "searxng", "searxng-out", "converter"].contains(&s.service.as_str()));
+            f.services.borrow_mut().retain(|s| {
+                ![
+                    "miniflux",
+                    "feeds-out",
+                    "searxng",
+                    "searxng-out",
+                    "converter",
+                ]
+                .contains(&s.service.as_str())
+            });
             f
         };
         let check = |records: &[sesh_core::Agent], stack: &FakeCompose| {
@@ -985,7 +992,10 @@ mod tests {
                 &FakeTailscale(None),
                 None,
             );
-            checks.into_iter().find(|c| c.id == "services-healthy").unwrap()
+            checks
+                .into_iter()
+                .find(|c| c.id == "services-healthy")
+                .unwrap()
         };
         let h = check(&[agent(&["memory"])], &without());
         assert_eq!(h.status, Status::Pass, "{}", h.detail);

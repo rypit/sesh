@@ -120,7 +120,10 @@ fn inference(name: &str) -> Stack {
         .map(str::to_string)
         .collect();
     for gone in ["searxng", "searxng-out", "miniflux", "feeds-out"] {
-        assert!(!running.iter().any(|r| r == gone), "{gone} runs: {running:?}");
+        assert!(
+            !running.iter().any(|r| r == gone),
+            "{gone} runs: {running:?}"
+        );
     }
     assert!(running.iter().any(|r| r == "converter"), "{running:?}");
     s

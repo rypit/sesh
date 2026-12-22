@@ -574,7 +574,10 @@ mod tests {
     #[test]
     fn optional_services_follow_what_is_reached() {
         let r = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(optional_services(&r(&["searxng"])), ["searxng", "searxng-out"]);
+        assert_eq!(
+            optional_services(&r(&["searxng"])),
+            ["searxng", "searxng-out"]
+        );
         assert_eq!(
             optional_services(&r(&["open-meteo", "converter", "miniflux"])),
             ["miniflux", "feeds-out", "converter"]

@@ -316,8 +316,11 @@ enum AgentCommand {
     /// Add an agent: sesh makes its id and its token (never printed).
     Add {
         /// Features the agent may use, comma-separated: those the gateway serves (`sesh agent add` names them when one is unknown).
-        #[arg(long, value_delimiter = ',', required = true)]
+        #[arg(long, value_delimiter = ',', required_unless_present = "profile")]
         features: Vec<String>,
+        /// Start from an install profile's features (essential, personal or complete), with any --features added (specs/107).
+        #[arg(long)]
+        profile: Option<String>,
         /// Whose agent this is: a user (`sesh user add`). Required.
         #[arg(long)]
         owner: Option<String>,
@@ -702,24 +705,29 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Agent { command } => match command {
             AgentCommand::Add {
                 features,
+                profile,
                 owner,
                 runtime,
                 name,
                 persona,
                 no_scripts,
-            } => println!(
-                "{}",
-                agent::add_with(
-                    &dir,
-                    &name,
-                    &features,
-                    &gateway_image::features(&compose_for(&dir)?)?,
-                    owner.as_deref().unwrap_or(""),
-                    runtime.as_deref(),
-                    &agent::Identity::from_options(None, persona, false)
-                        .with_scripts(no_scripts.then_some(false)),
-                )?
-            ),
+            } => {
+                let served = gateway_image::features(&compose_for(&dir)?)?;
+                let features = agent::granted(profile.as_deref(), &features, &served)?;
+                println!(
+                    "{}",
+                    agent::add_with(
+                        &dir,
+                        &name,
+                        &features,
+                        &served,
+                        owner.as_deref().unwrap_or(""),
+                        runtime.as_deref(),
+                        &agent::Identity::from_options(None, persona, false)
+                            .with_scripts(no_scripts.then_some(false)),
+                    )?
+                )
+            }
             AgentCommand::Set {
                 agent: reference,
                 name,
