@@ -136,6 +136,15 @@ the hole open, so a person decides each merge.
    read its runs; it pushes nowhere but `badges`, which main's rule
    doesn't cover. A run that fails leaves the old day, so a badge that
    doesn't move says the scan stopped passing.
+13. **A fix is formatted before it is pushed.** Claude has no shell, so
+   it can't run `cargo fmt`, and a fix with one long line opened with
+   `ci` failing (#257). The `pr` job, which runs no model, runs rustfmt
+   on the Rust files a checked patch changes, after applying it and with
+   the toolchain main's `rust-toolchain.toml` names, which a fix may not
+   touch; rustfmt runs none of their code. The formatted change is
+   checked again before the push. `fix` formats nothing: its tree is
+   what Claude wrote, beside an identity token, and a toolchain file
+   there would be Claude's to name.
 
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
