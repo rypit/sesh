@@ -112,6 +112,19 @@ fn signs_out_whom(key: &str) -> String {
     }
 }
 
+/// The optional services no agent's features need (specs/107), as `sesh
+/// up` leaves them out; none if the gateway image or the agents can't be
+/// read, so every reader is waited for as before.
+fn left_out(ctx: &Ctx) -> Vec<&'static str> {
+    let (Ok(served), Ok(agents)) = (
+        crate::gateway_image::features(ctx.compose),
+        crate::agent::load(ctx.dir),
+    ) else {
+        return vec![];
+    };
+    crate::up::needed(&agents.agents, &served).1
+}
+
 fn running(ctx: &Ctx, readers: &[String]) -> Result<Vec<String>> {
     let states = ctx.compose.ps()?;
     Ok(readers
@@ -404,7 +417,22 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
     if row.name.contains('*') && s.get(key).is_none() {
         return Err(refuse(format!("there's no {key} in secrets.env")));
     }
-    let readers = readers_of(row, key);
+    // specs/107: a reader no agent's features need isn't started, so it
+    // isn't waited for. A secret settings alone apply is changed for when it
+    // next starts; one applied through the service can't be.
+    let off = left_out(ctx);
+    let all = readers_of(row, key);
+    if row.apply != Apply::Settings
+        && let Some(r) = all.iter().find(|r| off.contains(&r.as_str()))
+    {
+        return Err(refuse(format!(
+            "{key} is changed through {r}, and no agent uses {r}, so its own account can't be changed; grant an agent the feature that uses it, run sesh up, then rotate"
+        )));
+    }
+    let readers: Vec<String> = all
+        .into_iter()
+        .filter(|r| !off.contains(&r.as_str()))
+        .collect();
     let down = running(ctx, &readers)?;
     if !down.is_empty() {
         return Err(refuse(format!(
@@ -672,6 +700,37 @@ mod tests {
         assert!(m.contains("until sesh has its own admin login"), "{m}");
         let m = refusal(rotate(&ctx, "NTFY_PASSWORD_ZED", true, false).unwrap_err());
         assert!(m.contains("no NTFY_PASSWORD_ZED"), "{m}");
+    }
+
+    /// specs/107 T012 (FR-010): with no agent reaching SearXNG or
+    /// Miniflux, a secret only settings apply passes the readers check; one
+    /// applied through the service is refused, saying why.
+    #[test]
+    fn a_left_out_services_secret_rotates_when_settings_apply_it() {
+        let dir = tempdir("left-out");
+        crate::user::add(&dir, "ana", None).unwrap();
+        crate::agent::add(&dir, "a", &["memory".into()], "ana", None).unwrap();
+        let compose = up_compose(&["postgres", "gateway"]);
+        let ctx = Ctx {
+            dir: &dir,
+            compose: &compose,
+            http: &none(),
+        };
+        let m = refusal(rotate(&ctx, "MINIFLUX_ADMIN_PASSWORD", false, false).unwrap_err());
+        assert!(
+            m.contains("no agent uses miniflux, so its own account can't be changed"),
+            "{m}"
+        );
+        assert!(
+            !dir.join(secrets::LOCK_FILE).exists(),
+            "refused before the lock"
+        );
+        // Past the readers check: whatever stops it later, it isn't that
+        // SearXNG doesn't run.
+        if let Err(e) = rotate(&ctx, "SEARXNG_SECRET", false, false) {
+            let m = format!("{e:#}");
+            assert!(!m.contains("aren't running"), "{m}");
+        }
     }
 
     #[test]
