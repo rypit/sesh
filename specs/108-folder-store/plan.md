@@ -99,19 +99,25 @@ each.
 
 ## Delivery
 
-Three pull requests, each green alone:
+The owner, 2026-12-22: "Use a feature branch".
 
 1. **Benchmark** (Phase 2): eval cases, speed and memory measures,
-   compare's table; no checks. Merged to main first; the owner then runs
-   `sesh eval --only bench --times 3` on main on his Mac.
-2. **Folder, memory, forget, files** (Phases 3 to 7, US2 to US5).
-3. **Plans, skills, schedules, topics** (Phases 8 to 10, US6 to US8).
+   compare's table; no checks. Straight to main, first; the owner then
+   runs `sesh eval --only bench --times 3` on main on his Mac.
+2. **Folder, memory, forget, files** (Phases 3 to 7, US2 to US5), into
+   `feature/folder-store`.
+3. **Plans, skills, schedules, topics** (Phases 8 to 10, US6 to US8),
+   into `feature/folder-store`.
 4. **Roles and sharing** (Phase 11, US9), with the constitution's
-   amendment (principle IV) and its ADR, in a draft, since it changes a
-   principle.
+   amendment (principle IV) and its ADR, into `feature/folder-store`, as
+   a draft, since it changes a principle.
 
-Before 2 and 3 merge, the owner runs the bench on the branch and
-compares; the pull request carries the comparison.
+`feature/folder-store` is cut from main after 1 merges, and main is
+merged into it whenever main moves, so it never falls far behind. Each
+of 2 to 4 is green on its own against the branch. When 4 is in, the
+owner runs the bench on the branch and on main of that day, and the
+branch merges to main once, on his word, with the comparison in its
+pull request. Main never holds a half-moved store.
 
 ## Choices for the owner
 
@@ -128,14 +134,13 @@ Settled 2026-12-22:
   make another person's agents ask the owner.
 - Any folder can be shared, `memory/` included.
 - Schedules say when in systemd's calendar format (research R8).
+- Four pull requests, 2 to 4 into `feature/folder-store` (Delivery).
 - No index.md: the core lists the memory file names before each turn;
   the 4,000-character limit stays.
 
 Open:
 
-1. **Pull requests**: four, benchmark first (Delivery); or fewer, larger
-   ones.
-2. **plans/ stays read-only to agents**, against the default that a
+1. **plans/ stays read-only to agents**, against the default that a
    person's agents write everything, because a job's step counts as done
    only by the gateway's record.
 

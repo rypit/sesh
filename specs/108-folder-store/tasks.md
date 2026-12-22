@@ -8,7 +8,7 @@ description: "Task list for spec 108: each person has a folder"
 
 **Tests**: test-first (the constitution): each task's test is written and seen failing before its code. Run one `cargo test` process at a time.
 
-**Pull requests**: Phase 2 is pull request 1, merged to main alone. Phases 3 to 7 are pull request 2; Phases 8 to 10 pull request 3; Phase 11 pull request 4 (plan, Delivery).
+**Pull requests**: Phase 2 is pull request 1, merged to main alone. Pull requests 2 to 4 go into `feature/folder-store`, cut from main after 1 and merged to main once at the end (plan, Delivery). Phases 3 to 7 are pull request 2; Phases 8 to 10 pull request 3; Phase 11 pull request 4 (plan, Delivery).
 
 ## Phase 1: Setup
 
@@ -98,7 +98,7 @@ description: "Task list for spec 108: each person has a folder"
 
 - [ ] T080 `docs/architecture/solutions-architecture.md`, the diagram (`diagram.jsx`, `docs/architecture.svg`), `AGENTS.md` (the files rule names the person's folder; the map row for `core/folders/`).
 - [ ] T081 `make check`; every stack group; `make screenshots` committed.
-- [ ] T082 The owner's bench comparison, speed and memory use (no bars), on his Mac for each of pull requests 2 and 3 (his to run), against main of that day.
+- [ ] T082 The owner's bench comparison, speed and memory use (no bars), on his Mac: `feature/folder-store` against main of that day (his to run), before the branch merges to main.
 
 ## Dependencies
 
