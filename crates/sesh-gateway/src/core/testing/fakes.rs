@@ -612,6 +612,15 @@ impl FakeConverter {
         self.answers.lock().unwrap().insert(sha256_hex(bytes), v);
     }
 
+    /// The converter's answer for these bytes sent as `kind`: the same
+    /// bytes may be one thing as a picture and refused as a PDF.
+    pub fn answer_as(&self, bytes: &[u8], kind: &str, v: Value) {
+        self.answers
+            .lock()
+            .unwrap()
+            .insert(format!("{} {kind}", sha256_hex(bytes)), v);
+    }
+
     fn default_for(bytes: &[u8], kind: &str) -> Value {
         use base64::Engine;
         if bytes.is_empty() {
@@ -660,7 +669,12 @@ impl Converter for FakeConverter {
                 }
                 *n -= 1;
             }
-            let given = self.answers.lock().unwrap().get(&sha256).cloned();
+            let given = {
+                let a = self.answers.lock().unwrap();
+                a.get(&format!("{sha256} {}", ask.kind))
+                    .or_else(|| a.get(&sha256))
+                    .cloned()
+            };
             let mut v = given.unwrap_or_else(|| Self::default_for(bytes, ask.kind));
             // A PDF answer given whole is cut to the batch asked for, by
             // its `by_page` list when it has one.

@@ -1,6 +1,6 @@
-//! The file corpus (specs/103): made-up files of every kind a person may
-//! send, in `fixtures/files/`, and their manifest, `corpus.toml`, which
-//! says what happens to each today. Test builds only.
+//! The file corpus (specs/103, specs/106): made-up files of every kind a
+//! person may send, in `fixtures/files/`, and their manifest,
+//! `corpus.toml`, which says what sesh does with each. Test builds only.
 //!
 //! [`check`] holds the manifest and the directory to each other (FR-002);
 //! [`Differences`] collects what a test found against what a row expects,
@@ -51,9 +51,11 @@ pub(crate) struct Row {
     /// A made row: the action that makes it, and its arguments as JSON.
     #[serde(default)]
     pub make: Option<Make>,
-    /// What the fake Open WebUI gives as the file's text.
+    /// What the fake converter answers for the file, as the converter's
+    /// contract has it (specs/106 contracts/converter.md); none: its
+    /// default (text as text).
     #[serde(default)]
-    pub webui_text: String,
+    pub converter: Option<toml::Table>,
     /// What the fake model answers when it reads the picture.
     #[serde(default)]
     pub reading: String,
@@ -61,8 +63,8 @@ pub(crate) struct Row {
     #[serde(default)]
     pub photo: Option<Photo>,
     pub today: Today,
-    /// What the real services gave: `files_corpus_stack` reads it; here
-    /// only its shape is checked.
+    /// What the real stack gave: `household_stack`'s corpus step reads
+    /// it; here only its shape is checked.
     #[serde(default)]
     pub real: Option<toml::Table>,
     /// What the plan wants, and which step changes it. For people.
@@ -98,8 +100,6 @@ pub(crate) struct Today {
     pub words: Vec<String>,
     /// Words `library.search` finds it by.
     pub found_by: String,
-    /// `filed`, or `refused`.
-    pub docs: String,
 }
 
 impl Row {
@@ -270,7 +270,7 @@ group = "text"
 kind = "text/plain"
 sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 made_by = "an empty file"
-today = { chat = "read", found_by = "notes", docs = "refused" }
+today = { chat = "read", found_by = "notes" }
 later = "unchanged"
 "#;
 
@@ -295,11 +295,11 @@ later = "unchanged"
     fn differences_are_all_told_at_once() {
         let mut d = Differences::default();
         d.same("a", "read", "read", "read");
-        d.same("a", "docs", "filed", "refused");
+        d.same("a", "kept", "kept", "not kept");
         d.holds("b", "found", "found by its name", false);
         assert_eq!(
             d.table(),
-            "row | step | expected | found\na | docs | filed | refused\nb | found | found by its name | not so\n"
+            "row | step | expected | found\na | kept | kept | not kept\nb | found | found by its name | not so\n"
         );
     }
 
