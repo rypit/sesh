@@ -1833,7 +1833,7 @@ async fn the_card_names_the_file_and_kind_never_the_value() {
         panic!()
     };
     assert!(m.contains("search"), "{m}");
-    assert_eq!(indexed(&w, "ana").await, [id.clone()]);
+    assert_eq!(indexed(&w, "ana").await, std::slice::from_ref(&id));
     let found = search(&w, &a1, "\"cabin's camera\"").await;
     assert_eq!(found["results"][0]["ref"], json!(id));
     // Marked fine, it is read as it is.

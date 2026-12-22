@@ -83,8 +83,8 @@ sesh is developed spec-first. Before changing anything:
   It makes no filter, forwards nothing as Gmail does, deletes nothing
   for good and reads no attachment's bytes.
 - Every file a person sends is copied into sesh's own store once (its
-  bytes on the gateway's volume, in a folder for its owner that only
-  `core/blobs.rs` names, reached through `cx.files`) and read only by
+  bytes in the person's own folder, under `files/`, outside git, that
+  only `core/blobs.rs` names, reached through `cx.files`) and read only by
   the converter (`sesh-converter`, untrusted, on a network
   with the gateway alone, reached only by `core/seams/converter.rs`;
   ADR 0102). A photo's place is kept but never shown to an agent, and is
@@ -156,7 +156,12 @@ and the core asks it whether work is unfinished or saved by a name and
 begins it for a schedule, naming no feature),
 effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
-the index (`core/index/`), file references (`core/refs.rs`), files' bytes on the gateway's volume (`core/blobs.rs`), hooks
+the index (`core/index/`), file references (`core/refs.rs`), files' bytes in the person's folder (`core/blobs.rs`), each
+person's folder, a git repository written by `gix` with every change
+recorded before the disk (`core/folders/`: `cx.folder()`, bound to the
+owner and the folders a feature declares, ADR 0104), the secrets check
+on a file's text before it is indexed (`core/secret_scan.rs`: gitleaks's
+rules, read only there), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
 (`core/commands.rs`), standing rules (`core/policy.rs`), who the
@@ -181,7 +186,7 @@ runtimes, the executor, the converter, OAuth, and the map lookup (Nominatim) tha
 `places`, `weather` and `directions` share, ADR 0051; the core keeps
 to the one request a second a public service like it declares,
 `Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
-`cx.later`, `cx.outside`, `cx.mcp`, `cx.rest`, `cx.grant()`, `cx.secrets`,
+`cx.later`, `cx.outside`, `cx.mcp`, `cx.rest`, `cx.grant()`, `cx.folder()`, `cx.secrets`,
 `cx.model`, `cx.index`, `cx.files`, `cx.known`, `cx.session()`, and, for
 a feature that declares `takes`, the hand-over's methods (`core/takes.rs`).
 

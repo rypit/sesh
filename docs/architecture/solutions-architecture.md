@@ -612,8 +612,8 @@ Household: no shared agent, account, memory, document, feed or topic.
 ## Memory, knowledge and skills
 
 Each store has one job:
-- The gateway's memory store is the single source of truth for facts about people.
-- The gateway's volume holds each file's bytes, a folder for each owner; its entry is in the gateway's database (ADR 0102).
+- Each person's folder (a volume of its own, mounted only in the gateway) is the single source of truth for what sesh remembers about them: Markdown files under `memory/`, kept in a git repository the gateway writes with `gix`, every change recorded before it reaches the disk (ADR 0104).
+- The same folder holds each file's bytes, under `files/`, outside git; its entry is in the gateway's database (ADR 0102, ADR 0104).
 - Kiwix holds reference knowledge.
 - The agent runtime keeps nothing: it is stateless per chat (ADR 0027).
 - **A turn fits its model** (specs/030): each runtime is given its chat
@@ -626,57 +626,46 @@ Each store has one job:
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
-| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the agent runtime fetches the owner's profile and recalls for the message, through the gateway (ADR 0027, ADR 0031) |
-| Files (gateway) | Each file's bytes (on the gateway's volume), what the converter read from it, a photo's facts (in its database) | Owner per user: the entry under row-level security, the bytes in a folder the core picks from the owner | Gateway `files.*`, `library.search` (ADR 0102) |
+| Memory (gateway) | What sesh remembers about a person: `profile.md` and other Markdown files in their folder's `memory/` | Owner per user: the person's own folder, picked by the core from the token | Gateway `memory.read` / `add` / `edit` / `move` / `forget` / `list` / `versions`, and `library.search` with kind `memory`; before each turn the core adds the profile, the memory search's hits and the file names (ADR 0104) |
+| Files (gateway) | Each file's bytes (in the person's folder, `files/`), what the converter read from it, a photo's facts (in its database) | Owner per user: the entry under row-level security, the bytes in the person's own folder | Gateway `files.*`, `library.search`; a file in which gitleaks's rules find what looks like a key is kept out of search until the person says it's fine (ADR 0102, ADR 0104) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
 
-**Memory store** (ADR 0015 replaced Mem0)
+**Memory store** (ADR 0104 replaced ADR 0015's table)
 
-- A `memories` table in the gateway's database: the fact (at most 500
-  characters), its owner and the agent that wrote it; at most 2000
-  facts per owner.
-- Each fact is also an item of kind `memory` in the index (below), and
-  `memory.recall` and the recall before each turn run on it, without
-  the reranker. A forgotten fact leaves the index in the same
-  transaction.
-- Agents write clean facts through `remember`; there is no extraction
-  by a model. The gateway's identity block tells an agent to save what
-  the person states about themselves without being asked (ADR 0031). A
-  near-duplicate (same text, or close in meaning with most words shared) updates
-  the old fact instead of adding one.
-- **The profile** (ADR 0031): a fact may be marked as part of its
-  owner's profile, by the agent when saving it or by the person; at
-  most 20 facts and 2,000 characters. The whole profile reaches the
-  model on every turn, with recall for the message beyond it, both
-  under the one untrusted heading. An agent can't take a fact out of
-  the profile except by forgetting it.
-- **Every save is shown**: the relay adds a note to a reply in which
-  memories changed (a count and the agent's display name, no fact), as
-  an embed: a small card whose button opens the person's memories card
-  in its place (ADR 0040). A
-  scheduled run's and a job's result carry the same note, counted
-  from their steps.
-- **The person's card and page** (memory's card, `features/memory/cards.rs`, ADR 0037):
-  every fact of theirs, as a card in a frame in the chat and as a page
-  of its own. They can edit one, forget one and move one in or out of
-  the profile; forgetting everything is on the page alone. The card is
-  added by the gateway when the agent calls `memory.show()` (a read,
-  only in the owner's chat turn, that returns the memories the card
-  shows, ADR 0041) or from the note. Either is opened by a grant bound to that
-  page and that person, an hour for the card; no agent reaches it, and
-  each change is audited first, with the fact's id and never its text.
-- **Who changed what** (`memory_changes`, schema 9): each change to a
-  memory is recorded with its kind, who made it (an agent, the person
-  or the operator), when and where (a chat, a scheduled run, a task,
-  the card). The gateway derives it; it holds no memory text, goes
-  when its memory does, is shown only on the card and the page, and
-  never reaches a model.
-- If no embedding model answers, facts are saved, recall matches words
-  only, and the index embeds them once one does.
-- `sesh memory <action> <owner>` shows and removes an owner's
-  facts, sets the profile mark, and prints a link to that person's page;
-  facts reach the model inside a block marked as untrusted.
+- **A folder of Markdown files.** Each person's memory is `memory/` in
+  their own folder: `profile.md` and any other files their agents make,
+  at most three folders deep, each a short lower-case path ending in
+  `.md`. The folder is a git repository the gateway writes with `gix`
+  (`core/folders/git.rs`, the only module that reaches it); every
+  change is one commit, recorded in `folder_changes` before it reaches
+  the disk and settled after, so a restart finishes or fails it
+  (`core/folders/intents.rs`). `folder_versions` says who made each
+  version (an agent, the person, the operator) and where (a chat, a
+  schedule, a job, the card), with no path or text.
+- **An agent manages its own memory** with `memory.add` (a new file),
+  `edit` (one match of text it read, the version named), `move`,
+  `forget`, `read`, `list` and `versions`; a stale version is refused
+  and nothing changes. None asks, but a change to `profile.md` asks in
+  a chat and is refused in a schedule's or a job's run. `profile.md`
+  is at most 300 words; any file at most 20,000 characters.
+- **Forget is a plain edit** (owner, 2026-12-22): the text leaves the
+  current file and the index; earlier versions keep it.
+- **Each file is an item of kind `memory` in the index**, put when its
+  change settles, so `library.search` finds it under memory's own
+  label. Before each turn the core adds `profile.md`, the memory
+  search's hits for the message and the names of the memory files
+  (newest change first), in that order, cut from the end within
+  4,000 characters. Nothing outside `memory/` is loaded as memory.
+- **Every change is shown**: the relay adds a note to a reply in which
+  memory changed (counts and the agent's display name, no text); its
+  button opens the person's memory card in its place (ADR 0040).
+- **The person's card and page** (`features/memory/cards.rs`): every
+  memory file, with who changed it last and its versions; they correct
+  or forget a line. Each change is audited first, never with a path or
+  text.
+- `sesh memory <action> <owner>` lists, reads and re-indexes an
+  owner's memory files and prints a link to their page.
 
 **The index and search** (ADR 0034)
 
@@ -718,8 +707,8 @@ Each store has one job:
 **Files** (ADR 0036, ADR 0102)
 
 - **sesh keeps every file.** A file sent in the chat is copied once
-  from Open WebUI onto the gateway's own volume, in a folder for its
-  owner that only the core names (`core/blobs.rs`); a written, made or
+  from Open WebUI into the person's own folder, under `files/`, which
+  only the core names (`core/blobs.rs`); a written, made or
   passed file is kept there from the start. Its entry is in the
   gateway's database under row-level security; bytes left with no entry
   are removed after an hour. Open WebUI keeps only the copy the person sees
