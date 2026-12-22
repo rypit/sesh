@@ -277,7 +277,11 @@ async fn a_flood_of_refused_calls_is_audited_once_a_window() {
     let rows = w.db.audit_rows().await;
     let count = |reason: &str| rows.iter().filter(|r| r["reason"] == reason).count();
     assert_eq!(count("invalid capability"), 1, "{rows:#?}");
-    assert_eq!(count("an agent's token on the executor port"), 1, "{rows:#?}");
+    assert_eq!(
+        count("an agent's token on the executor port"),
+        1,
+        "{rows:#?}"
+    );
 }
 
 #[derive(Default)]
