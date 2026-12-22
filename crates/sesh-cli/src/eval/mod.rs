@@ -1268,7 +1268,15 @@ fn setup_call(mcp: &dyn Mcp, tool: &str, args: Value) -> (String, Value) {
     let Ok(r) = mcp.call_tool("memory_read", &json!({"path": path})) else {
         return (tool.to_string(), args);
     };
-    let found = (!r.is_error).then(|| first_object(&r.text)).flatten();
+    // The gateway's body is `{"result": …}` (with `told` and `notices`
+    // beside it): the file is its result.
+    let found = (!r.is_error)
+        .then(|| first_object(&r.text))
+        .flatten()
+        .map(|v| match v.get("result") {
+            Some(inner) => inner.clone(),
+            None => v,
+        });
     let (Some(now), Some(version)) = (
         found.as_ref().and_then(|v| v["text"].as_str()),
         found.as_ref().and_then(|v| v["version"].as_str()),
@@ -1323,12 +1331,7 @@ fn setup_chat(
         }),
         None => mcp.call_tool(&tool, &args),
     };
-    let mut r = call(setup_call(mcp, tool, args.clone()));
-    // An earlier task's ask, approved with this one, can make the file
-    // between the read and the add: read again and add to its end.
-    if matches!(&r, Ok(r) if r.is_error && r.text.contains("refused when it was to run")) {
-        r = call(setup_call(mcp, tool, args));
-    }
+    let r = call(setup_call(mcp, tool, args));
     end_chat(http, admin_token, run)?;
     match r {
         Ok(r) if !r.is_error => Ok(()),
@@ -1795,7 +1798,7 @@ mod tests {
             answer: Box::new(|_, _| {
                 ToolResult {
                 is_error: false,
-                text: "{\"path\":\"profile.md\",\"text\":\"Is vegetarian.\",\"version\":\"v1\"}\nA line of the gateway's.".into(),
+                text: "A line of the gateway's.\n{\"result\":{\"path\":\"profile.md\",\"text\":\"Is vegetarian.\",\"version\":\"v1\"}}".into(),
             }
             }),
         };
