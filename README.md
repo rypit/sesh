@@ -50,8 +50,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | `places` | find a place by name, or places of a kind near a place, by its name or coordinates (Nominatim) | |
 | `directions` | a route by car or on foot between two places, from OpenStreetMap's public OSRM servers (no key), shown on a card when you asked: the minutes, a map you can move, the steps, and buttons to open it in Apple Maps, Google Maps or Waze | |
 | `news` | read the RSS and Atom feeds you follow (Miniflux) | following a new feed |
-| `docs` | find and read your documents in Paperless-ngx, and file a PDF or an image among them | |
-| `files` | read files you attach in the chat, make a text file, a PDF or a spreadsheet, and hand files back as cards | |
+| `files` | keep every file you send in sesh's own store, read it (OCR for scans and long PDFs, a photo's date and camera), keep one under a title, make a text file, a PDF or a spreadsheet, and hand files back as cards | |
 | `browser` | its own sandboxed Chromium: read pages, log in for you, download; you watch and take over in the chat | opening a site it hasn't opened in this chat, a site's first login, submitting a form, uploading a file, anything else a page tries to send |
 | `schedule` | do something again on a schedule, or when a page changes, while you're away: a request, or one of your recipes | setting one up, cancelling one |
 | `job` | do longer work as a plan of steps, one at a time, also while you're away, and show each step on a card as it is proven; a step can ask you something or wait for something; you stop a job, retry or skip a stuck step, and save a finished one as a recipe, to start again by name | starting one, with the plan on the card; anything a step would ask you in a chat |
@@ -75,7 +74,7 @@ stub model only so far ([#70](https://github.com/rypit/sesh/issues/70));
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach nothing except the gateway, drawn in the trusted control plane with its core and its features inside it, beside Infisical for secrets, an append-only audit log, the gateway's database and Postgres with Redis; the outside services are untrusted and each is reached only by its feature: SearXNG, Kiwix, Open-Meteo and Nominatim, Miniflux, Paperless-ngx, a sandboxed browser and a person's Google account (Calendar, Gmail, Contacts, Drive, Docs, Sheets, Slides); approvals reach people through ntfy; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach nothing except the gateway, drawn in the trusted control plane with its core and its features inside it, beside Infisical for secrets, an append-only audit log, the gateway's database and Postgres with Redis; the outside services are untrusted and each is reached only by its feature: SearXNG, Kiwix, Open-Meteo and Nominatim, Miniflux, sesh's own converter for reading files, a sandboxed browser and a person's Google account (Calendar, Gmail, Contacts, Drive, Docs, Sheets, Slides); approvals reach people through ntfy; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -326,5 +325,7 @@ redistribute it, keep the license and the attribution in [NOTICE](NOTICE),
 and mark the files you changed.
 
 The components sesh runs (Open WebUI, LiteLLM, Infisical, ntfy, SearXNG,
-Paperless-ngx, Miniflux, Postgres, Redis and the rest) keep their own
-licenses: sesh pulls their published images and doesn't redistribute them.
+Miniflux, Postgres, Redis and the rest) keep their own licenses: sesh
+pulls their published images and doesn't redistribute them. The
+converter's image is built from Debian's packages of Tesseract, Poppler,
+ExifTool and libheif, each under its own license.

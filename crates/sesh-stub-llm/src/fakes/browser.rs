@@ -304,7 +304,7 @@ impl Fake {
             ("fake-bank.test", "GET", "/statement") if signed_in => file(
                 "application/pdf",
                 "statement-november.pdf",
-                // A real PDF, so Paperless can file it (FR-018).
+                // A real PDF, so it reads back as one (FR-018).
                 crate::fakes::pdf::pdf("Fake Bank statement for Ana, November: 412 kroner"),
             ),
             ("fake-bank.test", "GET", "/setup.exe") => {

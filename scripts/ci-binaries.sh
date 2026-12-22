@@ -25,5 +25,6 @@ docker run --rm -u "$(id -u):$(id -g)" ${SESH_CI_DOCKER_ARGS:-} \
     export RUSTUP_TOOLCHAIN="$(rustup toolchain list | head -1 | cut -d" " -f1)"
     '"$build"' &&
     cp .ci/target/release/sesh-gateway .ci/target/release/sesh-stub-llm \
-       .ci/target/release/sesh-executor-supervisor .ci/bin/'
+       .ci/target/release/sesh-executor-supervisor \
+       .ci/target/release/sesh-converter .ci/bin/'
 ls -l .ci/bin

@@ -50,7 +50,7 @@ fn setup(s: &Stack, ben: bool) -> Vec<String> {
     s.agent(
         SAM,
         "sam",
-        "news,docs,memory,browser,schedule,files,testgate",
+        "news,memory,library,browser,schedule,files,testgate",
         true,
     );
     // sam's scripted chats are played as direct tool calls here.
@@ -344,7 +344,7 @@ pub(crate) fn restore_stack() {
             "harbour",
         ]);
     }
-    let out = s.upload_document(
+    let out = s.keep_document(
         SAM,
         "tide.pdf",
         "Tides",
@@ -576,7 +576,11 @@ fn backup_and_restore(
     );
     let mut found = String::new();
     wait_until(120, "L-OPS-021: the document", || {
-        found = s.call(SAM, "docs_search", json!({"query": "tide"}));
+        found = s.call(
+            SAM,
+            "library_search",
+            json!({"query": "tide", "kind": "file"}),
+        );
         found.contains("Tide log")
     });
     assert!(

@@ -1,10 +1,11 @@
-//! The file corpus on the real services (specs/103 FR-008): every file of
-//! `fixtures/files/` sent to the real Open WebUI as a person's upload and
-//! read by the gateway, and the scans and one typed PDF filed in the real
-//! Paperless, which reads them with its OCR. A row's `real` in
-//! `corpus.toml` says what these gave; a row without one is printed, so
-//! a first run (or one with `SESH_CORPUS_RECORD=1`) says what to write.
-//! The feature tier's test proves the rest of the path with fakes.
+//! The file corpus on the real services (specs/103 FR-008, specs/106): every
+//! file of `fixtures/files/` sent to the real Open WebUI as a person's
+//! upload, copied into sesh's own store and read by the real converter
+//! (its OCR, its PDF batches, its photo facts), then found by its words.
+//! A row's `real` in `corpus.toml` says what these gave; a row without one
+//! is printed, so a first run (or one with `SESH_CORPUS_RECORD=1`) says
+//! what to write. The feature tier's test proves the rest of the path with
+//! the fake converter.
 
 use super::*;
 
@@ -91,7 +92,7 @@ struct Found {
     refused: bool,
     chat: String,
     words: Vec<String>,
-    docs_found: Option<bool>,
+    found: Option<bool>,
 }
 
 impl Found {
@@ -100,12 +101,12 @@ impl Found {
             return "real = { upload = \"refused\" }".into();
         }
         let words: Vec<String> = self.words.iter().map(|w| format!("{w:?}")).collect();
-        let docs = self
-            .docs_found
-            .map(|d| format!(", docs_found = {d}"))
+        let found = self
+            .found
+            .map(|d| format!(", found = {d}"))
             .unwrap_or_default();
         format!(
-            "real = {{ chat = {:?}, words = [{}]{docs} }}",
+            "real = {{ chat = {:?}, words = [{}]{found} }}",
             self.chat,
             words.join(", ")
         )
@@ -114,8 +115,8 @@ impl Found {
 
 pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
     s.step(
-        "specs/103",
-        "every file of the corpus through the real Open WebUI and the gateway's reading, and the scans through Paperless's OCR",
+        "specs/106",
+        "every file of the corpus through the real Open WebUI, into sesh's own store and read by the real converter",
     );
     let (dir, rows) = corpus();
     let mut found: Vec<(String, Found)> = vec![];
@@ -145,7 +146,11 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
         || {
             list = result(&s.call(agent, "files_list", json!({})));
             list.as_array().is_some_and(|a| {
-                a.len() >= sent.len() && a.iter().all(|f| f["status"] != "not read yet")
+                a.len() >= sent.len()
+                    && a.iter().all(|f| {
+                        let st = f["status"].as_str().unwrap_or_default();
+                        st != "not read yet" && !st.starts_with("reading:")
+                    })
             })
         },
     );
@@ -175,6 +180,13 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
         };
         let read = result(&s.call(agent, "files_read", json!({"id": file})));
         let body = read["text"].as_str().unwrap_or_default();
+        // A photo's place is kept but never shown to the agent (FR-007).
+        for key in ["lat", "lon", "latitude", "longitude", "gps"] {
+            assert!(
+                read.get(key).is_none() && read["facts"].get(key).is_none(),
+                "specs/106: {id} shows its place to the agent: {read}"
+            );
+        }
         let words = r
             .get("today")
             .and_then(|t| t.get("words"))
@@ -196,60 +208,26 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
         ));
     }
 
-    // The scans and one typed PDF, filed and searched after OCR.
-    let filed: Vec<(&str, &str)> = sent
-        .iter()
-        .filter(|r| {
-            let filed = r
-                .get("today")
-                .and_then(|t| t.get("docs"))
-                .and_then(toml::Value::as_str)
-                == Some("filed");
-            filed && (text(r, "group") == "scan" || text(r, "id") == "letter-pdf")
-        })
-        .map(|r| {
-            let q = if text(r, "id") == "letter-pdf" {
-                "mooring"
-            } else {
-                "Sjoholm"
-            };
-            (text(r, "id"), q)
-        })
-        .collect();
-    let mut refused_by_docs: Vec<&str> = vec![];
-    for (id, _) in &filed {
-        let file = &ids.iter().find(|(i, _)| i == id).unwrap().1;
-        let out = s.in_run(agent, |m| {
-            let r = result(&m.tool("files_ref", json!({"id": file})));
-            m.tool(
-                "docs_upload",
-                json!({"ref": r["ref"], "title": format!("corpus {id}")}),
-            )
-        });
-        // Paperless may refuse a file it can't read: that is what it
-        // gave, and is recorded, not a failure of the step.
-        if !out.contains("\"result\"") {
-            note(&format!("specs/103: Paperless didn't file {id}: {out}"));
-            refused_by_docs.push(*id);
-        }
-    }
-    let deadline = std::time::Instant::now() + Duration::from_secs(300);
-    let mut seen: Vec<&str> = vec![];
-    while seen.len() + refused_by_docs.len() < filed.len() && std::time::Instant::now() < deadline {
-        for (id, q) in &filed {
-            if seen.contains(id) || refused_by_docs.contains(id) {
-                continue;
-            }
-            let out = s.call(agent, "docs_search", json!({"query": q}));
-            if out.contains(&format!("corpus {id}")) {
-                seen.push(id);
-            }
-        }
-        std::thread::sleep(Duration::from_secs(5));
-    }
-    for (id, f) in found.iter_mut() {
-        if filed.iter().any(|(i, _)| i == id) {
-            f.docs_found = Some(seen.contains(&id.as_str()));
+    // Each read file is found by its words, within the file.
+    for (id, file) in &ids {
+        let r = rows.iter().find(|r| text(r, "id") == id).unwrap();
+        let Some(q) = r
+            .get("today")
+            .and_then(|t| t.get("found_by"))
+            .and_then(toml::Value::as_str)
+        else {
+            continue;
+        };
+        let out = s.call(
+            agent,
+            "library_search",
+            json!({"query": q, "kind": "file", "in": file}),
+        );
+        let hit = result(&out)["results"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|h| h["ref"] == json!(file)));
+        if let Some((_, f)) = found.iter_mut().find(|(i, _)| i == id) {
+            f.found = Some(hit);
         }
     }
 
@@ -258,7 +236,7 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
     let mut differences = vec![];
     for (id, f) in &found {
         let r = rows.iter().find(|r| text(r, "id") == id).unwrap();
-        note(&format!("specs/103 [real] {id}: {}", f.toml()));
+        note(&format!("specs/106 [real] {id}: {}", f.toml()));
         let Some(real) = r.get("real").and_then(toml::Value::as_table) else {
             continue;
         };
@@ -290,17 +268,14 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
                 differences.push(format!("{id}: its text lacks {w:?}"));
             }
         }
-        let want = real.get("docs_found").and_then(toml::Value::as_bool);
-        if want.is_some() && want != f.docs_found {
-            differences.push(format!(
-                "{id}: docs found {:?} where {want:?}",
-                f.docs_found
-            ));
+        let want = real.get("found").and_then(toml::Value::as_bool);
+        if want.is_some() && want != f.found {
+            differences.push(format!("{id}: found {:?} where {want:?}", f.found));
         }
     }
     assert!(
         differences.is_empty(),
-        "specs/103: the real services differ from the corpus manifest's `real`:\n{}",
+        "specs/106: the real services differ from the corpus manifest's `real`:\n{}",
         differences.join("\n")
     );
 }

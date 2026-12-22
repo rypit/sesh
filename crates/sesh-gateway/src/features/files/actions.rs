@@ -485,7 +485,7 @@ async fn enter_passed(
 /// name, type and bytes are read first. With `show`, the file is put in
 /// the chat app as well, before anything is written.
 enum Named {
-    Own(Entry),
+    Own(Box<Entry>),
     Other {
         name: String,
         kind: String,
@@ -509,7 +509,7 @@ async fn named(
             if !there {
                 return Err(Refusal::NotFound);
             }
-            Ok(Named::Own(e))
+            Ok(Named::Own(Box::new(e)))
         }
         (None, Some(r)) => {
             let (name, kind, bytes) = fetch(cx, r).await?;
@@ -527,6 +527,7 @@ pub fn give<'a>(cx: &'a mut Cx<'_>, args: Give) -> BoxFuture<'a, Result<Outcome,
     Box::pin(async move {
         let e = match named(cx, &args.id, &args.reference).await? {
             Named::Own(e) => {
+                let e = *e;
                 room(cx, false).await?;
                 // A made or passed file shown once may have been deleted
                 // from the chat app since: shown again.
@@ -596,6 +597,7 @@ pub fn keep<'a>(cx: &'a mut Cx<'_>, args: Keep) -> BoxFuture<'a, Result<Outcome,
     Box::pin(async move {
         let e = match named(cx, &args.id, &args.reference).await? {
             Named::Own(e) => {
+                let e = *e;
                 room(cx, false).await?;
                 e
             }

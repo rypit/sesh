@@ -40,7 +40,6 @@ impl Class {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admin {
     OpenWebUi,
-    Paperless,
     Miniflux,
 }
 
@@ -77,7 +76,6 @@ impl Apply {
             Apply::PostgresSuperuser => "postgres superuser",
             Apply::RouterKey => "router key",
             Apply::ServiceAdmin(Admin::OpenWebUi) => "service admin: open-webui",
-            Apply::ServiceAdmin(Admin::Paperless) => "service admin: paperless",
             Apply::ServiceAdmin(Admin::Miniflux) => "service admin: miniflux",
             Apply::InfisicalClientSecret => "infisical client secret",
             Apply::WebuiChatKey => "webui chat key",
@@ -184,11 +182,6 @@ pub const SECRETS: &[Secret] = &[
         "the secret store's database login",
     ),
     rotate(
-        "PAPERLESS_DB_PASSWORD",
-        &["paperless"],
-        "Paperless's database login",
-    ),
-    rotate(
         "MINIFLUX_DB_PASSWORD",
         &["miniflux"],
         "Miniflux's database login",
@@ -202,11 +195,6 @@ pub const SECRETS: &[Secret] = &[
         "REDIS_INFISICAL_PASSWORD",
         &["redis-infisical", "infisical"],
         "the secret store's Redis",
-    ),
-    rotate(
-        "REDIS_PAPERLESS_PASSWORD",
-        &["redis-paperless", "paperless"],
-        "Paperless's Redis",
     ),
     rotate("SEARXNG_SECRET", &["searxng"], "SearXNG's cookie signing"),
     rotate(
@@ -423,19 +411,6 @@ pub const SECRETS: &[Secret] = &[
         "SESH_GATEWAY_ADMIN_TOKEN",
         &["gateway"],
         "the CLI's token for the gateway's admin API",
-    ),
-    Secret {
-        apply: Apply::ServiceAdmin(Admin::Paperless),
-        ..rotate(
-            "PAPERLESS_ADMIN_PASSWORD",
-            &["paperless", "gateway"],
-            "Paperless's admin account, which the gateway signs in as",
-        )
-    },
-    signs_out(
-        "PAPERLESS_SECRET_KEY",
-        &["paperless"],
-        "Paperless's session and link signing",
     ),
     Secret {
         apply: Apply::ServiceAdmin(Admin::Miniflux),
@@ -1069,8 +1044,9 @@ mod tests {
     }
 
     /// `${VAR}`s in the Compose file that aren't `secrets.env` keys.
-    const NOT_SECRETS: [&str; 13] = [
+    const NOT_SECRETS: [&str; 14] = [
         "SESH_APPROVALS_PORT",
+        "SESH_CONVERTER_IMAGE",
         "SESH_DATA_DIR",
         "SESH_EMBED_IMAGE",
         "SESH_GATEWAY_IMAGE",

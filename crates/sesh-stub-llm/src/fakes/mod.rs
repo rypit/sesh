@@ -23,7 +23,6 @@
 //! | `places` | Nominatim | `GET /search?format=jsonv2` |
 //! | `directions` | FOSSGIS's OSRM | `GET /routed-car/route/v1/driving/…`, `/routed-foot/…` |
 //! | `news` | Miniflux, and the feeds it reads | `/v1/me`, `/v1/users`, `/v1/categories`, `/v1/feeds…`; `GET /fake/news/<name>.xml` |
-//! | `docs` | Paperless-ngx | `/api/…` |
 //! | `browser` | the sites the browser opens (and schedule's watch reads) | by host: `fake-news.test`, `fake-bank.test`, `fake-shop.test`; `GET /fake/browser/seen` |
 //! | `google_calendar` | Google's MCP server for Calendar | `POST /mcp/v1`, its own tools |
 //! | `google_docs` | Google's MCP servers for Drive and for Docs | `POST /mcp/v1`, their own tools |
@@ -34,10 +33,11 @@
 //! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
 //! | `testcred` | the test credential's upstream | `GET /testcred` |
 //! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
+//! | `converter` | the converter, which reads every file (the core's; specs/106) | `POST /fake/converter/read`, `/strip` |
 
 pub mod browser;
+pub mod converter;
 pub mod directions;
-pub mod docs;
 pub mod google_calendar;
 pub mod google_contacts;
 pub mod google_docs;
@@ -125,7 +125,6 @@ pub fn query_param(url: &str, key: &str) -> Option<String> {
 #[derive(Default)]
 pub struct Fakes {
     pub news: news::Fake,
-    pub docs: docs::Fake,
     pub browser: browser::Fake,
     pub webui: webui::Fake,
     pub google_mail: google_mail::Fake,
@@ -141,7 +140,7 @@ impl Fakes {
         self.webui
             .handle(r)
             .or_else(|| self.news.handle(r))
-            .or_else(|| self.docs.handle(r))
+            .or_else(|| converter::handle(r))
             .or_else(|| testcred::handle(r))
             .or_else(|| mcp_mismatch(r))
             .or_else(|| mcp_list(r))

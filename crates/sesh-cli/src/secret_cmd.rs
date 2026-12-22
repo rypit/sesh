@@ -108,7 +108,6 @@ fn signs_out_whom(key: &str) -> String {
         "INFISICAL_AUTH_SECRET" => {
             "the secret store's sessions (sesh and the gateway sign in again)".into()
         }
-        "PAPERLESS_SECRET_KEY" => "Paperless's web sessions".into(),
         _ => "current sessions".into(),
     }
 }
@@ -217,19 +216,13 @@ fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<S
                 "applied the new {key} (Open WebUI's admin account)"
             ))
         }
-        Apply::ServiceAdmin(svc) => {
+        Apply::ServiceAdmin(Admin::Miniflux) => {
             // The install's credential of the feature whose seam reaches
             // the service, set there by the gateway (L-OPS-013).
-            let (path, what) = match svc {
-                Admin::Paperless => (
-                    "/credentials/docs/ADMIN_PASSWORD",
-                    "Paperless's admin account",
-                ),
-                _ => (
-                    "/credentials/news/ADMIN_PASSWORD",
-                    "Miniflux's admin account",
-                ),
-            };
+            let (path, what) = (
+                "/credentials/news/ADMIN_PASSWORD",
+                "Miniflux's admin account",
+            );
             gateway_post(ctx, s, path, &json!({"value": new}))?;
             Ok(format!(
                 "applied the new {key} ({what}, through the gateway)"
@@ -769,7 +762,7 @@ mod tests {
         // The stack tests pick one rotation per way of applying a value.
         assert_eq!(row("POSTGRES_PASSWORD").apply, "postgres superuser");
         assert_eq!(row("GATEWAY_DB_PASSWORD").apply, "settings");
-        assert!(json.contains("\"apply\":\"service admin: paperless\""));
+        assert!(json.contains("\"apply\":\"service admin: miniflux\""));
     }
 
     #[test]

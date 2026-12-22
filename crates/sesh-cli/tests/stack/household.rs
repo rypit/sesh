@@ -6,7 +6,7 @@
 //! the real adopted services prove: Open WebUI's own access control, pins,
 //! policies and keys; one chat end to end through Open WebUI, the relay,
 //! the runtime, the router and the executor; a file through Open WebUI; a
-//! document through Paperless; a background run's result posted into the
+//! document kept and read by the converter; a background run's result posted into the
 //! owner's own chat; a login through the secret store into a real page;
 //! the executor's sandbox; the runtime's state; the router's keys; and,
 //! at the end, no secret in any log, file or output.
@@ -49,13 +49,13 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,job,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
+        "web,weather,news,browser,memory,library,files,schedule,job,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
     stack.agent(
         BEN,
         "ben",
-        "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
+        "web,memory,library,files,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
     // ben's agent has scripts, as any agent has unless they're turned
@@ -93,7 +93,7 @@ pub(crate) fn household_stack() {
     no_secret_anywhere(&h);
 }
 
-/// A file through Open WebUI, a document through Paperless, a background
+/// A file through Open WebUI, a document kept and read by the converter, a background
 /// run's post, a job from its plan to its Final Review and again from its
 /// recipe on a schedule, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
@@ -103,7 +103,7 @@ pub(crate) fn household_stack() {
 pub(crate) fn household_work_stack() {
     let h = household("household-work-stack");
     a_file_through_open_webui(&h);
-    a_document_through_paperless(&h);
+    a_document_kept(&h);
     a_background_run_posts_to_its_owner(&h);
     a_job_from_its_plan_to_final_review(&h);
     a_login_through_the_secret_store(&h);
@@ -952,13 +952,13 @@ fn a_file_through_open_webui(h: &H) {
     assert_ne!(st, 200, "L-FIL-001: ben got sam's made file");
 }
 
-fn a_document_through_paperless(h: &H) {
+fn a_document_kept(h: &H) {
     let s = &h.stack;
     s.step(
         "L-FIL-026, L-IDX-023",
-        "an agent files a reference in Paperless under its title, its owner's agent finds it, and another person's doesn't",
+        "an agent keeps a file under its title, the converter reads it, its owner's agent finds it, and another person's doesn't",
     );
-    let out = s.upload_document(
+    let out = s.keep_document(
         SAM,
         "bike.pdf",
         "Bike insurance",
@@ -967,15 +967,23 @@ fn a_document_through_paperless(h: &H) {
     );
     assert!(out.contains("\"result\""), "L-FIL-026: {out}");
     let mut found = String::new();
-    wait_until(240, "L-IDX-023: Paperless has read the document", || {
-        found = s.call(SAM, "docs_search", json!({"query": "marigold"}));
+    wait_until(240, "L-IDX-023: the converter has read the file", || {
+        found = s.call(
+            SAM,
+            "library_search",
+            json!({"query": "marigold", "kind": "file"}),
+        );
         found.contains("Marigold bike insurance")
     });
-    let theirs = s.call(BEN, "docs_search", json!({"query": "marigold"}));
+    let theirs = s.call(
+        BEN,
+        "library_search",
+        json!({"query": "marigold", "kind": "file"}),
+    );
     assert!(theirs.contains("\"result\""), "{theirs}");
     assert!(
         !theirs.contains("Marigold"),
-        "L-IDX-023: ben's agent found sam's document: {theirs}"
+        "L-IDX-023: ben's agent found sam's file: {theirs}"
     );
 }
 
