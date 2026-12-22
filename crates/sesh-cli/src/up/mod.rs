@@ -131,12 +131,11 @@ pub fn recorded_schema(compose: &dyn Compose) -> Result<Recorded> {
 /// those to remove (specs/107, ADR 0103): what any agent's features reach,
 /// as the gateway image says.
 pub fn needed(
-    agents: &sesh_core::AgentsFile,
+    agents: &[sesh_core::Agent],
     served: &crate::gateway_image::Served,
 ) -> (Vec<&'static str>, Vec<&'static str>) {
     let reached = served.reached_by(
         agents
-            .agents
             .iter()
             .flat_map(|a| a.features.iter().map(String::as_str)),
     );
@@ -580,7 +579,7 @@ impl<'a> Up<'a> {
         // specs/107: the services that run only when an agent's features
         // reach them; those no agent reaches are removed.
         let served = crate::gateway_image::features(compose)?;
-        let (on, off) = needed(&self.agents, &served);
+        let (on, off) = needed(&self.agents.agents, &served);
         if !off.is_empty() {
             compose.remove(&off)?;
         }

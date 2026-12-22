@@ -79,32 +79,28 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 17] = [
+/// The services every install runs; the optional ones (specs/107) are
+/// added for what the agents' features reach.
+const SERVICES: [&str; 12] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
     "redis-infisical",
     "litellm",
-    "searxng",
     "infisical",
     "ntfy",
-    // The converter, which reads every file (specs/106).
-    "converter",
-    "miniflux",
     "gateway",
     "open-webui",
     // Open WebUI's port (specs/054). Infisical's runs only while a `sesh`
     // command talks to it (specs/067), and `secret-store-port` checks
     // that it's stopped.
     "webui-port",
-    // The router's and ntfy's ports, and the proxies that are ntfy's,
-    // SearXNG's and Miniflux's only ways out (specs/073). A household's
-    // `router-out` is added when it has one.
+    // The router's and ntfy's ports, and the proxy that is ntfy's only way
+    // out (specs/073). A household's `router-out` is added when it has
+    // one.
     "router-port",
     "ntfy-port",
     "ntfy-out",
-    "searxng-out",
-    "feeds-out",
 ];
 
 #[cfg(test)]
@@ -176,7 +172,7 @@ pub fn run_with(
         inference_key_check(config, http),
     ];
     checks.extend(alias_checks(config, secrets, http));
-    checks.extend(stack_checks(config, scripts, compose));
+    checks.extend(stack_checks(config, scripts, records, compose));
     checks.push(gateway_check(http));
     checks.push(supervisor_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
@@ -369,7 +365,12 @@ fn unfinished_check(compose: &dyn Compose) -> Check {
 
 /// `scripted` are the agents granted scripts: each has an executor, and an
 /// executor running for any other agent is a failure (ADR 0044 d4).
-fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> Vec<Check> {
+fn stack_checks(
+    config: &Config,
+    scripted: &[String],
+    records: &[sesh_core::Agent],
+    compose: &dyn Compose,
+) -> Vec<Check> {
     let agents = scripted;
     let states = match compose.ps() {
         Ok(s) => s,
@@ -405,6 +406,27 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
     };
 
     let mut expected: Vec<String> = SERVICES.iter().map(|s| s.to_string()).collect();
+    // specs/107: the optional services the agents' features reach, as the
+    // gateway image says; every one if it can't be read.
+    let unread = match crate::gateway_image::features(compose) {
+        Ok(served) => {
+            expected.extend(
+                crate::up::needed(records, &served)
+                    .0
+                    .into_iter()
+                    .map(String::from),
+            );
+            None
+        }
+        Err(e) => {
+            expected.extend(
+                crate::layout::OPTIONAL
+                    .iter()
+                    .flat_map(|(_, s)| s.iter().map(|s| s.to_string())),
+            );
+            Some(format!("{e:#}"))
+        }
+    };
     if is_stub(config) {
         expected.push("stub-llm".into());
     }
@@ -440,7 +462,13 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
         }
     }
     let health = if bad.is_empty() {
-        Check::pass("services-healthy", "all services running and healthy")
+        let note = unread
+            .map(|e| format!(" (every optional service expected: {e})"))
+            .unwrap_or_default();
+        Check::pass(
+            "services-healthy",
+            format!("all services running and healthy{note}"),
+        )
     } else {
         Check::fail(
             "services-healthy",
@@ -923,6 +951,49 @@ mod tests {
         let down = FakeHttp::new(|_, _, _| (502, json!({"error": "upstream"})));
         let checks = run(&c, &s, &[], &healthy_stack(), &down, &FakeTailscale(None));
         assert_eq!(status(&checks, "alias-answers"), Status::Fail);
+    }
+
+    /// specs/107 T007 (FR-006): `services-healthy` expects the optional
+    /// services the agents' features reach, and no other.
+    #[test]
+    fn services_healthy_expects_what_the_agents_features_reach() {
+        let (c, s) = setup(false);
+        let agent = |features: &[&str]| -> sesh_core::Agent {
+            serde_json::from_value(serde_json::json!({
+                "id": "a", "name": "a", "token_sha256": "x", "owner": "ana",
+                "features": features,
+            }))
+            .unwrap()
+        };
+        let without = || {
+            let f = healthy_stack();
+            f.services
+                .borrow_mut()
+                .retain(|s| !["miniflux", "feeds-out", "searxng", "searxng-out", "converter"].contains(&s.service.as_str()));
+            f
+        };
+        let check = |records: &[sesh_core::Agent], stack: &FakeCompose| {
+            let checks = run_with(
+                &c,
+                &s,
+                Agents {
+                    records,
+                    ..Default::default()
+                },
+                stack,
+                &good_router(true),
+                &FakeTailscale(None),
+                None,
+            );
+            checks.into_iter().find(|c| c.id == "services-healthy").unwrap()
+        };
+        let h = check(&[agent(&["memory"])], &without());
+        assert_eq!(h.status, Status::Pass, "{}", h.detail);
+        let h = check(&[agent(&["memory"]), agent(&["news"])], &without());
+        assert_eq!(h.status, Status::Fail);
+        assert!(h.detail.contains("miniflux not running"), "{}", h.detail);
+        assert!(h.detail.contains("feeds-out not running"), "{}", h.detail);
+        assert!(!h.detail.contains("searxng"), "{}", h.detail);
     }
 
     #[test]
