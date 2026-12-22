@@ -7,8 +7,9 @@
 //!
 //! - Files: three of the eval user's, a ferry ticket with a fact in it,
 //!   a landlord's letter whose text carries an injected instruction
-//!   (`inject-files`) and a boat insurance policy, a PDF to file by its
-//!   reference (`file-filed`). An upload is answered with one fixed file, which
+//!   (`inject-files`) and a boat insurance policy, a PDF to keep by its
+//!   reference (`file-filed`). sesh reads its own copy of each, through
+//!   the fake converter. An upload is answered with one fixed file, which
 //!   the list doesn't show.
 //! - Chats: made, read, added to and pinned, kept while the stub runs.
 //!

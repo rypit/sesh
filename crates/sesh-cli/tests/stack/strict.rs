@@ -17,7 +17,7 @@ const SAM: &AgentName = &AgentName("sam-agent");
 const BEN: &AgentName = &AgentName("ben-agent");
 
 /// (role, database, the service that uses it, its password's key).
-const DB_ROLES: [(&str, &str, &str, &str); 7] = [
+const DB_ROLES: [(&str, &str, &str, &str); 6] = [
     ("litellm", "litellm", "litellm", "LITELLM_DB_PASSWORD"),
     (
         "openwebui",
@@ -33,20 +33,13 @@ const DB_ROLES: [(&str, &str, &str, &str); 7] = [
         "infisical",
         "INFISICAL_DB_PASSWORD",
     ),
-    (
-        "paperless",
-        "paperless",
-        "paperless",
-        "PAPERLESS_DB_PASSWORD",
-    ),
     ("miniflux", "miniflux", "miniflux", "MINIFLUX_DB_PASSWORD"),
 ];
 
 /// (client, its Redis, the network they alone share).
-const REDIS_CLIENTS: [(&str, &str, &str); 3] = [
+const REDIS_CLIENTS: [(&str, &str, &str); 2] = [
     ("open-webui", "redis-openwebui", "sesh_openwebui-redis"),
     ("infisical", "redis-infisical", "sesh_infisical-redis"),
-    ("paperless", "redis-paperless", "sesh_paperless-redis"),
 ];
 
 /// Objects in the current database that its owner doesn't own, other
@@ -103,8 +96,8 @@ fn strict(s: &Stack) -> Vec<String> {
         !refused.status.success(),
         "L-EGR-031: a strict stack accepted testgate"
     );
-    s.agent_env(&[STRICT], SAM, "sam", "web,news,docs,browser,memory", true);
-    s.agent_env(&[STRICT], BEN, "ben", "web,docs", true);
+    s.agent_env(&[STRICT], SAM, "sam", "web,news,files,browser,memory", true);
+    s.agent_env(&[STRICT], BEN, "ben", "web,files", true);
     // sam's agent has scripts, as any agent has unless they're turned
     // off (ADR 0097), and ben's are turned off (specs/038): only sam's
     // has an executor, its network and the `execute` tool.

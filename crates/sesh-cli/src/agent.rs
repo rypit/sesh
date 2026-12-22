@@ -503,7 +503,7 @@ mod tests {
         add(
             &d,
             "sesh",
-            &["docs".into()],
+            &["files".into()],
             "ana",
             Some(crate::runtime::NAME),
         )
@@ -597,7 +597,7 @@ mod tests {
         let d = tempdir("addid");
         let bad = Identity::from_options(None, Some("p".repeat(501)), false);
         let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES).unwrap();
-        assert!(add_with(&d, "sesh", &["docs".into()], &served, "ana", None, &bad).is_err());
+        assert!(add_with(&d, "sesh", &["files".into()], &served, "ana", None, &bad).is_err());
         assert!(load(&d).unwrap().agents.is_empty());
         assert!(
             !d.join("agents").exists() || std::fs::read_dir(d.join("agents")).unwrap().count() == 0,

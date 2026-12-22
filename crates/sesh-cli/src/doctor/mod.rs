@@ -79,17 +79,17 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 18] = [
+const SERVICES: [&str; 17] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
     "redis-infisical",
-    "redis-paperless",
     "litellm",
     "searxng",
     "infisical",
     "ntfy",
-    "paperless",
+    // The converter, which reads every file (specs/106).
+    "converter",
     "miniflux",
     "gateway",
     "open-webui",
@@ -514,12 +514,11 @@ mod tests {
             ("searxng", None),
             ("infisical", None),
             ("ntfy", None),
-            ("paperless", None),
+            ("converter", None),
             ("miniflux", None),
             ("gateway", Some(("127.0.0.1", 7000))),
             ("open-webui", None),
             ("redis-infisical", None),
-            ("redis-paperless", None),
             ("webui-port", Some(("127.0.0.1", 3000))),
             ("router-port", Some(("127.0.0.1", 4000))),
             ("ntfy-port", Some(("127.0.0.1", 8090))),
@@ -599,7 +598,7 @@ mod tests {
             "local|all|||trust\nhost|litellm|0.0.0.0|0.0.0.0|scram-sha-256\n".into();
         let r = network_check(&c, &f).detail;
         assert!(r.contains("lets litellm in from 0.0.0.0/0"), "{r}");
-        assert!(r.contains("no database login rule for paperless"), "{r}");
+        assert!(r.contains("no database login rule for miniflux"), "{r}");
         assert!(r.contains("don't end by rejecting"), "{r}");
     }
 
@@ -886,7 +885,7 @@ mod tests {
     fn open_port_fails_and_names_the_service() {
         let (c, s) = setup(false);
         let stack = healthy_stack();
-        stack.services.borrow_mut()[12].published[0].address = "0.0.0.0".into();
+        stack.services.borrow_mut()[11].published[0].address = "0.0.0.0".into();
         let checks = run(
             &c,
             &s,
@@ -1213,7 +1212,7 @@ mod tests {
 
     #[test]
     fn doctor_expects_each_service_redis() {
-        for r in ["redis-openwebui", "redis-infisical", "redis-paperless"] {
+        for r in ["redis-openwebui", "redis-infisical"] {
             assert!(SERVICES.contains(&r), "{r}");
         }
         assert!(!SERVICES.contains(&"redis"));

@@ -640,9 +640,9 @@ impl Stack {
         self.sesh_ok(&["agent", "set", agent, "--scripts", "off"]);
     }
 
-    /// `agent` makes a one-page file, takes its reference and uploads it
-    /// to Paperless: the last call's reply.
-    pub(crate) fn upload_document(
+    /// `agent` makes a one-page file and keeps it under `doc_title`: the
+    /// last call's reply.
+    pub(crate) fn keep_document(
         &self,
         agent: &str,
         filename: &str,
@@ -655,8 +655,7 @@ impl Stack {
                 "files_make",
                 json!({"filename": filename, "title": title, "content": [{"text": text}]}),
             ));
-            let r = result_json(&m.tool("files_ref", json!({"id": made["id"]})));
-            m.tool("docs_upload", json!({"ref": r["ref"], "title": doc_title}))
+            m.tool("files_keep", json!({"id": made["id"], "title": doc_title}))
         })
     }
 

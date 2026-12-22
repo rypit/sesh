@@ -8,19 +8,22 @@
 //! `cx.files`, which checks the agent and the owner and asks the feature
 //! that issued it. Nothing here matches on a source.
 //!
-//! Where a person's own files are is the core's too: in their chat app
-//! (Open WebUI), reached only as that person, with their own key, through
-//! the core's seam ([`Shelf`]). A feature that declares `shelf` lists,
-//! reads, stores and deletes them through `cx.files`, for its owner
-//! alone. A reference to one of them carries its stored id, and an
-//! attachment (`Effect::Attach`) is shown only for such a reference: the
-//! core turns a run's attachments into the chat app's file items, on a
-//! chat's reply or on a background run's posted result.
+//! A person's files come in through their chat app (Open WebUI), reached
+//! only as that person, with their own key, through the core's seam
+//! ([`Shelf`]); a feature that declares `shelf` keeps their bytes itself
+//! (specs/106) and reaches the chat app through `cx.files` only to copy a
+//! new file in, to learn that one was deleted, and to show one it hands
+//! over, and the converter ([`Converter`]) to read one. A reference to a
+//! file shown in the chat app carries its stored id, and an attachment
+//! (`Effect::Attach`) is shown only for such a reference: the core turns
+//! a run's attachments into the chat app's file items, on a chat's reply
+//! or on a background run's posted result.
 
 use super::cx::{Actor, AgentId, Cx, FileRef, Owner, Refusal};
 use super::data::{self, AgentRef, Rows};
 use super::declare::{Feature, Words};
 use super::kernel::Kernel;
+use super::seams::converter::{Ask as ConvertAsk, Converter, Down, Reading};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -81,15 +84,13 @@ pub trait Shelf: Send + Sync {
         owner: &'a str,
         chat: &'a str,
     ) -> BoxFuture<'a, Result<Vec<(String, bool)>, ShelfError>>;
-    /// Adds a file to `owner`'s files; with `extract`, the chat app takes
-    /// its text out as it does for one the person attaches.
+    /// Adds a file to `owner`'s files in the chat app, to show it there.
     fn put<'a>(
         &'a self,
         owner: &'a str,
         name: &'a str,
         mime: &'a str,
         bytes: Vec<u8>,
-        extract: bool,
     ) -> BoxFuture<'a, Result<Stored, ShelfError>>;
     /// Deletes one of `owner`'s files; one already gone is no error.
     fn delete<'a>(&'a self, owner: &'a str, id: &'a str) -> BoxFuture<'a, Result<(), ShelfError>>;
@@ -100,9 +101,6 @@ pub trait Shelf: Send + Sync {
         id: &'a str,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>>;
-    /// The text the chat app took out of a document, or "".
-    fn text<'a>(&'a self, owner: &'a str, id: &'a str)
-    -> BoxFuture<'a, Result<String, ShelfError>>;
 }
 
 /// No chat app: nothing can be reached.
@@ -132,7 +130,6 @@ impl Shelf for NoShelf {
         _: &'a str,
         _: &'a str,
         _: Vec<u8>,
-        _: bool,
     ) -> BoxFuture<'a, Result<Stored, ShelfError>> {
         Box::pin(async { Err(ShelfError::Down) })
     }
@@ -145,9 +142,6 @@ impl Shelf for NoShelf {
         _: &'a str,
         _: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn text<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<String, ShelfError>> {
         Box::pin(async { Err(ShelfError::Down) })
     }
 }
@@ -195,6 +189,8 @@ const NO_SOURCE: Words = Words::new("This feature provides no files.");
 const NOT_AN_AGENT: Words = Words::new("A file reference is issued to an agent.");
 const BAD_FILE: Words = Words::new("A file's key, name and type must be short and plain.");
 const NO_SHELF: Words = Words::new("This feature doesn't reach the person's own files.");
+const NO_DISK: Words = Words::new("sesh couldn't reach where it keeps files; try again later.");
+const BAD_BLOB: Words = Words::new("A file's id must be one short name.");
 
 /// A feature's handle on file references, in its action's transaction.
 pub struct Files<'a> {
@@ -383,17 +379,17 @@ impl Files<'_> {
         Ok(self.shelf()?.in_chat(self.owner.as_str(), chat).await)
     }
 
-    /// Stores a file among this owner's files.
-    pub async fn store(
+    /// Puts a copy of a file among this owner's files in the chat app,
+    /// to show it there.
+    pub async fn show(
         &self,
         name: &str,
         mime: &str,
         bytes: Vec<u8>,
-        extract: bool,
     ) -> Result<Result<Stored, ShelfError>, Refusal> {
         Ok(self
             .shelf()?
-            .put(self.owner.as_str(), name, mime, bytes, extract)
+            .put(self.owner.as_str(), name, mime, bytes)
             .await)
     }
 
@@ -417,12 +413,81 @@ impl Files<'_> {
         Ok(self.shelf()?.bytes(self.owner.as_str(), id, limit).await)
     }
 
-    /// The text the chat app took out of a stored document.
-    pub async fn stored_text(&self, id: &str) -> Result<Result<String, ShelfError>, Refusal> {
-        if !is_stored_id(id) {
-            return Ok(Err(ShelfError::Gone));
+    /// The converter, for a feature that keeps the person's files, and
+    /// no outside call while the handler holds rows it changed.
+    fn converter(&self) -> Result<&dyn Converter, Refusal> {
+        if !self.f.shelf {
+            return Err(Refusal::Invalid(NO_SHELF));
         }
-        Ok(self.shelf()?.text(self.owner.as_str(), id).await)
+        super::cx::not_holding(&self.rows, "a call to the converter");
+        Ok(self.k.seams.converter.as_ref())
+    }
+
+    /// What the converter reads in a file's bytes (specs/106).
+    pub async fn read_bytes(
+        &self,
+        bytes: &[u8],
+        ask: ConvertAsk<'_>,
+    ) -> Result<Result<Reading, Down>, Refusal> {
+        Ok(self.converter()?.read(bytes, ask).await)
+    }
+
+    /// A picture's bytes without their location; `Ok(None)` when that
+    /// can't be done for certain.
+    pub async fn strip(
+        &self,
+        bytes: &[u8],
+        kind: &str,
+    ) -> Result<Result<Option<Vec<u8>>, Down>, Refusal> {
+        Ok(self.converter()?.strip(bytes, kind).await)
+    }
+
+    /// The volume, for a feature that declares `shelf`; the owner is
+    /// always the transaction's (specs/106, ADR 0102).
+    fn blobs(&self) -> Result<&super::blobs::Blobs, Refusal> {
+        if !self.f.shelf {
+            return Err(Refusal::Invalid(NO_SHELF));
+        }
+        Ok(self.k.seams.blobs.as_ref())
+    }
+
+    /// Keeps `bytes` as this owner's file `id`.
+    pub async fn save_bytes(&self, id: &str, bytes: &[u8]) -> Result<(), Refusal> {
+        self.blobs()?
+            .save(self.owner.as_str(), id, bytes.to_vec())
+            .await
+            .map_err(blob_refusal)
+    }
+
+    /// This owner's file `id`'s bytes, if they are kept.
+    pub async fn load_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        self.blobs()?
+            .load(self.owner.as_str(), id)
+            .await
+            .map_err(blob_refusal)
+    }
+
+    /// Removes this owner's file `id`'s bytes.
+    pub async fn drop_bytes(&self, id: &str) -> Result<(), Refusal> {
+        self.blobs()?
+            .drop_one(self.owner.as_str(), id)
+            .await
+            .map_err(blob_refusal)
+    }
+
+    /// The ids of this owner's kept bytes, each with its age in seconds.
+    pub async fn saved_ids(&self) -> Result<Vec<(String, u64)>, Refusal> {
+        self.blobs()?
+            .ids(self.owner.as_str())
+            .await
+            .map_err(blob_refusal)
+    }
+}
+
+fn blob_refusal(e: super::blobs::BlobError) -> Refusal {
+    match e {
+        super::blobs::BlobError::BadId => Refusal::Invalid(BAD_BLOB),
+        _ => Refusal::Unavailable(NO_DISK),
     }
 }
 

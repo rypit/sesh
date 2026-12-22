@@ -73,8 +73,8 @@ services:
       # specs/028: the fake Open WebUI checks no key; the gateway only
       # needs one to be set for the eval user. A dummy, not a secret.
       SESH_CHAT_KEY_SAM: eval
-      # The docs feature's credential for the fake Paperless: a dummy.
-      SESH_CREDENTIAL_DOCS__ADMIN_PASSWORD: eval
+      # The converter: the fakes' own (specs/106).
+      SESH_CONVERTER_URL: http://fakes:8000/fake/converter
       # The news feature's credential for the fake Miniflux: a dummy.
       SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD: eval
       # The gateway's key on the model channel, whose router is the fakes
@@ -94,6 +94,9 @@ services:
       browser-00000000-0000-4000-8000-00000000e7a1:
         aliases: [gateway-browser-00000000-0000-4000-8000-00000000e7a1]
     read_only: true
+    # Files' bytes for the eval's one run: nothing is kept after it
+    # (specs/106, ADR 0102).
+    tmpfs: ["/var/lib/sesh/files:uid=65534,gid=65534,mode=0700"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

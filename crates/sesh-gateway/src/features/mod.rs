@@ -16,7 +16,6 @@ use crate::core::declare::Feature;
 
 pub mod browser;
 pub mod directions;
-pub mod docs;
 pub mod files;
 pub mod google_calendar;
 pub mod google_contacts;
@@ -47,7 +46,6 @@ pub static REGISTRY: &[&Feature] = &[
     &places::PLACES,
     &directions::DIRECTIONS,
     &news::NEWS,
-    &docs::DOCS,
     &files::FILES,
     &browser::BROWSER,
     &schedule::SCHEDULE,
@@ -138,14 +136,7 @@ mod tests {
         );
         assert_eq!(ids("tests"), TESTS.iter().map(|f| f.id).collect::<Vec<_>>());
         let outside = ids("outside");
-        for c in [
-            "searxng",
-            "kiwix",
-            "open-meteo",
-            "nominatim",
-            "miniflux",
-            "paperless",
-        ] {
+        for c in ["searxng", "kiwix", "open-meteo", "nominatim", "miniflux"] {
             assert!(outside.contains(&c.to_string()), "{c}");
         }
     }

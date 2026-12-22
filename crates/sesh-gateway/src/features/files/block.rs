@@ -29,6 +29,11 @@ pub fn name(s: &str) -> String {
 fn status(e: &Entry) -> String {
     match e.state {
         State::Waiting => "not read yet; files.read waits for it".into(),
+        State::Reading => format!(
+            "reading: {} of {} pages so far",
+            e.pages_read,
+            e.pages.unwrap_or(0)
+        ),
         State::Unread => format!("can't be read: {}", e.why),
         State::Read if e.description.is_empty() => "read".into(),
         State::Read => line(&e.description, 300),

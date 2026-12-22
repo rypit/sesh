@@ -9,6 +9,10 @@
 #   runtime   the untrusted agent runtime, one per agent with a runtime:
 #             the Agents SDK in workerd (specs/019, ADR 0027). Its only
 #             routes are the gateway's agent port and the model router.
+#   converter the untrusted converter, which reads every file for the
+#             gateway (specs/106, ADR 0102): sesh's small server around
+#             Tesseract, Poppler, ExifTool and libheif, with no network
+#             but the gateway's and no secrets.
 # They share one Rust build, so the workspace's dependencies compile once.
 # Build from the repository root (or `make images`):
 #   docker build -f deploy/sesh.Dockerfile --target gateway -t sesh-gateway:dev .
@@ -29,6 +33,7 @@ COPY Cargo.toml Cargo.lock ./
 # All three binaries build in one cargo run, so every build here resolves
 # the same dependency features and nothing compiles twice.
 COPY crates/sesh-cli/Cargo.toml crates/sesh-cli/
+COPY crates/sesh-converter/Cargo.toml crates/sesh-converter/
 COPY crates/sesh-core/Cargo.toml crates/sesh-core/
 COPY crates/sesh-executor-supervisor/Cargo.toml crates/sesh-executor-supervisor/
 COPY crates/sesh-gateway/Cargo.toml crates/sesh-gateway/
@@ -38,17 +43,17 @@ COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
     for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
- && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor \
+ && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor -p sesh-converter \
  && rm -rf crates/*/src
 COPY crates ./crates
 # COPY keeps the context's file times, which can be older than the
 # placeholders: touch them so cargo rebuilds sesh's crates. Keep only the
 # binaries in this layer.
 RUN find crates -name '*.rs' -exec touch {} + \
- && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor \
+ && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor -p sesh-converter \
  && mkdir /out \
  && cp target/release/sesh-gateway target/release/sesh-stub-llm \
-       target/release/sesh-executor-supervisor /out/ \
+       target/release/sesh-executor-supervisor target/release/sesh-converter /out/ \
  && rm -rf target
 
 FROM scratch AS prebuilt
@@ -99,6 +104,9 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
  && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
  && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY --from=bins /out/sesh-gateway /usr/local/bin/sesh-gateway
+# Where files' bytes are kept (specs/106, ADR 0102): the gateway's own
+# volume, mounted here, takes this folder's owner when it is new.
+RUN mkdir -p /var/lib/sesh/files && chown 65534:65534 /var/lib/sesh/files && chmod 0700 /var/lib/sesh/files
 USER 65534:65534
 EXPOSE 7000 7001
 ENTRYPOINT ["/usr/local/bin/sesh-gateway"]
@@ -137,3 +145,27 @@ COPY --from=runtime-bundle /src/dist /opt/sesh-runtime/dist
 USER 65534:65534
 EXPOSE 8642
 ENTRYPOINT ["/usr/local/bin/workerd", "serve", "/opt/sesh-runtime/workerd.capnp", "--experimental"]
+
+# The converter (specs/106, ADR 0102): reads every file for the gateway.
+# Tesseract (English, and its orientation check), Poppler, ExifTool (with
+# the ZIP reader it needs for office files' properties) and libheif (with
+# its HEVC decoder, for phone photos). No network but the gateway's, no
+# secrets, a read-only root: the Compose file says so.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS converter
+RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
+    if [ -f /run/secrets/proxy_ca ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CAInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99-proxy-ca; \
+    fi; \
+    apt-get update \
+ && apt-get install -y --no-install-recommends \
+      tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd \
+      poppler-utils \
+      libimage-exiftool-perl libarchive-zip-perl \
+      libheif-examples libheif-plugin-libde265 \
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
+ && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+COPY --from=bins /out/sesh-converter /usr/local/bin/sesh-converter
+USER 65534:65534
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/sesh-converter"]

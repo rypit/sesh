@@ -19,14 +19,7 @@ use std::path::{Path, PathBuf};
 /// Where archives go, beside the secrets' own backups.
 pub const DIR: &str = "backups";
 /// Every database the stack holds (research.md R1).
-pub const DATABASES: [&str; 6] = [
-    "gateway",
-    "openwebui",
-    "litellm",
-    "infisical",
-    "paperless",
-    "miniflux",
-];
+pub const DATABASES: [&str; 5] = ["gateway", "openwebui", "litellm", "infisical", "miniflux"];
 /// sesh's files in its data directory: everything else there is generated
 /// by `sesh up`, downloaded, or a backup itself.
 pub const FILES: [&str; 7] = [
@@ -199,7 +192,7 @@ pub fn is_data_volume(v: &str) -> bool {
 }
 
 /// The service that writes a volume: its name without the last part
-/// (`paperless-media` → `paperless`, `browser-ana-bot-profile` → `browser-ana-bot`).
+/// (`miniflux-data` → `miniflux`, `browser-ana-bot-profile` → `browser-ana-bot`).
 pub fn writer_of(volume: &str) -> &str {
     for suffix in ["-data", "-media", "-profile"] {
         if let Some(s) = volume.strip_suffix(suffix) {
@@ -788,17 +781,12 @@ mod tests {
     }
 
     fn stack() -> FakeCompose {
-        let f = FakeCompose::healthy(&[
-            ("postgres", None),
-            ("open-webui", None),
-            ("paperless", None),
-            ("miniflux", None),
-        ]);
+        let f =
+            FakeCompose::healthy(&[("postgres", None), ("open-webui", None), ("miniflux", None)]);
         *f.volumes.borrow_mut() = vec![
             "postgres-data".into(),
-            "redis-paperless-data".into(),
+            "redis-infisical-data".into(),
             "open-webui-data".into(),
-            "paperless-media".into(),
             "miniflux-data".into(),
             "browser-ana-bot-profile".into(),
         ];
@@ -807,8 +795,11 @@ mod tests {
 
     #[test]
     fn writers_and_data_volumes() {
-        assert_eq!(writer_of("paperless-media"), "paperless");
+        assert_eq!(writer_of("ntfy-media"), "ntfy");
         assert_eq!(writer_of("miniflux-data"), "miniflux");
+        // Files' bytes (specs/106, ADR 0102): copied with the gateway paused.
+        assert_eq!(writer_of("gateway-data"), "gateway");
+        assert!(is_data_volume("gateway-data"));
         assert_eq!(writer_of("browser-ana-bot-profile"), "browser-ana-bot");
         assert!(is_data_volume("open-webui-data"));
         assert!(!is_data_volume("postgres-data") && !is_data_volume("redis-infisical-data"));
@@ -853,7 +844,7 @@ mod tests {
                 .any(|c| c.starts_with("up ") || c.starts_with("stop ")),
             "postgres ran"
         );
-        assert_eq!((w.databases, w.volumes), (6, 4));
+        assert_eq!((w.databases, w.volumes), (5, 3));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1021,12 +1012,12 @@ mod tests {
                 .iter()
                 .filter(|c| c.starts_with("exec_from_file"))
                 .count(),
-            6
+            5
         );
         assert!(
             calls
                 .iter()
-                .any(|c| c.contains("<- output of postgres pg_dump -U sesh -Fc paperless")),
+                .any(|c| c.contains("<- output of postgres pg_dump -U sesh -Fc miniflux")),
             "each database from its own dump"
         );
         assert!(

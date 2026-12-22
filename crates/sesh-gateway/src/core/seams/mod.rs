@@ -5,6 +5,7 @@
 //! the only module that knows its service's protocol; the rest of the
 //! core holds a trait or a client from here.
 
+pub mod converter;
 pub mod executor;
 pub mod geocode;
 pub mod google_drive;

@@ -27,6 +27,10 @@
 //! - `SESH_AGENT_LISTEN`, `SESH_APPROVALS_LISTEN`, `SESH_ADMIN_LISTEN`:
 //!   the agent, people's and admin ports' addresses (comma separated);
 //!   default loopback and the default route's address
+//! - `SESH_CONVERTER_URL`: the converter, which reads every file
+//!   (default `http://converter:8000`; specs/106)
+//! - `SESH_FILES_DIR`: the volume where files' bytes are kept (default
+//!   `/var/lib/sesh/files`; specs/106, ADR 0102)
 //! - `SESH_EXECUTOR_LISTEN`: the executor port's address when
 //!   `gateway.toml` lists no `executor_listen` aliases (unset, and none
 //!   listed: no executor port, since no agent has an executor)
@@ -319,6 +323,12 @@ async fn main() -> anyhow::Result<()> {
             secrets: Arc::new(Given::from_env(secret_store())),
             model: Arc::new(Channel::new(&s.channel, env("SESH_CHANNEL_KEY"))),
             shelf: webui.clone(),
+            converter: Arc::new(sesh_gateway::core::seams::converter::Http::new(
+                &env("SESH_CONVERTER_URL").unwrap_or_else(|| "http://converter:8000".into()),
+            )),
+            blobs: Arc::new(sesh_gateway::core::blobs::Blobs::at(
+                env("SESH_FILES_DIR").unwrap_or_else(|| "/var/lib/sesh/files".into()),
+            )),
         }),
     );
     let runtimes = Arc::new(Runtimes::new(&s.browser.chat_upstream, keys.clone()));

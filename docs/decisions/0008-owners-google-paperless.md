@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-11-27
 - **Feature**: specs/005-google-paperless
-- **Amended by**: ADR 0042 (decisions 1, 2, 4: the gateway no longer calls Google, and a stored Google grant is left unread)
+- **Amended by**: ADR 0042 (decisions 1, 2, 4: the gateway no longer calls Google, and a stored Google grant is left unread); ADR 0102 (Paperless and the `docs` feature are removed)
 
 ## Context
 

@@ -34,7 +34,6 @@ pub const NETWORKS: &[Net] = &[
     net("openwebui-db", true, &["postgres", "open-webui"]),
     net("gateway-db", true, &["postgres", "gateway"]),
     net("infisical-db", true, &["postgres", "infisical"]),
-    net("paperless-db", true, &["postgres", "paperless"]),
     net("feeds-db", true, &["postgres", "miniflux"]),
     // Pair networks: one named link each.
     net("models", true, &["open-webui", "litellm"]),
@@ -58,9 +57,11 @@ pub const NETWORKS: &[Net] = &[
     net("infisical-front", true, &["infisical-port", "infisical"]),
     net("router-front", true, &["router-port", "litellm"]),
     net("ntfy-front", true, &["ntfy-port", "ntfy"]),
-    // Resource networks (features 002, 005, 006), unchanged.
+    // Resource networks (features 002, 006), unchanged.
     net("search", true, &["gateway", "searxng"]),
-    net("docs", true, &["gateway", "paperless"]),
+    // The converter, which reads every file (specs/106, ADR 0102): the
+    // gateway's alone, with no way out.
+    net("convert", true, &["gateway", "converter"]),
     net("feeds", true, &["gateway", "miniflux"]),
     // A service that fetches from the internet reaches it only through
     // its own proxy (specs/073, ADR 0071): the pair network to the proxy,
@@ -74,7 +75,6 @@ pub const NETWORKS: &[Net] = &[
     // Each service's own Redis (feature 007), unchanged.
     net("openwebui-redis", true, &["redis-openwebui", "open-webui"]),
     net("infisical-redis", true, &["redis-infisical", "infisical"]),
-    net("paperless-redis", true, &["redis-paperless", "paperless"]),
     // Stub mode: the stub and the services that use its fakes.
     Net {
         name: "stub",
@@ -107,12 +107,11 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("searxng-out", PROXY_PORT),
     ("feeds-out", PROXY_PORT),
     ("ntfy", 80),
-    ("paperless", 8000),
+    ("converter", 8000),
     ("miniflux", 8080),
     ("searxng", 8080),
     ("redis-openwebui", 6379),
     ("redis-infisical", 6379),
-    ("redis-paperless", 6379),
     ("stub-llm", 8000),
 ];
 
@@ -147,7 +146,7 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("gateway", "infisical", 8080),
     ("gateway", "ntfy", 80),
     ("gateway", "searxng", 8080),
-    ("gateway", "paperless", 8000),
+    ("gateway", "converter", 8000),
     ("gateway", "miniflux", 8080),
     ("gateway", "litellm", 4000),
     // specs/022 (ADR 0029): the gateway posts results into people's chats,
@@ -164,8 +163,6 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("ntfy", "ntfy-out", PROXY_PORT),
     ("searxng", "searxng-out", PROXY_PORT),
     ("miniflux", "feeds-out", PROXY_PORT),
-    ("paperless", "postgres", 5432),
-    ("paperless", "redis-paperless", 6379),
     ("miniflux", "postgres", 5432),
 ];
 
@@ -536,7 +533,6 @@ pub const DB_LOGINS: &[(&str, &str, &str)] = &[
     ("sesh_gateway", "gateway", "gateway-db"),
     ("sesh_sweeper", "gateway", "gateway-db"),
     ("infisical", "infisical", "infisical-db"),
-    ("paperless", "paperless", "paperless-db"),
     ("miniflux", "miniflux", "feeds-db"),
 ];
 
@@ -741,7 +737,10 @@ mod tests {
             ("litellm", "gateway", 7001),
             ("ntfy", "postgres", 5432),
             ("ntfy", "infisical", 8080),
-            ("paperless", "infisical", 8080),
+            ("converter", "infisical", 8080),
+            ("converter", "postgres", 5432),
+            ("converter", "gateway", 7000),
+            ("converter", "open-webui", 8080),
             ("miniflux", "gateway", 7002),
             ("open-webui", "redis-infisical", 6379),
         ] {
@@ -814,7 +813,7 @@ mod tests {
             ("infisical", 8080),
             ("ntfy", 80),
             ("searxng", 8080),
-            ("paperless", 8000),
+            ("converter", 8000),
             ("miniflux", 8080),
             ("redis-openwebui", 6379),
             ("stub-llm", 8000),

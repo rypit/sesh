@@ -244,7 +244,7 @@ pub struct UsersFile {
 pub const INSTALL_OWNER: &str = "sesh";
 
 /// Names no user may take: an owner maps to the account `sesh-<name>` in
-/// Paperless and Miniflux, where `sesh-gateway` is the gateway's admin
+/// Miniflux, where `sesh-gateway` is the gateway's admin
 /// account (also its ntfy login); and the install's own owner, whose rows
 /// no person may share (threat model F28).
 pub const RESERVED_USER_NAMES: [&str; 2] = ["gateway", INSTALL_OWNER];

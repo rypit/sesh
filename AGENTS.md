@@ -82,6 +82,14 @@ sesh is developed spec-first. Before changing anything:
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
   It makes no filter, forwards nothing as Gmail does, deletes nothing
   for good and reads no attachment's bytes.
+- Every file a person sends is copied into sesh's own store once (its
+  bytes on the gateway's volume, in a folder for its owner that only
+  `core/blobs.rs` names, reached through `cx.files`) and read only by
+  the converter (`sesh-converter`, untrusted, on a network
+  with the gateway alone, reached only by `core/seams/converter.rs`;
+  ADR 0102). A photo's place is kept but never shown to an agent, and is
+  stripped from any file that leaves sesh; nothing is sent to Open WebUI
+  to be read.
 - The browser is an ordinary, headed Chromium on a display of its
   container's own, and nothing disguises it: no changed user agent, no
   patched property, no script in a page but `page.js` (ADR 0050). In a
@@ -112,6 +120,7 @@ sesh is developed spec-first. Before changing anything:
 | `crates/sesh-cli/` | `sesh`, the operator's CLI: `sesh up`, the doctor, secrets, backups, the eval |
 | `crates/sesh-stub-llm/` | the stub model server and every feature's fake (`src/fakes/<feature>.rs`) |
 | `runtime/` | the agent runtime (Agents SDK in workerd), untrusted |
+| `crates/sesh-converter/` | the converter that reads every file (text, OCR, PDF batches, photo facts) and strips a photo's place, untrusted (ADR 0102) |
 | `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted; only for an agent granted scripts (ADR 0044) |
 | `deploy/` | Compose files, images and the services' configuration |
 | `specs/`, `docs/decisions/` | specs and ADRs; older ones are history |
@@ -147,7 +156,7 @@ and the core asks it whether work is unfinished or saved by a name and
 begins it for a schedule, naming no feature),
 effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
-the index (`core/index/`), file references (`core/refs.rs`), hooks
+the index (`core/index/`), file references (`core/refs.rs`), files' bytes on the gateway's volume (`core/blobs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
 (`core/commands.rs`), standing rules (`core/policy.rs`), who the
@@ -168,7 +177,7 @@ own confirmation, stored and answered only by the person on the core's
 card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
-runtimes, the executor, OAuth, and the map lookup (Nominatim) that
+runtimes, the executor, the converter, OAuth, and the map lookup (Nominatim) that
 `places`, `weather` and `directions` share, ADR 0051; the core keeps
 to the one request a second a public service like it declares,
 `Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
@@ -179,7 +188,7 @@ a feature that declares `takes`, the hand-over's methods (`core/takes.rs`).
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `directions`,
-`news`, `docs`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
+`news`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder

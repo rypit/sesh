@@ -239,6 +239,10 @@ impl SecretStore for FakeStore {
 pub(crate) struct FakeRouter {
     pub seen: Mutex<Vec<(String, axum::http::HeaderMap, Value)>>,
     pub chat: Mutex<Value>,
+    /// Chat replies chosen by the request: the first whose text is found
+    /// in the request's body answers it, before `chat` (specs/103: a
+    /// reading per file, the image's own bytes or the document's words).
+    pub chat_by: Mutex<Vec<(String, Value)>>,
     pub status: Mutex<u16>,
     pub delay_ms: Mutex<u64>,
     in_flight: std::sync::atomic::AtomicUsize,
@@ -354,7 +358,14 @@ async fn route(
             json!({"results": docs.iter().enumerate().map(|(i, d)| json!({
                 "index": i, "relevance_score": d.len() as f64 / 1000.0})).collect::<Vec<_>>()})
         }
-        _ => r.chat.lock().unwrap().clone(),
+        _ => {
+            let text = body.to_string();
+            let by = r.chat_by.lock().unwrap();
+            match by.iter().find(|(needle, _)| text.contains(needle.as_str())) {
+                Some((_, reply)) => reply.clone(),
+                None => r.chat.lock().unwrap().clone(),
+            }
+        }
     };
     (status, axum::Json(reply))
 }
@@ -550,5 +561,172 @@ impl FakeService {
     /// The last request.
     pub fn last(&self) -> Asked {
         self.seen().last().cloned().expect("a request was made")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The converter (specs/106)
+
+use crate::core::seams::converter::{self, Ask, Converter, Down};
+
+/// One call to the fake converter: what was asked, and of which bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Converted {
+    pub sha256: String,
+    pub kind: String,
+    pub from: u32,
+    pub pages: u32,
+    pub strip: bool,
+}
+
+/// The converter, faked: it answers a file by its bytes' SHA-256 with
+/// the contract's JSON a test gave it, or by a plain default (text as
+/// text, a picture as a tiny JPEG, a PDF as one page with no text,
+/// anything else unreadable). It strips a picture by the answer a test
+/// gave, or hands back the same bytes. Every call is recorded.
+#[derive(Default)]
+pub struct FakeConverter {
+    pub answers: Mutex<HashMap<String, Value>>,
+    pub stripped: Mutex<HashMap<String, Vec<u8>>>,
+    pub calls: Mutex<Vec<Converted>>,
+    pub down: AtomicBool,
+    /// Reads answered before it is down, when set.
+    pub reads_left: Mutex<Option<usize>>,
+    /// When set, the next read says it has begun (the first) and waits
+    /// to be let go (the second): to change a file while it is read.
+    pub pause: Mutex<Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>>,
+}
+
+/// The SHA-256 of `b`, in hex.
+pub fn sha256_hex(b: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+/// A JPEG's first bytes: enough to pass the seam's check.
+pub const TINY_JPEG: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0, 0x10, b'J', b'F', b'I', b'F'];
+
+impl FakeConverter {
+    /// The converter's answer for these bytes.
+    pub fn answer(&self, bytes: &[u8], v: Value) {
+        self.answers.lock().unwrap().insert(sha256_hex(bytes), v);
+    }
+
+    /// The converter's answer for these bytes sent as `kind`: the same
+    /// bytes may be one thing as a picture and refused as a PDF.
+    pub fn answer_as(&self, bytes: &[u8], kind: &str, v: Value) {
+        self.answers
+            .lock()
+            .unwrap()
+            .insert(format!("{} {kind}", sha256_hex(bytes)), v);
+    }
+
+    fn default_for(bytes: &[u8], kind: &str) -> Value {
+        use base64::Engine;
+        if bytes.is_empty() {
+            return json!({"refused": "empty"});
+        }
+        if kind.starts_with("text/") {
+            return json!({"is": "text", "text": String::from_utf8_lossy(bytes)});
+        }
+        if kind.starts_with("image/") {
+            return json!({"is": "picture",
+                "image": base64::engine::general_purpose::STANDARD.encode(TINY_JPEG),
+                "ocr_text": ""});
+        }
+        if kind == "application/pdf" {
+            return json!({"is": "pdf", "text": "", "pages": 1, "read": [1, 1]});
+        }
+        json!({"refused": "unknown_kind"})
+    }
+
+    pub fn calls(&self) -> Vec<Converted> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Converter for FakeConverter {
+    fn read<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        ask: Ask<'a>,
+    ) -> BoxFuture<'a, Result<converter::Reading, Down>> {
+        Box::pin(async move {
+            let sha256 = sha256_hex(bytes);
+            self.calls.lock().unwrap().push(Converted {
+                sha256: sha256.clone(),
+                kind: ask.kind.into(),
+                from: ask.from,
+                pages: ask.pages,
+                strip: false,
+            });
+            let pause = self.pause.lock().unwrap().take();
+            if let Some(p) = pause {
+                p.0.notify_one();
+                p.1.notified().await;
+            }
+            if self.down.load(Ordering::SeqCst) {
+                return Err(Down);
+            }
+            if let Some(n) = self.reads_left.lock().unwrap().as_mut() {
+                if *n == 0 {
+                    return Err(Down);
+                }
+                *n -= 1;
+            }
+            let given = {
+                let a = self.answers.lock().unwrap();
+                a.get(&format!("{sha256} {}", ask.kind))
+                    .or_else(|| a.get(&sha256))
+                    .cloned()
+            };
+            let mut v = given.unwrap_or_else(|| Self::default_for(bytes, ask.kind));
+            // A PDF answer given whole is cut to the batch asked for, by
+            // its `by_page` list when it has one.
+            if let Some(pages) = v.get("by_page").and_then(Value::as_array).cloned() {
+                let total = pages.len() as u32;
+                let first = ask.from.max(1);
+                let last = (first + ask.pages.max(1) - 1).min(total);
+                let text: Vec<String> = (first..=last)
+                    .filter_map(|p| pages.get(p as usize - 1))
+                    .filter_map(|t| t.as_str().map(str::to_string))
+                    .collect();
+                v["text"] = json!(text.join("\n\n"));
+                v["pages"] = json!(total);
+                v["read"] = json!([first, last]);
+            }
+            Ok(converter::interpret(&v))
+        })
+    }
+
+    fn strip<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        kind: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Vec<u8>>, Down>> {
+        Box::pin(async move {
+            let sha256 = sha256_hex(bytes);
+            self.calls.lock().unwrap().push(Converted {
+                sha256: sha256.clone(),
+                kind: kind.into(),
+                from: 0,
+                pages: 0,
+                strip: true,
+            });
+            if self.down.load(Ordering::SeqCst) {
+                return Err(Down);
+            }
+            Ok(Some(
+                self.stripped
+                    .lock()
+                    .unwrap()
+                    .get(&sha256)
+                    .cloned()
+                    .unwrap_or_else(|| bytes.to_vec()),
+            ))
+        })
     }
 }

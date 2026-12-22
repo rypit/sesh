@@ -6,9 +6,8 @@
 //! self-checks, search and memory on a real multilingual embedding model,
 //! one agent turn on a real chat model, the inference container's
 //! isolation, and a change of embedding model under a live index.
-//! `inference_rotations_stack`, a start of its own, rotates the router's,
-//! Open WebUI's and Paperless's secrets with the real models behind the
-//! router.
+//! `inference_rotations_stack`, a start of its own, rotates the router's
+//! and Open WebUI's secrets with the real models behind the router.
 
 use super::*;
 
@@ -92,7 +91,7 @@ impl Stack {
 }
 
 /// A stub stack whose aliases the inference stack serves, with sam's
-/// agent (memory, library, docs), as both groups start it.
+/// agent (memory, library, files), as both groups start it.
 fn inference(name: &str) -> Stack {
     let s = Stack::new(name).with_env(&[STACK]);
     s.step(
@@ -101,7 +100,7 @@ fn inference(name: &str) -> Stack {
     );
     s.init(&["--stub", "--admin-email", "admin@sesh.test"]);
     s.user("sam");
-    s.agent(SAM, "sam", "memory,library,docs", true);
+    s.agent(SAM, "sam", "memory,library,files", true);
     // The tiny pinned models are tried on direct tool calls; what scripts
     // are worth to a model is the eval's measure (ADR 0044 d6).
     s.deny_scripts(SAM);
@@ -569,9 +568,8 @@ pub(crate) fn inference_stack() {
     assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
 }
 
-/// The router's, Open WebUI's and Paperless's secrets rotate on the real
-/// models: after each, the model channel, a client's and the admin's
-/// chats and Paperless work.
+/// The router's and Open WebUI's secrets rotate on the real models: after
+/// each, the model channel and a client's and the admin's chats work.
 #[test]
 #[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
 pub(crate) fn inference_rotations_stack() {
@@ -581,7 +579,7 @@ pub(crate) fn inference_rotations_stack() {
     s.people(&["sam"], &env);
     s.step(
         "L-OPS-022",
-        "the router's, Open WebUI's and Paperless's secrets rotate; after each, the model channel, a client's and the admin's chats and Paperless work",
+        "the router's and Open WebUI's secrets rotate; after each, the model channel and a client's and the admin's chats work",
     );
     let admin = std::cell::RefCell::new(s.webui_admin());
     s.rotate_each(
@@ -593,16 +591,11 @@ pub(crate) fn inference_rotations_stack() {
             "WEBUI_SECRET_KEY",
             "WEBUI_ADMIN_PASSWORD",
             "WEBUI_ROUTER_KEY",
-            "PAPERLESS_DB_PASSWORD",
-            "PAPERLESS_ADMIN_PASSWORD",
-            "PAPERLESS_SECRET_KEY",
-            "REDIS_PAPERLESS_PASSWORD",
         ],
         |name| {
             // The channel's self-checks (as the doctor reads them, without
             // its sign-in to Open WebUI), a client's chat through the
-            // router, the admin's through Open WebUI, and Paperless
-            // through the gateway.
+            // router and the admin's through Open WebUI.
             let (st, v) = s.admin_call("GET", "/admin/model/check", None);
             let checks = v["checks"].as_array().cloned().unwrap_or_default();
             assert!(
@@ -635,11 +628,6 @@ pub(crate) fn inference_rotations_stack() {
             assert_eq!(
                 st, 200,
                 "L-OPS-022: the admin's chat after rotating {name}: {body}"
-            );
-            let found = s.call(SAM, "docs_search", json!({"query": "anything"}));
-            assert!(
-                found.contains("\"result\""),
-                "L-OPS-022: Paperless through the gateway after rotating {name}: {found}"
             );
         },
     );

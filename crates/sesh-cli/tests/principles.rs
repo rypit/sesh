@@ -80,18 +80,12 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/news/client.rs"],
         cli: &[],
     },
+    // sesh's own untrusted component around Tesseract, Poppler, ExifTool
+    // and libheif (specs/106, ADR 0102): the core's seam, for `files`.
     Component {
-        name: "Paperless",
-        markers: &[
-            "/api/documents",
-            "/api/token/",
-            "/api/tags",
-            "/api/tasks",
-            "/api/users/",
-            "/api/groups",
-        ],
-        // The docs feature's own seam (ADR 0043 d9).
-        gateway: &["features/docs/client.rs"],
+        name: "the converter",
+        markers: &["/read?kind=", "/strip?kind="],
+        gateway: &["core/seams/converter.rs"],
         cli: &[],
     },
     Component {
@@ -355,6 +349,8 @@ const CLIENT_MODULES: &[&str] = &[
     "core/seams/webui.rs",
     "core/seams/runtime.rs",
     "core/seams/executor.rs",
+    // specs/106: the converter, sesh's own like the executor.
+    "core/seams/converter.rs",
     // specs/039: the authority a person's grant is made at.
     "core/seams/oauth.rs",
     "core/outside.rs",
@@ -900,9 +896,8 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
     // Other things by the same word: Open WebUI's own switches, the
-    // backup's and `sesh up`'s `files`, the `docs` network.
+    // backup's and `sesh up`'s `files`.
     ("files", &["webui.rs", "backup.rs", "up/mod.rs"]),
-    ("docs", &["layout.rs"]),
 ];
 
 /// Each feature id the CLI's or the shared types' code names as a string

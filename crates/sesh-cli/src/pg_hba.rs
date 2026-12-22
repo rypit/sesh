@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn a_missing_or_odd_range_fails_closed_naming_the_network() {
         let none = |n: &str| -> Result<Vec<String>> {
-            if n == "paperless-db" {
+            if n == "feeds-db" {
                 Ok(vec![])
             } else {
                 ranges(n)
@@ -126,7 +126,7 @@ mod tests {
         };
         let e = render(&none).unwrap_err().to_string();
         assert!(
-            e.contains("sesh_paperless-db") && e.contains("stay refused"),
+            e.contains("sesh_feeds-db") && e.contains("stay refused"),
             "{e}"
         );
         let broken = |n: &str| -> Result<Vec<String>> {

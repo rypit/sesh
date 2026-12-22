@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod answers;
 pub mod asks;
 pub mod audit;
+pub mod blobs;
 pub mod cards;
 pub mod channel;
 pub mod commands;

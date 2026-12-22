@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the dev images (sesh-stub-llm, -gateway, -executor, -runtime, -browser)
+# Builds the dev images (sesh-stub-llm, -gateway, -executor, -runtime,
+# -converter, -browser)
 # for `make stack-test`; `inference` (test-only, specs/025) on request. Behind an HTTPS proxy (a cloud session),
 # builds use the host's network and the proxy's CA as a build secret, so
 # cargo, npm, apt and the model download work; elsewhere it is a plain
@@ -7,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 names=("$@")
-[ ${#names[@]} -gt 0 ] || names=(stub gateway executor runtime browser)
+[ ${#names[@]} -gt 0 ] || names=(stub gateway executor runtime converter browser)
 args=()
 proxy="${HTTPS_PROXY:-${https_proxy:-}}"
 if [ -n "$proxy" ]; then
@@ -23,7 +24,7 @@ for n in "${names[@]}"; do
   # sesh's own images are targets of one Dockerfile, sharing one Rust
   # build (#37); the browser and the inference stack have their own.
   case "$n" in
-    stub | gateway | executor | runtime) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
+    stub | gateway | executor | runtime | converter) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
     *) file=(-f "deploy/$n.Dockerfile") ;;
   esac
   # The browser is rebuilt from fresh layers each time (specs/073 US6), so

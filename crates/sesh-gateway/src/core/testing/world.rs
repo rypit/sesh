@@ -113,6 +113,10 @@ pub(crate) struct World {
     /// Open WebUI, faked: each person's chats and files, reached through
     /// the core's real seam with their own key (`ck-ana`, `ck-ben`).
     pub webui: crate::core::seams::webui::fake::St,
+    /// The converter, faked (specs/106).
+    pub converter: Arc<super::fakes::FakeConverter>,
+    /// The folder standing for the gateway's volume (ADR 0102).
+    pub files_dir: std::path::PathBuf,
 }
 
 /// The id of agent `name`'s chat run `n`.
@@ -247,6 +251,11 @@ pub(crate) async fn world_serving(
         s.keys.insert("ck-ben".into(), "ben".into());
     }
     let webui_base = crate::core::seams::webui::fake::serve(webui.clone()).await;
+    let converter = Arc::new(super::fakes::FakeConverter::default());
+    let files_dir = std::env::temp_dir().join(format!(
+        "sesh-files-{}",
+        sesh_core::util::random_hex(8).expect("random")
+    ));
     let model = Channel::new(
         &sesh_core::ChannelSettings {
             router_url: url,
@@ -276,6 +285,8 @@ pub(crate) async fn world_serving(
                     &[("ana", "ck-ana"), ("ben", "ck-ben")],
                 )),
             )),
+            converter: converter.clone(),
+            blobs: Arc::new(crate::core::blobs::Blobs::at(&files_dir)),
         }),
     );
     // Each agent's chat runs, in progress.
@@ -299,10 +310,29 @@ pub(crate) async fn world_serving(
         store,
         router,
         webui,
+        converter,
+        files_dir,
     }
 }
 
 impl World {
+    /// The bytes kept on the volume for file `id`, read from its owner's
+    /// folder as the admin sees the entry's owner (specs/106).
+    pub async fn kept_bytes(&self, id: &str) -> Option<Vec<u8>> {
+        let owner: String = self
+            .db
+            .admin_rows(&format!("SELECT owner FROM files WHERE id = '{id}'"))
+            .await
+            .first()?
+            .get("owner");
+        std::fs::read(
+            self.files_dir
+                .join(crate::core::blobs::owner_folder(&owner))
+                .join(id),
+        )
+        .ok()
+    }
+
     /// Agent `name` (`a1`, `a2`, `b1`, or its id), in its chat run `n`
     /// (1 to 9).
     pub fn agent(&self, name: &str, n: i64) -> Authorised {

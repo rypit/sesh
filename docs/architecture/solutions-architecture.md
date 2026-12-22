@@ -127,7 +127,7 @@ is two parts:
 - **Features** (`crates/sesh-gateway/src/features/`), each one folder
   with one declaration, listed once in `features::REGISTRY`: `memory`,
   `library`, `web`, `wiki`, `weather`, `places`, `directions`, `news`,
-  `docs`, `files`, `browser`, `schedule` and `job` (and, on a test stack only,
+  `files`, `browser`, `schedule` and `job` (and, on a test stack only,
   `testgate` and `testcred`). A feature declares its actions (each a
   read or a change, with its ask and standing rules), its tables, the
   outside services it reaches through its own seam (`client.rs`), its
@@ -166,11 +166,11 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Google Slides | Resources | A person's own presentations: the slides listed, one slide's text boxes and notes read, and a slide added, a box's text replaced, a text replaced everywhere, a slide moved or removed, each on their yes | Google's hosted Slides MCP server and Google's OAuth endpoints (ADR 0047) | Outside the home; reached by the `google_slides` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | The person's own grant, scopes `presentations` and `drive.metadata.readonly` (the owner shown on every change card, through the core's Drive seam, ADR 0083); a presentation is found and created through Drive, not here; slide text is outside text; every request of a batch update is built by the feature, none taken from an agent; no thumbnail |
 | Google Contacts | Resources | A person's own contacts: found and read, and added, changed or removed on their yes | Google's People REST API and Google's OAuth endpoints (ADR 0046) | Outside the home; reached by the `google_contacts` feature (`client.rs`) through the core's `cx.rest`, and the core's one OAuth seam | A grant of its own per person (`contacts` alone: never "Other contacts", never a directory); the one REST API of Google's the gateway calls, until Google's server for contacts can write; nothing is stored or indexed; a change carries the mark of a read made in the same call, so it overwrites nothing it didn't read; no group, photo or merge |
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); publishers only through its proxy (ADR 0071) and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
-| Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
+| Converter | Resources | Reads every file a person sends or keeps: text, OCR for scans and long PDFs (in batches), a photo's facts; strips a photo's place before it leaves sesh | `sesh-converter`, a Rust binary over Tesseract, Poppler, ExifTool and libheif (ADR 0102) | Container, untrusted | No secret, a read-only root, a fresh scratch directory per request, no network but `convert`, shared with the gateway alone; reached only by `core/seams/converter.rs`, which keeps a fixed set of typed fields; runs nothing a file holds |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat (an address bar, the pointer, the keyboard; a pointer drawn over the picture) | Chromium (Debian), headed on a virtual display of its own (Xvfb) and undisguised, driven by the gateway over CDP (ADR 0013, ADR 0050) | Hardened container per agent, one network to the gateway; the display listens on no network | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
-| Gateway database | Resources | The core's tables and each feature's (memories, schedules, jobs, files, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
+| Gateway database | Resources | The core's tables and each feature's (memories, schedules, jobs, files, the index); files' bytes are on the gateway's own volume (`gateway-data`), a folder for each owner (ADR 0102) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
 | Index and search | Resources | Finding anything a person has: facts, files, documents | The core's index (`core/index/`) and the `library` feature, over two tables (Postgres full-text + pgvector) (ADR 0034) | Part of the gateway | One owner per row; a feature declares what it makes findable; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
-| Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
+| Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical), each reachable only from it (ADR 0010). Backs memory, files' entries, Open WebUI, LiteLLM, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models (ADR 0034). All three, the embedding model's vector size and each model's context limit are required at setup: `sesh init` writes nothing without them and `sesh up` doesn't start (ADR 0035). `sesh setup` asks the server itself for its model list and measures the embedding model's vector size, by the OpenAI-compatible API only and from the CLI's one module for it; a context limit the list carries is offered, and the operator confirms it (ADR 0049). sesh runs no model of its own |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
 
@@ -189,8 +189,7 @@ and the audit log.
 - Each agent (each one user's) has one gateway token,
   injected into its container or sandbox at start.
 - The gateway maps each token to an allowlist of features and to that
-  user's identities: Infisical project, Paperless user,
-  memory owner.
+  user's identities: Infisical project, memory owner.
 - The model never passes a user or scope. The gateway derives it from
   the token.
 
@@ -451,8 +450,8 @@ and the audit log.
   included, goes through its proxy, which checks the address it
   connects to by the same rule (ADR 0071).
 - Every outside reply a feature reads is size-limited (2 MiB by
-  default; 16 MiB for Paperless, the upload limit for
-  a file), through one module, `limits.rs`. A reply over its limit is
+  default; the converter's reply is read under its own limit),
+  through one module, `limits.rs`. A reply over its limit is
   refused and audited, never cut short (ADR 0026).
 - Every feature whose results carry outside words comes with an adversarial eval task: its fakes serve
   content with injected instructions, and the eval fails a model that
@@ -490,8 +489,7 @@ and the audit log.
 **Container hardening**
 
 - Every container sesh defines drops all Linux capabilities (adding back
-  only what an image needs to drop its own root, as Postgres, Redis and
-  Paperless do), can't gain privileges, has memory and process limits,
+  only what an image needs to drop its own root, as Postgres and Redis do), can't gain privileges, has memory and process limits,
   has a health check, and runs with a read-only root and small writable
   scratch areas. Open WebUI is the one exception to the read-only root:
   it writes its branding files into its app folder on start. A unit test
@@ -550,14 +548,14 @@ and the audit log.
 ## Users and agents
 
 Every agent belongs to exactly one user (ADR 0022). Adding a user means
-adding one approval topic, and on first use one memory owner, one
-Paperless user and one Miniflux user; `sesh user add` and `sesh agent
+adding one approval topic, and on first use one memory owner and one
+Miniflux user; `sesh user add` and `sesh agent
 add … --owner <user>` do it (see Build vs adopt, item 4). There is no
 Household: no shared agent, account, memory, document, feed or topic.
 
 | Agent | Who uses it | Accounts it can use | Memory scope | Channels |
 | --- | --- | --- | --- | --- |
-| `<agent>` (any number per user) | Its owner only | The owner's site logins, Paperless documents, feeds | The owner | Open WebUI (shown only to the owner) |
+| `<agent>` (any number per user) | Its owner only | The owner's site logins, files, feeds | The owner | Open WebUI (shown only to the owner) |
 
 **Rules**
 
@@ -615,7 +613,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 
 Each store has one job:
 - The gateway's memory store is the single source of truth for facts about people.
-- Paperless holds original documents.
+- The gateway's volume holds each file's bytes, a folder for each owner; its entry is in the gateway's database (ADR 0102).
 - Kiwix holds reference knowledge.
 - The agent runtime keeps nothing: it is stateless per chat (ADR 0027).
 - **A turn fits its model** (specs/030): each runtime is given its chat
@@ -629,7 +627,7 @@ Each store has one job:
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
 | Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the agent runtime fetches the owner's profile and recalls for the message, through the gateway (ADR 0027, ADR 0031) |
-| Paperless-ngx | Original documents, OCR text, semantic index | Paperless user per agent scope | Gateway (search, read, upload) |
+| Files (gateway) | Each file's bytes (on the gateway's volume), what the converter read from it, a photo's facts (in its database) | Owner per user: the entry under row-level security, the bytes in a folder the core picks from the owner | Gateway `files.*`, `library.search` (ADR 0102) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
 
@@ -717,32 +715,43 @@ Each store has one job:
   `sesh library rebuild`, and `sesh library check`, which runs a fixed set
   of 40 questions over a made-up manual against the configured models.
 
-**Files** (ADR 0036; files in. Files out follows.)
+**Files** (ADR 0036, ADR 0102)
 
-- **A person's files stay in Open WebUI.** They attach, preview and
-  delete them there. The gateway keeps an entry per file (`files`):
-  whose it is, Open WebUI's id, and what was read from it.
-- **The gateway reaches a file only as its owner**, with the key Open
-  WebUI issued for that person, limited to that person's chat and file
-  routes.
+- **sesh keeps every file.** A file sent in the chat is copied once
+  from Open WebUI onto the gateway's own volume, in a folder for its
+  owner that only the core names (`core/blobs.rs`); a written, made or
+  passed file is kept there from the start. Its entry is in the
+  gateway's database under row-level security; bytes left with no entry
+  are removed after an hour. Open WebUI keeps only the copy the person sees
+  in their chat, and is never asked for a file's text.
+- **The gateway reaches Open WebUI only as the file's owner**, with the
+  key Open WebUI issued for that person, limited to that person's chat
+  and file routes.
 - **Before a turn**, the relay removes every image and file part from
   the request, finds the conversation's files from the chat's record,
   and tells the agent what they are in a block of its own after the
   identity block. A turn waits at most 20 seconds for new files to be
   read.
-- **Each file is read once on the model channel** (ADR 0033): an image
-  as an image, by the vision model; a document from the text Open WebUI
-  extracted, with a one-sentence description. The result is untrusted
+- **Each file is read by the converter**, in deferred work: a PDF 10
+  pages a batch (its text layer, else OCR), up to 500 pages, shown as
+  reading while pages are left; a picture as a JPEG the converter makes,
+  by the vision model, with its OCR text beside it; any other kind as
+  its text, with a one-sentence description. The result is untrusted
   text, kept in the entry and indexed as kind `file` (ADR 0034).
+- **A photo's facts** (time taken with its zone, camera, size, author)
+  are kept and shown; its place is kept but never shown to an agent,
+  indexed or logged, and is stripped before its bytes leave sesh.
 - **Agents call `files.list` and `files.read`**, and `library.search`
-  to find a passage. A reference works only for its owner's agents. A
-  file deleted in Open WebUI is gone for agents at its next use.
+  to find a passage; `files.keep` keeps one under a title and tags, and
+  a kept file is never removed for its age. A reference works only for
+  its owner's agents. A sent file deleted in Open WebUI is gone for
+  agents at its next use.
 - **Files out.** `files.write` makes a plain file from text, uploaded
   into the owner's files as the owner; `files.give` hands a file over.
   Only the gateway attaches a file to a reply: the relay adds Open
   WebUI's `files` event from the hand-overs it recorded in the turn,
   and a scheduled run's or a task's post carries those in its steps.
-  A file's reference is also taken by `docs.upload` and
+  A file's reference is also taken by `files.keep` and
   `browser.upload`.
 - **Made documents.** `files.make` has the gateway write a PDF
   (headings, paragraphs, lists, tables; Latin, Greek and Cyrillic) or
@@ -754,8 +763,8 @@ Each store has one job:
 
 **Recall across stores**
 
-- The agent searches the user's memory, the user's Paperless
-  documents and Kiwix with their tools (in one turn, or in one script
+- The agent searches the user's memory, the user's files
+  and Kiwix with their tools (in one turn, or in one script
   where it is granted them), then merges the results with source
   labels.
 - No combined search service is built.
@@ -781,7 +790,7 @@ granted scripts, its code executor).
 | Placement | Components | Why |
 | --- | --- | --- |
 | Bare metal (macOS) | Inference server, when it needs the GPU (for example oMLX) | Needs the Metal GPU |
-| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent granted scripts (only its own network to the gateway), Infisical, ntfy, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
+| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent granted scripts (only its own network to the gateway), Infisical, ntfy, the converter, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
 
 **Memory budget on a 64GB Mac mini (estimates)**
 
@@ -811,7 +820,7 @@ granted scripts, its code executor).
 - **Backups** (ADR 0024, ADR 0071):
   - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz.age`
     (operator-only, mode 0600): a dump of each service's database, the
-    volumes that hold data (Paperless documents, Open WebUI uploads,
+    volumes that hold data (files' bytes on the gateway's volume, Open WebUI uploads,
     agent runtimes' data, browser profiles; each volume's writer is
     paused while it's copied), `sesh.toml`, the secrets and their
     record, the gateway's files, and a manifest with each entry's
@@ -878,7 +887,7 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 
 | Kind | Internal | Members | Examples |
 | --- | --- | --- | --- |
-| Database | yes | Postgres and one storing service | `litellm-db`, `openwebui-db`, `gateway-db`, `infisical-db`, `paperless-db`, `feeds-db` |
+| Database | yes | Postgres and one storing service | `litellm-db`, `openwebui-db`, `gateway-db`, `infisical-db`, `feeds-db` |
 | Pair | yes | the two ends of one link | `models` (Open WebUI, LiteLLM), `secrets` (gateway, Infisical), `notify` (gateway, ntfy) |
 | Edge | no | one service only, for its published port and outbound access | `webui-edge`, `router-edge`, `gateway-edge`, `infisical-edge`, `ntfy-edge`, and each proxy's egress network: `ntfy-egress`, `searxng-egress`, `feeds-egress`, `router-egress` |
 
@@ -888,7 +897,7 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
   `ntfy-proxy`, `searxng-proxy`, `feeds-proxy`, `router-out`) (ADR 0052,
   ADR 0071). `router-out` and its networks exist only in a household
   stack, from `compose/ways-out.yaml`.
-- The resource networks (`search`, `docs`, `feeds`), each Redis's own network
+- The resource networks (`search`, `convert`, `feeds`), each Redis's own network
   and each executor's `exec-<agent>` network are as before (an
   executor and its network exist only for an agent granted scripts,
   ADR 0044).
@@ -998,8 +1007,7 @@ Everything else is configuration.
 | --- | --- | --- |
 | `memory` (ADR 0015) | `recall`, `profile`, `remember`, `forget`, `show` | never (the owner's own memory) |
 | `library` (ADR 0034) | `search` | never (a read of the owner's own things) |
-| `files` (ADR 0036) | `list`, `read`, `write`, `make`, `give` | never (the owner's own files and chat) |
-| `docs` | `search`, `get`, `upload` | never (the owner's own documents) |
+| `files` (ADR 0036, ADR 0102) | `list`, `read`, `write`, `make`, `give`, `keep`, `ref`, `remove` | never (the owner's own files and chat) |
 | `web`, `wiki` | web search (SearXNG); Wikipedia search and articles (Kiwix) | never |
 | `weather`, `places` | forecasts (Open-Meteo); places and addresses (Nominatim, through the core's shared map lookup) | never |
 | `directions` (ADR 0094) | `route` (OSRM, with places through the core's shared map lookup) | never |
@@ -1016,23 +1024,19 @@ Everything else is configuration.
 
 **Document ingestion**
 
-- **People add documents directly**, with no agent involved: the
-  Paperless web app, a watched folder, phone scanning apps, and a
-  Paperless mail rule that imports attachments from a mailbox the
-  person sets up in Paperless.
-- **Agents file documents** with `docs.upload(ref, {tags, title})`.
-  - `ref` is an ID the gateway already holds: a
-    browser download, or a file the user sent in Open WebUI.
-  - The gateway fetches the bytes itself, so file contents never enter
+- **People add documents** by sending them in the chat; the gateway
+  copies each into sesh's own store and the converter reads it.
+- **Agents keep documents** with `files.keep(id | ref, {title, tags})`.
+  - `ref` is an ID the gateway already holds: a browser download, or a
+    file the user sent in Open WebUI.
+  - The gateway copies the bytes itself, so file contents never enter
     model context.
-- **Ownership** comes from the agent's token: an agent files to its
-  owner's documents only.
+- **Ownership** comes from the agent's token: an agent keeps files for
+  its owner only.
 - **Downloads:** browser `download()` keeps the file inside the browser
   sandbox and returns only a download ID.
-- **Limits:**
-  - PDF, image and Office types only, with a size cap;
-  - every upload is audited;
-  - uploads to the owner's own documents need no approval.
+- **Limits:** 25 MB a file, 50 million pixels a picture, 500 pages a
+  file; keeping a file is audited and needs no approval.
 
 **Other gateway parts**
 
@@ -1161,7 +1165,8 @@ Everything else is configuration.
 
 **Adopted as-is (configure only):** Open WebUI, the Agents SDK, an
 OpenAI-compatible inference server, LiteLLM, Infisical, ntfy,
-Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
+SearXNG, Kiwix, Postgres, Redis, Chromium. Built on adopted tools: the
+converter (Tesseract, Poppler, ExifTool, libheif; ADR 0102).
 
 **4. `sesh` admin CLI + Claude Code operator skills**
 
@@ -1172,7 +1177,7 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   - an agent runtime container;
   - a gateway token and agent record;
   - an Infisical project and machine identity;
-  - a memory owner and a Paperless user;
+  - a memory owner;
   - an ntfy user and topic;
   - a Telegram bot binding;
   - a skills repository.
@@ -1237,7 +1242,7 @@ is a feature under `specs/`.
        connector;
      - no secret value appears in model context, logs or audit rows
        (grep tests).
-5. **Paperless** (done, specs/005): Paperless, and per-user identity on
+5. **Paperless** (done, specs/005; removed by specs/106, ADR 0102): Paperless, and per-user identity on
    agent records, so each agent reaches only its user's documents.
    - Accept:
      - a downloaded file filed with `docs.upload` lands in that user's
@@ -1385,7 +1390,7 @@ before or during its phase.
 | The Agents SDK is pre-1.0 and needs platform-only imports standalone workerd lacks | Risk | Pinned exactly; build shims for the three imports; each upgrade re-runs the bundle guard and the runtime's tests (ADR 0027) | 19 |
 | A runtime's MCP connection may not survive a gateway restart | Resolved | `sesh up` restarts the runtimes when it restarts the gateway | 9 |
 | Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |
-| Paperless built-in AI covers semantic search | Resolved for now | `docs.search` uses Paperless's own search (feature 005); add Paperless-AI only if recall gaps appear | 5 |
+| Paperless built-in AI covers semantic search | Resolved | Paperless was removed (ADR 0102): files are found through the core's index | 5 |
 | Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009); the gateway refuses feeds on non-public addresses (ADR 0026) | 6 |
 | A compromised adopted service reads or changes other services' data or the audit log | Risk | A Postgres login per service owning only its database; a Redis per service; doctor's `db-isolation` (ADR 0010) | 7 |
 | A security-relevant component runs an old, vulnerable release | Risk | Images pinned by tag and digest; `MINIMUM_VERSIONS` lists the lowest version of each; doctor's `minimum-versions` refuses to run below it and `sesh up` refuses pins below it (ADR 0043 d28) | 37 |
@@ -1411,5 +1416,5 @@ before or during its phase.
 - [Mem0 (PyPI)](https://pypi.org/project/mem0ai/2.0.0/) (considered for memory; replaced by the gateway's store, ADR 0015)
 - [Infisical](https://github.com/Infisical/infisical)
 - [ntfy](https://github.com/binwiederhier/ntfy) · [ntfy docs](https://docs.ntfy.sh)
-- [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) · [Paperless-AI](https://github.com/clusterzx/paperless-ai)
+- [Tesseract](https://github.com/tesseract-ocr/tesseract) · [Poppler](https://poppler.freedesktop.org) · [ExifTool](https://exiftool.org) · [libheif](https://github.com/strukturag/libheif)
 - [Kiwix](https://kiwix.org) · [kiwix-tools](https://github.com/kiwix/kiwix-tools)

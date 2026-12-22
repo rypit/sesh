@@ -30,11 +30,10 @@ pub const OWNERS_SQL: &str = include_str!("../../../../deploy/postgres/owners.sq
 /// Each adopted service with its own Postgres login (specs/007 R1,
 /// ADR 0010): the role, which is also its database's name, and the
 /// `secrets.env` key of its password. `gateway.sql` makes each one.
-pub const SERVICE_DATABASES: [(&str, &str); 5] = [
+pub const SERVICE_DATABASES: [(&str, &str); 4] = [
     ("openwebui", "OPENWEBUI_DB_PASSWORD"),
     ("litellm", "LITELLM_DB_PASSWORD"),
     ("infisical", "INFISICAL_DB_PASSWORD"),
-    ("paperless", "PAPERLESS_DB_PASSWORD"),
     ("miniflux", "MINIFLUX_DB_PASSWORD"),
 ];
 
@@ -562,12 +561,11 @@ impl<'a> Up<'a> {
         let mut base: Vec<&str> = vec![
             "redis-openwebui",
             "redis-infisical",
-            "redis-paperless",
             "litellm",
             "searxng",
             "infisical",
             "ntfy",
-            "paperless",
+            "converter",
             "miniflux",
             // Their ports and ways out (specs/073): Compose would start
             // each with its service; named, so each is waited for too.
@@ -1629,11 +1627,7 @@ mod tests {
         for (_, key) in SERVICE_DATABASES {
             assert!(secrets::generated().any(|g| g == key), "{key}");
         }
-        for key in [
-            "REDIS_OPENWEBUI_PASSWORD",
-            "REDIS_INFISICAL_PASSWORD",
-            "REDIS_PAPERLESS_PASSWORD",
-        ] {
+        for key in ["REDIS_OPENWEBUI_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
             assert!(secrets::generated().any(|g| g == key), "{key}");
         }
         assert!(
@@ -2067,9 +2061,11 @@ mod tests {
         ] {
             assert!(block(y, service).contains(url), "{service}: {url}");
         }
-        let p = block(y, "paperless");
-        assert!(p.contains("PAPERLESS_DBUSER: paperless\n"));
-        assert!(p.contains("PAPERLESS_DBPASS: ${PAPERLESS_DB_PASSWORD:?run sesh init}\n"));
+        // The converter has no database, no secret and no way out
+        // (specs/106).
+        let c = block(y, "converter");
+        assert!(c.contains("networks: [convert]\n"), "{c}");
+        assert_eq!(c.matches("${").count(), 1, "only its image: {c}");
         assert!(!y.contains("\n  redis:\n"), "the shared Redis is gone");
         assert!(!y.contains("@redis:"));
         for (client, redis, network, key) in [
@@ -2084,12 +2080,6 @@ mod tests {
                 "redis-infisical",
                 "infisical-redis",
                 "REDIS_INFISICAL_PASSWORD",
-            ),
-            (
-                "paperless",
-                "redis-paperless",
-                "paperless-redis",
-                "REDIS_PAPERLESS_PASSWORD",
             ),
         ] {
             assert!(
@@ -2333,10 +2323,10 @@ mod tests {
     fn an_unreadable_network_range_fails_up_before_any_service_starts() {
         let dir = ready("hba-missing");
         let compose = fake();
-        compose.subnets.borrow_mut().remove("paperless-db");
+        compose.subnets.borrow_mut().remove("feeds-db");
         let e = run(&dir, &compose, &router()).unwrap_err().to_string();
         assert!(
-            e.contains("sesh_paperless-db") && e.contains("stay refused"),
+            e.contains("sesh_feeds-db") && e.contains("stay refused"),
             "{e}"
         );
         assert!(
@@ -2350,7 +2340,7 @@ mod tests {
         let rules = std::fs::read_to_string(dir.join(crate::pg_hba::DIR).join(crate::pg_hba::FILE))
             .unwrap();
         assert!(
-            !rules.contains("host paperless"),
+            !rules.contains("host miniflux"),
             "no rule was widened: {rules}"
         );
     }
@@ -2724,10 +2714,10 @@ mod tests {
                 // Everything is set going without being waited for. Open
                 // WebUI joins as soon as the router answers and its key
                 // exists, and starts while the rest come up.
-                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "start redis-openwebui redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 "up litellm",
                 "start open-webui",
-                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "up redis-openwebui redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 // Infisical's loopback port, open only while sesh sets the
                 // store up (specs/067).
                 "up infisical-port",
@@ -2974,13 +2964,13 @@ mod tests {
     fn up_generates_the_passwords_an_older_install_lacks() {
         let dir = ready("upgrade");
         let mut s = Secrets::load(&dir).unwrap();
-        for k in ["OPENWEBUI_DB_PASSWORD", "REDIS_PAPERLESS_PASSWORD"] {
+        for k in ["OPENWEBUI_DB_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
             s.remove(k);
         }
         s.save(&dir).unwrap();
         let compose = fake();
         let report = run(&dir, &compose, &router()).unwrap();
-        for k in ["OPENWEBUI_DB_PASSWORD", "REDIS_PAPERLESS_PASSWORD"] {
+        for k in ["OPENWEBUI_DB_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
             assert!(
                 report.contains(&format!("generated {k}")),
                 "specs/007 FR-007: {report:?}"

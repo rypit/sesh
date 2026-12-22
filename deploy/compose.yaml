@@ -105,7 +105,7 @@ services:
       # after `sesh up` replaces them.
       - ${SESH_DATA_DIR:?}/postgres-conf:/etc/sesh-pg:ro
     # Only the database networks, one per storing service (specs/008).
-    networks: [litellm-db, openwebui-db, gateway-db, infisical-db, paperless-db, feeds-db]
+    networks: [litellm-db, openwebui-db, gateway-db, infisical-db, feeds-db]
     read_only: true
     tmpfs: [/var/run/postgresql, /tmp]
     cap_drop: [ALL]
@@ -141,14 +141,6 @@ services:
     volumes:
       - redis-infisical-data:/data
     networks: [infisical-redis]
-
-  redis-paperless:
-    <<: *redis
-    environment:
-      REDIS_PASSWORD: ${REDIS_PAPERLESS_PASSWORD:?run sesh init}
-    volumes:
-      - redis-paperless-data:/data
-    networks: [paperless-redis]
 
   litellm:
     image: ghcr.io/berriai/litellm:1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
@@ -355,10 +347,8 @@ services:
       SESH_INFISICAL_CLIENT_ID: ${INFISICAL_GATEWAY_CLIENT_ID:-}
       SESH_INFISICAL_CLIENT_SECRET: ${INFISICAL_GATEWAY_CLIENT_SECRET:-}
       SESH_INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
-      # Documents (ADR 0008): the install's credential of the docs
-      # feature, Paperless's admin (`sesh-gateway`) password; the gateway
-      # enforces owners itself.
-      SESH_CREDENTIAL_DOCS__ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
+      # The converter, which reads every file (specs/106, ADR 0102).
+      SESH_CONVERTER_URL: http://converter:8000
       # News (ADR 0009, ADR 0043 d27): the install's credential of the
       # news feature, Miniflux's admin (`sesh-gateway`) password; the
       # gateway enforces owners itself.
@@ -375,6 +365,9 @@ services:
       # The operator's list of bad sites, read as the gateway starts
       # (specs/090).
       - ${SESH_DATA_DIR:?}/bad-sites.txt:/etc/sesh-sites/bad-sites.txt:ro
+      # Files' bytes, one folder for each owner (specs/106, ADR 0102);
+      # `sesh backup` copies it with the gateway paused.
+      - gateway-data:/var/lib/sesh/files
     ports:
       - "127.0.0.1:${SESH_GATEWAY_PORT:-7000}:7000"
       # Approval pages, cards and one-time forms; reach them from a phone
@@ -386,7 +379,7 @@ services:
     # Its database, Infisical (`secrets`), ntfy (`notify`), the resource
     # networks, and its edge for its ports, weather and maps.
     # Executor networks come from the generated overlay (specs/008).
-    networks: [gateway-db, secrets, notify, chat, search, docs, feeds, gateway-model, gateway-edge]
+    networks: [gateway-db, secrets, notify, chat, search, convert, feeds, gateway-model, gateway-edge]
     mem_limit: 512m
     pids_limit: 512
     read_only: true
@@ -511,54 +504,30 @@ services:
     command: ["proxy", "3128", "none"]
     networks: [ntfy-proxy, ntfy-egress]
 
-  # Documents (specs/005, ADR 0008). Reachable only from the gateway (the
-  # `docs` network is internal); it reaches Postgres on `paperless-db` and
-  # its own Redis on `paperless-redis`.
-  paperless:
-    image: paperlessngx/paperless-ngx:3.6.1@sha256:8e9c6b70613bedf4c5c9cfaf651a75707261c8d6e83f43efbe7e21bd207e6056
+  # The converter (specs/106, ADR 0102): reads every file for the
+  # gateway (text, OCR, pictures, a fixed set of facts) with Tesseract,
+  # Poppler, ExifTool and libheif. Untrusted: reachable only from the
+  # gateway, on the internal `convert` network, with no way out, no
+  # secrets and a read-only root; each request in its own scratch
+  # directory on a tmpfs.
+  converter:
+    image: ${SESH_CONVERTER_IMAGE:-sesh-converter:dev}
     environment:
-      # IPv4: sesh's networks have no IPv6, and hosts without it refuse "::".
-      PAPERLESS_BIND_ADDR: 0.0.0.0
-      PAPERLESS_REDIS: redis://:${REDIS_PAPERLESS_PASSWORD:?run sesh init}@redis-paperless:6379/0
-      PAPERLESS_DBENGINE: postgresql
-      PAPERLESS_DBHOST: postgres
-      PAPERLESS_DBNAME: paperless
-      PAPERLESS_DBUSER: paperless
-      PAPERLESS_DBPASS: ${PAPERLESS_DB_PASSWORD:?run sesh init}
-      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY:?run sesh init}
-      PAPERLESS_ADMIN_USER: sesh-gateway
-      PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
-      PAPERLESS_ALLOWED_HOSTS: paperless,localhost,127.0.0.1
-      PAPERLESS_OCR_LANGUAGE: eng
-      PAPERLESS_ENABLE_UPDATE_CHECK: "false"
-      PAPERLESS_TASK_WORKERS: "1"
-      # Its init for a read-only root (s6-overlay): no start-up bytecode
-      # compile into the image (issue #30).
-      S6_READ_ONLY_ROOT: "1"
-    volumes:
-      - paperless-data:/usr/src/paperless/data
-      - paperless-media:/usr/src/paperless/media
-    networks: [paperless-db, docs, paperless-redis]
+      SESH_CONVERTER_SCRATCH: /tmp
+    networks: [convert]
     read_only: true
-    tmpfs: ["/run:exec", /tmp]
+    tmpfs: ["/tmp:size=512m"]
     cap_drop: [ALL]
-    # s6-overlay starts as root, fixes owners, then drops to `paperless`.
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 2g
-    pids_limit: 1024
+    mem_limit: 1g
+    pids_limit: 256
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/ | grep -qE '^(200|301|302|401|403)$$'"]
-      interval: 10s
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000'"]
+      interval: 5s
       timeout: 5s
-      retries: 60
-      start_period: 120s
+      retries: 20
+      start_period: 30s
       start_interval: 1s
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis-paperless:
-        condition: service_healthy
     restart: unless-stopped
 
   # Feeds (specs/006, ADR 0009). Reachable only from the gateway (the
@@ -656,13 +625,11 @@ services:
 
 volumes:
   postgres-data:
+  gateway-data:
   redis-openwebui-data:
   redis-infisical-data:
-  redis-paperless-data:
   open-webui-data:
   ntfy-data:
-  paperless-data:
-  paperless-media:
 
 # No `default`: each network is shared only by the services its purpose
 # names (specs/008-network-isolation/contracts/networks.md).
@@ -678,9 +645,6 @@ networks:
     internal: true
     driver_opts: *isolated
   infisical-db:
-    internal: true
-    driver_opts: *isolated
-  paperless-db:
     internal: true
     driver_opts: *isolated
   # One link each.
@@ -738,7 +702,8 @@ networks:
   search:
     internal: true
     driver_opts: *isolated
-  docs:
+  # The gateway and the converter only (specs/106).
+  convert:
     internal: true
     driver_opts: *isolated
   feeds:
@@ -752,8 +717,5 @@ networks:
     internal: true
     driver_opts: *isolated
   infisical-redis:
-    internal: true
-    driver_opts: *isolated
-  paperless-redis:
     internal: true
     driver_opts: *isolated

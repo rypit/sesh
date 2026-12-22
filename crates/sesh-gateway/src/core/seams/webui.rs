@@ -18,7 +18,9 @@
 //!   read but ids and `pinned`. A failure names no address, key or content.
 //! - A person's own files ([`Shelf`], specs/028, ADR 0036) are reached the
 //!   same way, as their owner with their own key: listed by the route that
-//!   lists only the asker's own, read, added, deleted. Only a well-formed
+//!   lists only the asker's own, their bytes read once to be copied into
+//!   sesh's own store (specs/106), added to show a handed-over file,
+//!   deleted. No file's text is ever asked for. Only a well-formed
 //!   file id (a UUID) ever goes into a path (L-EGR-053); a file that isn't
 //!   the person's reads exactly as one that is gone, and a refused key is
 //!   a refused key, never a missing file (L-ISO-032). A chat's files are
@@ -530,7 +532,6 @@ impl Webui {
         name: &str,
         mime: &str,
         bytes: Vec<u8>,
-        extract: bool,
     ) -> Result<Stored, ShelfError> {
         let key = self.key_of(owner)?;
         if self.base.is_empty() {
@@ -542,12 +543,12 @@ impl Webui {
             .mime_str(mime)
             .map_err(|_| ShelfError::Down)?;
         let form = reqwest::multipart::Form::new().part("file", part);
-        // A file whose text the gateway doesn't have is processed before
-        // the answer, so its text is there when it is read.
+        // Shown only: sesh reads its own copy, so Open WebUI takes no
+        // text out of it.
         let resp = self
             .http
             .post(format!(
-                "{}/api/v1/files/?process={extract}&process_in_background=false",
+                "{}/api/v1/files/?process=false&process_in_background=false",
                 self.base
             ))
             .bearer_auth(&key)
@@ -617,20 +618,6 @@ impl Webui {
             _ => Err(ShelfError::Down),
         }
     }
-
-    async fn shelf_text(&self, owner: &str, id: &str) -> Result<String, ShelfError> {
-        if !is_stored_id(id) {
-            return Err(ShelfError::Gone);
-        }
-        let key = self.key_of(owner)?;
-        let path = format!("/api/v1/files/{id}/data/content");
-        let (s, v) = self.send(&key, reqwest::Method::GET, &path, None).await?;
-        match s {
-            200..300 => Ok(v["content"].as_str().unwrap_or("").to_string()),
-            401 | 403 | 404 => Err(self.file_refused(&key).await),
-            _ => Err(ShelfError::Down),
-        }
-    }
 }
 
 impl Shelf for Webui {
@@ -657,9 +644,8 @@ impl Shelf for Webui {
         name: &'a str,
         mime: &'a str,
         bytes: Vec<u8>,
-        extract: bool,
     ) -> BoxFuture<'a, Result<Stored, ShelfError>> {
-        Box::pin(self.shelf_put(owner, name, mime, bytes, extract))
+        Box::pin(self.shelf_put(owner, name, mime, bytes))
     }
     fn delete<'a>(&'a self, owner: &'a str, id: &'a str) -> BoxFuture<'a, Result<(), ShelfError>> {
         Box::pin(self.shelf_delete(owner, id))
@@ -671,13 +657,6 @@ impl Shelf for Webui {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>> {
         Box::pin(self.shelf_bytes(owner, id, limit))
-    }
-    fn text<'a>(
-        &'a self,
-        owner: &'a str,
-        id: &'a str,
-    ) -> BoxFuture<'a, Result<String, ShelfError>> {
-        Box::pin(self.shelf_text(owner, id))
     }
 }
 
