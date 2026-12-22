@@ -1709,6 +1709,14 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_eval_gateway_has_the_eval_persons_folder() {
+        // specs/108 edge case 1: the eval person's folder is there, kept
+        // for one run only.
+        let at = format!("/folders/{}:uid=65534", sesh_core::owner_folder(EVAL_USER));
+        assert!(EVAL_COMPOSE.contains(&at), "{at}");
+    }
+
     fn tempdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sesh-eval-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

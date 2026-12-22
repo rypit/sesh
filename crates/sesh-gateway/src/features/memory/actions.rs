@@ -122,6 +122,9 @@ pub struct Strike {
 const PROFILE_UNATTENDED: Words = Words::new(
     "profile.md changes only in a chat with the person; nothing was changed. Keep it in another file.",
 );
+const PROFILE_BELOW: Words = Words::new(
+    "profile.md is only at the top of memory; nothing was changed. Name the file otherwise.",
+);
 const NOT_FOUND_TEXT: Words =
     Words::new("find isn't in the file; nothing was changed. Read the file again.");
 const MANY: Words = Words::new(
@@ -152,6 +155,9 @@ pub fn word_count(t: &str) -> usize {
 
 /// Whether `text`, as file `path`, is within the limits.
 fn within(l: &Limits, path: &str, text: &str) -> Result<(), Refusal> {
+    if path != PROFILE && (path.ends_with("/profile.md")) {
+        return Err(Refusal::Invalid(PROFILE_BELOW));
+    }
     if text.chars().count() > l.file_chars {
         return Err(too_long(l));
     }

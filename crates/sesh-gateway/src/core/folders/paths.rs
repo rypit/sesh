@@ -1,8 +1,8 @@
 //! A folder path, checked before the disk (specs/108 FR-005,
 //! contracts/folder.md). A path is relative to one top folder the action
 //! allows; its segments are short lower-case names, at most four with
-//! the top folder, the last ending `.md`; `profile.md` only at
-//! `memory/`'s top. Nothing here reads the disk: a path that passes
+//! the top folder, the last ending `.md`. A feature's own rules on its
+//! names (memory's `profile.md`) are its own. Nothing here reads the disk: a path that passes
 //! names a file under the person's own folder and nothing else.
 
 /// The most segments of a path, the top folder counted.
@@ -20,8 +20,6 @@ pub enum PathError {
     Deep,
     /// Not a Markdown file.
     NotMarkdown,
-    /// `profile.md` below `memory/`'s top.
-    Profile,
     /// A top folder the action doesn't allow.
     Top,
 }
@@ -34,7 +32,6 @@ impl PathError {
             }
             PathError::Deep => "A path is at most three folders deep.",
             PathError::NotMarkdown => "A file's name ends in '.md'.",
-            PathError::Profile => "profile.md is only at the top of the memory folder.",
             PathError::Top => "That folder isn't one this can change.",
         }
     }
@@ -77,9 +74,6 @@ pub fn check(top: &str, rel: &str) -> Result<String, PathError> {
     if stem.is_empty() || stem.contains('.') {
         return Err(PathError::Shape);
     }
-    if *last == "profile.md" && !(top == "memory" && dirs.is_empty()) {
-        return Err(PathError::Profile);
-    }
     Ok(format!("{top}/{rel}"))
 }
 
@@ -113,7 +107,6 @@ mod tests {
             ("dad..md", PathError::Shape),
             ("a/b/c/d.md", PathError::Deep),
             ("dad.txt", PathError::NotMarkdown),
-            ("people/profile.md", PathError::Profile),
             ("", PathError::Shape),
         ] {
             assert_eq!(check("memory", rel), Err(why), "{rel}");
@@ -124,7 +117,6 @@ mod tests {
         );
         assert_eq!(check("Memory", "x.md"), Err(PathError::Top));
         assert_eq!(check("..", "x.md"), Err(PathError::Top));
-        assert_eq!(check("skills", "profile.md"), Err(PathError::Profile));
         let long = format!("{}.md", "a".repeat(MAX_SEGMENT));
         assert_eq!(check("memory", &long), Err(PathError::Shape));
     }

@@ -377,6 +377,23 @@ async fn no_action_replaces_a_whole_file() {
 }
 
 #[tokio::test]
+async fn profile_md_is_only_at_memorys_top() {
+    // Memory's own rule on a name; the core's path check knows no profile.
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let e = call(
+        &w,
+        &a1,
+        "add",
+        json!({"path": "people/profile.md", "text": "Kari\n"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.status, 400);
+    add(&w, &a1, "people/kari.md", "Kari\n").await;
+}
+
+#[tokio::test]
 async fn an_agents_forget_from_another_file_doesnt_ask_and_names_others_that_hold_it() {
     // US4 scenarios 2 and 3, edge case 7.
     let w = world(REG, |_| {}).await;

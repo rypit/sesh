@@ -181,11 +181,7 @@ fn who_where(actor: &Actor, run: Option<&RunOf>) -> (Option<String>, &'static st
     match actor {
         Actor::Agent { agent, .. } => (
             Some(agent.0.clone()),
-            match run.map(|r| r.kind) {
-                Some(super::runs::SourceKind::Schedule) => "schedule",
-                Some(super::runs::SourceKind::Job) => "job",
-                _ => "chat",
-            },
+            run.map_or(super::runs::SourceKind::Chat.as_str(), |r| r.kind.as_str()),
         ),
         Actor::Person { .. } => (None, "card"),
         Actor::Operator { .. } => (None, "operator"),

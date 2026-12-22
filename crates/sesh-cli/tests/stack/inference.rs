@@ -415,11 +415,12 @@ pub(crate) fn inference_stack() {
             "十月",
         ),
     ];
-    let remember = |facts: &[(&str, &str, &str, &str)]| {
-        for (lang, fact, _, _) in facts {
-            let out = s.call(SAM, "memory_remember", json!({"fact": fact}));
+    let remember = |from: usize, facts: &[(&str, &str, &str, &str)]| {
+        for (n, (lang, fact, _, _)) in facts.iter().enumerate() {
+            let path = format!("facts/fact-{}.md", from + n);
+            let out = s.call(SAM, "memory_add", json!({"path": path, "text": fact}));
             assert!(
-                out.contains("\"added\""),
+                out.contains("\"version\""),
                 "L-IDX-018 ({lang}): {fact:?} was merged or refused: {out}"
             );
         }
@@ -428,7 +429,7 @@ pub(crate) fn inference_stack() {
     // English first: an unrelated question is asked before the other
     // languages' facts are there (with them, the tiny model's distances
     // put an unrelated English question near an Arabic fact).
-    remember(&facts[..2]);
+    remember(0, &facts[..2]);
     s.step(
         "L-IDX-019",
         "on the real models a question in other words finds its passage by meaning, and an unrelated one finds nothing",
@@ -458,9 +459,9 @@ pub(crate) fn inference_stack() {
         "L-IDX-018",
         "the other languages' facts are added, none merged, and each paraphrase recalls its own",
     );
-    remember(&facts[2..]);
+    remember(2, &facts[2..]);
     for (lang, _, q, want) in facts {
-        let out = s.call(SAM, "memory_recall", json!({"query": q}));
+        let out = s.call(SAM, "library_search", json!({"query": q, "kind": "memory"}));
         assert!(out.contains(want), "L-IDX-018 ({lang}): {q}: {out}");
     }
 

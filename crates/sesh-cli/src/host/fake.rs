@@ -293,6 +293,16 @@ impl Compose for FakeCompose {
         Ok(())
     }
 
+    fn make_owned_volume(&self, volume: &str, _image: &str, owner: &str) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("make_owned_volume {volume} {owner}"));
+        if !self.volumes.borrow().iter().any(|v| v == volume) {
+            self.volumes.borrow_mut().push(volume.to_string());
+        }
+        Ok(())
+    }
+
     fn volume_from_file(&self, volume: &str, _image: &str, path: &std::path::Path) -> Result<()> {
         let input = std::fs::read_to_string(path).unwrap_or_default();
         self.calls
