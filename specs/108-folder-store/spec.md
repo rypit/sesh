@@ -277,9 +277,12 @@ row names no text.
 An upload, a file an agent made and a browser download land in the
 person's `files/` folder, with their entries and reads as specs/106 made
 them. Before a file is indexed, sesh checks it for anything that looks
-like a key, token or password; such a file is kept but left out of the
-index, the person is told on a card, and the card offers to move the
-value into sesh's secrets. Once cleared, the file is indexed.
+like a key, token or password; such a file is marked sensitive on the
+way in, kept but left out of the index, and the person is told on a
+card. The card offers to move the values into sesh's secrets (the file
+is then searched without them) or to say the file is fine. Until one or
+the other, an agent is asked before it reads the file or hands it to
+another tool; after a move, it is still asked, every time.
 
 **Why this priority**: specs/106 already keeps the bytes; this moves
 them into the folder and adds the secrets check the owner decided.
@@ -296,11 +299,16 @@ kept, unsearchable, a card says so; clearing it makes it searchable.
    **When** it would be indexed, **Then** it isn't; a card tells the
    person which file and what kind of value, never the value.
 3. **Given** that card, **When** the person does nothing, **Then** the
-   file stays out of search, and an agent that reads it sees each value
-   replaced by its kind. (Moving the value into secrets is left out for
-   now, owner 2026-12-22, until a feature uses keys.)
+   file stays out of search; an agent that reads it, or hands it to
+   another tool, is asked each time, and even on a yes sees each value
+   replaced by its kind.
 4. **Given** the card, **When** the person says the file is fine,
-   **Then** it is indexed as it is.
+   **Then** it is indexed as it is, and nothing asks again.
+5. **Given** the card, **When** the person moves the values into
+   secrets, **Then** each value is kept in sesh's secret store, the file
+   is indexed with each value's place reading its kind, its bytes are
+   unchanged, and reading or handing it over still asks every time.
+   The same holds for a PDF or an image whose text was read.
 
 ---
 
@@ -563,11 +571,28 @@ refused while his own edit on the card works.
   an adopted rule set for keys, tokens and passwords. A file with a hit
   is kept and not indexed; a card names the file and the kind of value.
 - **FR-032**: The card names each such file and the kinds of value found
-  in it, and offers to mark it fine; until then it stays out of search,
-  an agent reads it with each value replaced by its kind, and it isn't
-  passed to another tool. The file's bytes never change. Moving a value
-  into secrets waits for a feature that uses keys (owner, 2026-12-22:
-  "Leave it out for now").
+  in it, and offers to move the values into secrets or to mark it fine;
+  until then it stays out of search and an agent reads it with each
+  value replaced by its kind. A move keeps each value in the secret
+  store (only the gateway reads it, and nothing returns it to an agent
+  or writes it to the audit log), takes the values out of the text that
+  is indexed, and leaves the file's bytes unchanged, for any kind of
+  file whose text was read (owner, 2026-12-22: "if we detect and confirm
+  sensitive content, the redacted parts should not be indexed").
+  Forgetting the file forgets its kept values.
+- **FR-033**: An agent's read of a file marked sensitive, or of one
+  whose values were moved, and its hand-over to another tool, ask the
+  person every time, with no standing rule; the ask names the file and
+  the kinds found, never a value. A file marked fine asks nothing
+  (owner, 2026-12-22: "Reading via tool would have to ask given the
+  sensitive categorization").
+- **Follow-up (not this spec's pull requests)**: cleaned copies of a
+  file that keep its layout and images; personal identifiers in
+  documents (a license, a passport, a national ID number), found by the
+  person's own model and kept in secrets; and a card whose Reveal
+  button shows a kept value to the person alone, with its own ADR
+  (owner, 2026-12-22: "Follow-up PR", "It needs additional thought",
+  "Yes" to license numbers and Reveal there).
 
 **Skills, schedules**
 

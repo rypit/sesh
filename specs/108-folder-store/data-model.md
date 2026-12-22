@@ -13,7 +13,7 @@
 | `folder_changes` (core) | id, owner, feature, top, path_digest, from_version, to_version, action, state (`started`, `done`, `failed`), at, ended_at | R4. No path, no text. |
 | `folder_versions` (core) | id, owner, path_digest, version, agent (uuid or none), place (`chat`, `schedule`, `job`, `card`, `operator`, `core`), run, at | What the cards show of a file's versions, and the listing's times, without reading git each time. |
 | `index_items` (core, existing) | kind `memory` items keyed by path digest | R5. |
-| `files` (existing) | unchanged; `withheld` (`''`, `secret`) added | FR-031. |
+| `files` (existing) | `withheld` (`''`, `secret`, `fine`, `moved`) and `moved` (how many values were kept in secrets) added | FR-031 to FR-033; a moved value's secret is named `FILES__FOUND__F<digest of the file id>_<n>`. |
 | `schedules` (existing) | definition columns (name, request, trigger, recipe) go; firing state stays; `path_digest` added | FR-042. |
 | `folder_grants` (core) | owner, folder_digest, grantee, role (`reader`, `editor`), agents (`none`, `read`, `ask`, `write`), created_at | FR-081; read by others only through `grants_for(grantee)`. |
 | `folder_settings` (core) | owner, folder_digest, agents (`read`, `write`) | FR-082. |

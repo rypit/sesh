@@ -62,7 +62,8 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 
 - [x] T050 [US5] `core/blobs.rs` tests, failing first: `a_files_bytes_are_in_the_persons_files_folder_outside_git` (scenario 1; FR-030). The root moves; specs/106's tests pass unchanged.
 - [x] T051 [US5] `core/secret_scan.rs` with gitleaks's vendored rules; tests, failing first: `a_file_with_a_key_is_kept_and_not_indexed`, `the_card_names_the_file_and_kind_never_the_value` (scenario 2; FR-031). `files.withheld`. Also: an agent reads a withheld file with each value replaced by its kind, the description's model call never sees the value, and the file isn't passed to another tool.
-- [x] T052 [US5] The withheld card: kept unindexed until the person marks it fine (scenarios 3, 4; FR-032). Fixtures; screenshots. The move into secrets is left out (owner, 2026-12-22: "Leave it out for now").
+- [x] T052 [US5] The withheld card: kept unindexed until the person moves the values into secrets or marks it fine (scenarios 3–5; FR-032). `files.to_secrets` keeps each value with `Secrets::keep_found`, indexes the text without them and leaves the bytes; forgetting the file forgets them. Fixtures; screenshots.
+- [x] T053 [US5] `files.read` and `files.ref` ask, every time, for a sensitive or moved file (FR-033); tests `sharing_a_file_that_holds_a_key_asks_each_time`, `a_text_files_keys_move_to_secrets_and_it_is_searched_without_them`, `a_pdfs_keys_move_out_of_its_text_and_sharing_it_still_asks`; ask samples and screenshots.
 
 **Checkpoint**: pull request 2 green; the owner runs the bench on the branch and compares with T009's run; the comparison goes in the pull request.
 

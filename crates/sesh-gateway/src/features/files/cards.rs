@@ -25,15 +25,32 @@ fn row(h: &Held) -> Block {
         Block::Note(Line::from(Outside::new(&h.name, 200))),
         Block::Note(Line::from("Looks like: ").then(Outside::new(&h.kinds.join(", "), 200))),
         Block::Buttons {
-            actions: vec![Action {
-                verb: "fine",
-                label: Words::new("It's fine"),
-                style: Style::Alt,
-                target: Target::Post {
-                    path: "act",
-                    collect: &[],
+            actions: vec![
+                Action {
+                    verb: "to_secrets",
+                    label: Words::new("Move to secrets"),
+                    style: Style::Danger {
+                        ask: Words::new(
+                            "Keep these values in sesh's secrets and search the file without them?",
+                        ),
+                        go: Words::new("Move"),
+                        keep: Words::new("Keep"),
+                    },
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
                 },
-            }],
+                Action {
+                    verb: "fine",
+                    label: Words::new("It's fine"),
+                    style: Style::Alt,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
+                },
+            ],
             expires: None,
         },
     ];
@@ -53,7 +70,7 @@ pub fn withheld(files: &[Held]) -> Card {
         ));
     }
     c = c.with(Block::Note(Line::from(
-        "Something in each looks like a key, a token or a password. Your agents see its kind in its place, and search skips the file, until you say it's fine.",
+        "Something in each looks like a key, a token or a password. Search skips the file and your agents are asked before sharing it, until you move the values into secrets or say it's fine.",
     )));
     c.with(Block::Scroll(files.iter().map(row).collect()))
 }

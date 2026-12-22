@@ -391,6 +391,27 @@ pub fn redact(text: &str) -> String {
     out
 }
 
+/// `text` with each value that looks like a secret taken out, a note of
+/// its kind in its place (`[in secrets: github pat]`), and the values
+/// taken, in order, each as a [`SecretValue`](super::seams::secrets::SecretValue):
+/// for the person's own move of them into secrets, never shown.
+pub fn take_out(text: &str) -> (String, Vec<super::seams::secrets::SecretValue>) {
+    let found = scan(text);
+    let mut out = String::with_capacity(text.len());
+    let mut values = vec![];
+    let mut at = 0;
+    for f in found {
+        out.push_str(&text[at..f.start]);
+        out.push_str(&format!("[in secrets: {}]", kind(f.rule)));
+        values.push(super::seams::secrets::SecretValue::new(
+            text[f.start..f.end].to_string(),
+        ));
+        at = f.end;
+    }
+    out.push_str(&text[at..]);
+    (out, values)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -425,6 +446,16 @@ pub(crate) mod tests {
         let r = redact(&text);
         assert!(!r.contains(&t));
         assert!(r.contains("export TOKEN=[withheld: github pat]\n"), "{r}");
+    }
+
+    #[test]
+    fn a_value_taken_out_leaves_its_kind_and_finds_nothing_after() {
+        let t = github_token();
+        let (out, values) = take_out(&format!("TOKEN={t}\n"));
+        assert_eq!(out, "TOKEN=[in secrets: github pat]\n");
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].expose(), t);
+        assert!(scan(&out).is_empty());
     }
 
     #[test]

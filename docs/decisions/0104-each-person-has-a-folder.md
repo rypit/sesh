@@ -64,6 +64,19 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
    `core/secret_scan.rs`) look for a key; a file with one is kept but
    not indexed, and its card names the file and the kind of key, never
    the value.
+8. **A found value can move into the secret store.** On the person's
+   press, `files.to_secrets` keeps each found value through
+   `Secrets::keep_found` (a key named for the feature, a digest of the
+   file's id and the value's place), indexes the text with each value
+   replaced by its kind, and leaves the file's bytes as they are. This
+   is a new way a value reaches the secret store: only the person's
+   card starts it (no agent is offered the action), the gateway alone
+   reads the store, and no action returns a kept value. Forgetting the
+   file forgets them. Until the person moves the values or says the
+   file is fine, and after a move, an agent's read of the file and its
+   hand-over to another tool ask every time, with no standing rule.
+   Cleaned copies of a file, identifiers in documents and showing a
+   kept value to the person are a later spec's.
 
 ## Consequences
 

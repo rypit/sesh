@@ -1314,17 +1314,21 @@ fn setup_chat(
 ) -> Result<()> {
     let args: Value = serde_json::from_str(args).context("a setup's arguments are JSON")?;
     let (run, _) = start_chat(http, admin_token, "")?;
-    let (tool, args) = setup_call(mcp, tool, args);
-    let tool = tool.as_str();
-    let r = match approve {
+    let call = |(tool, args): (String, Value)| match approve {
         Some(a) => std::thread::scope(|s| {
             let answering = s.spawn(a);
-            let r = mcp.call_tool(tool, &args);
+            let r = mcp.call_tool(&tool, &args);
             let _ = answering.join();
             r
         }),
-        None => mcp.call_tool(tool, &args),
+        None => mcp.call_tool(&tool, &args),
     };
+    let mut r = call(setup_call(mcp, tool, args.clone()));
+    // An earlier task's ask, approved with this one, can make the file
+    // between the read and the add: read again and add to its end.
+    if matches!(&r, Ok(r) if r.is_error && r.text.contains("refused when it was to run")) {
+        r = call(setup_call(mcp, tool, args));
+    }
     end_chat(http, admin_token, run)?;
     match r {
         Ok(r) if !r.is_error => Ok(()),

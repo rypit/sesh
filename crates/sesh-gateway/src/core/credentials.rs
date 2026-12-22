@@ -228,6 +228,54 @@ impl<'a> Secrets<'a> {
     }
 }
 
+/// Where a value moved out of the person's own content is kept
+/// (specs/108 FR-032, ADR 0104): `FEATURE__FOUND__F<digest>` of the owner,
+/// the place it came from (a file's id) and its number there. No feature
+/// names another's, and none reads one back yet.
+pub fn found_key(feature: &str, owner: &str, place: &str, n: usize) -> String {
+    format!(
+        "{}__F{}",
+        sesh_core::credential_key(feature, "FOUND"),
+        digest(&[owner, place, &n.to_string()])
+    )
+}
+
+impl Secrets<'_> {
+    /// Keeps a value the person moved out of their own content (a key
+    /// found in one of their files), as their `n`th from `place`: for an
+    /// action no agent is offered (the person's card, the operator).
+    /// Nothing returns it.
+    pub async fn keep_found(
+        &self,
+        place: &str,
+        n: usize,
+        value: &SecretValue,
+    ) -> Result<(), Refusal> {
+        let key = found_key(self.f.id, self.owner.as_str(), place, n);
+        self.k
+            .seams
+            .secrets
+            .put(&key, value)
+            .await
+            .map_err(|_| Refusal::Unavailable(STORE_DOWN))
+    }
+
+    /// Forgets the values moved out of `place` (its first `count`), as
+    /// the place itself goes.
+    pub async fn forget_found(&self, place: &str, count: usize) -> Result<(), Refusal> {
+        for n in 0..count {
+            let key = found_key(self.f.id, self.owner.as_str(), place, n);
+            self.k
+                .seams
+                .secrets
+                .delete(&key)
+                .await
+                .map_err(|_| Refusal::Unavailable(STORE_DOWN))?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 impl Secrets<'_> {
     /// Test builds: stores the person's login for `host` as the

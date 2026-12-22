@@ -199,6 +199,10 @@ fn names_for(cx: &Cx<'_>) -> bool {
 
 /// Forgets an entry: it, its bytes and its index item (FR-014).
 async fn forget(cx: &Cx<'_>, e: &Entry) -> Result<(), Refusal> {
+    // The values the person moved into secrets from it go with it.
+    if e.moved > 0 {
+        cx.secrets.forget_found(&e.id, e.moved as usize).await?;
+    }
     store::remove(&cx.rows, &cx.files, &e.id).await?;
     cx.index.remove(super::FILE_KIND, &e.id).await?;
     Ok(())
@@ -723,6 +727,117 @@ pub fn fine<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome,
         read::index(cx, &e, &r).await?;
         Ok(Outcome::result(json!({"id": e.id, "fine": true}))
             .saying(Words::new("It's in search now, as it is.")))
+    })
+}
+
+/// `to_secrets`: the person's word, on the withheld card, that what
+/// looks like a secret in a file is one: each such value is kept in
+/// sesh's secrets, the file's own bytes stay as they are (no cleaning
+/// yet, owner 2026-12-22), its text is searched with those parts taken
+/// out, and handing it to another tool still asks (specs/108 FR-032).
+pub fn to_secrets<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let e = store::get(&cx.rows, &args.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        if !e.withheld() {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
+        use crate::core::secret_scan::take_out;
+        let (body, mut values) = take_out(&e.body);
+        let (title, more) = take_out(&e.title);
+        values.extend(more);
+        if values.is_empty() {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
+        let from = e.moved.max(0) as usize;
+        for (n, v) in values.iter().enumerate() {
+            cx.secrets.keep_found(&e.id, from + n, v).await?;
+        }
+        store::record_moved(
+            &cx.rows,
+            &e.id,
+            &body,
+            (from + values.len()) as i32,
+            store::MOVED,
+            None,
+        )
+        .await?;
+        let mut e = store::get(&cx.rows, &e.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        e.title = title;
+        let r = Reading {
+            description: crate::core::secret_scan::redact(&e.description),
+            subjects: crate::core::secret_scan::redact(&e.subjects),
+            body: e.body.clone(),
+        };
+        read::index(cx, &e, &r).await?;
+        Ok(
+            Outcome::result(json!({"id": e.id, "moved": values.len()})).saying(Words::new(
+                "Kept in sesh's secrets; the file is searched without them.",
+            )),
+        )
+    })
+}
+
+const NOTHING_HELD: Words = Words::new("Nothing in this file is held back any more.");
+
+/// Whether an agent's `ref` asks: the file's own bytes hold what looks
+/// like a secret (specs/108 FR-033).
+pub fn asks_ref<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        Ok(store::get(&cx.rows, &a.id)
+            .await?
+            .is_some_and(|e| e.holds_secrets()))
+    })
+}
+
+/// Whether an agent's `read` asks: the file is sensitive (specs/108
+/// FR-033, owner 2026-12-22).
+pub fn asks_read<'a>(cx: &'a mut Cx<'_>, a: ReadArgs) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        Ok(store::get(&cx.rows, &a.id)
+            .await?
+            .is_some_and(|e| e.holds_secrets()))
+    })
+}
+
+/// What a `read` ask is about, as a `ref` ask's.
+pub fn about_read<'a>(
+    cx: &'a mut Cx<'_>,
+    a: ReadArgs,
+) -> BoxFuture<'a, Result<Vec<crate::core::declare::Described>, Refusal>> {
+    about_ref(cx, ById { id: a.id })
+}
+
+/// What a `ref` ask is about: the file's name and the kinds found in it.
+pub fn about_ref<'a>(
+    cx: &'a mut Cx<'_>,
+    a: ById,
+) -> BoxFuture<'a, Result<Vec<crate::core::declare::Described>, Refusal>> {
+    Box::pin(async move {
+        let Some(e) = store::get(&cx.rows, &a.id).await? else {
+            return Ok(vec![]);
+        };
+        let kinds = crate::core::secret_scan::kinds(&e.body).join(", ");
+        use crate::core::declare::{Described, Shows};
+        Ok(vec![
+            Described {
+                label: Words::new("File"),
+                value: block::name(&e.name),
+                kind: Shows::Line,
+            },
+            Described {
+                label: Words::new("Looks like it holds"),
+                value: if kinds.is_empty() {
+                    "a secret".to_string()
+                } else {
+                    kinds
+                },
+                kind: Shows::Line,
+            },
+        ])
     })
 }
 
