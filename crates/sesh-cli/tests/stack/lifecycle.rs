@@ -65,6 +65,28 @@ fn setup(s: &Stack, ben: bool) -> Vec<String> {
     printed
 }
 
+/// sam's kept document is found by a word of it within two minutes; what
+/// the search last said, if not.
+fn the_document_is_found(s: &Stack, what: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let found = s.call(
+            SAM,
+            "library_search",
+            json!({"query": "tide", "kind": "file"}),
+        );
+        if found.contains("Tide log") {
+            return;
+        }
+        let list = s.call(SAM, "files_list", json!({}));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out after 120 s: {what}: the search said {found}; files.list said {list}"
+        );
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 /// sam's rule for the fake bank and a login stored through its card,
 /// which logs in (sam says yes to the first login's ask).
 fn a_login(s: &Stack) {
@@ -352,6 +374,8 @@ pub(crate) fn restore_stack() {
         "Tide log",
     );
     assert!(out.contains("\"result\""), "{out}");
+    // Found before the backup, so the archive holds it read and indexed.
+    the_document_is_found(&s, "the kept document before the backup");
     a_login(&s);
     let before = s.notifications("sam").len();
     let a = webui_chat(sam_session, SAM, "[agent:schedule] every morning please");
@@ -574,15 +598,7 @@ fn backup_and_restore(
         s.sesh_ok(&["news", "list", "sam"]).contains("harbour"),
         "L-OPS-021: the feed"
     );
-    let mut found = String::new();
-    wait_until(120, "L-OPS-021: the document", || {
-        found = s.call(
-            SAM,
-            "library_search",
-            json!({"query": "tide", "kind": "file"}),
-        );
-        found.contains("Tide log")
-    });
+    the_document_is_found(s, "L-OPS-021: the document");
     assert!(
         logs_in(s).contains("\"ok\":true"),
         "L-OPS-021: the stored login still decrypts"

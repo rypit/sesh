@@ -96,8 +96,8 @@ fn strict(s: &Stack) -> Vec<String> {
         !refused.status.success(),
         "L-EGR-031: a strict stack accepted testgate"
     );
-    s.agent_env(&[STRICT], SAM, "sam", "web,news,docs,browser,memory", true);
-    s.agent_env(&[STRICT], BEN, "ben", "web,docs", true);
+    s.agent_env(&[STRICT], SAM, "sam", "web,news,files,browser,memory", true);
+    s.agent_env(&[STRICT], BEN, "ben", "web,files", true);
     // sam's agent has scripts, as any agent has unless they're turned
     // off (ADR 0097), and ben's are turned off (specs/038): only sam's
     // has an executor, its network and the `execute` tool.
