@@ -19,13 +19,13 @@ the fixes it called for were made in the same commit.
 | FR-030 to FR-032 | T050 to T052 |
 | FR-040, FR-041 | T060, T061 |
 | FR-042 | T070, T071 |
-| FR-050 to FR-055 | T002 to T008, T024 |
-| FR-056, FR-057 | T004a |
+| FR-050 to FR-052, FR-055, FR-056 | T002 to T005, T007, T008, T024 |
+| FR-053, FR-054 | T004a |
 | FR-060 | T017 |
 | FR-061 | T024 (inject-memory, inject-profile), T030 |
 | FR-062 | T016 |
-| SC-001 to SC-005, SC-007 | T009, T082 (the owner's runs); T004a reports them |
-| SC-006 | T044 |
+| SC-001, SC-002 | T009, T082 (the owner's runs) |
+| SC-003 | T044 |
 
 Every edge case has a task: removal (T015), a full volume (T013), a
 restart mid-change (T014), two agents (T013), bad paths (T012),
@@ -38,7 +38,8 @@ can't be met (T020).
    operator command that saves a memory. Now the harness calls the
    build's own save action, as `inject-memory` does today.
 2. **Pre-turn size** (high): main adds at most 4,000 characters; a full
-   profile.md and index.md together pass that, which would miss SC-003.
+   profile.md and index.md together pass that, which would grow every
+   turn's text.
    FR-013 now orders profile, recall, index and cuts from the end; plan
    choice 6 asks the owner.
 3. **A test of model behavior in a gateway test** (medium): "a fact
@@ -51,10 +52,9 @@ can't be met (T020).
 
 ## Findings, left for the owner
 
-- The seven choices in plan.md.
-- Whether `bench_stack` should also run on main in CI on every pull
-  request (exact, but doubles the group's time) rather than check a
-  recorded baseline. The plan records the baseline once.
+- The six choices in plan.md.
+- Settled 2026-12-22: no bars, no baseline, no CI bench group (the
+  owner: measure for comparison only).
 
 ## The Doc's decisions
 
@@ -66,7 +66,7 @@ can't be met (T020).
 | No sharing yet, room for it | out; ownership is per person's folder, `topics/` reserved |
 | Edits name the version | FR-003 |
 | Caps | FR-011 |
-| Recall proven with evals | US1, FR-050 to FR-055 |
+| Recall proven with evals | US1, FR-050 to FR-056: measured against main; the owner judges, no bar |
 | LiteLLM dropped | out (its own spec) |
 | Spec 103 checked against this | done before; PR 246 merged |
 | Required features ADR | out (its own ADR) |

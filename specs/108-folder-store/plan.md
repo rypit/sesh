@@ -10,7 +10,7 @@ being specified at the same time; ADR 0103 is left to it too.
 ## Summary
 
 Measure first: `sesh eval` gains bench cases and measures, merged to
-main alone, so main has a baseline. Then each person gets a volume with a
+main alone, so main can be measured. Then each person gets a volume with a
 git-versioned folder; memory becomes Markdown files in it, found by the
 library before every turn; a forget rewrites the file's history; files'
 bytes move into the folder with a secrets check before indexing; plans,
@@ -26,11 +26,11 @@ runtime's JavaScript unchanged.
 `files/`; Postgres for the index, versions list, change intents, audit,
 jobs and firing state.
 **Testing**: `cargo test` (core, features, conformance walk, CLI);
-stack groups (`household_stack` gains the folder steps; a new
-`bench_stack`); the reference run on the owner's Mac.
+stack groups (`household_stack` gains the folder steps); the
+benchmark run on the owner's Mac (measures only).
 **Target Platform**: the household Mac (Docker Desktop); CI on Linux.
 **Project Type**: the gateway (web service) and its CLI.
-**Performance Goals**: spec SC-003 to SC-005 and SC-007 (memory use).
+**Performance Goals**: none set; speed and memory use are measured against main and judged by the owner (spec SC-001, SC-002).
 **Constraints**: no path or text in the audit log or a commit message;
 memory's pre-turn limit 4,000 characters; the tool list under 41 KiB;
 built as if fresh.
@@ -68,7 +68,7 @@ each.
 ## Decisions
 
 - **D1 Benchmark first**: its own pull request on main (Phase 2), so
-  the baseline is main's own run (research R7).
+  main is measured with the same cases (research R7).
 - **D2 `cx.folder`**: a narrowed handle, like `cx.files`, with `read`,
   `write_new`, `edit`, `forget`, `versions`, bound to the transaction's
   owner and to the top folders the feature declares
@@ -91,9 +91,9 @@ each.
 
 Three pull requests, each green alone:
 
-1. **Benchmark** (Phase 2): eval cases and measures, the bench stack
-   group, main's baseline file. Merged to main first; the owner then
-   runs `sesh eval --only bench --times 3` on main on his Mac.
+1. **Benchmark** (Phase 2): eval cases, speed and memory measures,
+   compare's table; no checks. Merged to main first; the owner then runs
+   `sesh eval --only bench --times 3` on main on his Mac.
 2. **Folder, memory, forget, files** (Phases 3 to 6, US2 to US5).
 3. **Plans, skills, schedules** (Phases 7 and 8, US6 and US7).
 
@@ -102,23 +102,21 @@ compares; the pull request carries the comparison.
 
 ## Choices for the owner
 
-1. **Bars**: SC-001 to SC-005 and SC-007 as proposed (no recall loss,
-   no suite loss, pre-turn characters at most +20%, pre-turn time at most
-   +100 ms p95, forget under 5 s, RAM peak of all containers at most
-   +10% and the gateway's at most +50 MB). Tighter or looser?
-2. **Topics**: left to a later spec, with the chat move. The layout
+Settled 2026-12-22: the benchmark has no bars; it only measures.
+
+1. **Topics**: left to a later spec, with the chat move. The layout
    reserves `topics/`.
-3. **An agent's forget asks** the person every time (a hard forget can't
+2. **An agent's forget asks** the person every time (a hard forget can't
    be undone). The person's own forget on the card acts at once.
-4. **One volume per person** (the Doc's decision) costs a gateway restart
+3. **One volume per person** (the Doc's decision) costs a gateway restart
    when a person is added; one volume with a folder each (as today)
    doesn't, with the same isolation. Keep the decision, or switch?
-5. **Schedules' "when"**: a cron line (the Doc) or today's shape
+4. **Schedules' "when"**: a cron line (the Doc) or today's shape
    (`every`, `at`, `days`), which a small model writes more reliably.
-6. **index.md is cut first** when the pre-turn text is full, since recall
+5. **index.md is cut first** when the pre-turn text is full, since recall
    finds the same files; and the 4,000-character limit stays unless the
    bench shows recall needs more.
-7. **Three pull requests**, benchmark first; or folder and schedules
+6. **Three pull requests**, benchmark first; or folder and schedules
    together as one.
 
 ## Project Structure
@@ -130,7 +128,6 @@ specs/108-folder-store/
 ├── spec.md, plan.md, research.md, data-model.md, quickstart.md, tasks.md
 ├── contracts/ (folder.md, tools.md, benchmark.md)
 ├── checklists/ (requirements.md, analysis.md)
-└── bench/ (bars.toml, main-baseline.json: Phase 2)
 ```
 
 ### Source Code (repository root)

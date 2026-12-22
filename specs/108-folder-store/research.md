@@ -110,14 +110,12 @@
   through the CLI's Docker module) while the cases run. The household
   stack, if up, gets one idle snapshot, since the eval runs its own
   stack beside it. Peak matters most for the 64 GB server budget.
-- **Two tiers**: the reference run on the owner's Mac with his model
-  (recall quality, whole suite, real timings); a stack group in CI on the
-  stub (exact measures only: characters, calls, files, bytes), checked
-  against `specs/108-folder-store/bench/main-baseline.json`, recorded by
-  the first pull request on main.
+- **Measure, don't check** (owner, 2026-12-22): one run on the owner's
+  Mac with his model for each build, compared side by side. No bar, no
+  baseline file, no CI stack group; CI runs the benchmark's unit tests
+  only (a fake Docker for the sampler, saved runs for compare).
 - **Why main first**: the benchmark can only measure main if main has
-  it. Landing it alone also proves the cases pass on main before the
-  folder store exists.
+  it.
 
 ## R8. Schedules' cron lines
 

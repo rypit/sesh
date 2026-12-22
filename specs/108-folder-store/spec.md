@@ -27,7 +27,7 @@ hard forget; files' bytes in the folder (moved from the gateway's files
 volume of specs/106); the check for secrets in a file before it is
 indexed; plans and skills as files (replacing the recipes table); one
 schedule file each; and a benchmark that compares the folder store with
-main, landed on main first so main has a baseline.
+main, landed on main first so main can be measured.
 
 Out, each its own spec later: topics and topic chats (they need a way to
 pair a chat with a topic folder, which Open WebUI doesn't give; the
@@ -57,7 +57,9 @@ plan.
 - Q: Topics in this spec? → Proposed: no. A topic chat needs a pairing
   of an Open WebUI chat with a folder; that belongs with the chat move.
   The folder layout reserves `topics/`.
-- Q: Benchmark pass bar? → Proposed: SC-001 to SC-007 below.
+- Q: Benchmark pass bar? → A: None for now (owner, 2026-12-22: "I
+  don't need checks for now, just the ability to measure for
+  comparisons sake"). The benchmark measures and compares only.
 - Q: "Memory usage" in the benchmark? → A: RAM and CPU of sesh's
   containers, as well as the speed measures (owner, 2026-12-22: "The
   benchmark should include overall memory usage as well as
@@ -80,8 +82,8 @@ with the same model, and gets a side-by-side report: how often recall
 found what was saved days earlier, how the whole eval suite did, how much
 text each turn carries before the model sees the message, how long a
 turn takes to start, how long saving and forgetting take, and how much
-RAM and CPU sesh's containers use while it runs. The report
-marks every number that moved past its bar.
+RAM and CPU sesh's containers use while it runs. The report shows both
+numbers and the difference; it passes or fails nothing.
 
 **Why this priority**: the owner asked for it before anything is built,
 and the benchmark has to exist on main to measure main. It lands first,
@@ -98,15 +100,12 @@ each measure with both values and the difference.
    model, the benchmark's version and every measure.
 2. **Given** a run from main and a run from this branch, **When** they
    are compared, **Then** each recall case shows passes of runs on both
-   sides, each measure shows both values and the difference, and each
-   bar that was missed is named.
+   sides, and each measure shows both values and the difference.
 3. **Given** two runs of different benchmark versions, **When** compared,
    **Then** the report says so first, as the suite-version note does
    today.
-4. **Given** the stub model in CI, **When** the stack benchmark runs,
-   **Then** its exact measures (characters added per turn, files and
-   bytes kept, calls per case) are checked against the baseline recorded
-   from main, and timings are reported but not gated.
+4. **Given** CI, **When** it runs, **Then** it runs the benchmark's own
+   tests (the sampler, the measures, compare) and checks no number.
 
 ---
 
@@ -414,6 +413,10 @@ waits for a yes.
 
 **Benchmark**
 
+The owner, 2026-12-22: "I don't need checks for now, just the ability
+to measure for comparisons sake." The benchmark measures and compares;
+it sets no pass bar and fails nothing.
+
 - **FR-050**: The benchmark is part of `sesh eval`: a group of cases
   (`--only bench`) and measures recorded on every run (contracts/
   benchmark.md). It lands on main in its own pull request before any
@@ -428,26 +431,24 @@ waits for a yes.
   calls; per case: save-to-visible and forget times; per run: the
   person's stored bytes and file count, the commit, the model and the
   benchmark version.
-- **FR-056**: Each run also records memory use (RAM, not the memory
+- **FR-053**: Each run also records memory use (RAM, not the memory
   feature) and CPU: every container of the eval's stack is sampled once
   a second while the cases run, keeping for each its peak and median
   memory and its CPU seconds, and the totals across sesh's containers.
   Where the household stack is up, one idle snapshot of its containers'
   memory is kept beside them. The inference server is the operator's
   and is reported only when it runs as one of sesh's containers.
-- **FR-057**: Memory is sampled through the CLI's one Docker module
+- **FR-054**: Memory is sampled through the CLI's one Docker module
   (`host/compose.rs`), from the containers' own counters; nothing is
   read inside a container.
-- **FR-053**: `sesh eval compare` prints each measure for both runs with
-  the difference and marks a missed bar.
-- **FR-054**: A stack group runs the bench on the stub in CI and checks
-  its exact measures against a baseline file recorded from main; the
-  baseline is updated only in a pull request that says why.
 - **FR-055**: Seeding a case's starting memory (for the scale cases)
   is the harness calling the build's own save action, as
   `inject-memory`'s setup does today (`memory_remember` on main, the
   folder's `memory_add` on the branch); only seeding may differ between
   builds, never what is measured.
+- **FR-056**: `sesh eval compare` prints each measure for both runs with
+  the difference. Nothing is a pass or a fail: no bar, no baseline file,
+  no CI group that checks a number.
 
 **Isolation and approval**
 
@@ -475,32 +476,23 @@ waits for a yes.
 
 ## Success Criteria *(mandatory)*
 
-Proposed bars, pending the owner (plan, "Choices for the owner"). Each
-compares this branch with main on the same model, same machine, each
-case run three times.
+The benchmark sets no bar (owner, 2026-12-22); the owner reads the
+comparison and decides whether the branch is ready.
 
-- **SC-001**: Recall cases: the branch passes at least as many runs as
-  main, and no case that passed every run on main fails a run on the
-  branch.
-- **SC-002**: The whole eval suite: the branch passes at least as many
-  tasks as main; every task that changed is listed.
-- **SC-003**: Characters added before a turn, at the seeded sizes: the
-  median is at most main's plus 20%.
-- **SC-004**: Time to assemble the pre-turn context with 500 memory
-  lines: p95 at most main's plus 100 ms.
-- **SC-005**: A saved fact is found by recall within 5 seconds of being
-  saved, p95; a forget of a fact in a file with 50 versions finishes in
-  under 5 seconds.
-- **SC-006**: A forgotten text is in no version, object, passage or
-  backup taken after the forget (checked by the stack group).
-- **SC-007**: Memory use (RAM): the peak total across sesh's containers
-  during the bench is at most main's plus 10%, and the gateway's own
-  peak at most main's plus 50 MB, at the 2,000-line scale case.
+- **SC-001**: The same bench cases run unchanged on main and on this
+  branch, on the owner's Mac with his model, each three times.
+- **SC-002**: One `sesh eval compare` of the two runs shows every
+  measure of FR-052 and FR-053 (recall, the suite, pre-turn size and
+  time, save and forget times, stored bytes, RAM and CPU per container
+  and in total) with both values and the difference.
+- **SC-003**: A forgotten text is in no version, object, passage or
+  backup taken after the forget (checked by the stack group). This is a
+  check of the forget, not of the benchmark.
 
 ## Assumptions
 
-- The reference measure runs on the owner's Mac with his model
-  (Qwen4-35B-A3B oQ4e-mtp on oMLX); the stack measure in CI on the stub.
+- The measure runs on the owner's Mac with his model (Qwen4-35B-A3B
+  oQ4e-mtp on oMLX); nothing is measured in CI.
 - "Current main" is the merge base when the branch is cut, measured
   again on the main of the day before merge.
 - The runtime's turn budget (`runtime/src/budget.js`) is unchanged, and

@@ -8,8 +8,7 @@ On the reference Mac, with the model `sesh.toml` names:
    then the whole suite `sesh eval`.
 3. `sesh eval compare <main run> <branch run>`: the cases, the measures
    (speed, and RAM and CPU per container) with both values and the
-   change, and the bars missed. Run nothing else heavy on the Mac while
+   change. It passes or fails nothing. Run nothing else heavy on the Mac while
    it runs, so memory numbers are comparable.
 
-In CI, the `bench_stack` group runs the bench on the stub and checks the
-exact measures against `specs/108-folder-store/bench/main-baseline.json`.
+CI runs only the benchmark's unit tests; it measures nothing.

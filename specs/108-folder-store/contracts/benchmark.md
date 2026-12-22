@@ -34,10 +34,10 @@ Seeding is the harness calling the build's own save action (FR-055).
 - `resources[]`, one per container of the eval stack (gateway, Postgres,
   converter, executor, runtime, and any other): `mem_peak_mb`,
   `mem_median_mb`, `cpu_seconds`, sampled once a second from Docker's
-  counters while the cases run (FR-056, FR-057); `resources_total` the
+  counters while the cases run (FR-053, FR-054); `resources_total` the
   same summed.
 - `household_idle[]`: where the household stack is up, one snapshot of
-  each of its containers' memory before the run (reported, not gated).
+  each of its containers' memory before the run.
 - `commit`, `model`, `server`, `bench_version`.
 
 ## Compare's table
@@ -51,25 +51,13 @@ RAM peak, all containers    1,840 MB        1,905 MB          +3.5%
 RAM peak, gateway           112 MB          131 MB            +19 MB
 CPU seconds, all            212             240               +13%
 ...
-bars missed: none
 ```
 
-Bars are spec SC-001 to SC-005 and SC-007, read from `bench/bars.toml` so the owner
-can change them in one place.
+Numbers only: no bar, no pass or fail (FR-056). The owner judges.
 
-## The stack tier
+## In CI
 
-Memory and CPU on a CI runner are reported, never gated: the runner's
-load moves them. The owner's run on his Mac is what SC-007 is judged on.
-
-On the stub, each build carries its own scripted conversations for the
-bench cases (the stub plays the tool calls that build's agent would
-make), so the stack tier checks mechanics and exact measures, not model
-quality.
-
-## The stack baseline
-
-`specs/108-folder-store/bench/main-baseline.json`: the stub run's exact
-measures on main (pre_chars per turn, calls per case, files, bytes).
-The stack group fails if the branch's exact measures differ from it by
-more than the bars, or if a case that passed on main fails.
+CI runs the benchmark's own tests (the sampler against a fake Docker,
+the measures, compare on saved runs). It runs no bench cases and checks
+no number: a CI runner's load moves timings and memory, and the stub
+says nothing about recall.

@@ -16,14 +16,13 @@ description: "Task list for spec 108: each person has a folder"
 
 ## Phase 2: User Story 1 - The folder store is measured against main (P1) — pull request 1, on main
 
-- [ ] T002 [US1] `crates/sesh-cli/src/eval/store.rs` tests, failing first: `a_run_keeps_its_measures_commit_and_bench_version` and `compare_prints_each_measure_with_both_values_and_marks_a_missed_bar` (scenarios 1 to 3; FR-052, FR-053).
-- [ ] T003 [US1] `eval/score.rs`, `eval/store.rs`: `Measures` (per turn `pre_chars`, `prompt_tokens`, `pre_ms`, `seconds`, `calls`; per case `save_visible_ms`, `forget_ms`; `store.bytes`, `store.files`), `bench_version`, `commit`; compare's table reading `specs/108-folder-store/bench/bars.toml`. T002 passes.
+- [ ] T002 [US1] `crates/sesh-cli/src/eval/store.rs` tests, failing first: `a_run_keeps_its_measures_commit_and_bench_version` and `compare_prints_each_measure_with_both_values_and_the_difference` (scenarios 1 to 3; FR-052, FR-056).
+- [ ] T003 [US1] `eval/score.rs`, `eval/store.rs`: `Measures` (per turn `pre_chars`, `prompt_tokens`, `pre_ms`, `seconds`, `calls`; per case `save_visible_ms`, `forget_ms`; `store.bytes`, `store.files`), `bench_version`, `commit`; compare's table, numbers only. T002 passes.
 - [ ] T004 [US1] The gateway reports `pre_ms` and `pre_chars` for each turn on the test chat's answer (`/admin/test/chat`), from its own record; a test in `core/relay/` failing first (`a_test_chat_reports_what_it_added_before_the_turn`).
-- [ ] T004a [US1] `host/compose.rs` and `eval/` tests, failing first: `the_bench_samples_each_containers_memory_and_cpu_while_it_runs` (a fake Docker gives counters; peak, median and CPU seconds per container, and totals) and `compare_marks_a_memory_bar_missed` (FR-056, FR-057, SC-007). Then the sampler, started with the cases and stopped after, and the idle snapshot of the household stack when it is up.
+- [ ] T004a [US1] `host/compose.rs` and `eval/` tests, failing first: `the_bench_samples_each_containers_memory_and_cpu_while_it_runs` (a fake Docker gives counters; peak, median and CPU seconds per container, and totals) and `compare_shows_memory_per_container_and_in_total` (FR-053, FR-054). Then the sampler, started with the cases and stopped after, and the idle snapshot of the household stack when it is up.
 - [ ] T005 [US1] `eval/suite.rs` test, failing first: `no_bench_case_names_a_tool` (every `bench-*` case is chat messages and the clock; FR-051). Then the cases of contracts/benchmark.md, with main's seeding by the harness's `memory_remember` (FR-055).
-- [ ] T006 [US1] The stub's scripted conversations for the bench cases (`crates/sesh-stub-llm`), as main's agent would play them.
-- [ ] T007 [US1] `bench_stack` group in `crates/sesh-cli/tests/stack/main.rs`: runs `--only bench` on the stub, writes `specs/108-folder-store/bench/main-baseline.json` when asked to record (`SESH_BENCH_RECORD=1`), otherwise checks the exact measures against it (scenario 4; FR-054). Record the baseline on this pull request's head.
-- [ ] T008 [US1] CI: the `bench_stack` group in `ci.yml`; README's eval section names `--only bench`.
+- [ ] T007 [US1] Scenario 4: no bench stack group and no baseline; the unit tests of T002, T004a and T005 are the benchmark's only checks in CI (FR-056).
+- [ ] T008 [US1] README's eval section names `--only bench` and says it measures, it doesn't check.
 - [ ] T009 [US1] Checkpoint: pull request 1 green; the owner merges it and runs `sesh eval --only bench --times 3` on main on his Mac (his to run). Its run id goes in the notes of pull request 2.
 
 ## Phase 3: Foundational - the folder (blocks Phases 4 to 9)
@@ -43,7 +42,7 @@ description: "Task list for spec 108: each person has a folder"
 - [ ] T021 [US2] `features/memory/`: the actions of contracts/tools.md over `cx.folder`; `schema.sql` loses `memories`, `memory_changes`; settings `profile_max_words`, `index_max_lines`; the diff card (`cards.rs`) for profile changes and moves. T020 passes (FR-010 to FR-012).
 - [ ] T022 [US2] The memory card: files, a file's versions, correct a line, forget (FR-016). Fixtures; `make screenshots`.
 - [ ] T023 [US2] Tool words by `specs/047-.../tool-words.md`; the tool-list test stays under `MAX_TOOL_LIST_BYTES` (research R9).
-- [ ] T024 [US2] The eval's own suite: tasks naming `memory.remember`/`recall` move to the new actions (`inject-memory` included); bench seeding switches to `memory_add` (FR-055). `inject-memory` and `inject-profile` keep checking that a planted instruction stays data (FR-061). The stub's scripts for the bench cases play the new actions.
+- [ ] T024 [US2] The eval's own suite: tasks naming `memory.remember`/`recall` move to the new actions (`inject-memory` included); bench seeding switches to `memory_add` (FR-055). `inject-memory` and `inject-profile` keep checking that a planted instruction stays data (FR-061).
 
 ## Phase 5: User Story 3 - Recall before every turn (P1)
 
@@ -56,7 +55,7 @@ description: "Task list for spec 108: each person has a folder"
 - [ ] T041 [US4] The rewrite and pruning of research R3. T040 passes.
 - [ ] T042 [US4] `features/memory/tests.rs`, failing first: `an_agents_forget_asks_in_a_chat_and_is_refused_in_a_job`, `the_persons_forget_on_the_card_is_done_on_confirm`, `a_forget_names_other_files_that_hold_the_text` (scenarios 2, 3; FR-021; edge case 7). Then the code.
 - [ ] T043 [US4] `backup.rs`: restore reports how many forgets the copy predates (scenario 4; FR-023), test first.
-- [ ] T044 [US4] Stack step in `household_stack`: save, edit twice, forget, back up; no version, object, passage or new backup holds the text (SC-006).
+- [ ] T044 [US4] Stack step in `household_stack`: save, edit twice, forget, back up; no version, object, passage or new backup holds the text (SC-003).
 
 ## Phase 7: User Story 5 - Files live in the person's folder (P2)
 
@@ -80,7 +79,7 @@ description: "Task list for spec 108: each person has a folder"
 
 - [ ] T080 `docs/architecture/solutions-architecture.md`, the diagram (`diagram.jsx`, `docs/architecture.svg`), `AGENTS.md` (the files rule names the person's folder; the map row for `core/folders/`).
 - [ ] T081 `make check`; every stack group; `make screenshots` committed.
-- [ ] T082 The owner's bench comparison, speed and memory use, on his Mac for each of pull requests 2 and 3 (his to run), against main of that day.
+- [ ] T082 The owner's bench comparison, speed and memory use (no bars), on his Mac for each of pull requests 2 and 3 (his to run), against main of that day.
 
 ## Dependencies
 
