@@ -339,6 +339,8 @@ pub struct Entry {
     pub summary: Option<String>,
     /// The ask an `asked` entry waits on: its id only.
     pub ask: Option<String>,
+    /// The provider's id of what the change made, bounded (specs/105).
+    pub made: Option<String>,
 }
 
 impl FromRow for Entry {
@@ -354,6 +356,7 @@ impl FromRow for Entry {
             digest: data::col(r, "digest")?,
             summary: data::col(r, "summary")?,
             ask: data::col(r, "ask")?,
+            made: data::col(r, "made")?,
         })
     }
 }
@@ -375,7 +378,8 @@ pub fn digest(feature: &str, action: &str, args: &Value) -> String {
     ))
 }
 
-const ENTRY_COLS: &str = "run, at, feature, action, does, outcome, confirms, digest, summary, ask";
+const ENTRY_COLS: &str =
+    "run, at, feature, action, does, outcome, confirms, digest, summary, ask, made";
 
 pub(in crate::core) async fn add_entry(
     rows: &Rows<'_>,
@@ -384,7 +388,7 @@ pub(in crate::core) async fn add_entry(
 ) -> Result<(), Error> {
     rows.execute(
         "INSERT INTO run_entries (owner, run, at, feature, action, does, outcome, confirms, \
-         digest, summary, ask) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+         digest, summary, ask, made) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         &[
             &owner,
             &e.run.0,
@@ -397,6 +401,7 @@ pub(in crate::core) async fn add_entry(
             &e.digest,
             &e.summary.as_deref().map(bounded),
             &e.ask,
+            &e.made.as_deref().map(super::operations::bounded),
         ],
     )
     .await?;
@@ -411,11 +416,18 @@ pub(in crate::core) async fn settle_ask(
     outcome: &str,
     confirms: bool,
     summary: Option<&str>,
+    made: Option<&str>,
 ) -> Result<(), Error> {
     rows.execute(
-        "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4 \
+        "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4, made = $5 \
          WHERE ask = $1 AND outcome = 'asked'",
-        &[&ask, &outcome, &confirms, &summary.map(bounded)],
+        &[
+            &ask,
+            &outcome,
+            &confirms,
+            &summary.map(bounded),
+            &made.map(super::operations::bounded),
+        ],
     )
     .await?;
     Ok(())
@@ -862,6 +874,8 @@ impl Kernel {
                 &[&before],
             )
             .await?;
+        // So are the records of what was made outside (specs/105 FR-008).
+        super::operations::prune(&tx.rows(), before).await?;
         tx.commit().await?;
         Ok(n)
     }

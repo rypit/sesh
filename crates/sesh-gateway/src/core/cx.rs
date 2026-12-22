@@ -376,6 +376,11 @@ pub struct Outcome {
     /// News since the agent's last result: an ask's outcome, a session
     /// the person took over and gave back. Never what the person did.
     pub notices: Vec<Words>,
+    /// The provider's own id of what the change made or changed (a
+    /// message's, an event's): its evidence, kept by the core on the
+    /// change's record and the run's entry (specs/105 FR-005). Outside
+    /// data: kept bounded, never read as an instruction.
+    pub made: Option<String>,
 }
 
 impl Outcome {
@@ -392,7 +397,26 @@ impl Outcome {
             said: None,
             told: Vec::new(),
             notices: Vec::new(),
+            made: None,
         }
+    }
+
+    /// [`Outcome::made`] with the `id` field of a provider's JSON: a
+    /// string or a number; nothing when it has none.
+    pub fn made_id(self, of: &Value) -> Outcome {
+        match &of["id"] {
+            Value::String(s) => self.made(s.clone()),
+            Value::Number(n) => self.made(n.to_string()),
+            _ => self,
+        }
+    }
+
+    /// This outcome, with the provider's id of what it made or changed.
+    /// An empty id is no evidence.
+    pub fn made(mut self, id: impl Into<String>) -> Outcome {
+        let id: String = id.into();
+        self.made = (!id.trim().is_empty()).then_some(id);
+        self
     }
 
     /// This outcome, with words for the person on a card.

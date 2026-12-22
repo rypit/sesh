@@ -228,6 +228,8 @@ pub struct Made {
     pub tool: String,
     /// The record's outcome: `done`, `asked`, `refused`, ...
     pub outcome: String,
+    /// Its reply shows it took effect (`Change::confirms`).
+    pub confirms: bool,
 }
 
 /// A tool of an agent's own, as a plan may name it.
@@ -357,7 +359,7 @@ impl Cx<'_> {
         let rows = self
             .rows
             .query(
-                "SELECT e.run, e.feature, e.action, e.outcome FROM run_entries e \
+                "SELECT e.run, e.feature, e.action, e.outcome, e.confirms FROM run_entries e \
                  JOIN runs r ON r.id = e.run \
                  WHERE e.does = 'change' AND ((r.source_kind = 'job' AND r.source = $1 \
                  AND r.feature = $2) OR r.taken_by = $1) ORDER BY e.id",
@@ -372,6 +374,7 @@ impl Cx<'_> {
                 run: data::col(r, "run")?,
                 tool: tool_name(&feature, &action),
                 outcome: data::col(r, "outcome")?,
+                confirms: data::col(r, "confirms")?,
             });
         }
         Ok(out)

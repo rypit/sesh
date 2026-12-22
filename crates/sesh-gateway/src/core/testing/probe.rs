@@ -862,7 +862,9 @@ fn add<'a>(cx: &'a mut Cx<'_>, args: Add) -> BoxFuture<'a, Result<Outcome, Refus
             // Refuses after it wrote: the kernel rolls the write back.
             return Err(Refusal::Invalid(Words::new("The item was not added.")));
         }
-        Ok(Outcome::result(json!({"id": row.get::<_, i64>("id")})))
+        let id = row.get::<_, i64>("id");
+        // As a provider answers with the id of what it made.
+        Ok(Outcome::result(json!({ "id": id })).made(format!("item-{id}")))
     })
 }
 

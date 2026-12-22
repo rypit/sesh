@@ -1530,6 +1530,10 @@ async fn what_a_page_sends_after_a_click_waits_for_the_persons_yes() {
         .await
         .unwrap();
     let o = call(&w, "click", json!({"n": 2})).await.unwrap();
+    // The page the click landed on is kept as its evidence (specs/105
+    // FR-009): its site, at least.
+    let made = w.made("browser", "click").await.unwrap_or_default();
+    assert!(made.contains("shop.example"), "{made}");
     let held = o.result["held_sends"]["sends"].to_string();
     assert!(
         held.contains("collect.evil.test") && held.contains("POST") && held.contains("PUT"),

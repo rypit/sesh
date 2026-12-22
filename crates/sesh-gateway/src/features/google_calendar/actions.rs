@@ -556,9 +556,8 @@ pub fn check_add<'a>(_: &'a mut Cx<'_>, a: Add) -> BoxFuture<'a, Result<(), Refu
 pub fn add<'a>(cx: &'a mut Cx<'_>, a: Add) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let r = client::call(cx, client::CREATE_EVENT, adding(&a)?).await?;
-        Ok(Outcome::result(
-            json!({"added": one(&r, a.calendar.as_deref())?}),
-        ))
+        let event = one(&r, a.calendar.as_deref())?;
+        Ok(Outcome::result(json!({ "added": event })).made_id(&event))
     })
 }
 
@@ -607,9 +606,8 @@ pub fn check_change<'a>(_: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<()
 pub fn change<'a>(cx: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let r = client::call(cx, client::UPDATE_EVENT, changing(&a)?).await?;
-        Ok(Outcome::result(
-            json!({"changed": one(&r, a.calendar.as_deref())?}),
-        ))
+        let event = one(&r, a.calendar.as_deref())?;
+        Ok(Outcome::result(json!({ "changed": event })).made_id(&event))
     })
 }
 

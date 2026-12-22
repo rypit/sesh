@@ -405,6 +405,7 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
             let made = cx.job_made(&job.id).await?;
             proof::made(
                 &made,
+                &calls,
                 &of_step,
                 job.taken_run,
                 step.tool.as_deref().unwrap_or_default(),
@@ -451,8 +452,9 @@ async fn resume(cx: &mut Cx<'_>, id: String) -> Result<Option<Due>, Refusal> {
     if step.kind == Kind::Do {
         let sat = store::runs(&cx.rows, &id).await?;
         let made = cx.job_made(&id).await?;
+        let calls = cx.job_calls(&id).await?;
         let tool = step.tool.as_deref().unwrap_or_default();
-        if let Ok(p) = proof::made(&made, &runs_of(&sat, step.n), job.taken_run, tool) {
+        if let Ok(p) = proof::made(&made, &calls, &runs_of(&sat, step.n), job.taken_run, tool) {
             let note = if step.note.is_empty() {
                 "The change was made when the person said yes."
             } else {

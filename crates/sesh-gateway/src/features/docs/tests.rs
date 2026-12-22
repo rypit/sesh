@@ -496,6 +496,11 @@ async fn a_file_reference_is_filed_under_its_owner_with_its_title_and_tags() {
         o,
         json!({"id": id, "title": "Payslip copy", "status": "filed"})
     );
+    let made = id.to_string();
+    assert_eq!(
+        w.made("docs", "upload").await.as_deref(),
+        Some(made.as_str())
+    );
     assert!(w.channel.all().is_empty(), "nobody was asked");
     {
         let p = s.paperless.lock().unwrap();

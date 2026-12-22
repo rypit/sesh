@@ -565,6 +565,7 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
     );
 
     assert_eq!(c.approved("add", add).await, "done");
+    assert!(c.w.made("google_calendar", "add").await.is_some());
     assert_eq!(
         c.sent("create_event"),
         json!({"summary": "Allotment committee", "startTime": "2026-05-04T19:00",

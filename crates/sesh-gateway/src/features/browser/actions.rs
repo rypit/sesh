@@ -348,7 +348,20 @@ async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, R
     if !refused.is_empty() {
         snap["refused_downloads"] = json!(refused);
     }
-    Ok(Outcome::with(snap, vec![cx.session().opened()?]))
+    // What the page shows the change came to, kept as its evidence
+    // (specs/105 FR-009); a receipt kept says so first. The kernel keeps
+    // it only for a change.
+    let page = super::evidence::of(&snap);
+    let made = match (kept.is_empty(), page) {
+        (false, Some(p)) => Some(format!("a file was kept; {p}")),
+        (false, None) => Some("a file was kept".to_string()),
+        (true, p) => p,
+    };
+    let o = Outcome::with(snap, vec![cx.session().opened()?]);
+    Ok(match made {
+        Some(m) => o.made(m),
+        None => o,
+    })
 }
 
 /// One download, kept for the calling agent as a file reference.

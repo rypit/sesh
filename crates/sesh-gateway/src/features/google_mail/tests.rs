@@ -857,6 +857,8 @@ async fn a_rule_covers_its_recipients_alone() {
     let r = g.act(A1, "send", covered).await.unwrap();
     assert_eq!(r["sent"]["id"], "m9", "{r}");
     assert_eq!(g.count("send_message"), 2);
+    // Gmail's id for what it sent is kept as its evidence (specs/105).
+    assert_eq!(g.w.made("google_mail", "send").await.as_deref(), Some("m9"));
 
     // One more address, in to, cc or bcc: asked, and nothing is sent.
     for (field, who) in [
@@ -1014,6 +1016,10 @@ async fn a_file_or_a_thread_is_asked_about_whatever_the_rules_say() {
         .await
         .unwrap();
     assert_eq!(d["drafted"]["id"], "d1", "{d}");
+    assert_eq!(
+        g.w.made("google_mail", "draft").await.as_deref(),
+        Some("d1")
+    );
 }
 
 #[tokio::test]

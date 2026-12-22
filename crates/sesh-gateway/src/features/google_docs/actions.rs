@@ -230,7 +230,8 @@ pub fn create<'a>(cx: &'a mut Cx<'_>, a: Create) -> BoxFuture<'a, Result<Outcome
         }
         Ok(Outcome::result(json!({"created": {
             "id": made["id"], "title": made["title"], "link": made["link"],
-        }})))
+        }}))
+        .made_id(&made))
     })
 }
 

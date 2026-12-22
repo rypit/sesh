@@ -213,7 +213,7 @@ impl Cx<'_> {
             .rows
             .all::<super::Entry>(
                 "SELECT e.run, e.at, e.feature, e.action, e.does, e.outcome, e.confirms, \
-                 e.digest, e.summary, e.ask FROM run_entries e JOIN runs r ON r.id = e.run \
+                 e.digest, e.summary, e.ask, e.made FROM run_entries e JOIN runs r ON r.id = e.run \
                  WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 ORDER BY e.id",
                 &[&source_kind.as_str(), &id, &self.feature().id],
             )
