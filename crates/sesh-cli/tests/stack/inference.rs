@@ -110,6 +110,19 @@ fn inference(name: &str) -> Stack {
             || up.contains("the test-only inference stack serves agent-main, sesh-embed, sesh-rerank, sesh-vision"),
         "{up}"
     );
+    s.step(
+        "specs/107 US1",
+        "sam's agent reads files but neither searches the web nor reads news: the converter runs, SearXNG, Miniflux and their proxies don't",
+    );
+    let out = s.compose(&[], &[], &["ps", "-a", "--format", "{{.Service}}"]);
+    let running: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    for gone in ["searxng", "searxng-out", "miniflux", "feeds-out"] {
+        assert!(!running.iter().any(|r| r == gone), "{gone} runs: {running:?}");
+    }
+    assert!(running.iter().any(|r| r == "converter"), "{running:?}");
     s
 }
 
