@@ -290,8 +290,14 @@ enum UserCommand {
     },
     /// Forget a user's Open WebUI link; nobody can chat with their agents.
     Unlink { name: String },
-    /// Remove a user who owns no agents.
-    Remove { name: String },
+    /// Remove a user who owns no agents; their folder goes at the next
+    /// `sesh up`.
+    Remove {
+        name: String,
+        /// Yes, delete their folder (memory and files) for good.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List users and their Open WebUI links.
     List,
 }
@@ -697,7 +703,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     },
                 )?],
                 UserCommand::Unlink { name } => vec![user::unlink(&dir, &name)?],
-                UserCommand::Remove { name } => vec![user::remove(&dir, &name)?],
+                UserCommand::Remove { name, yes } => vec![user::remove(&dir, &name, yes)?],
                 UserCommand::List => user::list(&dir)?,
             };
             for line in lines {

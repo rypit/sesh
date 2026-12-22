@@ -184,6 +184,9 @@ pub fn run_with(
     checks.push(versions_check(secrets, http));
     checks.push(audit_check(compose, &config.gateway.audit));
     checks.push(unfinished_check(compose));
+    if let Some(users) = users {
+        checks.push(folders_check(compose, users));
+    }
     checks.push(isolation_check(compose));
     checks.push(network_check_with(config, compose, runtimes, browsers));
     // specs/018: Open WebUI's ways out, its model entries and its policy.
@@ -339,6 +342,40 @@ pub const UNFINISHED_MINUTES: u32 = 10;
 /// Warns about a change recorded as attempted with no outcome after
 /// `UNFINISHED_MINUTES`: the gateway stopped between its two rows, or
 /// couldn't write the second (ADR 0020). Its outcome is unknown.
+/// Each person has their folder's volume (specs/108 edge case 1): a
+/// person without one has no memory, and the gateway refuses their
+/// changes rather than write where nothing is kept.
+fn folders_check(compose: &dyn Compose, users: &sesh_core::UsersFile) -> Check {
+    const ID: &str = "folders";
+    let volumes = match compose.project_volumes() {
+        Ok(v) => v,
+        Err(e) => {
+            return Check::warn(ID, format!("can't list the volumes: {e}"), "start Docker");
+        }
+    };
+    let missing: Vec<&str> = users
+        .users
+        .iter()
+        .filter(|u| {
+            let v = format!("folder-{}", sesh_core::owner_folder(&u.name));
+            !volumes.contains(&v)
+        })
+        .map(|u| u.name.as_str())
+        .collect();
+    if missing.is_empty() {
+        Check::pass(
+            ID,
+            format!("each of {} people has their folder", users.users.len()),
+        )
+    } else {
+        Check::fail(
+            ID,
+            format!("no folder for {}", missing.join(", ")),
+            "run `sesh up`, which makes each person's folder",
+        )
+    }
+}
+
 fn unfinished_check(compose: &dyn Compose) -> Check {
     const ID: &str = "audit-unfinished";
     let sql = format!(
@@ -478,6 +515,33 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
     let images = images::images_check(&states, compose);
     let age = images::image_age_check(&states, compose);
     vec![ports, health, exec, store_port, images, age]
+}
+
+#[cfg(test)]
+mod folder_volume_tests {
+    use super::*;
+
+    #[test]
+    fn a_person_without_their_folder_fails_the_doctor() {
+        // specs/108 edge case 1.
+        let d = std::env::temp_dir().join(format!("sesh-doctor-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::secrets::ensure_private_dir(&d).unwrap();
+        crate::user::add(&d, "ana", None).unwrap();
+        crate::user::add(&d, "ben", None).unwrap();
+        let users = crate::user::load(&d).unwrap();
+        let fake = crate::host::fake::FakeCompose::default();
+        fake.volumes
+            .borrow_mut()
+            .push(format!("folder-{}", sesh_core::owner_folder("ana")));
+        let c = folders_check(&fake, &users);
+        assert!(matches!(c.status, Status::Fail), "{c:?}");
+        assert_eq!(c.detail, "no folder for ben");
+        fake.volumes
+            .borrow_mut()
+            .push(format!("folder-{}", sesh_core::owner_folder("ben")));
+        assert!(matches!(folders_check(&fake, &users).status, Status::Pass));
+    }
 }
 
 #[cfg(test)]

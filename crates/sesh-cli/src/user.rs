@@ -130,7 +130,36 @@ pub fn unlink(dir: &Path, name: &str) -> Result<String> {
     ))
 }
 
-pub fn remove(dir: &Path, name: &str) -> Result<String> {
+/// The folders of people removed since the last `sesh up`, by digest:
+/// dropped once the gateway no longer mounts them (specs/108).
+pub const DROPPED: &str = "dropped-folders";
+
+/// The folders waiting to be dropped.
+pub fn dropped(dir: &Path) -> Result<Vec<String>> {
+    match std::fs::read_to_string(gateway_dir(dir).join(DROPPED)) {
+        Ok(s) => Ok(s
+            .lines()
+            .filter(|l| l.len() == 32 && l.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(String::from)
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Clears the list once each was dropped.
+pub fn clear_dropped(dir: &Path) -> Result<()> {
+    match std::fs::remove_file(gateway_dir(dir).join(DROPPED)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Removes a user who owns no agents. Their folder (memory, files, and
+/// its history) goes for good at the next `sesh up`, so it asks first:
+/// without `yes` it changes nothing and says what would go.
+pub fn remove(dir: &Path, name: &str, yes: bool) -> Result<String> {
     let owned: Vec<String> = crate::agent::load(dir)?
         .agents
         .into_iter()
@@ -144,19 +173,27 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
         );
     }
     let mut users = load(dir)?;
-    let before = users.users.len();
-    users.users.retain(|u| u.name != name);
-    if users.users.len() == before {
+    if !users.users.iter().any(|u| u.name == name) {
         bail!("no user named {name}");
     }
+    if !yes {
+        bail!(
+            "removing {name} deletes their folder (their memory and files, with every version) for good at the next `sesh up`; run `sesh user remove {name} --yes` to go ahead"
+        );
+    }
+    users.users.retain(|u| u.name != name);
     users.save(&gateway_dir(dir))?;
+    let mut list = dropped(dir)?;
+    list.push(sesh_core::owner_folder(name));
+    list.dedup();
+    std::fs::write(gateway_dir(dir).join(DROPPED), list.join("\n") + "\n")?;
     let mut s = Secrets::load(dir)?;
     s.remove(&password_key(name));
     // Their Open WebUI chat key (specs/022): nothing posts as them now.
     s.remove(&crate::secrets::chat_key(name));
     s.save(dir)?;
     Ok(format!(
-        "removed user {name}. Run `sesh up` to update the approval channel."
+        "removed user {name}. Run `sesh up` to update the approval channel; it deletes their folder."
     ))
 }
 
@@ -271,6 +308,42 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_person_asks_then_drops_their_volume() {
+        // specs/108 T015: without --yes nothing changes; with it, their
+        // folder is listed to go at the next `sesh up`.
+        let d = tempdir("remove");
+        add(&d, "ana", None).unwrap();
+        add(&d, "ben", None).unwrap();
+        let e = remove(&d, "ana", false).unwrap_err().to_string();
+        assert!(e.contains("--yes"), "{e}");
+        assert_eq!(load(&d).unwrap().users.len(), 2);
+        assert!(dropped(&d).unwrap().is_empty());
+        remove(&d, "ana", true).unwrap();
+        assert_eq!(load(&d).unwrap().users.len(), 1);
+        assert_eq!(dropped(&d).unwrap(), vec![sesh_core::owner_folder("ana")]);
+        clear_dropped(&d).unwrap();
+        assert!(dropped(&d).unwrap().is_empty());
+    }
+
+    #[test]
+    fn adding_a_person_adds_their_volume_to_the_gateway() {
+        // specs/108 T015: the overlay mounts a volume per person, named by
+        // the digest, never the name.
+        let y = crate::up::compose::folders_overlay(&["ana".into(), "ben".into()]);
+        let (a, b) = (
+            sesh_core::owner_folder("ana"),
+            sesh_core::owner_folder("ben"),
+        );
+        assert!(
+            y.contains(&format!("      - folder-{a}:/folders/{a}\n")),
+            "{y}"
+        );
+        assert!(y.contains(&format!("  folder-{b}: {{}}\n")), "{y}");
+        assert!(!y.contains("ana") && !y.contains("ben"), "{y}");
+        assert!(crate::up::compose::folders_overlay(&[]).contains("services: {}"));
+    }
+
+    #[test]
     fn set_changes_only_what_describes_the_person() {
         // specs/024 US4 scenarios 3 and 4.
         let d = tempdir("set");
@@ -373,7 +446,7 @@ mod tests {
         let mut s = Secrets::load(&d).unwrap();
         s.set(&crate::secrets::chat_key("ana"), "sk-test-chat-key");
         s.save(&d).unwrap();
-        remove(&d, "ana").unwrap();
+        remove(&d, "ana", true).unwrap();
         assert!(list(&d).unwrap().is_empty());
         assert!(
             Secrets::load(&d)
@@ -387,7 +460,7 @@ mod tests {
                 .get("NTFY_PASSWORD_ANA")
                 .is_none()
         );
-        assert!(remove(&d, "ana").is_err());
+        assert!(remove(&d, "ana", true).is_err());
     }
 
     #[test]
@@ -400,10 +473,10 @@ mod tests {
                 .unwrap()
                 .contains("added agent ana/a1, id ")
         );
-        let e = remove(&d, "ana").unwrap_err().to_string();
+        let e = remove(&d, "ana", true).unwrap_err().to_string();
         assert!(e.contains("still owns ana/a1"), "FR-009: {e}");
         crate::agent::remove(&d, "ana/a1").unwrap();
-        remove(&d, "ana").unwrap();
+        remove(&d, "ana", true).unwrap();
     }
 
     #[test]

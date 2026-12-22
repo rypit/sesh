@@ -7,7 +7,6 @@
 //! finds nothing. A file is written beside its name and renamed into
 //! place, so a read never sees half of one.
 
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Why the volume couldn't be used.
@@ -39,11 +38,7 @@ pub fn is_blob_id(id: &str) -> bool {
 
 /// An owner's folder name: never the owner's id itself.
 pub fn owner_folder(owner: &str) -> String {
-    Sha256::digest(owner.as_bytes())
-        .iter()
-        .take(16)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sesh_core::owner_folder(owner)
 }
 
 impl Blobs {

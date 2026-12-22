@@ -1029,6 +1029,19 @@ impl<'a> Up<'a> {
                 compose.remove_network_if_unused(&n)?;
             }
         }
+        // A removed person's folder: the gateway no longer mounts it, so
+        // it goes now, as `sesh user remove --yes` said (specs/108).
+        let dropped = crate::user::dropped(self.dir)?;
+        for d in &dropped {
+            compose.drop_volume(&format!("folder-{d}"))?;
+        }
+        if !dropped.is_empty() {
+            crate::user::clear_dropped(self.dir)?;
+            self.report.push(format!(
+                "deleted {} removed person's folder(s)",
+                dropped.len()
+            ));
+        }
         self.report.push(format!(
             "stack is up: Open WebUI on http://127.0.0.1:{}, router on {}, gateway on http://127.0.0.1:7000/mcp ({} agents)",
             self.config.ports.webui,

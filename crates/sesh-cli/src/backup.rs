@@ -194,6 +194,10 @@ pub fn is_data_volume(v: &str) -> bool {
 /// The service that writes a volume: its name without the last part
 /// (`miniflux-data` → `miniflux`, `browser-ana-bot-profile` → `browser-ana-bot`).
 pub fn writer_of(volume: &str) -> &str {
+    // A person's folder is the gateway's (specs/108).
+    if volume.starts_with("folder-") {
+        return "gateway";
+    }
     for suffix in ["-data", "-media", "-profile"] {
         if let Some(s) = volume.strip_suffix(suffix) {
             return s;
@@ -801,6 +805,11 @@ mod tests {
         assert_eq!(writer_of("gateway-data"), "gateway");
         assert!(is_data_volume("gateway-data"));
         assert_eq!(writer_of("browser-ana-bot-profile"), "browser-ana-bot");
+        // specs/108 T016: each person's folder, history and all, is a
+        // data volume the gateway writes.
+        let folder = format!("folder-{}", sesh_core::owner_folder("ana"));
+        assert!(is_data_volume(&folder));
+        assert_eq!(writer_of(&folder), "gateway");
         assert!(is_data_volume("open-webui-data"));
         assert!(!is_data_volume("postgres-data") && !is_data_volume("redis-infisical-data"));
         assert_eq!(timestamp(0), "19700101T000000Z");
