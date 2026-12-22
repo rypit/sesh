@@ -9,7 +9,7 @@
 //!
 //! | Test | Start | Checks | Its test step in CI (a pull request) |
 //! |---|---|---|---|
-//! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router, the file corpus through the real Open WebUI and Paperless (specs/103) | 5.5 min |
+//! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router, the file corpus through the real Open WebUI and Paperless (specs/103) | 12 min |
 //! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a job from its plan to its Final Review, its plan saved as a recipe and begun again by a schedule, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 11 min |
 //! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | 4.5 min |
 //! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | 4.5 min |
@@ -24,7 +24,7 @@
 //!
 //! Each job spends about 3 minutes before its test (the runner, the
 //! images job it waits for, the downloads), so the longest group sets a
-//! pull request's wall time, about 14 minutes. A start (`sesh up` on a
+//! pull request's wall time, about 17 minutes. A start (`sesh up` on a
 //! fresh data directory, images present) took 60-105 s in CI; most of
 //! each group is its steps. Rotations take 7-45 s each, as `sesh secret
 //! rotate` recreates each secret's readers, so by default (and on a pull

@@ -24,6 +24,19 @@
 | `real` | What the real services gave: `chat`, `words` found, `docs_found` (scans and the typed PDF), or `upload = "refused"` when Open WebUI refused the file; empty until the stack step's first run |
 | `later` | What the plan wants, and which step changes it |
 
+## Validation (the corpus check, FR-002)
+
+- `id` is unique; `group` is one of the five.
+- A made row has `make` and no `file`; every other row has a `file`
+  that exists, whose SHA-256 is `sha256`, of at most 256 KB.
+- Every file in the directory but `corpus.toml` has a row; the corpus
+  is at most 2 MB.
+- `today.chat` and `real.chat` are `read` or start `unread: `.
+- `made_by` and `later` are not empty; a `photo` names its time taken.
+
+A row's `today` and `real` change only when what sesh does changes;
+`later` is for people and never checked.
+
 ## The fixtures
 
 28 files and 3 made rows. What happens today is read from the code at main b382f46: `files`
@@ -67,7 +80,7 @@ it is sent as. Reasons are `files/read.rs`'s words.
 
 A row of "read (Open WebUI's text)" is read at the feature tier from
 `webui_text`; what the real extractor gives is the row's `real`, filled
-by `files_corpus_stack`.
+by the corpus step in `household_stack`.
 
 No `docs`-filed row is found by `library.search` today, whatever its
 state in a chat: `docs` keeps its own search. That is one assertion per

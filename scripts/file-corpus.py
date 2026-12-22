@@ -9,7 +9,8 @@ files are the truth; this is how they were made. Run by a developer,
 never by CI:
 
     python3 -m pip install pillow pillow-heif python-docx openpyxl python-pptx
-    python3 scripts/file-corpus.py
+    python3 scripts/file-corpus.py             # every fixture
+    python3 scripts/file-corpus.py photo.png   # only those named
 
 Office files' own dates and every archive member's time are fixed, so a
 second run writes the same bytes where the libraries allow.
@@ -373,6 +374,13 @@ def fixtures():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     made = fixtures()
+    only = sys.argv[1:]
+    unknown = [n for n in only if n not in made]
+    if unknown:
+        print(f"no such fixture: {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    if only:
+        made = {n: d for n, d in made.items() if n in only}
     for name, data in made.items():
         (OUT / name).write_bytes(data)
     manifest = MANIFEST.read_text() if MANIFEST.exists() else ""
