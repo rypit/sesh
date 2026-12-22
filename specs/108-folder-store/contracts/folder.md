@@ -14,7 +14,7 @@
   plans/<job id>.md  written by the gateway from the job's record
   skills/<name>.md   a saved plan
   schedules/<name>.md
-  topics/            reserved, empty (a later spec)
+  topics/<slug>/     the same shape, one level (contracts/topics.md)
 ```
 
 `<digest>` is `core/blobs.rs`'s `owner_folder` (the first 32 hex digits

@@ -10,11 +10,12 @@
 
 | Table | Columns | Notes |
 | --- | --- | --- |
-| `folder_changes` (core) | id, owner, path_digest, from_version, to_version, action, state (`started`, `done`, `failed`), at | R4. No path, no text. |
+| `folder_changes` (core) | id, owner, topic (or none), path_digest, from_version, to_version, action, state (`started`, `done`, `failed`), at | R4. No path, no text. |
 | `folder_versions` (core) | owner, path_digest, version, who (agent uuid or none), place (`chat`, `schedule`, `job`, `card`, `operator`), run, at | What the cards show of a file's versions without reading git each time; rows of forgotten versions are rewritten with the new ids. |
 | `index_items` (core, existing) | kind `memory` items keyed by path digest | R5. |
 | `files` (existing) | unchanged; `withheld` (`''`, `secret`) added | FR-031. |
 | `schedules` (existing) | definition columns (name, request, trigger, recipe) go; firing state stays; `path_digest` added | FR-042. |
+| `topics` (topic feature) | owner, slug, name, created_at | FR-070; ownership on the topic, room for a second member later. |
 | `jobs`, `job_steps` (existing) | unchanged; the plan file is written from them | FR-040. |
 
 ## Gone

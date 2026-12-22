@@ -21,6 +21,7 @@ the fixes it called for were made in the same commit.
 | FR-042 | T070, T071 |
 | FR-050 to FR-052, FR-055, FR-056 | T002 to T005, T007, T008, T024 |
 | FR-053, FR-054 | T004a |
+| FR-070 to FR-076 | T090 to T093 |
 | FR-060 | T017 |
 | FR-061 | T024 (inject-memory, inject-profile), T030 |
 | FR-062 | T016 |
@@ -30,7 +31,8 @@ the fixes it called for were made in the same commit.
 Every edge case has a task: removal (T015), a full volume (T013), a
 restart mid-change (T014), two agents (T013), bad paths (T012),
 instructions in a file (T024), text in two files (T042), a cap that
-can't be met (T020).
+can't be met (T020), a removed topic's open chat and a repeated name
+(T090, T091).
 
 ## Findings, fixed
 
@@ -63,7 +65,8 @@ can't be met (T020).
 | Hard forget | US4, FR-020 to FR-023 |
 | Secrets in uploads | US5, FR-031, FR-032 |
 | Schedules as files | US7, FR-042 |
-| No sharing yet, room for it | out; ownership is per person's folder, `topics/` reserved |
+| No sharing yet, room for it | ownership on the topic row (FR-070); sharing itself out |
+| Topics (Doc's layout) | US8, FR-070 to FR-076 (owner: "Include them") |
 | Edits name the version | FR-003 |
 | Caps | FR-011 |
 | Recall proven with evals | US1, FR-050 to FR-056: measured against main; the owner judges, no bar |

@@ -26,12 +26,11 @@ In: the person's folder and how it is versioned; memory as files in it
 hard forget; files' bytes in the folder (moved from the gateway's files
 volume of specs/106); the check for secrets in a file before it is
 indexed; plans and skills as files (replacing the recipes table); one
-schedule file each; and a benchmark that compares the folder store with
-main, landed on main first so main can be measured.
+schedule file each; topics, each a smaller copy of the folder with its
+own chats; and a benchmark that compares the folder store with main,
+landed on main first so main can be measured.
 
-Out, each its own spec later: topics and topic chats (they need a way to
-pair a chat with a topic folder, which Open WebUI doesn't give; the
-folder leaves `topics/` for them); sharing; moving off Open WebUI;
+Out, each its own spec later: sharing a topic; moving off Open WebUI;
 dropping LiteLLM; features broadcasting lifecycle events as a general
 mechanism (this spec needs only the core's own change records); the ADR
 naming the required features; what sesh remembers by default; git LFS
@@ -54,9 +53,16 @@ The answers below are this spec's proposals, marked so until the owner
 answers. Each is listed again under "Choices for the owner" in the
 plan.
 
-- Q: Topics in this spec? → Proposed: no. A topic chat needs a pairing
-  of an Open WebUI chat with a folder; that belongs with the chat move.
-  The folder layout reserves `topics/`.
+- Q: Topics in this spec? → A: Yes (owner, 2026-12-22: "Include
+  them").
+- Q: How does an Open WebUI chat belong to a topic? → Proposed: each
+  topic is its own entry in Open WebUI's model picker, under the agent
+  ("Rentals"); a chat started on that entry is the topic's chat, and
+  Open WebUI keeps it there. The relay already serves each agent's model
+  list and reads the model a chat names, so nothing new reaches Open
+  WebUI. Alternatives: read Open WebUI's chat folders (a new reach into
+  Open WebUI's data), or pick the topic on a card in each chat (one more
+  step per chat).
 - Q: Benchmark pass bar? → A: None for now (owner, 2026-12-22: "I
   don't need checks for now, just the ability to measure for
   comparisons sake"). The benchmark measures and compares only.
@@ -299,6 +305,52 @@ waits for a yes.
 3. **Given** a one-off reminder, **When** it fires, **Then** its file is
    removed and its firing record kept.
 
+---
+
+### User Story 8 - Topics have their own folder and chats (Priority: P2)
+
+The person keeps a topic, such as Rentals. It is a smaller copy of their
+folder (`topics/rentals/` with `memory/`, `files/`, `plans/`, `skills/`,
+`schedules/`), and it shows in Open WebUI's model picker under their
+agent. A chat started there is a Rentals chat: a fact about the deals
+goes to the topic's memory, a fact about the person to their own; an
+upload lands in the topic's files; the topic's skills and the person's
+top-level ones both work. The rest of the person's files are reached
+only by searching, and only when asked.
+
+**Why this priority**: the owner asked for topics in this spec
+(2026-12-22); they need memory, files and skills as files first.
+
+**Independent Test**: make a topic, start a chat on its picker entry,
+save a topic fact and upload a file; both land under `topics/rentals/`;
+a chat on the plain agent doesn't load the topic's memory; the topic chat
+does load the person's profile.
+
+**Acceptance Scenarios**:
+
+1. **Given** the person asks for a topic, **When** the agent proposes
+   one, **Then** a card shows its name and makes it only on the
+   person's yes; the operator can also make one (`sesh topic add`).
+2. **Given** a topic, **When** Open WebUI lists models, **Then** the
+   topic is an entry under the agent, and a chat on it carries the topic
+   on every turn.
+3. **Given** a topic chat's turn, **When** it starts, **Then** the
+   person's `profile.md`, recall over the topic's and the person's
+   memory, the topic's `index.md` and the person's `index.md` come, in
+   that order, within the same 4,000 characters.
+4. **Given** a library search in a topic chat, **When** it doesn't say
+   where, **Then** it searches the topic and the person's top folder;
+   other topics only when it names them.
+5. **Given** a topic chat, **When** it reads memory or a skill, **Then**
+   only the topic's and the person's top-level ones load; another
+   topic's never do.
+6. **Given** a model name that names no topic of the chat's person,
+   **When** a chat uses it, **Then** it is refused as an unknown model;
+   the topic comes only from the person's own list.
+7. **Given** the person removes a topic, **When** they confirm on its
+   card, **Then** its folder and history go for good, as a forget does,
+   and its schedules end.
+
 ### Edge Cases
 
 - A person is removed: their volume and its history go with them, and
@@ -317,6 +369,10 @@ waits for a yes.
   system's words.
 - A forget whose text appears in two files: the forget names one file;
   the card says it appears elsewhere and offers each.
+- A topic is removed while one of its chats is open: that chat's next
+  turn is refused as an unknown model, and the person is told.
+- Two topics with the same name: the second is refused; slugs are
+  unique per person.
 - A cap is reached and the agent can't shorten: the edit stays refused
   and the person sees why on the card.
 
@@ -327,8 +383,9 @@ waits for a yes.
 **The folder**
 
 - **FR-001**: Each person has one folder, on a volume of its own, with
-  `memory/`, `files/`, `plans/`, `skills/` and `schedules/` (and
-  `topics/` reserved, empty). Only the core names a path in it; a
+  `memory/`, `files/`, `plans/`, `skills/`, `schedules/` and
+  `topics/`, whose folders have the same shape one level down (no topic
+  within a topic). Only the core names a path in it; a
   feature reaches it through a narrowed handle bound to the
   transaction's owner, never an argument's (as `cx.files` does today).
 - **FR-002**: Text files (`memory/`, `plans/`, `skills/`,
@@ -450,6 +507,32 @@ it sets no pass bar and fails nothing.
   the difference. Nothing is a pass or a fail: no bar, no baseline file,
   no CI group that checks a number.
 
+**Topics**
+
+- **FR-070**: A topic is a folder `topics/<slug>/` of the person's,
+  with a row (owner, slug, name) in Postgres; ownership sits on the
+  topic, so a second member can be added later. Making one asks the
+  person; renaming changes the name, never the slug.
+- **FR-071**: Each topic is an entry in the agent's model list
+  (contracts/topics.md); the relay reads the topic from the chat's
+  model, and only from the person's own topics.
+- **FR-072**: In a topic chat, memory's actions take `where: topic`
+  (the default) or `where: me`; uploads and made files land in the
+  topic's `files/`; a job's plan in its `plans/`; a skill saved there in
+  its `skills/`; a schedule made there in its `schedules/`, posting to
+  the chat it was made in.
+- **FR-073**: A topic chat's pre-turn text is the person's profile,
+  recall over the topic's and person's memory, the topic's index, then
+  the person's, cut from the end within 4,000 characters.
+- **FR-074**: `library.search` in a topic chat searches the topic and the
+  person's top folder unless it names other topics; in the main chat,
+  everything of the person's.
+- **FR-075**: Memory and skills load only from the chat's topic and the
+  person's top level, never from another topic.
+- **FR-076**: Removing a topic asks the person on its card, then
+  removes its folder and history, its index items and its schedules, as
+  one change; the audit row names no topic.
+
 **Isolation and approval**
 
 - **FR-060**: Every new action passes the conformance walk: another
@@ -471,6 +554,7 @@ it sets no pass bar and fails nothing.
   `memory/`.
 - **Skill**: `skills/<name>.md`, a saved plan.
 - **Schedule file**: front matter (when or watch, tz, run) and body.
+- **Topic**: a slug and a name, its folder, its picker entry.
 - **Bench run**: an eval run with its measures, commit and benchmark
   version.
 

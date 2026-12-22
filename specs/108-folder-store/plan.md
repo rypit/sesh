@@ -14,7 +14,9 @@ main alone, so main can be measured. Then each person gets a volume with a
 git-versioned folder; memory becomes Markdown files in it, found by the
 library before every turn; a forget rewrites the file's history; files'
 bytes move into the folder with a secrets check before indexing; plans,
-skills and schedules become files. Open WebUI stays the chat.
+skills and schedules become files; topics are smaller copies of the
+folder, each its own entry in Open WebUI's picker. Open WebUI stays the
+chat.
 
 ## Technical Context
 
@@ -94,8 +96,8 @@ Three pull requests, each green alone:
 1. **Benchmark** (Phase 2): eval cases, speed and memory measures,
    compare's table; no checks. Merged to main first; the owner then runs
    `sesh eval --only bench --times 3` on main on his Mac.
-2. **Folder, memory, forget, files** (Phases 3 to 6, US2 to US5).
-3. **Plans, skills, schedules** (Phases 7 and 8, US6 and US7).
+2. **Folder, memory, forget, files** (Phases 3 to 7, US2 to US5).
+3. **Plans, skills, schedules, topics** (Phases 8 to 10, US6 to US8).
 
 Before 2 and 3 merge, the owner runs the bench on the branch and
 compares; the pull request carries the comparison.
@@ -104,8 +106,9 @@ compares; the pull request carries the comparison.
 
 Settled 2026-12-22: the benchmark has no bars; it only measures.
 
-1. **Topics**: left to a later spec, with the chat move. The layout
-   reserves `topics/`.
+1. **Which topic a chat is in**: each topic is its own entry in Open
+   WebUI's model picker (research R10). Topics are in (owner,
+   2026-12-22: "Include them").
 2. **An agent's forget asks** the person every time (a hard forget can't
    be undone). The person's own forget on the card acts at once.
 3. **One volume per person** (the Doc's decision) costs a gateway restart
@@ -126,7 +129,7 @@ Settled 2026-12-22: the benchmark has no bars; it only measures.
 ```text
 specs/108-folder-store/
 ├── spec.md, plan.md, research.md, data-model.md, quickstart.md, tasks.md
-├── contracts/ (folder.md, tools.md, benchmark.md)
+├── contracts/ (folder.md, tools.md, benchmark.md, topics.md)
 ├── checklists/ (requirements.md, analysis.md)
 ```
 
@@ -140,6 +143,8 @@ crates/sesh-gateway/src/features/memory/  # rewritten over cx.folder
 crates/sesh-gateway/src/features/job/     # plans/, skills/ (recipes go)
 crates/sesh-gateway/src/features/schedule/ # definitions from schedules/
 crates/sesh-gateway/src/features/files/   # withheld state and its card
+crates/sesh-gateway/src/features/topic/   # new: topics, their table and cards
+crates/sesh-gateway/src/core/relay/       # a topic's picker entry, the topic on each turn
 crates/sesh-cli/src/eval/                 # bench cases, measures, compare's table
 crates/sesh-cli/src/user.rs, render.rs    # a volume per person
 crates/sesh-cli/tests/principles.rs       # component map rows: gix, croner, gitleaks rules

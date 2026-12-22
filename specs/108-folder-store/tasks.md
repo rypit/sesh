@@ -8,7 +8,7 @@ description: "Task list for spec 108: each person has a folder"
 
 **Tests**: test-first (the constitution): each task's test is written and seen failing before its code. Run one `cargo test` process at a time.
 
-**Pull requests**: Phase 2 is pull request 1, merged to main alone. Phases 3 to 7 are pull request 2; Phases 8 and 9 pull request 3 (plan, Delivery).
+**Pull requests**: Phase 2 is pull request 1, merged to main alone. Phases 3 to 7 are pull request 2; Phases 8 to 10 pull request 3 (plan, Delivery).
 
 ## Phase 1: Setup
 
@@ -75,7 +75,14 @@ description: "Task list for spec 108: each person has a folder"
 - [ ] T070 [US7] `features/schedule/when.rs` (`croner`) tests, failing first: today's triggers as cron lines across a daylight-saving change; `watch:` and a one-off `at:`.
 - [ ] T071 [US7] Tests, failing first: `a_schedule_fires_from_its_file`, `a_schedule_file_that_doesnt_parse_is_paused_and_the_person_told`, `a_one_off_reminders_file_goes_when_it_fires`, `making_or_changing_a_schedule_file_asks` (scenarios 1 to 3; FR-042). The table keeps firing state only.
 
-## Phase 10: Polish
+## Phase 10: User Story 8 - Topics have their own folder and chats (P2)
+
+- [ ] T090 [US8] `core/relay/tests.rs`, failing first: `a_topic_is_an_entry_in_the_agents_model_list`, `a_chat_on_a_topic_carries_it_on_every_turn`, `a_model_naming_no_topic_of_the_persons_is_refused` (scenarios 2, 6; FR-071; research R10).
+- [ ] T091 [US8] `features/topic/` (new feature: `topic.add`, `rename`, `remove`, `list`; the `topics` table, owner, forced RLS). Tests, failing first: `making_a_topic_asks_and_makes_its_folder`, `removing_a_topic_takes_its_folder_history_index_and_schedules` (scenarios 1, 7; FR-070, FR-076). The conformance walk covers it.
+- [ ] T092 [US8] Tests, failing first: `a_topic_chat_loads_profile_recall_then_both_indexes` (scenario 3; FR-073), `a_topic_search_covers_the_topic_and_the_top_folder` (scenario 4; FR-074), `another_topics_memory_and_skills_never_load` (scenario 5; FR-075), `a_topic_chats_upload_lands_in_the_topic` (FR-072). Then `where` on memory's actions, `topics` on library's search, and topic paths through `cx.folder`.
+- [ ] T093 [US8] Bench case `bench-topic` (a topic fact asked in that topic's chat; a person fact asked in a topic chat), chat messages only.
+
+## Phase 11: Polish
 
 - [ ] T080 `docs/architecture/solutions-architecture.md`, the diagram (`diagram.jsx`, `docs/architecture.svg`), `AGENTS.md` (the files rule names the person's folder; the map row for `core/folders/`).
 - [ ] T081 `make check`; every stack group; `make screenshots` committed.
@@ -84,5 +91,5 @@ description: "Task list for spec 108: each person has a folder"
 ## Dependencies
 
 - Phase 2 needs nothing and merges first. Phase 3 blocks Phases 4 to 9.
-- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill).
+- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill). Phase 10 needs Phases 4, 5, 7 and 8.
 - [P] within a phase: T012 and T015; T050 and T051; T060 and T070.

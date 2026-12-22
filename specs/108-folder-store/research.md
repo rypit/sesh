@@ -127,6 +127,23 @@
   `at:`, `days:`). Simpler for a small model to write; the Doc chose
   cron. Listed as a choice.
 
+## R10. Which topic a chat is in
+
+- **Decision**: a topic is an entry in Open WebUI's model picker, under
+  the agent (contracts/topics.md). Open WebUI keeps a chat on the model
+  it was started on, so every turn names its topic; the relay already
+  serves each agent's model list and reads the request's model.
+- **Why**: nothing new reaches Open WebUI, and the topic is chosen by
+  the person in Open WebUI's own interface. When sesh has its own chat,
+  "pick a topic" is the same choice in a new place.
+- **Not chosen**: reading Open WebUI's chat folders (a new reach into
+  its database, through one module, for a name the person types there
+  and can change at any time); a card in each new chat asking which
+  topic (a step every chat).
+- **To check** (T090): the chat id header is only a hint, but the model
+  is in the request body Open WebUI signs the user for; a person can
+  only name their own topics, so a wrong model reaches nothing more.
+
 ## R9. The tool list
 
 - Memory's agent actions change from remember, recall, profile, forget,
