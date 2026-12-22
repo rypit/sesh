@@ -53,7 +53,7 @@ pub struct Edit {
     #[schemars(length(min = 1, max = 200))]
     pub path: String,
     /// The version memory.read gave.
-    #[schemars(length(min = 40, max = 40))]
+    #[schemars(length(min = 1, max = 64))]
     pub version: String,
     /// Text that appears exactly once in the file.
     #[schemars(length(min = 1, max = 20000))]
@@ -69,7 +69,7 @@ pub struct Edit {
 pub struct Move {
     #[schemars(length(min = 1, max = 200))]
     pub path: String,
-    #[schemars(length(min = 40, max = 40))]
+    #[schemars(length(min = 1, max = 64))]
     pub version: String,
     /// Text that appears exactly once in the file.
     #[schemars(length(min = 1, max = 20000))]
@@ -88,7 +88,7 @@ pub struct Move {
 pub struct Forget {
     #[schemars(length(min = 1, max = 200))]
     pub path: String,
-    #[schemars(length(min = 40, max = 40))]
+    #[schemars(length(min = 1, max = 64))]
     pub version: String,
     /// The text to forget, as the file has it.
     #[schemars(length(min = 1, max = 20000))]
@@ -99,7 +99,7 @@ pub struct Forget {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Correct {
-    #[schemars(length(min = 1, max = 300))]
+    #[schemars(length(min = 1, max = 80))]
     pub id: String,
     #[schemars(length(min = 1, max = 2000))]
     pub find: String,
@@ -111,7 +111,7 @@ pub struct Correct {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Strike {
-    #[schemars(length(min = 1, max = 300))]
+    #[schemars(length(min = 1, max = 80))]
     pub id: String,
     #[schemars(length(min = 1, max = 2000))]
     pub text: String,
@@ -375,23 +375,33 @@ pub fn forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> Run<'a> {
     })
 }
 
-/// A card row's id: the file's version and its path, `/` as `:`.
+/// A card row's id: the file's version and its path's digest, never the
+/// path (an id is kept in the audit log as it is).
 pub fn row_id(path: &str, version: &str) -> String {
-    format!("{version}:{}", path.replace('/', ":"))
+    format!(
+        "{version}:{}",
+        crate::core::folders::paths::digest(&format!("{TOP}/{path}"))
+    )
 }
 
-/// The version and path a card row's id names.
-fn of_row(id: &str) -> Result<(String, String), Refusal> {
-    let (v, p) = id.split_once(':').ok_or(Refusal::Invalid(BAD_ROW))?;
+/// The version and path a card row's id names: one of this owner's
+/// memory files, or none.
+async fn of_row(cx: &Cx<'_>, id: &str) -> Result<(String, String), Refusal> {
+    let (v, d) = id.split_once(':').ok_or(Refusal::Invalid(BAD_ROW))?;
     if v.len() != 40 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Refusal::Invalid(BAD_ROW));
     }
-    Ok((v.to_string(), p.replace(':', "/")))
+    let files = cx.folder().list(TOP).await?;
+    let f = files
+        .into_iter()
+        .find(|f| row_id(&f.path, v).ends_with(&format!(":{d}")))
+        .ok_or(Refusal::NotFound)?;
+    Ok((v.to_string(), f.path))
 }
 
 pub fn correct<'a>(cx: &'a mut Cx<'_>, a: Correct) -> Run<'a> {
     Box::pin(async move {
-        let (v, path) = of_row(&a.id)?;
+        let (v, path) = of_row(cx, &a.id).await?;
         let new = replace_in(cx, "correct", &path, &v, &a.find, &a.replace).await?;
         Ok(Outcome::result(json!({"path": path, "version": new})).saying(Words::new("Saved.")))
     })
@@ -399,7 +409,7 @@ pub fn correct<'a>(cx: &'a mut Cx<'_>, a: Correct) -> Run<'a> {
 
 pub fn strike<'a>(cx: &'a mut Cx<'_>, a: Strike) -> Run<'a> {
     Box::pin(async move {
-        let (v, path) = of_row(&a.id)?;
+        let (v, path) = of_row(cx, &a.id).await?;
         let new = cx.folder().forget(TOP, &path, &v, &a.text).await?;
         Ok(
             Outcome::result(json!({"path": path, "version": new, "forgotten": true}))

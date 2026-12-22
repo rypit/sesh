@@ -1311,7 +1311,9 @@ mod tests {
                 "notes",
                 "notify_prefs",
                 "site_logins",
-                "confirmations"
+                "confirmations",
+                "folder_changes",
+                "folder_versions"
             ])
         );
     }
