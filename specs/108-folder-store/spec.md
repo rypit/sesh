@@ -107,6 +107,9 @@ plan.
   asks the owner, as FR-012, FR-041 and FR-042 say. `plans/` stays
   read-only to agents (proposed), since a job's step counts as done only
   by the gateway's record.
+- Q: How does a schedule file say when? → A: systemd's calendar
+  format (owner, 2026-12-22: "systemd calendar"), e.g. `Mon..Fri 07:00`,
+  with a `tz:` line.
 - Q: Who may change a grant? → Proposed: only the folder's owner, on
   their own card or by the operator; no agent creates, reads or changes
   a grant, as no agent touches a standing rule (constitution V).
@@ -319,15 +322,16 @@ for a yes.
 ### User Story 7 - Schedules are files (Priority: P3)
 
 A schedule is a small file in `schedules/`: front matter says when (a
-cron line and a time zone, or a `watch:` line for a page) and what (a
+systemd calendar line such as `Mon..Fri 07:00`, and a time zone, or a
+`watch:` line for a page) and what (a
 skill to run, or a request in the body). A one-off reminder names a date
 and time, and its file goes when it fires. Setting one up or changing it
 waits for the person's yes. Its firing record stays in Postgres.
 
 **Why this priority**: the owner settled the shape; it depends on skills.
 
-**Independent Test**: approve a daily schedule; its file holds the cron
-line and skill; the scheduler fires it at the time; an edit to the file
+**Independent Test**: approve a daily schedule; its file holds the
+calendar line and skill; the card showed its next three times; the scheduler fires it at the time; an edit to the file
 waits for a yes.
 
 **Acceptance Scenarios**:
@@ -562,6 +566,10 @@ refused while his own edit on the card works.
   `schedules` table keeps only firing state (next and last run, failures,
   digests, pause reason). Creating or changing a schedule file asks the
   person; the scheduler reads definitions from files.
+- **FR-043**: A schedule's `when:` is a systemd calendar event
+  (research R8) with a `tz:` line; the approval card shows it and its next
+  three times in the person's time zone; a line that doesn't parse is
+  refused when written and pauses a schedule when read.
 
 **Benchmark**
 

@@ -23,7 +23,8 @@ chat.
 **Language/Version**: Rust (stable, `#![forbid(unsafe_code)]`); the
 runtime's JavaScript unchanged.
 **Primary Dependencies**: tokio, tokio-postgres; new: `gix` (R1),
-`croner` (R8), gitleaks's rules as data (R6).
+`oncalendar` or sesh's own parser for systemd calendar lines (R8),
+gitleaks's rules as data (R6).
 **Storage**: a volume per person (R2) holding a git repository and
 `files/`; Postgres for the index, versions list, change intents, audit,
 jobs and firing state.
@@ -42,7 +43,7 @@ each.
 ## Constitution Check
 
 - **I. Control plane trusted**: only the gateway mounts the volumes;
-  git, the secrets rules and cron parsing run inside it. PASS.
+  git, the secrets rules and calendar parsing run inside it. PASS.
 - **II. One way out**: agents reach the folder only through memory's,
   library's and job's actions. PASS.
 - **III. Agents never see secrets**: a file with a secret is kept out of
@@ -65,7 +66,7 @@ each.
   skills run only through the plan's checks; a search hit is never
   loaded as memory or a skill (FR-015). PASS.
 - **VII. Local-first**: nothing new leaves the server. PASS.
-- **VIII. Adopt before build**: `gix`, `croner` and gitleaks's rules each
+- **VIII. Adopt before build**: `gix`, the calendar parser and gitleaks's rules each
   through one module, each a row in the component map. PASS.
 - **X. Executable**: each guarantee's check is named in tasks.md.
 - **XI. sesh knows what it did**: local disk, not outside; R4's intent
@@ -126,17 +127,16 @@ Settled 2026-12-22:
   person's own agents read and write everything by default; a grant can
   make another person's agents ask the owner.
 - Any folder can be shared, `memory/` included.
+- Schedules say when in systemd's calendar format (research R8).
 
 Open:
 
-1. **Schedules' "when"**: a cron line (the Doc) or today's shape
-   (`every`, `at`, `days`), which a small model writes more reliably.
-2. **index.md is cut first** when the pre-turn text is full, since recall
+1. **index.md is cut first** when the pre-turn text is full, since recall
    finds the same files; and the 4,000-character limit stays unless the
    bench shows recall needs more.
-3. **Pull requests**: four, benchmark first (Delivery); or fewer, larger
+2. **Pull requests**: four, benchmark first (Delivery); or fewer, larger
    ones.
-4. **plans/ stays read-only to agents**, against the default that a
+3. **plans/ stays read-only to agents**, against the default that a
    person's agents write everything, because a job's step counts as done
    only by the gateway's record.
 
@@ -166,7 +166,7 @@ crates/sesh-gateway/src/core/relay/       # a topic's picker entry, the topic on
 crates/sesh-gateway/src/core/folders/access.rs  # roles, grants, agent settings
 crates/sesh-cli/src/eval/                 # bench cases, measures, compare's table
 crates/sesh-cli/src/user.rs, render.rs    # a volume per person
-crates/sesh-cli/tests/principles.rs       # component map rows: gix, croner, gitleaks rules
+crates/sesh-cli/tests/principles.rs       # component map rows: gix, the calendar parser, gitleaks rules
 deploy/compose.yaml                       # per-person volumes (rendered)
 docs/decisions/0104-*.md, docs/architecture/*  # ADR, architecture and diagram
 AGENTS.md                                 # the files rule names the folder

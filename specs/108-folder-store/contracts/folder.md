@@ -40,7 +40,7 @@ of the SHA-256 of the owner's id). No path names the owner.
 
 ```text
 ---
-when: "0 7 * * *"          # or watch: <page id>, or at: 2026-12-24T09:00
+when: Mon..Fri 07:00       # systemd calendar; or watch: <page id>; or 2026-12-24 09:00 once
 tz: America/New_York
 run: skill rental-deal-scan # or no run: the body is the request
 ---

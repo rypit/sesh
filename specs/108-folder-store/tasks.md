@@ -28,7 +28,7 @@ description: "Task list for spec 108: each person has a folder"
 ## Phase 3: Foundational - the folder (blocks Phases 4 to 9)
 
 - [ ] T010 Spike, kept as tests in `core/folders/git.rs`: `gix` writes a commit on a new repository, reads a path's versions, writes rewritten commits and moves the branch (research R1). If any fails, stop and report: the plan's engine changes.
-- [ ] T011 `crates/sesh-cli/tests/principles.rs`, failing first: the component map gains `gix` (held by `core/folders/git.rs`), `croner` (`features/schedule/when.rs`), gitleaks's rules (`core/secret_scan.rs`).
+- [ ] T011 `crates/sesh-cli/tests/principles.rs`, failing first: the component map gains `gix` (held by `core/folders/git.rs`), `oncalendar` or sesh's own parser (`features/schedule/when.rs`, per T070), gitleaks's rules (`core/secret_scan.rs`).
 - [ ] T012 `core/folders/paths.rs` tests, failing first: `a_path_outside_the_shape_is_refused_before_the_disk` (`..`, absolute, a link, a fifth level, a wrong top folder, `profile.md` below the top; FR-005).
 - [ ] T013 `core/folders/mod.rs`: `cx.folder` bound to the transaction's owner and the feature's declared folders (`Feature::folders`); `read`, `write_new`, `edit` (one match, version named), `versions`. Tests, failing first: `a_stale_version_is_refused_with_the_current_text`, `another_owners_path_answers_as_unknown`, `a_full_volume_refuses_the_edit_and_touches_nothing` (FR-001 to FR-004; edge cases 2, 4).
 - [ ] T014 `core/folders/intents.rs` and `core/tables.rs` (`folder_changes`, `folder_versions`, owner, forced RLS). Tests, failing first: `a_change_is_recorded_before_the_disk_and_settled_after`, `a_restart_finishes_a_written_change_and_fails_an_unwritten_one` (FR-006; edge case 3).
@@ -72,7 +72,8 @@ description: "Task list for spec 108: each person has a folder"
 
 ## Phase 9: User Story 7 - Schedules are files (P3)
 
-- [ ] T070 [US7] `features/schedule/when.rs` (`croner`) tests, failing first: today's triggers as cron lines across a daylight-saving change; `watch:` and a one-off `at:`.
+- [ ] T070 [US7] Spike, kept as tests in `features/schedule/when.rs`: the `oncalendar` crate against fixtures recorded from `systemd-analyze calendar` (ranges, lists, steps, `..`, `hourly`/`daily`/`weekly`, the first Monday, a one-off date, both daylight-saving days in America/New_York). If it fails any, write sesh's own parser of that subset instead (research R8).
+- [ ] T070a [US7] Tests, failing first: `today_s_triggers_have_calendar_lines` (every N minutes, a time on some days), `the_card_shows_the_next_three_times`, `a_line_that_doesnt_parse_is_refused_when_written` (FR-043).
 - [ ] T071 [US7] Tests, failing first: `a_schedule_fires_from_its_file`, `a_schedule_file_that_doesnt_parse_is_paused_and_the_person_told`, `a_one_off_reminders_file_goes_when_it_fires`, `making_or_changing_a_schedule_file_asks` (scenarios 1 to 3; FR-042). The table keeps firing state only.
 
 ## Phase 10: User Story 8 - Topics have their own folder and chats (P2)

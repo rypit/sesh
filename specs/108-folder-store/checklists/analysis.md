@@ -18,7 +18,7 @@ the fixes it called for were made in the same commit.
 | FR-023 | T043 |
 | FR-030 to FR-032 | T050 to T052 |
 | FR-040, FR-041 | T060, T061 |
-| FR-042 | T070, T071 |
+| FR-042, FR-043 | T070, T070a, T071 |
 | FR-050 to FR-052, FR-055, FR-056 | T002 to T005, T007, T008, T024 |
 | FR-053, FR-054 | T004a |
 | FR-070 to FR-076 | T090 to T093 |
@@ -55,7 +55,7 @@ can't be met (T020), a removed topic's open chat and a repeated name
 
 ## Findings, left for the owner
 
-- The four open choices in plan.md.
+- The three open choices in plan.md.
 - Settled 2026-12-22: no bars, no baseline, no CI bench group (the
   owner: measure for comparison only).
 

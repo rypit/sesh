@@ -117,15 +117,28 @@
 - **Why main first**: the benchmark can only measure main if main has
   it.
 
-## R8. Schedules' cron lines
+## R8. Schedules' "when"
 
-- **Decision**: adopt `croner` (pure Rust, MIT) to read a cron line,
-  with `jiff` for the time zone as today. Today's triggers (every N
-  minutes, a time on some days, a watched page) map to cron lines and
-  `watch:`; the scheduler's firing logic and its record are unchanged.
-- **Alternative**: keep today's trigger shape in front matter (`every:`,
-  `at:`, `days:`). Simpler for a small model to write; the Doc chose
-  cron. Listed as a choice.
+- **Decision** (owner, 2026-12-22: "systemd calendar"): systemd's
+  calendar event format (`OnCalendar=`), e.g. `Mon..Fri 07:00`,
+  `Sat,Sun 10:00`, `Mon *-*-01..07 09:00` (the first Monday), `hourly`,
+  `*:0/30` (every half hour). It reads like a schedule and says all a
+  cron line can. The time zone stays its own `tz:` line, read with
+  `jiff` as today; a watched page keeps `watch:`; a one-off reminder is
+  a full date and time (`2026-12-24 09:00`), which the same format takes.
+- **Parser**: the `oncalendar` crate (0.2.0) is young. Adopt it only if
+  the spike (T070) shows it handles ranges, lists, steps, `..`, the
+  named shortcuts, daylight-saving days and next-elapse times like
+  `systemd-analyze calendar`; otherwise sesh's own parser of the subset
+  above in `features/schedule/when.rs`, tested against
+  `systemd-analyze calendar`'s answers recorded as fixtures.
+- **On the card**: the approval card shows the line and, beneath it, the
+  next three times it will run, in the person's time zone, so the yes is
+  to what will actually happen.
+- **Not chosen**: a cron line (easy to get subtly wrong, and the Doc's
+  first idea); today's `every`/`at`/`days` (can't say "the first
+  Monday"); plain English turned into cron (ambiguous: "every other
+  Friday").
 
 ## R10. Which topic a chat is in
 

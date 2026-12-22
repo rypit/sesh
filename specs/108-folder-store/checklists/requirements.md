@@ -11,7 +11,7 @@
 
 ## Requirement completeness
 
-- [ ] No open questions remain. **Open**: the four open choices in plan.md
+- [ ] No open questions remain. **Open**: the three open choices in plan.md
       wait for the owner; the spec marks its proposed answers as such.
 - [x] Each requirement is testable and named by a task (checklists/analysis.md).
 - [x] Success criteria are measurable and compare with main on the same model (SC-001, SC-002), speed and memory use (RAM) alike, with no pass bar (the owner's choice).
@@ -30,7 +30,7 @@
 ## Constitution
 
 - [x] Each principle is checked in plan.md, with the repository boundary of ADR 0003.
-- [x] Each adopted component (gix, croner, gitleaks's rules) is reached by one module, with a component map task (T011).
+- [x] Each adopted component (gix, the calendar parser, gitleaks's rules) is reached by one module, with a component map task (T011).
 - [x] Each isolation rule has a negative test task (T012, T013, T017).
 - [x] An ADR is planned (T001), since the storage boundary and the component map change.
 - [x] Sharing amends principle IV: T100 (constitution MAJOR, ADR 0105) comes before its code.
