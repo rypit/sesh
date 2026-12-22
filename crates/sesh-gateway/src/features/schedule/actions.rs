@@ -53,19 +53,19 @@ pub const RINGS: &str = "rings";
 pub struct Propose {
     #[schemars(length(min = 1, max = 60))]
     pub title: String,
-    /// What you will be asked each time, written to make sense with nobody present.
+    /// What you are asked each time, written to make sense with nobody present.
     #[schemars(length(min = 1, max = 2000))]
     pub request: Option<String>,
-    /// Or one of your owner's skills, by name, to start each time.
+    /// Or a skill of your owner's to start each time, by name.
     #[schemars(length(min = 1, max = 60))]
     pub skill: Option<String>,
     /// A systemd calendar line in your owner's time: Mon..Fri 07:00, *:0/30 (every half hour), 2026-12-24 09:00 (once).
     #[schemars(length(min = 1, max = 120))]
     pub when: String,
-    /// A public web page: run only when its text changed, looked at on each time.
+    /// A public web page: run only if its text changed.
     #[schemars(length(min = 1, max = 2000))]
     pub watch: Option<String>,
-    /// The last day it runs, like 2026-12-31.
+    /// Its last day, like 2026-12-31.
     #[schemars(length(min = 1, max = 40))]
     pub ends: Option<String>,
 }
@@ -96,10 +96,10 @@ pub struct ById {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct List {
-    /// Also the cancelled and ended ones.
+    /// Also those cancelled or ended.
     #[serde(default)]
     pub all: bool,
-    /// Also what each one asks.
+    /// Also what each asks, its file's text and version.
     #[serde(default)]
     pub full: bool,
 }

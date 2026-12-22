@@ -179,8 +179,8 @@ Final Review",
         Action {
             id: "run",
             about: Words::new(
-                "Start one of your owner's skills (saved plans), only when they ask for it by \
-name. An unknown name returns the names there are.",
+                "Start a skill (saved plan) of your owner's, only when they ask for it by name. \
+An unknown name returns the names.",
             ),
             does: Does::Change(Change {
                 scope: &[],
@@ -244,10 +244,7 @@ Final Review",
         },
         Action {
             id: "skill",
-            about: Words::new(
-                "One of your owner's skills, by name: its text and version. An unknown name \
-returns the names there are.",
-            ),
+            about: Words::new("One of your owner's skills, by name: its text and version."),
             does: Does::Read,
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
@@ -258,8 +255,8 @@ returns the names there are.",
         Action {
             id: "edit",
             about: Words::new(
-                "Change a skill: replaces find, which must appear exactly once, with replace. \
-Name the version job.skill gave.",
+                "Change a skill: replaces find, there exactly once, with replace. Name \
+job.skill's version.",
             ),
             does: Does::Change(Change {
                 scope: &[],
