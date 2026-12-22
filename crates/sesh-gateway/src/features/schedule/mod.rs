@@ -29,6 +29,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod trigger;
+mod when;
 mod watch;
 
 use crate::core::cx::Cx;

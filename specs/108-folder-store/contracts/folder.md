@@ -34,19 +34,66 @@ of the SHA-256 of the owner's id). No path names the owner.
 - One commit per change. Its message is fixed text written by the core:
   `<action> by <who> in <place>`; never the file's text, never a path.
 
+## A skill file
+
+```text
+---
+name: Saturday hike
+---
+Plan Saturday's hike: check the weather and the ferry, and ask me which trail.
+
+## Steps
+
+1. find: Check the weather
+   Saturday's forecast for the hills
+2. ask: Choose the trail
+   You pick between the two
+   question: Which trail: the ridge or the lake?
+3. wait: Wait for the forecast
+   Friday evening's is the one that counts
+   hours: 20
+4. do: Put it on the calendar
+   Saturday's hike, on the family calendar
+   tool: google_calendar_add
+```
+
+- Front matter: exactly `name:` (1 to 60 characters, the person's).
+- The body up to the last line `## Steps`: the request (1 to 2,000
+  characters).
+- Steps, numbered from 1 with no gap: `<n>. <kind>: <title>`, then one
+  line of what it is for, then any of `question:`, `hours:`, `tool:`,
+  `args:` (one line of JSON), each once, indented three spaces.
+- The file is `skills/<slug>.md`, the slug made from the name by the
+  core (`paths::slug`). Read only by `features/job/skill.rs`; anything
+  else in the file makes it no plan, and it starts nothing.
+- Text an agent wrote: checked as any plan at each use, never trusted.
+
 ## A schedule file
 
 ```text
 ---
-when: Mon..Fri 07:00       # systemd calendar; or watch: <page id>; or 2026-12-24 09:00 once
-tz: America/New_York
-run: skill rental-deal-scan # or no run: the body is the request
+name: Weekend market list
+when: Fri 07:30            # systemd calendar, in tz; 2026-12-24 09:00 runs once
+tz: Europe/Oslo
 ---
-Post only if a deal passes.
+Look at the farmers' market page and tell me which stalls are there this weekend.
 ```
 
-Front matter is plain `key: value` lines, not YAML, read by the core's
-own parser of exactly these keys; anything else is a parse
-failure that pauses the schedule.
+(The comment is this contract's; a file has none.)
+
+- Front matter: `name` (1 to 60 characters), `when` and `tz`, always;
+  `watch: <a public page's address>` or `run: skill <slug>`, optionally.
+  Plain `key: value` lines, not YAML, each key once, read by
+  `features/schedule/file.rs`; anything else is a parse failure.
+- The body is the request (1 to 2,000 characters). With `run:` there is
+  no body; without it there must be one.
+- With `watch:`, each time of `when` is a look at the page; a run starts
+  only when its text changed.
+- `when` names no time zone; its times may not come closer together
+  than the operator's `min_minutes`.
+- The file is `schedules/<slug>.md`, the slug made from the name. The
+  schedule's row keeps the version the person approved and fires no
+  other. Cancelled, ended or fired for its only time, the file is
+  removed; history keeps what it said.
 
 No `plans/`: a job's plan stays in its record (owner, 2026-12-22).

@@ -37,6 +37,7 @@ pdf-writer.workspace = true
 psl.workspace = true
 regex-automata.workspace = true
 gix.workspace = true
+oncalendar.workspace = true
 
 [lints]
 workspace = true

@@ -97,6 +97,30 @@ each.
 - **D7 Skills and schedules**: the job feature reads skills from
   `skills/`; the schedule feature reads definitions from `schedules/`,
   keeping its firing logic and table for state.
+- **D8 A skill's file** (pull request 3, research R12): `name:` in its
+  front matter, the request as the body, `## Steps` and the numbered
+  steps. `features/job/skill.rs` alone writes and reads the format; a
+  read file is a plan as an agent gives one, checked by `plan::shape`
+  at each use. Its file name is `paths::slug(name)`, made by the core.
+  Counts stay in Postgres (`job_skill_counts`, by path digest).
+- **D9 Reading and changing a skill**: `job.skill` (a read) and
+  `job.edit` (a change that always asks, in any run, no standing rule:
+  takes out, puts in). `job.save` and `job.remove` stay the person's.
+- **D10 A schedule's file** (research R13): `name`, `when`, `tz`, and
+  optionally `watch` and `run`, then the request. `features/schedule/
+  file.rs` alone writes and reads it. The row keeps `path_digest` and
+  `version`: the scheduler reads the definition from the version the
+  row names (`cx.folder().kept`), and fires only while the folder's
+  file is that version.
+- **D11 The calendar parser**: the `oncalendar` crate (research R8, the
+  spike of T070), reached only by `features/schedule/when.rs`, with its
+  row in the component map. It gives the next times in the file's `tz`;
+  `when.rs` adds the words a card says for the common shapes and the
+  check on the shortest gap.
+- **D12 The folder handle grows by two**: `remove` (one change that
+  takes a file out, recorded like any change) and `kept` (the text of a
+  version this feature wrote under this top folder, found through
+  `folder_changes`, so one feature can't read another's by a version).
 
 ## Delivery
 
@@ -107,8 +131,9 @@ The owner, 2026-12-22: "Use a feature branch".
    runs `sesh eval --only bench --times 3` on main on his Mac.
 2. **Folder, memory, forget, files** (Phases 3 to 7, US2 to US5), into
    `feature/folder-store`.
-3. **Plans, skills, schedules, topics** (Phases 8 to 10, US6 to US8),
-   into `feature/folder-store`.
+3. **Skills and schedules** (Phases 8 and 9, US6 and US7), into
+   `feature/folder-store`. Topics (Phase 10, US8) were planned with
+   them and follow as their own pull request, 3b (proposed, below).
 4. **Roles and sharing** (Phase 11, US9), with the constitution's
    amendment (principle IV) and its ADR, into `feature/folder-store`, as
    a draft, since it changes a principle.
@@ -143,7 +168,34 @@ Settled 2026-12-22:
 - A forget doesn't rewrite history, for a file or a memory: it is a
   plain edit; earlier versions and backups keep the text.
 
-Open: none.
+Open, from pull request 3 (each built as proposed, so it can be seen
+working; the spec's clarifications of that session say why):
+
+1. **A skill's file**: name, request, numbered steps (research R12).
+   Other way: the plan as JSON in a code block; exact, but not something
+   a person reads or an agent edits by find-and-replace.
+2. **Skill counts stay in Postgres.** Other way: drop the counts, and
+   with them the card's "did not end fully proven the last 2 times".
+3. **An agent may change a skill**, with the person's yes each time
+   (`job.edit`). Other way: only the person changes one, which waits
+   for the folder card's editor (pull request 4).
+4. **A schedule's file is what runs and when**; where results go, the
+   end date, quiet hours and paused or active stay in Postgres. Other
+   way: `ends:` and `post:` lines in the file too, which makes Extend
+   and the quiet-hours switch file edits.
+5. **A schedule fires only the version the person approved**, and is
+   paused otherwise. Other way: fire whatever the file says, simpler
+   and safe today, since only approved changes write `schedules/`.
+6. **A cancelled or ended schedule's file is removed**; its card reads
+   the last version from history. Other way: keep the file with the
+   row marked ended, and never reuse its name.
+7. **A watched page is looked at on its `when` times.** Other way: a
+   separate `every:` line for watches only.
+8. **The shortest gap stays `min_minutes`** (30 by default).
+9. **systemd's daylight-saving rule**: a time the clocks skip doesn't
+   run that day. Other way: sesh's old rule (run just after the gap),
+   which needs a parser of our own.
+10. **Topics as pull request 3b**, not in this one.
 
 ## Project Structure
 
@@ -163,8 +215,9 @@ crates/sesh-gateway/src/core/folders/     # new: mod.rs (cx.folder), git.rs (gix
 crates/sesh-gateway/src/core/secret_scan.rs  # new: gitleaks rules, the one reader
 crates/sesh-gateway/src/core/blobs.rs     # root moves to the person's files/
 crates/sesh-gateway/src/features/memory/  # rewritten over cx.folder
-crates/sesh-gateway/src/features/job/     # skills/ (recipes go); plans stay in the record
-crates/sesh-gateway/src/features/schedule/ # definitions from schedules/
+crates/sesh-gateway/src/features/job/     # skills/ (recipes go); plans stay in the record; skill.rs is the file's format
+crates/sesh-gateway/src/features/schedule/ # definitions from schedules/: file.rs (the format), when.rs (oncalendar, the one module)
+crates/sesh-gateway/src/core/folders/     # remove, kept; paths::slug
 crates/sesh-gateway/src/features/files/   # withheld state and its card
 crates/sesh-gateway/src/features/topic/   # new: topics, their table and cards
 crates/sesh-gateway/src/core/relay/       # a topic's picker entry, the topic on each turn

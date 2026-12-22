@@ -127,6 +127,65 @@ plan.
   their own card or by the operator; no agent creates, reads or changes
   a grant, as no agent touches a standing rule (constitution V).
 
+### Session 2026-12-22, pull request 3 (skills and schedules)
+
+Asked while building Phases 8 and 9. None of these is the owner's
+answer yet: each is this spec's proposal, listed again under "Choices
+for the owner" in the plan, and the pull request is a draft until he
+has read them.
+
+- Q: What does a skill's file look like? → Proposed: a `name:` line in
+  its front matter (the name the person typed), the job's request as
+  the body, then `## Steps` and the plan's steps, numbered, each with
+  its kind, title and what it is for (contracts/folder.md). The file's
+  name is the name in lower-case letters, digits and `-`. It reads as a
+  plan and is checked as any plan is each time it is used.
+- Q: Where do a skill's counts go (times used, times fully proven,
+  failures in a row)? → Proposed: they stay in Postgres, beside the
+  jobs they count. A running job writes nothing to the folder (US6
+  scenario 1), so a count can't live in the file.
+- Q: How does an agent change a skill, and how does it read one? →
+  Proposed: `job.skill` reads one by its name; `job.edit` is one
+  find-and-replace that names the version read, as `memory.edit` is.
+  It asks the person every time, in any run, with what it takes out and
+  what it puts in. An edit can't rename a skill, and one that leaves a
+  file that is no plan is refused before anyone is asked.
+- Q: What is in a schedule's file and what stays in Postgres? →
+  Proposed: the file is what runs and when (`name`, `when`, `tz`, an
+  optional `watch` and `run`, and the request as its body). The person's
+  own choices on a card stay in Postgres with the firing state: where
+  results go, the end date, whether it may notify in quiet hours,
+  paused or active.
+- Q: Does the scheduler trust whatever the file says? → Proposed: no.
+  The schedule's row keeps the version of the file the person said yes
+  to, and a time fires only while the file is that version. A file that
+  is gone, changed some other way or no longer parses pauses the
+  schedule and tells the person. Every change sesh itself makes passes
+  the person's yes, so this guards against a change from anywhere else
+  (and against the folder card's editor, when sharing comes).
+- Q: What happens to the file when a schedule is cancelled or ends? →
+  Proposed: it is removed, as a one-off reminder's is when it fires; the
+  row stays as the record, and its card reads the last version from the
+  folder's history.
+- Q: How does a watched page say how often it is looked at? → Proposed:
+  `when` is always there; with `watch:`, each of its times is a look at
+  the page, and a run starts only when the page changed. `*:0/30` is
+  every half hour.
+- Q: Is there still a shortest interval? → Proposed: yes, the operator's
+  `min_minutes` (30): a `when` whose next times come closer together
+  than that is refused when it is written.
+- Q: What about a time the clocks skip or repeat? → Proposed: as
+  systemd does: a time that doesn't exist that day (02:30 on the spring
+  change) doesn't run that day, and a repeated one runs once. Before,
+  sesh ran a skipped time just after the gap.
+- Q: Is "every 45 minutes" lost? → Yes: a calendar line names clock
+  times, so `*:0/45` runs at :00 and :45 of every hour. Intervals that
+  divide the hour or the day read the same as before.
+- Q: Topics in this pull request? → Proposed: no. Pull request 3 is
+  skills and schedules; topics (Phase 10) follow as their own pull
+  request into the feature branch, since how a chat belongs to a topic
+  (research R10) is still a proposal the owner hasn't read.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The folder store is measured against main (Priority: P1)
@@ -335,6 +394,18 @@ plan file was written for the job.
    and `job.run` starts it as it started a recipe.
 3. **Given** an agent's edit to a skill, **When** sent, **Then** it waits
    for the person's yes on a diff card, in any run.
+4. **Given** an edit that would leave a file that is no plan (a step
+   with no kind, a tool that isn't the agent's, a changed name),
+   **When** sent, **Then** it is refused before anyone is asked, and the
+   file is as it was.
+5. **Given** a skill's file that can no longer be read as a plan,
+   **When** an agent asks to run it or a schedule's time comes, **Then**
+   nothing starts and nobody is asked; the schedule's time counts as a
+   failure.
+6. **Given** a skill the person removes on its card, **When** they
+   confirm, **Then** its file is removed in one change, its counts go,
+   the jobs it started stay, and a schedule that runs it is paused when
+   it next fires.
 
 ---
 
@@ -363,6 +434,26 @@ waits for a yes.
    person is told, as a schedule with an unreadable page is today.
 3. **Given** a one-off reminder, **When** it fires, **Then** its file is
    removed and its firing record kept.
+4. **Given** a proposed schedule, **When** the person is asked, **Then**
+   the card shows its name, when it runs, its next three times in their
+   time zone and what it does; a `when` that isn't a calendar line, never
+   comes, or comes more often than the operator's shortest interval is
+   refused before anyone is asked.
+5. **Given** an agent's edit to a schedule's file, **When** sent,
+   **Then** it waits for the person's yes on a card with what it takes
+   out, what it puts in and the next three times after the change, in
+   any run; one that would leave a file that doesn't parse is refused
+   before anyone is asked.
+6. **Given** a schedule whose file is not the version the person
+   approved (gone, or changed by anything but an approved edit),
+   **When** its time comes, **Then** nothing runs, it is paused with
+   that reason and the person is told.
+7. **Given** a schedule the person cancels, or one that reaches its end
+   date, **When** it ends, **Then** its file is removed; its row and its
+   card keep what it was.
+8. **Given** a schedule with `watch:`, **When** one of its times comes,
+   **Then** the page is read; a run starts only when its text changed,
+   as today.
 
 ---
 
@@ -491,6 +582,17 @@ refused while his own edit on the card works.
   unique per person.
 - A cap is reached and the agent can't shorten: the edit stays refused
   and the person sees why on the card.
+- Two skills, or two schedules, whose names make the same file name
+  ("Saturday hike", "saturday-hike"): the second is refused as a name
+  already taken.
+- A name with no letter or digit the file name can keep: the core names
+  the file from a digest of the name, so any name the person types is
+  saved.
+- A schedule is proposed with the name of one that was cancelled: its
+  file is gone, so the name is free again.
+- The gateway restarts between a one-off reminder's firing and the end
+  of its run: the run resumes with the request read from the version
+  the row names.
 
 ## Requirements *(mandatory)*
 
@@ -609,6 +711,40 @@ refused while his own edit on the card works.
   (research R8) with a `tz:` line; the approval card shows it and its next
   three times in the person's time zone; a line that doesn't parse is
   refused when written and pauses a schedule when read.
+- **FR-044**: A skill's file holds the person's name for it, the
+  request and the steps (contracts/folder.md); its file name is made
+  from the name by the core, one name once a person. It is read by the
+  job feature's own parser and checked as any plan is at each use; a
+  file that doesn't read as a plan starts nothing. An agent reads a
+  skill with `job.skill` and changes one with `job.edit`, a
+  find-and-replace that names the version read; an edit never changes
+  the name.
+- **FR-045**: A skill's counts (times used, times ended fully proven,
+  failures in a row) are kept in Postgres by the file's path digest and
+  go when the skill is removed. Removing a skill is the person's, on
+  its card, or the operator's; no agent removes one.
+- **FR-046**: A schedule's row keeps the version of its file the person
+  approved. Its time fires only while the file is that version; a file
+  that is gone, another version or unreadable pauses it (`file`), and
+  the person is told. Proposing a schedule writes its file and its row
+  on the person's yes; an agent's `schedule.edit` writes the new version
+  and moves the row to it on their yes. Nothing else writes
+  `schedules/`.
+- **FR-047**: When a schedule is cancelled, reaches its end date or has
+  fired for the only time it ever will, its file is removed in one
+  change. Its row stays, and its card and the operator's list read its
+  name and request from the version the row names, which the folder's
+  history keeps.
+- **FR-048**: `when:` is required. With `watch:` (a public page's
+  address) each of its times is a look at the page and a run starts
+  only when the page's text changed. With `run: skill <name>` the time
+  begins that skill and the body must be empty; without it the body is
+  the request. The times of a `when` may not come closer together than
+  the operator's `min_minutes`, checked on its next times when it is
+  written. A `when` names no time zone of its own: that is `tz:`.
+- **FR-049**: Times follow systemd's rules in the file's `tz`: a time
+  that doesn't exist on a day the clocks go forward doesn't run that
+  day; a time that comes twice when they go back runs once.
 
 **Benchmark**
 
@@ -736,8 +872,11 @@ it sets no pass bar and fails nothing.
   versions (who, where, when).
 - **Change intent**: the core's record of a file change in flight.
 - **Memory file**: `profile.md` or another file under `memory/`.
-- **Skill**: `skills/<name>.md`, a saved plan.
-- **Schedule file**: front matter (when or watch, tz, run) and body.
+- **Skill**: `skills/<name>.md`, a saved plan: its name, request and
+  steps; its counts in Postgres.
+- **Schedule file**: front matter (name, when, tz, and optionally watch
+  and run) and body; its row keeps the approved version and the firing
+  state.
 - **Topic**: a slug and a name, its folder, its picker entry.
 - **Grant**: folder, owner, grantee, role, agents setting.
 - **Agent setting**: a folder's `write` or `read`, for agents.
