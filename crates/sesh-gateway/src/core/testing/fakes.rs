@@ -592,6 +592,9 @@ pub struct FakeConverter {
     pub down: AtomicBool,
     /// Reads answered before it is down, when set.
     pub reads_left: Mutex<Option<usize>>,
+    /// When set, the next read says it has begun (the first) and waits
+    /// to be let go (the second): to change a file while it is read.
+    pub pause: Mutex<Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>>,
 }
 
 /// The SHA-256 of `b`, in hex.
@@ -660,6 +663,11 @@ impl Converter for FakeConverter {
                 pages: ask.pages,
                 strip: false,
             });
+            let pause = self.pause.lock().unwrap().take();
+            if let Some(p) = pause {
+                p.0.notify_one();
+                p.1.notified().await;
+            }
             if self.down.load(Ordering::SeqCst) {
                 return Err(Down);
             }

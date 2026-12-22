@@ -1603,3 +1603,44 @@ impl crate::core::declare::Seed for FilesSeed {
         })
     }
 }
+
+#[tokio::test]
+async fn a_file_kept_while_it_is_read_keeps_its_title_in_the_index() {
+    // specs/106 FR-010: a read that ends after `files.keep` doesn't put
+    // back the title the file had when the read began.
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let made = ok(
+        &w,
+        &a1,
+        "write",
+        json!({"filename": "tide.txt", "text": "High tide at six, the harbour log says."}),
+    )
+    .await;
+    let id = made["id"].as_str().unwrap().to_string();
+    let pause = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    *w.converter.pause.lock().unwrap() = Some(pause.clone());
+    let keep = async {
+        pause.0.notified().await;
+        ok(&w, &a1, "keep", json!({"id": id, "title": "Tide log"})).await;
+        pause.1.notify_one();
+    };
+    tokio::join!(read_all(&w), keep);
+    let found = w
+        .kernel
+        .act(
+            &a1,
+            "library",
+            "search",
+            json!({"query": "tide", "kind": "file"}),
+        )
+        .await
+        .unwrap()
+        .result;
+    assert!(
+        found["results"][0]["title"]
+            .as_str()
+            .is_some_and(|t| t.contains("Tide log")),
+        "{found}"
+    );
+}

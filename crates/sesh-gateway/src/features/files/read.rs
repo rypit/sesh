@@ -223,7 +223,10 @@ pub fn copy<'a>(
                     ..Progress::default()
                 };
                 store::record(&cx.rows, &e.id, &p, cx.now).await?;
-                index(cx, &e, &Reading::default()).await
+                match store::get(&cx.rows, &e.id).await? {
+                    Some(e) => index(cx, &e, &Reading::default()).await,
+                    None => Ok(()),
+                }
             }
             Err(_) => Err(Refusal::Unavailable(NOT_NOW)),
         }
@@ -383,10 +386,11 @@ pub fn read<'a>(
 async fn finish(cx: &Cx<'_>, e: &Entry, p: Progress, r: &Reading) -> Result<(), Refusal> {
     let reading = p.state == Some(State::Reading);
     store::record(&cx.rows, &e.id, &p, cx.now).await?;
-    let mut e = e.clone();
-    if let Some(f) = &p.facts {
-        e.facts = f.clone();
-    }
+    // The entry as it is now, not as the read found it: a title kept, or
+    // the file removed, while the converter read it stands.
+    let Some(e) = store::get(&cx.rows, &e.id).await? else {
+        return Ok(());
+    };
     index(cx, &e, r).await?;
     if reading {
         cx.later.add(READ, &e.id).await?;
