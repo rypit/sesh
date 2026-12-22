@@ -609,6 +609,7 @@ pub fn play(cx: &Ctx, task: &suite::Task, limits: &Limits, after: i64) -> Result
             tool_calls: sum.tool_calls,
             seconds: started.elapsed().as_secs_f64(),
             stopped,
+            prompt_tokens: vec![],
         },
         seen: sum.seen,
         calls,

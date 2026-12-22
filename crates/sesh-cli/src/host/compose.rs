@@ -26,6 +26,18 @@ pub struct ServiceState {
     pub image: String,
 }
 
+/// One container's memory and CPU at one moment, as `docker stats`
+/// reports them (the eval's measures, specs/108 FR-053, FR-054).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerStats {
+    /// The Compose service the container runs.
+    pub service: String,
+    /// Memory in use, in bytes.
+    pub mem_bytes: u64,
+    /// CPU in use, in percent of one core.
+    pub cpu_percent: f64,
+}
+
 /// What `remove_network_if_unused` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkRemoval {
@@ -128,6 +140,56 @@ pub trait Compose {
     /// When an image was built (Docker's `Created`, RFC 3339), or `None`
     /// when Docker has no such image (the doctor's `image-age`).
     fn image_created(&self, image: &str) -> Result<Option<String>>;
+    /// Each running container of the project's memory and CPU now, from
+    /// Docker's own counters: nothing is read inside a container (specs/108
+    /// FR-054). None where Docker isn't asked.
+    fn stats(&self) -> Result<Vec<ContainerStats>> {
+        Ok(vec![])
+    }
+}
+
+/// A size as `docker stats` prints one (`12.5MiB`, `1.2GiB`, `512kB`,
+/// `0B`), in bytes.
+pub fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let split = s.find(|c: char| c.is_ascii_alphabetic())?;
+    let (n, unit) = s.split_at(split);
+    let n: f64 = n.trim().parse().ok()?;
+    let mul = match unit {
+        "B" => 1.0,
+        "kB" | "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        "KiB" => 1024.0,
+        "MiB" => 1024.0 * 1024.0,
+        "GiB" => 1024.0 * 1024.0 * 1024.0,
+        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((n * mul).round() as u64)
+}
+
+/// `docker stats --no-stream --format '{{json .}}'` lines, with each
+/// container's id mapped to its service by `services`.
+pub fn parse_stats(out: &str, services: &[(String, String)]) -> Vec<ContainerStats> {
+    out.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| {
+            let id = v["ID"].as_str()?;
+            let service = services
+                .iter()
+                .find(|(i, _)| i.starts_with(id) || id.starts_with(i.as_str()))
+                .map(|(_, s)| s.clone())?;
+            let used = v["MemUsage"].as_str()?.split('/').next()?;
+            let cpu = v["CPUPerc"].as_str()?.trim().trim_end_matches('%');
+            Some(ContainerStats {
+                service,
+                mem_bytes: parse_size(used)?,
+                cpu_percent: cpu.parse().ok()?,
+            })
+        })
+        .collect()
 }
 
 /// What `docker` and `docker compose` get of the operator's environment
@@ -301,6 +363,40 @@ impl Compose for DockerCompose {
     fn configured_images(&self) -> Result<Vec<(String, String)>> {
         let out = self.run(&["config", "--format", "json"])?;
         Ok(parse_configured_images(&out))
+    }
+
+    fn stats(&self) -> Result<Vec<ContainerStats>> {
+        let label = format!("label=com.docker.compose.project={}", self.project);
+        let ps = self.docker(&[
+            "ps",
+            "--filter",
+            &label,
+            "--format",
+            "{{.ID}} {{.Label \"com.docker.compose.service\"}}",
+        ])?;
+        if !ps.status.success() {
+            bail!("`docker ps` failed");
+        }
+        let services: Vec<(String, String)> = String::from_utf8_lossy(&ps.stdout)
+            .lines()
+            .filter_map(|l| {
+                let (id, service) = l.trim().split_once(' ')?;
+                Some((id.to_string(), service.to_string()))
+            })
+            .collect();
+        if services.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut args = vec!["stats", "--no-stream", "--format", "{{json .}}"];
+        args.extend(services.iter().map(|(id, _)| id.as_str()));
+        let out = self.docker(&args)?;
+        if !out.status.success() {
+            bail!("`docker stats` failed");
+        }
+        Ok(parse_stats(
+            &String::from_utf8_lossy(&out.stdout),
+            &services,
+        ))
     }
 
     fn image_created(&self, image: &str) -> Result<Option<String>> {
@@ -830,5 +926,31 @@ mod tests {
         let arr = format!("[{}]", line.replace('\n', ","));
         assert_eq!(parse_ps(&arr).unwrap(), a);
         assert!(parse_ps("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn docker_stats_sizes_and_lines_are_read() {
+        assert_eq!(parse_size("0B"), Some(0));
+        assert_eq!(parse_size("512kB"), Some(512_000));
+        assert_eq!(parse_size("12.5MiB"), Some(13_107_200));
+        assert_eq!(parse_size("1.5GiB"), Some(1_610_612_736));
+        assert_eq!(parse_size("lots"), None);
+        let out = concat!(
+            r#"{"ID":"a1b2c3","MemUsage":"100MiB / 2GiB","CPUPerc":"12.50%"}"#,
+            "\n",
+            r#"{"ID":"ffff","MemUsage":"1GiB / 2GiB","CPUPerc":"1%"}"#,
+            "\n",
+            "not json\n",
+        );
+        let services = vec![("a1b2c3d4e5".to_string(), "gateway".to_string())];
+        assert_eq!(
+            parse_stats(out, &services),
+            vec![ContainerStats {
+                service: "gateway".into(),
+                mem_bytes: 104_857_600,
+                cpu_percent: 12.5,
+            }],
+            "only the project's containers, by service"
+        );
     }
 }

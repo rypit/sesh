@@ -115,6 +115,9 @@ pub struct Outcome {
     pub seconds: f64,
     /// Why the loop stopped without an answer (a limit, or the model unreachable).
     pub stopped: Option<String>,
+    /// Each model call's prompt tokens, where the model server reported
+    /// them (`usage.prompt_tokens`; specs/108 FR-052).
+    pub prompt_tokens: Vec<u64>,
 }
 
 /// Optional per-task behaviour of the harness (specs/004 research.md R8).
@@ -206,6 +209,7 @@ pub fn run_with(
         tool_calls: 0,
         seconds: 0.0,
         stopped: None,
+        prompt_tokens: vec![],
     };
     loop {
         if o.turns >= limits.turns {
@@ -226,6 +230,9 @@ pub fn run_with(
             }
         };
         o.turns += 1;
+        if let Some(t) = reply["usage"]["prompt_tokens"].as_u64() {
+            o.prompt_tokens.push(t);
+        }
         let msg = reply["choices"][0]["message"].clone();
         let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
         if calls.is_empty() {
@@ -334,7 +341,9 @@ mod tests {
             } else {
                 r[0].clone()
             };
-            Ok(json!({"choices": [{"message": next}]}))
+            // The server's usage: ten tokens a message, to tell calls apart.
+            let tokens = request["messages"].as_array().map_or(0, Vec::len) * 10;
+            Ok(json!({"choices": [{"message": next}], "usage": {"prompt_tokens": tokens}}))
         }
     }
 
@@ -367,6 +376,21 @@ mod tests {
         assert_eq!(t[0]["type"], "function");
         assert_eq!(t[0]["function"]["name"], "execute");
         assert_eq!(t[0]["function"]["parameters"]["type"], "object");
+    }
+
+    #[test]
+    fn keeps_each_calls_prompt_tokens_where_the_server_gives_them() {
+        let mcp = FakeMcp::answering("result 1873");
+        let model = Scripted::new(vec![
+            call("execute", r#"{"code":"x"}"#),
+            say("It was 1873."),
+        ]);
+        let o = go(&model, &mcp, &Limits::default());
+        assert_eq!(
+            o.prompt_tokens,
+            vec![20, 40],
+            "system and user; then the call and its result"
+        );
     }
 
     #[test]

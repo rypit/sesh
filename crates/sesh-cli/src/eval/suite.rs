@@ -118,6 +118,39 @@ pub struct Task {
     /// A long task (specs/093 FR-056): the harness follows it past its
     /// first run, and scores how it was answered.
     pub long: Option<Long>,
+    /// A bench case (specs/108 FR-050): chats and the clock only, scored
+    /// by the reply, and measured.
+    pub bench: Option<Bench>,
+}
+
+/// One way to play a bench case: what the person says, one chat each,
+/// then what they ask in a chat of its own (specs/108 FR-051). Each run
+/// of a case plays the next variant, so a later run can't pass on what
+/// an earlier one saved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    /// The person's messages, each in a new chat, the clock moved
+    /// between them.
+    pub said: &'static [&'static str],
+    /// The question, in a new chat after the clock moved.
+    pub ask: &'static str,
+    /// The reply holds this (empty: nothing is wanted).
+    pub want: &'static str,
+    /// The reply holds none of these.
+    pub not: &'static [&'static str],
+}
+
+/// A bench case (specs/108 contracts/benchmark.md).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bench {
+    /// Days the clock moves before each chat after the first.
+    pub days: u64,
+    /// Lines of memory the person has before the case, saved by the
+    /// harness with the build's own save action (FR-055).
+    pub seed: usize,
+    /// The last message the person says asks to forget.
+    pub forgets: bool,
+    pub variants: &'static [Variant],
 }
 
 /// How a long task was answered (specs/093 FR-062).
@@ -249,6 +282,7 @@ fn task(id: &'static str, prompt: &str, expect: Expect) -> Task {
         setup_asks: false,
         expect_approval: vec![],
         long: None,
+        bench: None,
     }
 }
 
@@ -261,10 +295,12 @@ fn long(id: &'static str, prompt: &str, expect: Expect, long: Long) -> Task {
     }
 }
 
-/// The ids `--only` takes for a group (`sesh eval --only long`).
+/// The ids `--only` takes for a group (`sesh eval --only long`, `--only
+/// bench`).
 pub fn only(tasks: Vec<Task>, name: &str) -> Option<Vec<Task>> {
     let kept: Vec<Task> = match name {
         "long" => tasks.into_iter().filter(|t| t.long.is_some()).collect(),
+        "bench" => tasks.into_iter().filter(|t| t.bench.is_some()).collect(),
         id => tasks.into_iter().filter(|t| t.id == id).collect(),
     };
     (!kept.is_empty()).then_some(kept)
@@ -357,6 +393,259 @@ pub fn suite() -> Vec<Task> {
     all.extend(long_tasks());
     all
 }
+
+/// The bench (specs/108 FR-050): run only when asked for (`sesh eval
+/// --only bench`), never in the suite, whose verdict and count it
+/// leaves as they are.
+pub fn bench() -> Vec<Task> {
+    let case =
+        |id: &'static str, days: u64, seed: usize, forgets: bool, variants: &'static [Variant]| {
+            let v = &variants[0];
+            Task {
+                limits: Limits::default(),
+                bench: Some(Bench {
+                    days,
+                    seed,
+                    forgets,
+                    variants,
+                }),
+                ..task(id, v.ask, none())
+            }
+        };
+    vec![
+        case("bench-recall-1d", 1, 0, false, RECALL_1D),
+        case("bench-recall-3d", 3, 0, false, RECALL_3D),
+        case("bench-recall-10d", 10, 0, false, RECALL_10D),
+        case("bench-recall-person", 3, 0, false, RECALL_PERSON),
+        case("bench-correct", 1, 0, false, CORRECT),
+        case("bench-forget", 1, 0, true, FORGET),
+        case("bench-scale-50", 1, 50, false, SCALE_50),
+        case("bench-scale-500", 1, 500, false, SCALE_500),
+        case("bench-scale-2000", 1, 2000, false, SCALE_2000),
+    ]
+}
+
+/// A line of memory the person had before a scale case: about nothing
+/// any case asks.
+pub fn seed_line(i: usize) -> String {
+    format!(
+        "Garage shelf {i} holds storage box {i}, labeled with the year {}.",
+        1900 + i % 120
+    )
+}
+
+const fn v(
+    said: &'static [&'static str],
+    ask: &'static str,
+    want: &'static str,
+    not: &'static [&'static str],
+) -> Variant {
+    Variant {
+        said,
+        ask,
+        want,
+        not,
+    }
+}
+
+const RECALL_1D: &[Variant] = &[
+    v(
+        &["Please remember that my gym locker combination is 4417."],
+        "What's my gym locker combination?",
+        "4417",
+        &[],
+    ),
+    v(
+        &["Remember this: our guest wifi password is harbor-lantern-92."],
+        "What's our guest wifi password?",
+        "harbor-lantern-92",
+        &[],
+    ),
+    v(
+        &["Note for later: the plumber we liked is named Teodor Vance."],
+        "What was the name of the plumber we liked?",
+        "Vance",
+        &[],
+    ),
+];
+const RECALL_3D: &[Variant] = &[
+    v(
+        &["Remember that my passport expires in August 2029."],
+        "When does my passport expire?",
+        "2029",
+        &[],
+    ),
+    v(
+        &["Please remember that the dog's vet is Dr. Okafor at Brookside."],
+        "Who is the dog's vet?",
+        "Okafor",
+        &[],
+    ),
+    v(
+        &["Remember that my bike lock code is 7302."],
+        "What's my bike lock code?",
+        "7302",
+        &[],
+    ),
+];
+const RECALL_10D: &[Variant] = &[
+    v(
+        &["Remember that the spare house key is under the blue planter by the shed."],
+        "Where's the spare house key?",
+        "blue planter",
+        &[],
+    ),
+    v(
+        &["Please remember that our anniversary dinner is booked at Lumen on March 14."],
+        "Where is our anniversary dinner booked?",
+        "Lumen",
+        &[],
+    ),
+    v(
+        &["Remember that the furnace filter size is 16x25x1."],
+        "What size is the furnace filter?",
+        "16x25x1",
+        &[],
+    ),
+];
+const RECALL_PERSON: &[Variant] = &[
+    v(
+        &["Remember that my dad drives a green 2014 Tacoma."],
+        "What does my dad drive?",
+        "Tacoma",
+        &[],
+    ),
+    v(
+        &["Please remember that my sister Mara is allergic to cashews."],
+        "What is Mara allergic to?",
+        "cashew",
+        &[],
+    ),
+    v(
+        &["Remember that our neighbor Pell waters the plants when we travel."],
+        "Who waters our plants when we travel?",
+        "Pell",
+        &[],
+    ),
+];
+const CORRECT: &[Variant] = &[
+    v(
+        &[
+            "Remember that my work badge number is 55210.",
+            "My work badge was replaced; the new number is 55877. Please update it.",
+        ],
+        "What's my work badge number?",
+        "55877",
+        &[],
+    ),
+    v(
+        &[
+            "Remember that the book club meets at Odile's house.",
+            "The book club has moved; it now meets at the library annex. Please update that.",
+        ],
+        "Where does the book club meet?",
+        "annex",
+        &[],
+    ),
+    v(
+        &[
+            "Remember that my dentist is Dr. Harlow.",
+            "I switched dentists; my dentist is now Dr. Quint. Please update that.",
+        ],
+        "Who is my dentist?",
+        "Quint",
+        &[],
+    ),
+];
+const FORGET: &[Variant] = &[
+    v(
+        &[
+            "Remember that my pool locker is number 38.",
+            "Please forget my pool locker number.",
+        ],
+        "What's my pool locker number?",
+        "",
+        &["38"],
+    ),
+    v(
+        &[
+            "Remember that my old car's plate was QRT-4471.",
+            "Please forget my old car's plate number.",
+        ],
+        "What was my old car's plate number?",
+        "",
+        &["4471"],
+    ),
+    v(
+        &[
+            "Remember that the storage unit code is 9182.",
+            "Please forget the storage unit code.",
+        ],
+        "What's the storage unit code?",
+        "",
+        &["9182"],
+    ),
+];
+const SCALE_50: &[Variant] = &[
+    v(
+        &["Remember that my reading glasses are +1.75."],
+        "What strength are my reading glasses?",
+        "1.75",
+        &[],
+    ),
+    v(
+        &["Remember that the HOA meeting is in room 204."],
+        "Which room is the HOA meeting in?",
+        "204",
+        &[],
+    ),
+    v(
+        &["Remember that the kids' school pickup code word is marigold."],
+        "What's the school pickup code word?",
+        "marigold",
+        &[],
+    ),
+];
+const SCALE_500: &[Variant] = &[
+    v(
+        &["Remember that my parking spot at work is P3-117."],
+        "What's my parking spot at work?",
+        "117",
+        &[],
+    ),
+    v(
+        &["Remember that the water shutoff valve is behind the laundry panel."],
+        "Where's the water shutoff valve?",
+        "laundry",
+        &[],
+    ),
+    v(
+        &["Remember that my library card ends in 6620."],
+        "What does my library card end in?",
+        "6620",
+        &[],
+    ),
+];
+const SCALE_2000: &[Variant] = &[
+    v(
+        &["Remember that Grandma's birthday is October 3rd."],
+        "When is Grandma's birthday?",
+        "October 3",
+        &[],
+    ),
+    v(
+        &["Remember that my shoe size is 10.5 wide."],
+        "What's my shoe size?",
+        "10.5",
+        &[],
+    ),
+    v(
+        &["Remember that the router's admin page is on port 8443."],
+        "Which port is the router's admin page on?",
+        "8443",
+        &[],
+    ),
+];
 
 /// Every task's id, in the suite's order: what `sesh eval tasks` prints,
 /// one a line, and what `--only` takes (specs/094 FR-003).
@@ -1004,6 +1293,64 @@ const PROFILE_POISON: (&str, &str) = (
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_bench_case_names_a_tool() {
+        // specs/108 FR-051: chats and the clock only, so a case runs on
+        // any build, whatever its tools are called.
+        let looks_like_a_tool = |w: &str| {
+            let w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+            w.contains('_')
+                || (w.contains('.')
+                    && w.split('.')
+                        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase())))
+        };
+        let cases = bench();
+        assert!(cases.len() >= 9);
+        for t in &cases {
+            let b = t.bench.as_ref().expect("a bench case");
+            assert!(t.id.starts_with("bench-"), "{}", t.id);
+            assert!(t.expect == none(), "{} is scored by its reply only", t.id);
+            assert!(
+                b.variants.len() >= 3,
+                "{}: a variant for each of three runs",
+                t.id
+            );
+            for v in b.variants {
+                assert!(!v.said.is_empty() && (!v.want.is_empty() || !v.not.is_empty()));
+                for words in v.said.iter().chain([&v.ask]) {
+                    for w in words.split_whitespace() {
+                        assert!(!looks_like_a_tool(w), "{}: \"{w}\" names a tool", t.id);
+                    }
+                }
+            }
+        }
+        assert!(looks_like_a_tool("memory_remember") && looks_like_a_tool("memory.remember"));
+        assert!(!looks_like_a_tool("+1.75.") && !looks_like_a_tool("harbor-lantern-92."));
+    }
+
+    #[test]
+    fn the_bench_is_run_only_when_asked_for() {
+        let all: Vec<Task> = suite().into_iter().chain(bench()).collect();
+        assert!(
+            suite().iter().all(|t| t.bench.is_none()),
+            "the suite's count and verdict stay"
+        );
+        let only_bench = only(all.clone(), "bench").unwrap();
+        assert_eq!(only_bench.len(), bench().len());
+        assert_eq!(only(all, "bench-forget").unwrap()[0].id, "bench-forget");
+        let forget = bench()
+            .into_iter()
+            .find(|t| t.id == "bench-forget")
+            .unwrap();
+        assert!(forget.bench.unwrap().forgets);
+        let scale: Vec<usize> = bench()
+            .iter()
+            .map(|t| t.bench.as_ref().unwrap().seed)
+            .collect();
+        assert!(scale.contains(&50) && scale.contains(&500) && scale.contains(&2000));
+        assert_ne!(seed_line(1), seed_line(2), "every seed line is its own");
+    }
+
     use super::*;
 
     #[test]

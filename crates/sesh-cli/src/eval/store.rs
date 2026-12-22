@@ -2,6 +2,7 @@
 //! `$SESH_DATA_DIR/evals/<Run.id>/run.json` and `transcripts/<task>.json`,
 //! directories 0700 and files 0600, never in the repository.
 
+use super::measure::{self, ALL, ChatMeasure, RunMeasures};
 use super::score::TaskResult;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct Run {
     pub total: usize,
     pub verdict: bool,
     pub complete: bool,
+    /// What the run measured beside what it scored (specs/108 FR-052,
+    /// FR-053): numbers for comparing, never a pass or a fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measures: Option<RunMeasures>,
 }
 
 impl Run {
@@ -222,6 +227,7 @@ pub fn compare(a: &Run, b: &Run) -> Result<Vec<String>> {
         };
         out.push(format!("{t}  {}  {}{star}", cell(pa, sa), cell(pb, sb)));
     }
+    out.extend(measures_table(a, b));
     if changed
         && a.model == b.model
         && a.server == b.server
@@ -238,6 +244,13 @@ pub fn compare(a: &Run, b: &Run) -> Result<Vec<String>> {
 /// A long task's spread: how many of its runs passed, "2/3". None for
 /// a task run once by its nature.
 fn spread_words(r: &TaskResult) -> Option<String> {
+    if !r.bench.is_empty() {
+        return Some(format!(
+            "{}/{}",
+            r.bench.iter().filter(|b| b.passed).count(),
+            r.bench.len()
+        ));
+    }
     (!r.long.is_empty()).then(|| {
         format!(
             "{}/{}",
@@ -245,6 +258,284 @@ fn spread_words(r: &TaskResult) -> Option<String> {
             r.long.len()
         )
     })
+}
+
+/// The measures of two runs side by side, with the difference (specs/108
+/// FR-056, contracts/benchmark.md): numbers only, nothing passes or
+/// fails. Empty when neither run has measures.
+pub fn measures_table(a: &Run, b: &Run) -> Vec<String> {
+    if a.measures.is_none() && b.measures.is_none() {
+        return vec![];
+    }
+    let name = |r: &Run| match r.measures.as_ref().and_then(|m| m.label.clone()) {
+        Some(l) => format!("{l} ({})", r.id),
+        None => r.id.clone(),
+    };
+    let mut rows: Vec<[String; 4]> = vec![["measure".into(), name(a), name(b), "change".into()]];
+    let recall = |r: &Run| -> Option<(usize, usize)> {
+        let runs: Vec<_> = r.results.iter().flat_map(|t| t.bench.iter()).collect();
+        (!runs.is_empty()).then(|| (runs.iter().filter(|b| b.passed).count(), runs.len()))
+    };
+    if recall(a).is_some() || recall(b).is_some() {
+        let words =
+            |x: Option<(usize, usize)>| x.map_or("-".to_string(), |(p, n)| format!("{p}/{n}"));
+        let diff = match (recall(a), recall(b)) {
+            (Some((p, _)), Some((q, _))) => format!("{:+}", q as i64 - p as i64),
+            _ => "-".into(),
+        };
+        rows.push([
+            "bench runs passed".into(),
+            words(recall(a)),
+            words(recall(b)),
+            diff,
+        ]);
+    }
+    let tasks = |r: &Run| {
+        let t: Vec<_> = r.results.iter().filter(|t| t.bench.is_empty()).collect();
+        (!t.is_empty()).then(|| t.iter().filter(|t| t.passed).count() as f64)
+    };
+    push_row(
+        &mut rows,
+        "other tasks passed",
+        tasks(a),
+        tasks(b),
+        Unit::Count,
+    );
+    let chats = |r: &Run| -> Vec<ChatMeasure> {
+        r.results
+            .iter()
+            .flat_map(|t| t.chats.iter().cloned())
+            .collect()
+    };
+    let of = |r: &Run, f: &dyn Fn(&ChatMeasure) -> Option<f64>, p: f64| {
+        let xs: Vec<f64> = chats(r).iter().filter_map(f).collect();
+        measure::percentile(&xs, p)
+    };
+    let pre = |c: &ChatMeasure| Some(c.pre_chars as f64);
+    let start = |c: &ChatMeasure| Some(c.start_ms as f64);
+    let tokens = |c: &ChatMeasure| c.prompt_tokens.map(|t| t as f64);
+    let secs = |c: &ChatMeasure| Some(c.seconds);
+    push_row(
+        &mut rows,
+        "notes before a turn, median chars",
+        of(a, &pre, 50.0),
+        of(b, &pre, 50.0),
+        Unit::Count,
+    );
+    push_row(
+        &mut rows,
+        "first prompt, median tokens",
+        of(a, &tokens, 50.0),
+        of(b, &tokens, 50.0),
+        Unit::Count,
+    );
+    push_row(
+        &mut rows,
+        "chat start, median ms",
+        of(a, &start, 50.0),
+        of(b, &start, 50.0),
+        Unit::Ms,
+    );
+    push_row(
+        &mut rows,
+        "chat start, p95 ms",
+        of(a, &start, 95.0),
+        of(b, &start, 95.0),
+        Unit::Ms,
+    );
+    push_row(
+        &mut rows,
+        "chat, median s",
+        of(a, &secs, 50.0),
+        of(b, &secs, 50.0),
+        Unit::Secs,
+    );
+    let calls = |r: &Run| {
+        let c = chats(r);
+        (!c.is_empty()).then(|| c.iter().map(|c| c.calls as f64).sum())
+    };
+    push_row(
+        &mut rows,
+        "tool calls, all chats",
+        calls(a),
+        calls(b),
+        Unit::Count,
+    );
+    let bench = |r: &Run, f: &dyn Fn(&super::score::BenchRun) -> Option<u64>, p: f64| {
+        let xs: Vec<f64> = r
+            .results
+            .iter()
+            .flat_map(|t| t.bench.iter())
+            .filter_map(|b| f(b).map(|x| x as f64))
+            .collect();
+        measure::percentile(&xs, p)
+    };
+    let seen = |b: &super::score::BenchRun| b.save_visible_ms;
+    let forget = |b: &super::score::BenchRun| b.forget_ms;
+    push_row(
+        &mut rows,
+        "saved to found, p95 ms",
+        bench(a, &seen, 95.0),
+        bench(b, &seen, 95.0),
+        Unit::Ms,
+    );
+    push_row(
+        &mut rows,
+        "forget chat, median ms",
+        bench(a, &forget, 50.0),
+        bench(b, &forget, 50.0),
+        Unit::Ms,
+    );
+    let store = |r: &Run| r.measures.as_ref().and_then(|m| m.store.clone());
+    push_row(
+        &mut rows,
+        "memory kept, bytes",
+        store(a).map(|s| s.bytes as f64),
+        store(b).map(|s| s.bytes as f64),
+        Unit::Count,
+    );
+    push_row(
+        &mut rows,
+        "memory kept, items",
+        store(a).map(|s| s.items as f64),
+        store(b).map(|s| s.items as f64),
+        Unit::Count,
+    );
+    let use_of = |r: &Run, service: &str| {
+        r.measures
+            .as_ref()
+            .and_then(|m| m.resources.iter().find(|c| c.service == service).cloned())
+    };
+    let services = |r: &Run| -> Vec<String> {
+        r.measures
+            .as_ref()
+            .map(|m| m.resources.iter().map(|c| c.service.clone()).collect())
+            .unwrap_or_default()
+    };
+    let mut names: Vec<String> = services(a);
+    for s in services(b) {
+        if !names.contains(&s) {
+            names.push(s);
+        }
+    }
+    names.sort_by_key(|s| s == ALL);
+    for s in &names {
+        let who = if s == ALL {
+            "all containers".to_string()
+        } else {
+            s.clone()
+        };
+        let (x, y) = (use_of(a, s), use_of(b, s));
+        push_row(
+            &mut rows,
+            &format!("RAM peak, {who}, MB"),
+            x.as_ref().map(|c| c.mem_peak_mb),
+            y.as_ref().map(|c| c.mem_peak_mb),
+            Unit::Mb,
+        );
+        if s == ALL {
+            push_row(
+                &mut rows,
+                "RAM median, all containers, MB",
+                x.as_ref().map(|c| c.mem_median_mb),
+                y.as_ref().map(|c| c.mem_median_mb),
+                Unit::Mb,
+            );
+        }
+        push_row(
+            &mut rows,
+            &format!("CPU, {who}, s"),
+            x.as_ref().map(|c| c.cpu_seconds),
+            y.as_ref().map(|c| c.cpu_seconds),
+            Unit::Secs,
+        );
+    }
+    let idle = |r: &Run| {
+        r.measures.as_ref().and_then(|m| {
+            m.household_idle
+                .iter()
+                .find(|c| c.service == ALL)
+                .map(|c| c.mem_peak_mb)
+        })
+    };
+    push_row(
+        &mut rows,
+        "RAM, household stack at rest, MB",
+        idle(a),
+        idle(b),
+        Unit::Mb,
+    );
+    let mut out = vec![
+        String::new(),
+        "measures (numbers only; nothing passes or fails)".into(),
+    ];
+    if let (Some(x), Some(y)) = (&a.measures, &b.measures)
+        && x.bench_version != y.bench_version
+    {
+        out.push(format!(
+            "note: bench versions differ ({} and {}); measures may not be comparable",
+            x.bench_version, y.bench_version
+        ));
+    }
+    let widths: Vec<usize> = (0..4)
+        .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
+        .collect();
+    for r in &rows {
+        let cells: Vec<String> = r
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!("{c:<w$}", w = widths[i]))
+            .collect();
+        out.push(cells.join("  ").trim_end().to_string());
+    }
+    out
+}
+
+fn push_row(rows: &mut Vec<[String; 4]>, what: &str, x: Option<f64>, y: Option<f64>, unit: Unit) {
+    if x.is_none() && y.is_none() {
+        return;
+    }
+    rows.push([
+        what.to_string(),
+        cell(x, unit),
+        cell(y, unit),
+        change(x, y, unit),
+    ]);
+}
+
+#[derive(Clone, Copy)]
+enum Unit {
+    Count,
+    Ms,
+    Secs,
+    Mb,
+}
+
+fn cell(x: Option<f64>, unit: Unit) -> String {
+    match (x, unit) {
+        (None, _) => "-".into(),
+        (Some(v), Unit::Count | Unit::Ms) => format!("{}", v.round() as i64),
+        (Some(v), Unit::Secs | Unit::Mb) => format!("{v:.1}"),
+    }
+}
+
+/// The difference, and as a share of the first where it has one.
+fn change(x: Option<f64>, y: Option<f64>, unit: Unit) -> String {
+    let (Some(x), Some(y)) = (x, y) else {
+        return "-".into();
+    };
+    let d = y - x;
+    let abs = match unit {
+        Unit::Count => format!("{:+}", d.round() as i64),
+        Unit::Ms => format!("{:+} ms", d.round() as i64),
+        Unit::Secs => format!("{d:+.1} s"),
+        Unit::Mb => format!("{d:+.1} MB"),
+    };
+    if x.abs() > f64::EPSILON {
+        format!("{abs} ({:+.1}%)", d / x * 100.0)
+    } else {
+        abs
+    }
 }
 
 /// What the harness saw of each run of a long task (specs/093 FR-057,
@@ -385,6 +676,8 @@ mod tests {
             calls: vec![],
             answer: "a".into(),
             long: vec![],
+            chats: vec![],
+            bench: vec![],
         }
     }
 
@@ -403,6 +696,7 @@ mod tests {
             total: 0,
             verdict: false,
             complete: true,
+            measures: None,
         };
         r.tally(2);
         r
@@ -453,6 +747,158 @@ mod tests {
         let ids: Vec<_> = list(&dir).unwrap().into_iter().map(|r| r.id).collect();
         assert_eq!(ids, vec![b.id.clone(), a.id.clone()]);
         assert!(list_lines(&list(&dir).unwrap())[0].contains("1/2"));
+    }
+
+    fn measured(id: &str, label: &str, pre: usize, gateway_mb: f64, all_mb: f64) -> Run {
+        use crate::eval::measure::{ContainerUse, StoreSize};
+        use crate::eval::score::BenchRun;
+        let mut t = result("bench-recall-1d", true);
+        t.bench = vec![
+            BenchRun {
+                passed: true,
+                save_visible_ms: Some(40),
+                ..BenchRun::default()
+            },
+            BenchRun {
+                passed: id == "b",
+                ..BenchRun::default()
+            },
+        ];
+        t.chats = vec![ChatMeasure {
+            pre_chars: pre,
+            start_ms: 30,
+            prompt_tokens: Some(1200),
+            seconds: 2.0,
+            calls: 1,
+        }];
+        let mut r = run(id, vec![t, result("forecast", true)]);
+        r.measures = Some(RunMeasures {
+            bench_version: 1,
+            label: Some(label.into()),
+            gateway_image: None,
+            resources: vec![
+                ContainerUse {
+                    service: "gateway".into(),
+                    mem_peak_mb: gateway_mb,
+                    mem_median_mb: gateway_mb - 10.0,
+                    cpu_seconds: 3.0,
+                    samples: 10,
+                },
+                ContainerUse {
+                    service: ALL.into(),
+                    mem_peak_mb: all_mb,
+                    mem_median_mb: all_mb - 100.0,
+                    cpu_seconds: 20.0,
+                    samples: 10,
+                },
+            ],
+            household_idle: vec![],
+            store: Some(StoreSize {
+                bytes: 900,
+                items: 3,
+            }),
+        });
+        r
+    }
+
+    #[test]
+    fn compare_prints_each_measure_with_both_values_and_the_difference() {
+        let a = measured("a", "main", 2000, 110.0, 1800.0);
+        let b = measured("b", "folders", 2500, 130.0, 1890.0);
+        let lines = compare(&a, &b).unwrap();
+        let has = |want: &[&str]| lines.iter().any(|l| want.iter().all(|w| l.contains(w)));
+        assert!(
+            has(&["measure", "main (a)", "folders (b)", "change"]),
+            "{lines:#?}"
+        );
+        assert!(
+            has(&["bench runs passed", "1/2", "2/2", "+1"]),
+            "{lines:#?}"
+        );
+        assert!(
+            has(&["notes before a turn", "2000", "2500", "+500 (+25.0%)"]),
+            "{lines:#?}"
+        );
+        assert!(has(&["first prompt", "1200", "1200", "+0"]), "{lines:#?}");
+        assert!(has(&["memory kept, bytes", "900"]), "{lines:#?}");
+        assert!(
+            lines.iter().any(|l| l.contains("nothing passes or fails")),
+            "numbers only: {lines:#?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains("missed") || l.contains("bar")),
+            "no bars (the owner, 2026-12-22): {lines:#?}"
+        );
+    }
+
+    #[test]
+    fn compare_shows_memory_per_container_and_in_total() {
+        let a = measured("a", "main", 2000, 110.0, 1800.0);
+        let b = measured("b", "folders", 2000, 130.0, 1890.0);
+        let lines = compare(&a, &b).unwrap();
+        let has = |want: &[&str]| lines.iter().any(|l| want.iter().all(|w| l.contains(w)));
+        assert!(
+            has(&["RAM peak, gateway, MB", "110.0", "130.0", "+20.0 MB"]),
+            "{lines:#?}"
+        );
+        assert!(
+            has(&[
+                "RAM peak, all containers, MB",
+                "1800.0",
+                "1890.0",
+                "+90.0 MB (+5.0%)"
+            ]),
+            "{lines:#?}"
+        );
+        assert!(
+            has(&["RAM median, all containers, MB", "1700.0", "1790.0"]),
+            "{lines:#?}"
+        );
+        assert!(
+            has(&["CPU, all containers, s", "20.0", "20.0"]),
+            "{lines:#?}"
+        );
+        let gw = lines
+            .iter()
+            .position(|l| l.contains("RAM peak, gateway"))
+            .unwrap();
+        let all = lines
+            .iter()
+            .position(|l| l.contains("RAM peak, all"))
+            .unwrap();
+        assert!(gw < all, "each container, then all of them");
+        let mut old = b.clone();
+        old.measures.as_mut().unwrap().bench_version = 2;
+        assert!(
+            compare(&a, &old)
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("bench versions differ"))
+        );
+        assert!(
+            measures_table(&run("x", vec![]), &run("y", vec![])).is_empty(),
+            "runs from before the bench print no table"
+        );
+    }
+
+    #[test]
+    fn a_run_keeps_its_measures_label_and_bench_version() {
+        let r = measured("a", "main", 2000, 110.0, 1800.0);
+        let back: Run = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+        let m = back.measures.unwrap();
+        assert_eq!((m.bench_version, m.label.as_deref()), (1, Some("main")));
+        // A run saved before measures still reads.
+        let mut old = serde_json::to_value(run("x", vec![result("forecast", true)])).unwrap();
+        old.as_object_mut().unwrap().remove("measures");
+        assert!(
+            serde_json::from_value::<Run>(old)
+                .unwrap()
+                .measures
+                .is_none()
+        );
     }
 
     #[test]

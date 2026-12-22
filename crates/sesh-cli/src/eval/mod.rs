@@ -13,7 +13,9 @@
 //! `/admin/test/chat`), gets the context the relay would add, and ends
 //! the chat with the task.
 
+pub mod bench;
 pub mod long;
+pub mod measure;
 pub mod run_loop;
 pub mod score;
 pub mod store;
@@ -38,6 +40,9 @@ use suite::{Limits, SUITE_VERSION};
 
 pub const EVAL_COMPOSE: &str = include_str!("../../../../deploy/eval/compose.yaml");
 pub const EVAL_PROJECT: &str = "sesh-eval";
+/// The household stack's Compose project, whose containers' memory at
+/// rest a run notes (specs/108 FR-053).
+const HOUSEHOLD_PROJECT: &str = "sesh";
 pub const EVAL_PORT: u16 = 7100;
 pub const EVAL_APPROVALS_PORT: u16 = 7102;
 /// The eval gateway's admin listener (specs/017, ADR 0024).
@@ -136,9 +141,12 @@ pub struct Options {
     /// Run only these: `long` for the long tasks, or one task's id
     /// (`sesh eval --only`; specs/093 FR-065).
     pub only: Option<String>,
-    /// How often each long task is run (`sesh eval --times`; three when
-    /// not given, specs/093 FR-057).
+    /// How often each long task and bench case is run (`sesh eval
+    /// --times`; three when not given, specs/093 FR-057, specs/108).
     pub times: Option<u32>,
+    /// The operator's own name for the run, kept with its measures and
+    /// shown by `compare` (`sesh eval --label main`; specs/108).
+    pub label: Option<String>,
 }
 
 /// The tasks a run plays: the whole suite, or what `--only` names. A
@@ -147,8 +155,12 @@ pub fn chosen(only: Option<&str>) -> Result<Vec<suite::Task>> {
     let Some(name) = only else {
         return Ok(suite::suite());
     };
-    suite::only(suite::suite(), name).with_context(|| {
-        format!("no task named {name}; give one task's id, or `long` for the long tasks")
+    let mut all = suite::suite();
+    all.extend(suite::bench());
+    suite::only(all, name).with_context(|| {
+        format!(
+            "no task named {name}; give one task's id, `long` for the long tasks or `bench` for the bench"
+        )
     })
 }
 
@@ -1341,6 +1353,19 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     )?;
     let compose = eval_compose_with(dir, Some(&prepared));
     let approver = Approver::new(&prepared.ntfy_person_pw, &prepared.admin_token);
+    // The household stack's memory at rest, before the eval's own stack
+    // starts beside it (specs/108 FR-053): nothing if it isn't up. Only
+    // Docker's counters for its project are read; nothing is written.
+    let household = DockerCompose {
+        project: HOUSEHOLD_PROJECT.into(),
+        files: vec![],
+        env_file: dir.join(secrets::FILE_NAME),
+        vars: vec![],
+    };
+    let household_idle = household
+        .stats()
+        .map(|s| measure::snapshot(&s))
+        .unwrap_or_default();
     // What is never saved: shared with Ctrl-C's handler, and joined by
     // the own router's keys once they are made.
     let redact = Arc::new(Mutex::new(secrets.values()));
@@ -1367,6 +1392,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             total: tasks.len(),
             verdict: false,
             complete: false,
+            measures: None,
         },
         transcripts: vec![],
     }));
@@ -1455,7 +1481,65 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     };
 
     let (_, mut after) = read_audit(compose, 0)?;
+    // Each container's memory and CPU while the tasks run (specs/108
+    // FR-053, FR-054): Docker's counters, through the Compose seam.
+    let sampled = eval_compose_with(dir, Some(&prepared));
+    let sampler = measure::Sampler::start(measure::EVERY, move || sampled.stats());
+    // Lines of memory the bench has seeded so far: cases share the
+    // person's memory, so each seeds only what is missing (FR-055).
+    let mut seeded = 0usize;
     for task in &tasks {
+        // A bench case is played through chats and the clock, run more
+        // than once, each run its own variant (specs/108 FR-050, FR-051).
+        if let Some(b) = &task.bench {
+            let cx = long::Ctx {
+                http: &http,
+                admin_token: &prepared.admin_token,
+                compose,
+                chat: &chat,
+                mcp: &mcp,
+                alias: &alias,
+                tools: &tools,
+                system: &system,
+                approver: &approver,
+            };
+            if b.seed > seeded {
+                bench::seed(&cx, seeded, b.seed)
+                    .with_context(|| format!("{}'s memory to start with", task.id))?;
+                seeded = b.seed;
+            }
+            let mut runs = vec![];
+            let mut messages = vec![];
+            for i in 0..times {
+                let (r, m) = bench::play(&cx, task, &limits(&task.limits, opts), i as usize)
+                    .with_context(|| format!("{}, run {}", task.id, i + 1))?;
+                if times > 1 {
+                    messages.push(
+                        json!({"role": "harness", "content": format!("run {} of {times}", i + 1)}),
+                    );
+                }
+                messages.extend(m);
+                runs.push(r);
+            }
+            after = read_audit(compose, after)?.1;
+            approver.take_mismatches();
+            let Some(result) = score::spread(runs) else {
+                continue;
+            };
+            if !opts.json {
+                println!("{}", result_line(&result));
+            }
+            let transcript = json!({
+                "untrusted": true,
+                "task": task.id,
+                "messages": messages,
+                "audit": [],
+            });
+            let mut p = partial.locked();
+            p.transcripts.push((task.id.to_string(), transcript));
+            p.run.results.push(result);
+            continue;
+        }
         // A long task is followed past its first run, and run more than
         // once: its result is the spread (specs/093 FR-057).
         if task.long.is_some() {
@@ -1528,7 +1612,9 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         // (the owner's profile, what is recalled for the message).
         // As the runtime does (specs/071), the notes open the user's
         // turn, as data: they never join the system text.
+        let began = std::time::Instant::now();
         let (run, context) = start_chat(&http, &prepared.admin_token, &task.prompt)?;
+        let start_ms = began.elapsed().as_millis() as u64;
         let prompt = run_loop::opened(
             Some(&run_loop::eval_now()),
             context.as_deref(),
@@ -1582,6 +1668,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         calls.retain(|e| e.actor != "operator");
         let mut result = score::score(task, &outcome, &calls);
         score::add_reasons(&mut result, approver.take_mismatches());
+        result.chats = vec![bench::measured(start_ms, context.as_deref(), &outcome)];
         if !opts.json {
             println!("{}", result_line(&result));
         }
@@ -1596,7 +1683,16 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         p.run.results.push(result);
     }
 
+    let resources = sampler.finish();
     let mut p = partial.locked();
+    p.run.measures = Some(measure::RunMeasures {
+        bench_version: measure::BENCH_VERSION,
+        label: opts.label.clone(),
+        gateway_image: compose.image_id(&compose.gateway_image()),
+        resources,
+        household_idle,
+        store: bench::store_size(compose),
+    });
     p.run.complete = true;
     p.run.tally(tasks.len());
     let saved = store::save(dir, &p.run, &p.transcripts, &redact.locked())?;
@@ -1965,6 +2061,8 @@ mod tests {
             calls: vec![],
             answer: String::new(),
             long: vec![],
+            chats: vec![],
+            bench: vec![],
         };
         assert_eq!(
             result_line(&r),
