@@ -1,9 +1,10 @@
 //! files' statements, through `cx.rows` only: the owner is the
-//! transaction's, never named here.
+//! transaction's, never named here. sesh keeps every file's bytes
+//! (`files_bytes`, specs/106 FR-001).
 
 use crate::core::cx::Refusal;
 use crate::core::data::{self, Rows};
-use crate::core::refs::Stored;
+use crate::core::seams::converter::Facts;
 
 /// Where a file came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,9 +28,12 @@ impl Origin {
 }
 
 /// Whether a file has been read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum State {
+    #[default]
     Waiting,
+    /// A PDF with pages left to read; what is read so far is readable.
+    Reading,
     Read,
     /// It can't be read; `why` says so. It is still a file.
     Unread,
@@ -39,6 +43,7 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             State::Waiting => "waiting",
+            State::Reading => "reading",
             State::Read => "read",
             State::Unread => "unread",
         }
@@ -46,6 +51,7 @@ impl State {
 
     fn of(s: &str) -> State {
         match s {
+            "reading" => State::Reading,
             "read" => State::Read,
             "unread" => State::Unread,
             _ => State::Waiting,
@@ -54,24 +60,33 @@ impl State {
 }
 
 /// What the gateway keeps about one file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Entry {
     pub id: String,
-    pub stored: String,
+    /// The chat app's id for its copy there, if it has one.
+    pub stored: Option<String>,
     pub name: String,
     pub kind: String,
     pub size: i64,
+    pub sha256: String,
     pub origin: String,
     pub state: State,
     pub why: String,
     pub description: String,
     pub subjects: String,
     pub body: String,
+    pub pages: Option<i32>,
+    pub pages_read: i32,
+    pub kept: bool,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub facts: Facts,
     pub created_at: i64,
 }
 
-const COLUMNS: &str =
-    "id, stored, name, kind, size, origin, state, why, description, subjects, body, created_at";
+const COLUMNS: &str = "id, stored, name, kind, size, sha256, origin, state, why, description, \
+     subjects, body, pages, pages_read, kept, title, tags, taken, zone, camera, width, height, \
+     lat, lon, author, created_at";
 
 fn entry(r: &data::Row) -> Result<Entry, data::Error> {
     Ok(Entry {
@@ -80,12 +95,30 @@ fn entry(r: &data::Row) -> Result<Entry, data::Error> {
         name: data::col(r, "name")?,
         kind: data::col(r, "kind")?,
         size: data::col(r, "size")?,
+        sha256: data::col(r, "sha256")?,
         origin: data::col(r, "origin")?,
         state: State::of(&data::col::<String>(r, "state")?),
         why: data::col(r, "why")?,
         description: data::col(r, "description")?,
         subjects: data::col(r, "subjects")?,
         body: data::col(r, "body")?,
+        pages: data::col(r, "pages")?,
+        pages_read: data::col(r, "pages_read")?,
+        kept: data::col(r, "kept")?,
+        title: data::col(r, "title")?,
+        tags: data::col(r, "tags")?,
+        facts: Facts {
+            taken: data::col(r, "taken")?,
+            zone: data::col(r, "zone")?,
+            camera: data::col(r, "camera")?,
+            width: data::col(r, "width")?,
+            height: data::col(r, "height")?,
+            lat: data::col(r, "lat")?,
+            lon: data::col(r, "lon")?,
+            created: None,
+            created_zone: None,
+            author: data::col(r, "author")?,
+        },
         created_at: data::col(r, "created_at")?,
     })
 }
@@ -105,8 +138,17 @@ fn new_id() -> Result<String, Refusal> {
         })
 }
 
-fn cut(s: &str, chars: usize) -> String {
+pub fn cut(s: &str, chars: usize) -> String {
     s.chars().take(chars).collect()
+}
+
+/// The SHA-256 of `b`, in hex.
+pub fn sha256(b: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 /// The owner's entry with this id, if there is one.
@@ -122,7 +164,7 @@ pub async fn get(rows: &Rows<'_>, id: &str) -> Result<Option<Entry>, Refusal> {
         .transpose()?)
 }
 
-/// The owner's entry for the stored file `stored`, if there is one.
+/// The owner's entry for the chat app's file `stored`, if there is one.
 pub async fn by_stored(rows: &Rows<'_>, stored: &str) -> Result<Option<Entry>, Refusal> {
     let q = format!("SELECT {COLUMNS} FROM files WHERE stored = $1");
     Ok(rows
@@ -143,10 +185,22 @@ pub async fn all(rows: &Rows<'_>) -> Result<Vec<Entry>, Refusal> {
         .collect::<Result<_, _>>()?)
 }
 
-/// The owner's entries made before `cutoff`, oldest first, at most `n`.
+/// How many entries the owner has.
+pub async fn count(rows: &Rows<'_>) -> Result<i64, Refusal> {
+    Ok(data::col(
+        &rows
+            .query_one("SELECT count(*) AS n FROM files", &[])
+            .await?,
+        "n",
+    )?)
+}
+
+/// The owner's entries made before `cutoff` and not kept, oldest first,
+/// at most `n`.
 pub async fn older_than(rows: &Rows<'_>, cutoff: i64, n: i64) -> Result<Vec<Entry>, Refusal> {
     let q = format!(
-        "SELECT {COLUMNS} FROM files WHERE created_at < $1 ORDER BY created_at, seq LIMIT $2"
+        "SELECT {COLUMNS} FROM files WHERE created_at < $1 AND NOT kept \
+         ORDER BY created_at, seq LIMIT $2"
     );
     Ok(rows
         .query(&q, &[&cutoff, &n])
@@ -156,82 +210,167 @@ pub async fn older_than(rows: &Rows<'_>, cutoff: i64, n: i64) -> Result<Vec<Entr
         .collect::<Result<_, _>>()?)
 }
 
-/// The owner's entry for a stored file, made if there is none yet (waiting
-/// to be read, unless its text is given). `None` when the owner holds
-/// `max` entries already.
-pub async fn ensure(
+/// A new file to enter.
+pub struct New<'b> {
+    /// The chat app's copy, if it has one.
+    pub stored: Option<&'b str>,
+    pub name: &'b str,
+    pub kind: &'b str,
+    pub size: i64,
+    pub origin: Origin,
+    /// Its bytes, when the gateway has them already; a chat file's are
+    /// copied in later (`copy`).
+    pub bytes: Option<&'b [u8]>,
+    /// Why it isn't read, decided before it is entered.
+    pub unread: Option<&'b str>,
+}
+
+/// Enters a file, waiting to be read (or unread, with `why`); `None`
+/// when the owner holds `max` entries already. A chat file already
+/// entered is that entry.
+pub async fn add(
     rows: &Rows<'_>,
-    f: &Stored,
-    origin: Origin,
-    text: Option<&str>,
+    f: New<'_>,
     now: i64,
     max: i64,
 ) -> Result<Option<(Entry, bool)>, Refusal> {
-    if let Some(e) = by_stored(rows, &f.id).await? {
+    if let Some(stored) = f.stored
+        && let Some(e) = by_stored(rows, stored).await?
+    {
         return Ok(Some((e, false)));
     }
-    let n: i64 = data::col(
-        &rows
-            .query_one("SELECT count(*) AS n FROM files", &[])
-            .await?,
-        "n",
-    )?;
-    if n >= max {
+    if count(rows).await? >= max {
         return Ok(None);
     }
     let id = new_id()?;
-    let state = if text.is_some() {
-        State::Read
-    } else {
-        State::Waiting
+    let (state, why) = match f.unread {
+        Some(why) => (State::Unread, why),
+        None => (State::Waiting, ""),
     };
+    let size = f.bytes.map(|b| b.len() as i64).unwrap_or(f.size).max(0);
+    let sha = f.bytes.map(sha256).unwrap_or_default();
     rows.execute(
-        "INSERT INTO files (id, stored, name, kind, size, origin, state, body, created_at, read_at) \
+        "INSERT INTO files (id, stored, name, kind, size, sha256, origin, state, why, created_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (owner, stored) DO NOTHING",
         &[
             &id,
-            &f.id,
-            &cut(&f.name, 300),
-            &cut(&f.mime, 200),
-            &f.size.max(0),
-            &origin.as_str(),
+            &f.stored,
+            &cut(f.name, 300),
+            &cut(f.kind, 200),
+            &size,
+            &sha,
+            &f.origin.as_str(),
             &state.as_str(),
-            &text.unwrap_or(""),
+            &why,
             &now,
-            &text.map(|_| now),
         ],
     )
     .await?;
-    Ok(by_stored(rows, &f.id).await?.map(|e| (e, true)))
+    if let Some(b) = f.bytes {
+        put_bytes(rows, &id, b).await?;
+    }
+    Ok(get(rows, &id).await?.map(|e| (e, true)))
 }
 
-/// Records what reading a file gave, or why it couldn't be read.
-pub async fn finish(
-    rows: &Rows<'_>,
-    id: &str,
-    state: State,
-    why: &str,
-    r: &super::read::Reading,
-    now: i64,
-) -> Result<(), Refusal> {
+/// Keeps `bytes` as the file's own.
+pub async fn put_bytes(rows: &Rows<'_>, id: &str, bytes: &[u8]) -> Result<(), Refusal> {
     rows.execute(
-        "UPDATE files SET state = $2, why = $3, description = $4, subjects = $5, body = $6, \
-         read_at = $7 WHERE id = $1",
-        &[
-            &id,
-            &state.as_str(),
-            &why,
-            &cut(&r.description, 400),
-            &cut(&r.subjects, 400),
-            &r.body,
-            &now,
-        ],
+        "INSERT INTO files_bytes (id, bytes) VALUES ($1, $2) \
+         ON CONFLICT (id) DO UPDATE SET bytes = EXCLUDED.bytes",
+        &[&id, &bytes],
+    )
+    .await?;
+    rows.execute(
+        "UPDATE files SET size = $2, sha256 = $3 WHERE id = $1",
+        &[&id, &(bytes.len() as i64), &sha256(bytes)],
     )
     .await?;
     Ok(())
 }
 
-/// Removes the owner's entry; whether there was one.
+/// The file's bytes, if sesh has them yet.
+pub async fn bytes(rows: &Rows<'_>, id: &str) -> Result<Option<Vec<u8>>, Refusal> {
+    Ok(rows
+        .query_opt("SELECT bytes FROM files_bytes WHERE id = $1", &[&id])
+        .await?
+        .map(|r| data::col(&r, "bytes"))
+        .transpose()?)
+}
+
+/// Records the chat app's copy of a file.
+pub async fn set_stored(rows: &Rows<'_>, id: &str, stored: &str) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE files SET stored = $2 WHERE id = $1",
+        &[&id, &stored],
+    )
+    .await?;
+    Ok(())
+}
+
+/// What one reading (or one batch of a PDF) gave.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Progress {
+    pub state: Option<State>,
+    pub why: String,
+    pub description: Option<String>,
+    pub subjects: Option<String>,
+    pub body: String,
+    pub pages: Option<i32>,
+    pub pages_read: i32,
+    pub facts: Option<Facts>,
+}
+
+/// Records a reading: its state, words and, on the first batch, its
+/// facts.
+pub async fn record(rows: &Rows<'_>, id: &str, p: &Progress, now: i64) -> Result<(), Refusal> {
+    let state = p.state.unwrap_or(State::Read);
+    rows.execute(
+        "UPDATE files SET state = $2, why = $3, \
+           description = COALESCE($4, description), subjects = COALESCE($5, subjects), \
+           body = $6, pages = $7, pages_read = $8, read_at = $9 WHERE id = $1",
+        &[
+            &id,
+            &state.as_str(),
+            &p.why,
+            &p.description.as_deref().map(|d| cut(d, 400)),
+            &p.subjects.as_deref().map(|s| cut(s, 400)),
+            &p.body,
+            &p.pages,
+            &p.pages_read,
+            &now,
+        ],
+    )
+    .await?;
+    if let Some(f) = &p.facts {
+        let taken = f.taken.as_ref().or(f.created.as_ref());
+        let zone = if f.taken.is_some() {
+            f.zone.as_ref()
+        } else {
+            f.created_zone.as_ref()
+        };
+        rows.execute(
+            "UPDATE files SET taken = $2, zone = $3, camera = $4, width = $5, height = $6, \
+               lat = $7, lon = $8, author = $9 WHERE id = $1",
+            &[
+                &id, &taken, &zone, &f.camera, &f.width, &f.height, &f.lat, &f.lon, &f.author,
+            ],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Marks a file kept, with its title and tags.
+pub async fn keep(rows: &Rows<'_>, id: &str, title: &str, tags: &[String]) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE files SET kept = true, title = $2, tags = $3 WHERE id = $1",
+        &[&id, &cut(title, 120), &tags],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Removes the owner's entry and its bytes; whether there was one.
 pub async fn remove(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
     Ok(rows
         .execute("DELETE FROM files WHERE id = $1", &[&id])
@@ -239,7 +378,7 @@ pub async fn remove(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
         > 0)
 }
 
-/// How many writes, makes and hand-overs `run` has made.
+/// How many writes, makes, hand-overs and keeps `run` has made.
 pub async fn uses(rows: &Rows<'_>, run: i64) -> Result<i64, Refusal> {
     Ok(data::col(
         &rows
@@ -252,7 +391,7 @@ pub async fn uses(rows: &Rows<'_>, run: i64) -> Result<i64, Refusal> {
     )?)
 }
 
-/// Counts one write, make or hand-over of `run`'s.
+/// Counts one write, make, hand-over or keep of `run`'s.
 pub async fn used(rows: &Rows<'_>, run: i64, now: i64) -> Result<(), Refusal> {
     rows.execute(
         "INSERT INTO files_uses (run, at) VALUES ($1, $2)",

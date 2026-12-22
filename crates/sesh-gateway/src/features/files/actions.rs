@@ -1,11 +1,13 @@
 //! files' handlers, one per action, and its hooks. The owner is the
-//! kernel's; every call to the person's stored files is made before
-//! anything is written.
+//! kernel's; every outside call (the chat app, another feature's file,
+//! the converter) is made before anything is written. sesh keeps every
+//! file's bytes (specs/106): the chat app is where a file comes in, and
+//! where a handed-over one is shown.
 
 use super::out::{self, Make};
 use super::read::{self, Reading};
-use super::store::{self, Entry, Origin, State};
-use super::{READ, block, limits, line};
+use super::store::{self, Entry, New, Origin, State};
+use super::{COPY, READ, block, limits, line};
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Actor, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{Turn, Words};
@@ -61,6 +63,23 @@ pub struct Give {
     pub reference: Option<String>,
 }
 
+/// `keep`'s arguments: a file, by id or reference, and how to find it.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Keep {
+    #[schemars(length(min = 1, max = 64))]
+    pub id: Option<String>,
+    #[serde(rename = "ref")]
+    #[schemars(length(min = 1, max = 64))]
+    pub reference: Option<String>,
+    /// A title to find it by.
+    #[schemars(length(max = 120))]
+    pub title: Option<String>,
+    /// Up to 10 short tags.
+    #[schemars(length(max = 10))]
+    pub tags: Option<Vec<String>>,
+}
+
 /// `remove`'s arguments.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -81,17 +100,19 @@ const GONE: &str = "deleted by the person: it is no longer one of their files";
 const FULL: Words =
     Words::new("This person has too many files; some must be deleted first. Nothing was done.");
 const PER_RUN: &str =
-    "At most {} files are written, made or handed over in one run; nothing was done.";
+    "At most {} files are written, made, handed over or kept in one run; nothing was done.";
 const TOO_BIG: &str = "A written file is at most {} bytes; nothing was made.";
 const NO_TEXT: Words = Words::new("A file needs some text; nothing was made.");
 const ONE_OF: Words = Words::new("Name one file: its id, or a reference another tool gave.");
 const UNKNOWN_REF: Words =
-    Words::new("That file reference is unknown or has expired; nothing was handed over.");
+    Words::new("That file reference is unknown or has expired; nothing was done.");
 const TOO_LARGE_PASS: Words =
-    Words::new("The file is larger than sesh passes on; nothing was handed over.");
+    Words::new("The file is larger than sesh keeps or passes on; nothing was done.");
 const ONE_OR_ALL: Words = Words::new("Name one file by its id, or all of them; not both.");
+const NOT_YET: Words =
+    Words::new("The file is still being copied into sesh; try again in a moment.");
 
-/// A stored file that couldn't be reached, as a refusal.
+/// A file in the chat app that couldn't be reached, as a refusal.
 fn unreachable(e: ShelfError) -> Refusal {
     match e {
         ShelfError::Gone => Refusal::NotFound,
@@ -100,8 +121,18 @@ fn unreachable(e: ShelfError) -> Refusal {
     }
 }
 
-/// An entry as an agent gets it; for the operator, no name, description
-/// or subjects (L-CNT-014).
+/// When a file was taken or made, as an agent reads it: with its zone,
+/// or marked as local time when it has none.
+fn when(e: &Entry) -> Option<String> {
+    let t = e.facts.taken.as_ref()?;
+    Some(match &e.facts.zone {
+        Some(z) => format!("{t}{z}"),
+        None => format!("{t} (local time, no zone)"),
+    })
+}
+
+/// An entry as an agent gets it; for the operator, no name, description,
+/// subjects, title, tags or facts (L-CNT-014). Never a place.
 fn summary(e: &Entry, names: bool) -> Value {
     let mut v = json!({
         "id": e.id,
@@ -109,9 +140,33 @@ fn summary(e: &Entry, names: bool) -> Value {
         "size": e.size,
         "from": e.origin,
         "read": e.state == State::Read,
+        "kept": e.kept,
     });
     if names {
         v["name"] = json!(block::name(&e.name));
+        if e.kept {
+            v["title"] = json!(line(&e.title, 120));
+            v["tags"] = json!(e.tags);
+        }
+        if let Some(w) = when(e) {
+            v[if e.kind.starts_with("image/") {
+                "taken"
+            } else {
+                "created"
+            }] = json!(w);
+        }
+        if let Some(c) = &e.facts.camera {
+            v["camera"] = json!(line(c, 120));
+        }
+        if let (Some(w), Some(h)) = (e.facts.width, e.facts.height) {
+            v["pixels"] = json!(format!("{w} × {h}"));
+        }
+        if let Some(a) = &e.facts.author {
+            v["author"] = json!(line(a, 120));
+        }
+        if let Some(n) = e.pages {
+            v["pages"] = json!(n);
+        }
     } else {
         v["at"] = json!(e.created_at);
     }
@@ -119,9 +174,19 @@ fn summary(e: &Entry, names: bool) -> Value {
         State::Read if names => {
             v["description"] = json!(e.description);
             v["subjects"] = json!(e.subjects);
+            if !e.why.is_empty() {
+                v["status"] = json!(e.why);
+            }
         }
         State::Read => {}
         State::Waiting => v["status"] = json!("not read yet"),
+        State::Reading => {
+            v["status"] = json!(format!(
+                "reading: {} of {} pages so far",
+                e.pages_read,
+                e.pages.unwrap_or(0)
+            ))
+        }
         State::Unread => v["status"] = json!(format!("can't be read: {}", e.why)),
     }
     v
@@ -131,29 +196,33 @@ fn names_for(cx: &Cx<'_>) -> bool {
     !matches!(cx.actor, Actor::Operator { .. })
 }
 
-/// Forgets an entry whose file is gone: it and its index item (FR-014).
+/// Forgets an entry: it, its bytes and its index item (FR-014).
 async fn forget(cx: &Cx<'_>, e: &Entry) -> Result<(), Refusal> {
     store::remove(&cx.rows, &e.id).await?;
     cx.index.remove(super::FILE_KIND, &e.id).await?;
     Ok(())
 }
 
-/// The owner's entry `id`, if its file is still theirs: another person's
-/// id, a made-up one and one never seen all answer `NotFound` before
-/// anything is asked of the chat app.
+/// The owner's entry `id`: another person's id, a made-up one and one
+/// never seen all answer `NotFound`. A file the person sent is theirs
+/// only while it is still in their chat app (a deletion there is a
+/// deletion here); `false` when it is gone.
 async fn live(cx: &Cx<'_>, id: &str) -> Result<(Entry, bool), Refusal> {
     let e = store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)?;
-    let there = cx
-        .files
-        .find_stored(&e.stored)
-        .await?
-        .map_err(unreachable)?
-        .is_some();
+    let there = match (&e.stored, e.origin.as_str()) {
+        (Some(s), "sent") => cx
+            .files
+            .find_stored(s)
+            .await?
+            .map_err(unreachable)?
+            .is_some(),
+        _ => true,
+    };
     Ok((e, there))
 }
 
-/// Whether one more write, make or hand-over fits this run, and, for a
-/// new file, the person's bound.
+/// Whether one more write, make, hand-over or keep fits this run, and,
+/// for a new file, the person's bound.
 async fn room(cx: &Cx<'_>, new_file: bool) -> Result<(), Refusal> {
     let l = limits(cx);
     if let Some(run) = &cx.run
@@ -164,7 +233,7 @@ async fn room(cx: &Cx<'_>, new_file: bool) -> Result<(), Refusal> {
             vec![Slot::Num(l.per_run)],
         )));
     }
-    if new_file && store::all(&cx.rows).await?.len() as i64 >= l.max_per_owner {
+    if new_file && store::count(&cx.rows).await? >= l.max_per_owner {
         return Err(Refusal::Conflict(FULL));
     }
     Ok(())
@@ -177,22 +246,51 @@ async fn used(cx: &Cx<'_>) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// `files.list` (and `sesh files list <owner>`): the owner's files, in
-/// step with their files in the chat app: one entry for each file there,
-/// none for a file that is gone. New ones wait to be read.
+/// Enters a file the person sent in the chat app, from its own record;
+/// its bytes are copied in next (`copy`). One larger than sesh keeps is
+/// entered unread, with no bytes.
+async fn enter_sent(cx: &Cx<'_>, f: &Stored) -> Result<Option<(Entry, bool)>, Refusal> {
+    let l = limits(cx);
+    let too_big = f.size > l.max_pass_bytes as i64;
+    let got = store::add(
+        &cx.rows,
+        New {
+            stored: Some(&f.id),
+            name: &f.name,
+            kind: &f.mime,
+            size: f.size,
+            origin: Origin::Sent,
+            bytes: None,
+            unread: too_big.then_some(read::TOO_LARGE),
+        },
+        cx.now,
+        l.max_per_owner,
+    )
+    .await?;
+    if let Some((e, true)) = &got {
+        if too_big {
+            read::index(cx, e, &Reading::default()).await?;
+        } else {
+            cx.later.add(COPY, &e.id).await?;
+        }
+    }
+    Ok(got)
+}
+
+/// `files.list` (and `sesh files list <owner>`): the owner's files. A
+/// new file in their chat app is entered and copied in; one the person
+/// sent and then deleted there is forgotten.
 pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let remote = cx.files.stored().await?.map_err(unreachable)?;
-        let l = limits(cx);
         for f in &remote {
-            if let Some((e, true)) =
-                store::ensure(&cx.rows, f, Origin::Sent, None, cx.now, l.max_per_owner).await?
-            {
-                cx.later.add(READ, &e.id).await?;
-            }
+            enter_sent(cx, f).await?;
         }
         for e in store::all(&cx.rows).await? {
-            if !remote.iter().any(|f| f.id == e.stored) {
+            if e.origin == Origin::Sent.as_str()
+                && let Some(s) = &e.stored
+                && !remote.iter().any(|f| &f.id == s)
+            {
                 forget(cx, &e).await?;
             }
         }
@@ -207,7 +305,8 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, 
 }
 
 /// `files.read`: a file's description and its text, a part at a time. A
-/// file still being read is waited for, within the setting's time.
+/// file still waiting to be read is waited for, within the setting's
+/// time; one being read in batches gives what is read so far.
 pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let (mut e, there) = live(cx, &args.id).await?;
@@ -227,7 +326,7 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outc
             }
         }
         let mut out = summary(&e, true);
-        if e.state != State::Read {
+        if !matches!(e.state, State::Read | State::Reading) {
             return Ok(Outcome::result(out));
         }
         let from = args.from.unwrap_or(0) as usize;
@@ -243,31 +342,33 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outc
     })
 }
 
-/// A file the gateway just stored among the owner's files, entered and
-/// indexed with its text, which the gateway already has.
-async fn enter_made(cx: &Cx<'_>, f: &Stored, text: &str) -> Result<Entry, Refusal> {
+/// A file the gateway just made from the agent's content: entered with
+/// its bytes, waiting to be read back like any other.
+async fn enter_made(cx: &Cx<'_>, name: &str, kind: &str, bytes: &[u8]) -> Result<Entry, Refusal> {
     let l = limits(cx);
-    let (e, _) = store::ensure(
+    let (e, _) = store::add(
         &cx.rows,
-        f,
-        Origin::Made,
-        Some(text),
+        New {
+            stored: None,
+            name,
+            kind,
+            size: bytes.len() as i64,
+            origin: Origin::Made,
+            bytes: Some(bytes),
+            unread: None,
+        },
         cx.now,
         l.max_per_owner,
     )
     .await?
     .ok_or(Refusal::Conflict(FULL))?;
-    let r = Reading {
-        body: text.to_string(),
-        ..Reading::default()
-    };
-    read::index(cx, &e, &r).await?;
+    cx.later.add(READ, &e.id).await?;
     used(cx).await?;
     Ok(e)
 }
 
 /// `files.write`: a plain file from the agent's text, among the owner's
-/// files, as them (L-FIL-011). Not shown until it is handed over.
+/// files (L-FIL-011). Not shown until it is handed over.
 pub fn write<'a>(cx: &'a mut Cx<'_>, args: WriteArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let (name, kind) = out::plain_name(&args.filename).map_err(Refusal::Invalid)?;
@@ -282,18 +383,13 @@ pub fn write<'a>(cx: &'a mut Cx<'_>, args: WriteArgs) -> BoxFuture<'a, Result<Ou
             )));
         }
         room(cx, true).await?;
-        let f = cx
-            .files
-            .store(&name, kind, args.text.as_bytes().to_vec(), false)
-            .await?
-            .map_err(unreachable)?;
-        let e = enter_made(cx, &f, &args.text).await?;
+        let e = enter_made(cx, &name, kind, args.text.as_bytes()).await?;
         Ok(Outcome::result(summary(&e, true)))
     })
 }
 
 /// `files.make`: a PDF or a spreadsheet the gateway writes from the
-/// agent's plain content (L-FIL-016, L-FIL-017). A refusal stores
+/// agent's plain content (L-FIL-016, L-FIL-017). A refusal keeps
 /// nothing.
 pub fn make<'a>(cx: &'a mut Cx<'_>, args: Make) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
@@ -305,19 +401,14 @@ pub fn make<'a>(cx: &'a mut Cx<'_>, args: Make) -> BoxFuture<'a, Result<Outcome,
                 vec![Slot::Num(max as i64)],
             )));
         }
-        let (bytes, text) = if kind == out::PDF {
+        let (bytes, _) = if kind == out::PDF {
             out::pdf_of(&args)
         } else {
             out::xlsx_of(&args)
         }
         .map_err(Refusal::Invalid)?;
         room(cx, true).await?;
-        let f = cx
-            .files
-            .store(&name, kind, bytes, false)
-            .await?
-            .map_err(unreachable)?;
-        let e = enter_made(cx, &f, text.trim()).await?;
+        let e = enter_made(cx, &name, kind, &bytes).await?;
         Ok(Outcome::result(summary(&e, true)))
     })
 }
@@ -330,65 +421,151 @@ async fn issue(cx: &Cx<'_>, e: &Entry) -> Result<crate::core::cx::FileRef, Refus
             name: &block::name(&e.name),
             mime: &e.kind,
             size: e.size,
-            stored: Some(&e.stored),
+            stored: e.stored.as_deref(),
         })
         .await
 }
 
+/// A file another tool gave by reference: its name, type and bytes,
+/// read before anything is written.
+async fn fetch(cx: &Cx<'_>, r: &str) -> Result<(String, String, Vec<u8>), Refusal> {
+    let info = match cx.files.resolve(r).await {
+        Ok(i) => i,
+        Err(Refusal::NotFound) => return Err(Refusal::Invalid(UNKNOWN_REF)),
+        Err(e) => return Err(e),
+    };
+    let max = limits(cx).max_pass_bytes;
+    if info.size < 0 || info.size as usize > max {
+        return Err(Refusal::Invalid(TOO_LARGE_PASS));
+    }
+    let bytes = cx.files.bytes(r).await?;
+    if bytes.len() > max {
+        return Err(Refusal::Invalid(TOO_LARGE_PASS));
+    }
+    let name = match line(&info.name, 120) {
+        n if n.is_empty() => "file".to_string(),
+        n => n,
+    };
+    Ok((name, info.mime, bytes))
+}
+
+/// Enters a file passed on from another source, with its bytes.
+async fn enter_passed(
+    cx: &Cx<'_>,
+    name: &str,
+    kind: &str,
+    bytes: &[u8],
+    shown: Option<&str>,
+) -> Result<Entry, Refusal> {
+    let l = limits(cx);
+    let (e, new) = store::add(
+        &cx.rows,
+        New {
+            stored: shown,
+            name,
+            kind,
+            size: bytes.len() as i64,
+            origin: Origin::Passed,
+            bytes: Some(bytes),
+            unread: None,
+        },
+        cx.now,
+        l.max_per_owner,
+    )
+    .await?
+    .ok_or(Refusal::Conflict(FULL))?;
+    if new {
+        cx.later.add(READ, &e.id).await?;
+    }
+    Ok(e)
+}
+
+/// The file a give or a keep names: one of the owner's (by id, or by a
+/// reference files issued), or a reference from another source, whose
+/// name, type and bytes are read first. With `show`, the file is put in
+/// the chat app as well, before anything is written.
+enum Named {
+    Own(Entry),
+    Other {
+        name: String,
+        kind: String,
+        bytes: Vec<u8>,
+    },
+}
+
+async fn named(
+    cx: &Cx<'_>,
+    id: &Option<String>,
+    reference: &Option<String>,
+) -> Result<Named, Refusal> {
+    let own = match (id, reference) {
+        (Some(id), None) => Some(id.clone()),
+        (None, Some(r)) => cx.files.own_key(r).await?,
+        _ => return Err(Refusal::Invalid(ONE_OF)),
+    };
+    match (own, reference) {
+        (Some(id), _) => {
+            let (e, there) = live(cx, &id).await?;
+            if !there {
+                return Err(Refusal::NotFound);
+            }
+            Ok(Named::Own(e))
+        }
+        (None, Some(r)) => {
+            let (name, kind, bytes) = fetch(cx, r).await?;
+            Ok(Named::Other { name, kind, bytes })
+        }
+        (None, None) => Err(Refusal::Invalid(ONE_OF)),
+    }
+}
+
 /// `files.give`: hands a file to the person, attached to the reply (or to
 /// the run's posted result). One of their files, or a reference from
-/// another source, which is first added to their files (L-ISO-066).
+/// another source, which is first added to their files (L-ISO-066). A
+/// file with no copy in the chat app is put there to be shown.
 pub fn give<'a>(cx: &'a mut Cx<'_>, args: Give) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let own = match (&args.id, &args.reference) {
-            (Some(id), None) => Some(id.clone()),
-            (None, Some(r)) => cx.files.own_key(r).await?,
-            _ => return Err(Refusal::Invalid(ONE_OF)),
-        };
-        let e = match (own, &args.reference) {
-            (Some(id), _) => {
+        let e = match named(cx, &args.id, &args.reference).await? {
+            Named::Own(e) => {
                 room(cx, false).await?;
-                let (e, there) = live(cx, &id).await?;
-                if !there {
-                    return Err(Refusal::NotFound);
+                // A made or passed file shown once may have been deleted
+                // from the chat app since: shown again.
+                let shown = match &e.stored {
+                    Some(s) => cx
+                        .files
+                        .find_stored(s)
+                        .await?
+                        .map_err(unreachable)?
+                        .is_some(),
+                    None => false,
+                };
+                if shown {
+                    e
+                } else {
+                    let bytes = store::bytes(&cx.rows, &e.id)
+                        .await?
+                        .ok_or(Refusal::Unavailable(NOT_YET))?;
+                    let f = cx
+                        .files
+                        .show(&block::name(&e.name), &e.kind, bytes)
+                        .await?
+                        .map_err(unreachable)?;
+                    store::set_stored(&cx.rows, &e.id, &f.id).await?;
+                    Entry {
+                        stored: Some(f.id),
+                        ..e
+                    }
                 }
-                e
             }
-            (None, Some(r)) => {
-                let info = match cx.files.resolve(r).await {
-                    Ok(i) => i,
-                    Err(Refusal::NotFound) => return Err(Refusal::Invalid(UNKNOWN_REF)),
-                    Err(e) => return Err(e),
-                };
+            Named::Other { name, kind, bytes } => {
                 room(cx, true).await?;
-                let max = limits(cx).max_pass_bytes;
-                if info.size < 0 || info.size as usize > max {
-                    return Err(Refusal::Invalid(TOO_LARGE_PASS));
-                }
-                let bytes = cx.files.bytes(r).await?;
-                if bytes.len() > max {
-                    return Err(Refusal::Invalid(TOO_LARGE_PASS));
-                }
-                let name = match line(&info.name, 120) {
-                    n if n.is_empty() => "file".to_string(),
-                    n => n,
-                };
                 let f = cx
                     .files
-                    .store(&name, &info.mime, bytes, true)
+                    .show(&name, &kind, bytes.clone())
                     .await?
                     .map_err(unreachable)?;
-                let l = limits(cx);
-                let (e, new) =
-                    store::ensure(&cx.rows, &f, Origin::Passed, None, cx.now, l.max_per_owner)
-                        .await?
-                        .ok_or(Refusal::Conflict(FULL))?;
-                if new {
-                    cx.later.add(READ, &e.id).await?;
-                }
-                e
+                enter_passed(cx, &name, &kind, &bytes, Some(&f.id)).await?
             }
-            (None, None) => return Err(Refusal::Invalid(ONE_OF)),
         };
         let r = issue(cx, &e).await?;
         used(cx).await?;
@@ -396,6 +573,59 @@ pub fn give<'a>(cx: &'a mut Cx<'_>, args: Give) -> BoxFuture<'a, Result<Outcome,
             json!({"file": e.id, "given": true, "name": block::name(&e.name)}),
             vec![Effect::Attach(r)],
         ))
+    })
+}
+
+/// A tag as kept: one line, at most 40 characters.
+fn tags(given: &Option<Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for t in given.iter().flatten() {
+        let t = line(t, 40);
+        if !t.is_empty() && !out.contains(&t) && out.len() < 10 {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// `files.keep`: keeps one of the person's files, or a file another tool
+/// gave by reference (added to their files first), with a title and tags
+/// to find it by; a kept file is never removed for its age (specs/106
+/// FR-010).
+pub fn keep<'a>(cx: &'a mut Cx<'_>, args: Keep) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let e = match named(cx, &args.id, &args.reference).await? {
+            Named::Own(e) => {
+                room(cx, false).await?;
+                e
+            }
+            Named::Other { name, kind, bytes } => {
+                room(cx, true).await?;
+                enter_passed(cx, &name, &kind, &bytes, None).await?
+            }
+        };
+        let title = args
+            .title
+            .as_deref()
+            .map(|t| line(t, 120))
+            .unwrap_or_default();
+        let tags = tags(&args.tags);
+        store::keep(&cx.rows, &e.id, &title, &tags).await?;
+        let e = store::get(&cx.rows, &e.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        read::index(
+            cx,
+            &e,
+            &Reading {
+                description: e.description.clone(),
+                subjects: e.subjects.clone(),
+                body: e.body.clone(),
+            },
+        )
+        .await?;
+        used(cx).await?;
+        Ok(Outcome::result(summary(&e, true)))
     })
 }
 
@@ -417,13 +647,18 @@ pub fn file_ref<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outc
     })
 }
 
-/// Removes entries for good: from the owner's files in the chat app, as
-/// them, then the entries and what the index held (FR-015). One the chat
-/// app can't be asked about now is kept, for next time. How many went.
+/// Removes entries for good: their copy in the chat app, as the owner,
+/// then the entries, their bytes and what the index held (FR-015). One
+/// whose copy the chat app can't be asked about now is kept, for next
+/// time. How many went.
 async fn remove_entries(cx: &Cx<'_>, entries: &[Entry]) -> Result<(usize, usize), Refusal> {
     let mut gone = vec![];
     for e in entries {
-        if cx.files.delete_stored(&e.stored).await?.is_ok() {
+        let ok = match &e.stored {
+            Some(s) => cx.files.delete_stored(s).await?.is_ok(),
+            None => true,
+        };
+        if ok {
             gone.push(e);
         }
     }
@@ -447,8 +682,8 @@ pub fn remove<'a>(cx: &'a mut Cx<'_>, args: Remove) -> BoxFuture<'a, Result<Outc
 }
 
 /// Housekeeping, once an hour for each owner: the files past the age
-/// limit go as the operator's removal does (never with no limit set),
-/// and old counts of the per-run limit.
+/// limit go as the operator's removal does (never with no limit set,
+/// never a kept one), and old counts of the per-run limit.
 pub fn housekeeping<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
         let days = limits(cx).max_age_days;
@@ -463,7 +698,7 @@ pub fn housekeeping<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>
 
 /// Before a turn: the conversation's files, from the chat's own record
 /// read as the owner, never from a message's text (L-FIL-004). New ones
-/// are entered, from each file's own record, and wait to be read.
+/// are entered, from each file's own record, and copied in.
 pub fn before_turn<'a>(
     cx: &'a mut Cx<'_>,
     turn: Turn,
@@ -489,22 +724,14 @@ pub fn before_turn<'a>(
                 }
             }
         }
-        let max = limits(cx).max_per_owner;
         let mut files = vec![];
         for (e, f, newest) in found {
             let e = match (e, f) {
                 (Some(e), _) => e,
-                (None, Some(f)) => {
-                    match store::ensure(&cx.rows, &f, Origin::Sent, None, cx.now, max).await? {
-                        Some((e, new)) => {
-                            if new {
-                                cx.later.add(READ, &e.id).await?;
-                            }
-                            e
-                        }
-                        None => continue,
-                    }
-                }
+                (None, Some(f)) => match enter_sent(cx, &f).await? {
+                    Some((e, _)) => e,
+                    None => continue,
+                },
                 (None, None) => continue,
             };
             files.push((e, newest));

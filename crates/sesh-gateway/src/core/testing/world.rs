@@ -113,6 +113,8 @@ pub(crate) struct World {
     /// Open WebUI, faked: each person's chats and files, reached through
     /// the core's real seam with their own key (`ck-ana`, `ck-ben`).
     pub webui: crate::core::seams::webui::fake::St,
+    /// The converter, faked (specs/106).
+    pub converter: Arc<super::fakes::FakeConverter>,
 }
 
 /// The id of agent `name`'s chat run `n`.
@@ -247,6 +249,7 @@ pub(crate) async fn world_serving(
         s.keys.insert("ck-ben".into(), "ben".into());
     }
     let webui_base = crate::core::seams::webui::fake::serve(webui.clone()).await;
+    let converter = Arc::new(super::fakes::FakeConverter::default());
     let model = Channel::new(
         &sesh_core::ChannelSettings {
             router_url: url,
@@ -276,6 +279,7 @@ pub(crate) async fn world_serving(
                     &[("ana", "ck-ana"), ("ben", "ck-ben")],
                 )),
             )),
+            converter: converter.clone(),
         }),
     );
     // Each agent's chat runs, in progress.
@@ -299,6 +303,7 @@ pub(crate) async fn world_serving(
         store,
         router,
         webui,
+        converter,
     }
 }
 

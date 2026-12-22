@@ -174,12 +174,10 @@ async fn a_persons_files_are_reached_only_as_them_and_only_by_a_uuid() {
         "another's reads as none"
     );
     assert_eq!(w.bytes("ana", &bens, 100).await, Err(ShelfError::Gone));
-    assert_eq!(w.text("ana", &bens).await, Err(ShelfError::Gone));
     assert_eq!(w.delete("ana", &bens).await, Ok(()));
     assert!(st.lock().unwrap().files.contains_key(&bens), "his stays");
     assert_eq!(w.bytes("ana", &mine, 100).await.unwrap(), b"hello ana");
     assert_eq!(w.bytes("ana", &mine, 4).await, Err(ShelfError::TooLarge));
-    assert_eq!(w.text("ana", &mine).await.unwrap(), "hello ana");
     // A chat's files: ids only, each the chat's; ben can't read her chat.
     let ids = w.in_chat("ana", "ana-chat").await.unwrap();
     assert_eq!(ids, [(mine.clone(), true), (bens.clone(), true)]);
@@ -207,7 +205,7 @@ async fn a_persons_files_are_reached_only_as_them_and_only_by_a_uuid() {
         Arc::new(Keys::fixed(&[], &[("ben", "ck-ben")])),
     );
     let up = w2
-        .put("ben", "n.csv", "text/csv", b"a,b\n".to_vec(), false)
+        .put("ben", "n.csv", "text/csv", b"a,b\n".to_vec())
         .await
         .unwrap();
     let s = st.lock().unwrap();
@@ -215,5 +213,11 @@ async fn a_persons_files_are_reached_only_as_them_and_only_by_a_uuid() {
     assert_eq!(
         (f.user.as_str(), f.bytes.as_slice(), f.processed),
         ("ben", b"a,b\n".as_slice(), false)
+    );
+    // No file's text is ever asked for (specs/106 SC-002).
+    assert!(
+        !s.file_calls.iter().any(|(c, _)| c.contains("data/content")),
+        "{:?}",
+        s.file_calls
     );
 }

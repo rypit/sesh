@@ -265,8 +265,11 @@ pub struct Seams {
     pub secrets: Arc<dyn SecretStore>,
     /// The model channel (the alias router).
     pub model: Arc<Channel>,
-    /// The people's own files, where the core keeps them (Open WebUI).
+    /// The people's own files in their chat app (Open WebUI): where a
+    /// file comes in and where a handed-over one is shown.
     pub shelf: Arc<dyn super::refs::Shelf>,
+    /// The converter, which reads every file (specs/106).
+    pub converter: Arc<dyn super::seams::converter::Converter>,
 }
 
 impl Default for Seams {
@@ -277,6 +280,7 @@ impl Default for Seams {
             secrets: Arc::new(NoStore),
             model: Arc::new(Channel::none()),
             shelf: Arc::new(super::refs::NoShelf),
+            converter: Arc::new(super::seams::converter::NoConverter),
         }
     }
 }

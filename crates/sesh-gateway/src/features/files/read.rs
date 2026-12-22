@@ -1,17 +1,20 @@
-//! Reading a file, once (specs/028 FR-002): files' deferred work `read`.
-//! An image is read by a model, as an image; a document's text is what
-//! the chat app took out of it, and a model says in a sentence what it
-//! is. Both calls are on the model channel, as files' own declared
+//! Reading a file (specs/028 FR-002; specs/106 FR-002, FR-004, FR-005):
+//! files' deferred work. `copy` copies a chat file's bytes into sesh's
+//! own store, once; `read` reads one batch of a file through the
+//! converter, which takes text out of documents, OCRs scans and PDF
+//! pages with no text, and makes a picture ready for the model that reads
+//! images. A model call is on the model channel, as files' own declared
 //! purposes: they offer no tools, and what they return is text the
 //! gateway stores as untrusted and nothing else (L-FIL-005, L-UNT-023).
-//! Every call is made before anything is written.
+//! Every outside call is made before anything is written.
 
-use super::store::{self, Entry, State};
-use super::{FILE_KIND, line};
+use super::store::{self, Entry, Progress, State};
+use super::{FILE_KIND, READ, line};
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Purpose, Words};
 use crate::core::index::Put;
 use crate::core::refs::ShelfError;
+use crate::core::seams::converter::{Ask, Is, Unread};
 use crate::core::seams::model::{Content, Failure, Image, Kind, Reply};
 use serde_json::json;
 
@@ -47,31 +50,44 @@ pub static DESCRIBE_FILE: Purpose = Purpose {
 
 /// The gateway's own words for why a file wasn't read.
 pub const NO_VISION: &str = "no model that reads images is set";
-pub const TOO_LARGE: &str = "the image is larger than sesh reads";
 pub const NOT_READ_KIND: &str = "sesh doesn't read files of this kind";
 pub const NO_TEXT: &str = "no text could be taken from it";
 pub const MODEL_FAILED: &str = "the model that reads images couldn't read it";
+pub const NOT_ITS_KIND: &str = "its bytes aren't the kind of file its type says";
+pub const TOO_MANY_PIXELS: &str = "the picture is larger than sesh reads";
+pub const ARCHIVE: &str = "it is an archive, which sesh doesn't open";
+pub const EMPTY: &str = "it is empty";
+pub const UNREADABLE: &str = "sesh's reader couldn't read it";
+pub const TOO_LARGE: &str = "it is larger than sesh keeps";
+pub const TOO_SLOW: &str = "reading it took longer than sesh allows";
+pub const PAST_CAP: &str = "pages past the most sesh reads in one file were not read";
+
+/// The gateway's words for a converter's code.
+pub fn words(u: Unread) -> &'static str {
+    match u {
+        Unread::NotItsKind => NOT_ITS_KIND,
+        Unread::TooManyPixels => TOO_MANY_PIXELS,
+        Unread::Archive => ARCHIVE,
+        Unread::UnknownKind => NOT_READ_KIND,
+        Unread::Empty => EMPTY,
+        Unread::Unreadable => UNREADABLE,
+        Unread::TooLarge => TOO_LARGE,
+        Unread::TooSlow => TOO_SLOW,
+    }
+}
 
 /// The start of a document handed to the model for its description.
 const DESCRIBE_BYTES: usize = 6000;
 
 const NOT_NOW: Words =
-    Words::new("The file or the model couldn't be reached just now; it is read later.");
+    Words::new("The file, the reader or the model couldn't be reached just now; it is read later.");
 
-/// What reading a file gave.
+/// What a model's reading gave.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reading {
     pub description: String,
     pub subjects: String,
     pub body: String,
-}
-
-fn image_kind(kind: &str) -> Option<&'static str> {
-    match kind {
-        "image/png" => Some("image/png"),
-        "image/jpeg" | "image/jpg" => Some("image/jpeg"),
-        _ => None,
-    }
 }
 
 /// The labelled parts of a reading purpose's reply: the text, the
@@ -113,7 +129,7 @@ pub fn parts(reply: &str) -> Reading {
 }
 
 /// `text` cut to at most `bytes`, at a character boundary.
-fn start(text: &str, bytes: usize) -> &str {
+pub fn start(text: &str, bytes: usize) -> &str {
     let mut end = bytes.min(text.len());
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -145,74 +161,108 @@ async fn describe(cx: &Cx<'_>, text: &str) -> Reading {
     Reading::default()
 }
 
-/// What reading `e` gives: `Ok(Ok(reading))`, or `Ok(Err(why))` when it
-/// can't be read, or `Err` when it couldn't be reached just now.
-async fn reading(cx: &Cx<'_>, e: &Entry) -> Result<Result<Reading, &'static str>, Refusal> {
-    let limits = super::limits(cx);
-    let later = || Refusal::Unavailable(NOT_NOW);
-    if e.kind.starts_with("image/") {
-        let Some(mime) = image_kind(&e.kind) else {
-            return Ok(Err(NOT_READ_KIND));
-        };
-        if e.size > limits.max_image_bytes as i64 {
-            return Ok(Err(TOO_LARGE));
-        }
-        let bytes = match cx
-            .files
-            .stored_bytes(&e.stored, limits.max_image_bytes)
-            .await?
-        {
-            Ok(b) => b,
-            Err(ShelfError::Gone) => return Ok(Err(NOT_READ_KIND)),
-            Err(ShelfError::TooLarge) => return Ok(Err(TOO_LARGE)),
-            Err(_) => return Err(later()),
-        };
-        let image = [Image { mime, bytes }];
-        let content = Content::Text {
-            text: "",
-            images: &image,
-        };
-        return match text_reply(cx, &READ_IMAGE, content).await {
-            Ok(reply) => Ok(Ok(parts(&reply))),
-            Err(Failure::NotConfigured) => Ok(Err(NO_VISION)),
-            Err(Failure::Busy | Failure::Unavailable(_)) => Err(later()),
-            Err(_) => Ok(Err(MODEL_FAILED)),
-        };
-    }
-    let text = match cx.files.stored_text(&e.stored).await? {
-        Ok(t) => t,
-        Err(ShelfError::Gone) => return Ok(Err(NO_TEXT)),
-        Err(_) => return Err(later()),
-    };
-    if text.trim().is_empty() {
-        return Ok(Err(NO_TEXT));
-    }
-    let body = start(&text, limits.max_text_bytes).to_string();
-    // With no model that describes it, a text document is read all the
-    // same.
-    let mut r = describe(cx, &body).await;
-    r.body = body;
-    Ok(Ok(r))
-}
-
 /// Puts a file in the index as an item of kind `file`. The name finds a
-/// file even when nothing in it could be read.
+/// file even when nothing in it could be read, and a kept file's title
+/// too. Its time and camera are there; its place never is.
 pub async fn index(cx: &Cx<'_>, e: &Entry, r: &Reading) -> Result<(), Refusal> {
+    let name = super::block::name(&e.name);
+    let title = if e.title.is_empty() {
+        name
+    } else {
+        format!("{} ({name})", line(&e.title, 120))
+    };
     cx.index
         .put(Put {
             kind: FILE_KIND,
             r#ref: &e.id,
-            title: &super::block::name(&e.name),
-            fields: json!({"description": r.description, "subjects": r.subjects}),
+            title: &title,
+            fields: json!({
+                "description": r.description,
+                "subjects": r.subjects,
+                "tags": e.tags.join(", "),
+                "taken": e.facts.taken,
+                "camera": e.facts.camera,
+            }),
             body: &r.body,
             ttl: None,
         })
         .await
 }
 
-/// The deferred work `read`: one waiting file, read and recorded, in its
-/// entry and in the index. A file or a model that can't be reached just
-/// now is tried again later.
+/// The deferred work `copy`: a chat file's bytes, copied into sesh's
+/// store once; then it is read. A file the person deleted meanwhile is
+/// forgotten; one too large is entered as unread.
+pub fn copy<'a>(
+    cx: &'a mut Cx<'_>,
+    id: String,
+) -> futures_util::future::BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let Some(e) = store::get(&cx.rows, &id).await? else {
+            return Ok(());
+        };
+        if store::bytes(&cx.rows, &e.id).await?.is_some() {
+            return cx.later.add(READ, &e.id).await;
+        }
+        let Some(stored) = e.stored.clone() else {
+            return Ok(());
+        };
+        let max = super::limits(cx).max_pass_bytes;
+        match cx.files.stored_bytes(&stored, max).await? {
+            Ok(b) => {
+                store::put_bytes(&cx.rows, &e.id, &b).await?;
+                cx.later.add(READ, &e.id).await
+            }
+            Err(ShelfError::Gone) => {
+                store::remove(&cx.rows, &e.id).await?;
+                Ok(())
+            }
+            Err(ShelfError::TooLarge) => {
+                let p = Progress {
+                    state: Some(State::Unread),
+                    why: TOO_LARGE.into(),
+                    ..Progress::default()
+                };
+                store::record(&cx.rows, &e.id, &p, cx.now).await?;
+                index(cx, &e, &Reading::default()).await
+            }
+            Err(_) => Err(Refusal::Unavailable(NOT_NOW)),
+        }
+    })
+}
+
+/// A picture's reading: the model's, with the OCR text in place of its
+/// text when it found none.
+async fn picture(
+    cx: &Cx<'_>,
+    jpeg: Vec<u8>,
+    ocr: &str,
+) -> Result<Result<Reading, &'static str>, Refusal> {
+    let image = [Image {
+        mime: "image/jpeg",
+        bytes: jpeg,
+    }];
+    let content = Content::Text {
+        text: "",
+        images: &image,
+    };
+    let mut r = match text_reply(cx, &READ_IMAGE, content).await {
+        Ok(reply) => parts(&reply),
+        Err(Failure::NotConfigured) if ocr.trim().is_empty() => return Ok(Err(NO_VISION)),
+        Err(Failure::NotConfigured) => Reading::default(),
+        Err(Failure::Busy | Failure::Unavailable(_)) => return Err(Refusal::Unavailable(NOT_NOW)),
+        Err(_) if ocr.trim().is_empty() => return Ok(Err(MODEL_FAILED)),
+        Err(_) => Reading::default(),
+    };
+    if r.body.trim().is_empty() {
+        r.body = ocr.trim().to_string();
+    }
+    Ok(Ok(r))
+}
+
+/// The deferred work `read`: one batch of one file, read and recorded in
+/// its entry and in the index. A PDF with pages left is `reading` and its
+/// next batch waits; a file, the reader or a model that can't be reached
+/// just now is tried again later.
 pub fn read<'a>(
     cx: &'a mut Cx<'_>,
     id: String,
@@ -221,14 +271,125 @@ pub fn read<'a>(
         let Some(e) = store::get(&cx.rows, &id).await? else {
             return Ok(());
         };
-        if e.state != State::Waiting {
+        if !matches!(e.state, State::Waiting | State::Reading) {
             return Ok(());
         }
-        let (state, why, r) = match reading(cx, &e).await? {
-            Ok(r) => (State::Read, "", r),
-            Err(why) => (State::Unread, why, Reading::default()),
+        let Some(bytes) = store::bytes(&cx.rows, &e.id).await? else {
+            return Ok(());
         };
-        index(cx, &e, &r).await?;
-        store::finish(&cx.rows, &e.id, state, why, &r, cx.now).await
+        let l = super::limits(cx);
+        let from = e.pages_read.max(0) as u32 + 1;
+        let ask = Ask {
+            kind: &e.kind,
+            from,
+            pages: l.batch_pages as u32,
+        };
+        let got = cx
+            .files
+            .read_bytes(&bytes, ask)
+            .await?
+            .map_err(|_| Refusal::Unavailable(NOT_NOW))?;
+        drop(bytes);
+        let first = e.state == State::Waiting;
+        let mut p = Progress {
+            facts: first.then(|| got.facts.clone()),
+            pages: e.pages,
+            pages_read: e.pages_read,
+            body: e.body.clone(),
+            ..Progress::default()
+        };
+        let mut reading = Reading {
+            description: e.description.clone(),
+            subjects: e.subjects.clone(),
+            body: e.body.clone(),
+        };
+        if let Some(u) = got.unread {
+            p.state = Some(State::Unread);
+            p.why = words(u).into();
+        } else if got.is == Is::Picture {
+            let Some(jpeg) = got.image.clone() else {
+                p.state = Some(State::Unread);
+                p.why = UNREADABLE.into();
+                return finish(cx, &e, p, &reading).await;
+            };
+            match picture(cx, jpeg, &got.ocr_text).await? {
+                Ok(r) => {
+                    p.state = Some(if r.body.is_empty() && r.description.is_empty() {
+                        State::Unread
+                    } else {
+                        State::Read
+                    });
+                    if r.body.is_empty() && r.description.is_empty() {
+                        p.why = NO_TEXT.into();
+                    }
+                    p.description = Some(r.description.clone());
+                    p.subjects = Some(r.subjects.clone());
+                    p.body = start(&r.body, l.max_text_bytes).to_string();
+                    reading = Reading {
+                        body: p.body.clone(),
+                        ..r
+                    };
+                }
+                Err(why) => {
+                    p.state = Some(State::Unread);
+                    p.why = why.into();
+                }
+            }
+        } else {
+            let mut body = e.body.clone();
+            if !got.text.trim().is_empty() {
+                if !body.is_empty() {
+                    body.push_str("\n\n");
+                }
+                body.push_str(got.text.trim());
+            }
+            let body = start(&body, l.max_text_bytes).to_string();
+            let (pages, last) = match (got.is, got.pages, got.read) {
+                (Is::Pdf, Some(n), Some((_, last))) => (Some(n), last.max(0)),
+                _ => (None, 0),
+            };
+            let cap = l.max_pages as i32;
+            let more = pages.is_some_and(|n| last < n.min(cap));
+            // Described once, from its first batch.
+            if first && !body.trim().is_empty() {
+                let d = describe(cx, &body).await;
+                p.description = Some(d.description.clone());
+                p.subjects = Some(d.subjects.clone());
+                reading.description = d.description;
+                reading.subjects = d.subjects;
+            }
+            p.pages = pages.or(e.pages);
+            p.pages_read = last;
+            p.body = body.clone();
+            reading.body = body.clone();
+            p.state = Some(if more {
+                State::Reading
+            } else if body.trim().is_empty() {
+                p.why = NO_TEXT.into();
+                State::Unread
+            } else {
+                State::Read
+            });
+            if !more && pages.is_some_and(|n| n > cap) {
+                p.why = PAST_CAP.into();
+            }
+        }
+        finish(cx, &e, p, &reading).await
     })
+}
+
+/// Records a batch, indexes what is read so far, and queues the next
+/// batch of a PDF with pages left.
+async fn finish(cx: &Cx<'_>, e: &Entry, p: Progress, r: &Reading) -> Result<(), Refusal> {
+    let reading = p.state == Some(State::Reading);
+    store::record(&cx.rows, &e.id, &p, cx.now).await?;
+    let mut e = e.clone();
+    if let Some(f) = &p.facts {
+        e.facts = f.clone();
+    }
+    index(cx, &e, r).await?;
+    if reading {
+        cx.later.add(READ, &e.id).await?;
+    }
+    Ok(())
 }
