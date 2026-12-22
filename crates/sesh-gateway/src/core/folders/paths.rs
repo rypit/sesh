@@ -77,6 +77,39 @@ pub fn check(top: &str, rel: &str) -> Result<String, PathError> {
     Ok(format!("{top}/{rel}"))
 }
 
+/// The most characters of a file name made from a name ([`slug`]).
+pub const MAX_SLUG: usize = 40;
+
+/// The file name (without `.md`) a person's name for something makes:
+/// its letters and digits in lower case, every other run of characters
+/// one `-`, at most [`MAX_SLUG`] long. A name that leaves nothing is
+/// named by a digest of itself, so any name makes a file name, the same
+/// one each time; a slug makes itself.
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.trim().chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if gap && !out.is_empty() {
+                out.push('-');
+            }
+            gap = false;
+            out.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    if out.len() > MAX_SLUG {
+        out.truncate(MAX_SLUG);
+    }
+    let out = out.trim_end_matches('-').to_string();
+    if out.is_empty() {
+        return format!("n-{}", &digest(name.trim())[..12]);
+    }
+    out
+}
+
 /// A path's digest, as the tables and the audit hold it: never the path.
 pub fn digest(path: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -119,6 +152,37 @@ mod tests {
         assert_eq!(check("..", "x.md"), Err(PathError::Top));
         let long = format!("{}.md", "a".repeat(MAX_SEGMENT));
         assert_eq!(check("memory", &long), Err(PathError::Shape));
+    }
+
+    #[test]
+    fn a_name_makes_one_file_name() {
+        // specs/108 T059 (FR-044): the file name a person's name for a
+        // skill or a schedule makes, whatever they typed.
+        for (name, want) in [
+            ("Saturday hike", "saturday-hike"),
+            ("  Saturday   HIKE ", "saturday-hike"),
+            ("saturday-hike", "saturday-hike"),
+            ("Month-end invoices (2026)", "month-end-invoices-2026"),
+            ("dad's_list.md", "dad-s-list-md"),
+            ("Wochenendeinkauf für Mama", "wochenendeinkauf-f-r-mama"),
+            ("--a--", "a"),
+        ] {
+            assert_eq!(slug(name), want, "{name}");
+            assert_eq!(slug(&slug(name)), want, "made again from itself");
+            assert!(check("skills", &format!("{}.md", slug(name))).is_ok());
+        }
+        // Cut short, never ending in a dash.
+        let long = slug(&"abc def ".repeat(20));
+        assert!(long.len() <= MAX_SLUG && !long.ends_with('-'), "{long}");
+        assert!(check("skills", &format!("{long}.md")).is_ok());
+        // A name with nothing a file name keeps is named by its digest:
+        // the same name the same file, another name another.
+        let a = slug("周末远足");
+        assert!(a.starts_with("n-") && a.len() == 14, "{a}");
+        assert_eq!(slug("周末远足"), a);
+        assert_ne!(slug("週末の買い物"), a);
+        assert_eq!(slug(&a), a);
+        assert!(check("skills", &format!("{a}.md")).is_ok());
     }
 
     #[test]

@@ -424,6 +424,97 @@ impl<'a> Folder<'a> {
         Ok(versions)
     }
 
+    /// Takes `rel` out of the folder as one change named `action`,
+    /// recorded before the disk like any change and out of the index
+    /// with it. Its earlier versions stay in the history. `false` when
+    /// there was no such file (nothing is recorded).
+    pub async fn remove(&self, action: &str, top: &str, rel: &str) -> Result<bool, Refusal> {
+        let decl = self.decl(top)?;
+        let path = self.path(top, rel)?;
+        let volume = self.volume()?;
+        let lock = self.k.seams.folders.lock(self.owner.as_str());
+        let _held = lock.lock().await;
+        let (tip, files) = on_repo(volume.clone(), |r| Ok((r.tip()?, r.files()?)))
+            .await
+            .map_err(git_refusal)?;
+        let Some(from) = files.get(&path).cloned() else {
+            return Ok(false);
+        };
+        let planned = vec![intents::Planned {
+            feature: self.f.id.to_string(),
+            top: top.to_string(),
+            digest: paths::digest(&path),
+            from: Some(from),
+            to: None,
+            action: action.to_string(),
+        }];
+        let now = self.now;
+        let ids = self
+            .k
+            .in_tx(self.owner, |rows| {
+                Box::pin(async move { intents::start(&rows, &planned, now).await })
+            })
+            .await
+            .map_err(Refusal::Data)?;
+        let (_, place) = who_where(self.actor, self.run);
+        let msg = message(action, self.actor, place);
+        let done = on_repo(volume, move |r| {
+            r.commit(tip.as_deref(), &[(path, None)], &msg, now)
+        })
+        .await;
+        if let Err(e) = done {
+            let ids2 = ids.clone();
+            let _ = self
+                .k
+                .in_tx(self.owner, |rows| {
+                    Box::pin(async move { intents::fail(&rows, &ids2, now).await })
+                })
+                .await;
+            return Err(git_refusal(e));
+        }
+        intents::settle(&self.rows, &ids, self.now).await?;
+        if let Some(kind) = decl.kind {
+            super::index::Index::new(
+                self.k,
+                self.f,
+                self.rows,
+                self.now,
+                self.added.clone(),
+                None,
+            )
+            .remove(kind, rel)
+            .await?;
+        }
+        Ok(true)
+    }
+
+    /// The text of `version`, if a change of this feature under `top`
+    /// wrote it: what a file said at a version its feature kept, whether
+    /// or not the file is still there. Another feature's version, another
+    /// folder's and another person's all answer `None`.
+    pub async fn kept(&self, top: &str, version: &str) -> Result<Option<String>, Refusal> {
+        self.decl(top)?;
+        if version.len() != 40 || !version.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let wrote = self
+            .rows
+            .query_opt(
+                "SELECT 1 FROM folder_changes WHERE feature = $1 AND top = $2 \
+                 AND to_version = $3 AND state = 'done' LIMIT 1",
+                &[&self.f.id, &top, &version],
+            )
+            .await?;
+        if wrote.is_none() {
+            return Ok(None);
+        }
+        let v = version.to_string();
+        Ok(on_repo(self.volume()?, move |r| r.blob(&v))
+            .await
+            .map_err(git_refusal)?
+            .map(|t| String::from_utf8_lossy(&t).into_owned()))
+    }
+
     /// Notes who made version `v` of `path`, and where.
     async fn noted(&self, path: &str, v: &str) -> Result<(), Refusal> {
         let (agent, place) = who_where(self.actor, self.run);

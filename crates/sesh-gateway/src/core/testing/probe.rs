@@ -247,6 +247,30 @@ pub(crate) static PROBE: Feature = Feature {
             run: crate::typed!(read_file),
         },
         Action {
+            id: "remove_file",
+            about: Words::new("Removes a file from the notes folder."),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Never,
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("removed"),
+                check: None,
+                counts: true,
+                in_job: InJob::Bound,
+            }),
+            surfaces: BOTH,
+            run: crate::typed!(remove_file),
+        },
+        Action {
+            id: "kept_file",
+            about: Words::new("Reads a version the notes folder kept."),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: crate::typed!(kept_file),
+        },
+        Action {
             id: "forget_file",
             about: Words::new("Forgets a text from a file in the notes folder."),
             does: Does::Change(Change {
@@ -1110,6 +1134,44 @@ fn read_file<'a>(cx: &'a mut Cx<'_>, args: FilePath) -> BoxFuture<'a, Result<Out
             "files": list.iter().map(|l| json!([l.path, l.at])).collect::<Vec<_>>(),
             "versions": versions.iter().map(|w| json!([w.version, w.place])).collect::<Vec<_>>(),
         })))
+    })
+}
+
+/// `remove_file`'s arguments: a path under `notes/`; `fail` refuses
+/// after the removal.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RemoveArgs {
+    #[schemars(length(min = 1, max = 200))]
+    path: String,
+    #[serde(default)]
+    fail: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeptArgs {
+    #[schemars(length(min = 1, max = 64))]
+    version: String,
+}
+
+fn remove_file<'a>(
+    cx: &'a mut Cx<'_>,
+    args: RemoveArgs,
+) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let removed = cx.folder().remove("remove", "notes", &args.path).await?;
+        if args.fail {
+            return Err(Refusal::Invalid(Words::new("Refused after the removal.")));
+        }
+        Ok(Outcome::result(json!({"removed": removed})))
+    })
+}
+
+fn kept_file<'a>(cx: &'a mut Cx<'_>, args: KeptArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let text = cx.folder().kept("notes", &args.version).await?;
+        Ok(Outcome::result(json!({"text": text})))
     })
 }
 
