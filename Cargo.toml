@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/sesh-cli",
+  "crates/sesh-converter",
   "crates/sesh-core",
   "crates/sesh-executor-supervisor",
   "crates/sesh-gateway",
@@ -76,6 +77,11 @@ psl = "2"
 # ClearURLs' rules in a reply's link check (specs/090, ADR 0086): the
 # regex engine already in the tree through tracing-subscriber.
 regex-automata = "0.4"
+# specs/106: the converter decodes pictures (its limits refuse a
+# decompression bomb before its pixels are allocated) and takes office
+# files apart. Only `sesh-converter` uses them, in its own sandbox.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # specs/073: `sesh backup` encrypts its archive with a passphrase (scrypt
 # and ChaCha20-Poly1305, the age format), and restore checks it.
 age = { version = "0.13", default-features = false }
