@@ -43,6 +43,11 @@ CREATE TABLE files (
     lat         double precision CHECK (lat BETWEEN -90 AND 90),
     lon         double precision CHECK (lon BETWEEN -180 AND 180),
     author      text CHECK (char_length(author) <= 120),
+    -- Something in it looks like a key, a token or a password
+    -- (specs/108 FR-031): `secret` keeps it out of the index and its
+    -- values out of what an agent reads; `fine` is the person's word that
+    -- it isn't. Never the value, nor its kind: those are found again.
+    withheld    text NOT NULL DEFAULT '' CHECK (withheld IN ('', 'secret', 'fine')),
     created_at  bigint NOT NULL,
     -- The order files came in, within one second too.
     seq         bigint GENERATED ALWAYS AS IDENTITY,

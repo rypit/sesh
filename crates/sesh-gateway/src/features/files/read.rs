@@ -163,8 +163,19 @@ async fn describe(cx: &Cx<'_>, text: &str) -> Reading {
 
 /// Puts a file in the index as an item of kind `file`. The name finds a
 /// file even when nothing in it could be read, and a kept file's title
-/// too. Its time and camera are there; its place never is.
+/// too. Its time and camera are there; its place never is. A file in
+/// which something looks like a key, a token or a password is left out,
+/// and marked, until the person says it's fine (specs/108 FR-031).
 pub async fn index(cx: &Cx<'_>, e: &Entry, r: &Reading) -> Result<(), Refusal> {
+    if e.withheld != store::FINE {
+        let all = format!("{}\n{}\n{}\n{}", e.title, r.description, r.subjects, r.body);
+        if !crate::core::secret_scan::scan(&all).is_empty() {
+            if !e.withheld() {
+                store::set_withheld(&cx.rows, &e.id, store::SECRET).await?;
+            }
+            return cx.index.remove(FILE_KIND, &e.id).await.map(|_| ());
+        }
+    }
     let name = super::block::name(&e.name);
     let title = if e.title.is_empty() {
         name
@@ -354,8 +365,10 @@ pub fn read<'a>(
             let cap = l.max_pages as i32;
             let more = pages.is_some_and(|n| last < n.min(cap));
             // Described once, from its first batch.
+            // Described from its text with any value that looks like a
+            // secret taken out (specs/108 FR-031).
             if first && !body.trim().is_empty() {
-                let d = describe(cx, &body).await;
+                let d = describe(cx, &crate::core::secret_scan::redact(&body)).await;
                 p.description = Some(d.description.clone());
                 p.subjects = Some(d.subjects.clone());
                 reading.description = d.description;

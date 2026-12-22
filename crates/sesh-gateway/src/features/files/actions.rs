@@ -134,6 +134,7 @@ fn when(e: &Entry) -> Option<String> {
 /// An entry as an agent gets it; for the operator, no name, description,
 /// subjects, title, tags or facts (L-CNT-014). Never a place.
 fn summary(e: &Entry, names: bool) -> Value {
+    let e = &*e.shown();
     let mut v = json!({
         "id": e.id,
         "kind": e.kind,
@@ -305,6 +306,12 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, 
     })
 }
 
+/// What an agent is told of a withheld file.
+const WITHHELD_NOTE: Words = Words::new(
+    "Something in this file looks like a key, a token or a password: each such value is replaced \
+by its kind here, and the file is left out of search. The person has a card to say it's fine.",
+);
+
 /// `files.read`: a file's description and its text, a part at a time. A
 /// file still waiting to be read is waited for, within the setting's
 /// time; one being read in batches gives what is read so far.
@@ -327,8 +334,18 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outc
             }
         }
         let mut out = summary(&e, true);
+        // Something in it looks like a secret: its kinds, its values
+        // taken out, and the card that lets the person say it's fine
+        // (specs/108 FR-031).
+        let mut effects = vec![];
+        if e.withheld() {
+            out["withheld"] = json!(crate::core::secret_scan::kinds(&e.body));
+            out["note"] = json!(WITHHELD_NOTE.text());
+            effects.push(Effect::Show(crate::core::cx::CardRef::of(super::WITHHELD)));
+        }
+        let e = e.shown().into_owned();
         if !matches!(e.state, State::Read | State::Reading) {
-            return Ok(Outcome::result(out));
+            return Ok(Outcome::with(out, effects));
         }
         let from = args.from.unwrap_or(0) as usize;
         let part: String = e.body.chars().skip(from).take(l.read_chars).collect();
@@ -339,7 +356,7 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outc
         if to < total {
             out["next"] = json!(to);
         }
-        Ok(Outcome::result(out))
+        Ok(Outcome::with(out, effects))
     })
 }
 
@@ -683,6 +700,29 @@ pub fn remove<'a>(cx: &'a mut Cx<'_>, args: Remove) -> BoxFuture<'a, Result<Outc
         };
         let (removed, kept) = remove_entries(cx, &targets).await?;
         Ok(Outcome::result(json!({"removed": removed, "kept": kept})))
+    })
+}
+
+/// `fine`: the person's word, on the withheld card, that what looked like
+/// a secret in a file isn't one; the file is indexed as it is
+/// (specs/108 FR-032).
+pub fn fine<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let e = store::get(&cx.rows, &args.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        store::set_withheld(&cx.rows, &e.id, store::FINE).await?;
+        let e = store::get(&cx.rows, &e.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        let r = Reading {
+            description: e.description.clone(),
+            subjects: e.subjects.clone(),
+            body: e.body.clone(),
+        };
+        read::index(cx, &e, &r).await?;
+        Ok(Outcome::result(json!({"id": e.id, "fine": true}))
+            .saying(Words::new("It's in search now, as it is.")))
     })
 }
 

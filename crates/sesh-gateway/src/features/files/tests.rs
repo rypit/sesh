@@ -121,7 +121,7 @@ fn the_declaration_is_what_it_should_be() {
         .filter(|a| a.surfaces.command.is_some())
         .map(|a| a.id)
         .collect();
-    assert_eq!(commands, ["list", "remove"]);
+    assert_eq!(commands, ["list", "remove", "fine"]);
     for a in FILES.actions {
         assert_ne!(a.surfaces.tool, Some(ToolIn::ChatRun));
         if let Does::Change(c) = &a.does {
@@ -1719,4 +1719,125 @@ async fn bytes_left_with_no_entry_go_after_an_hour() {
     assert!(!old.exists(), "bytes with no entry, an hour old, go");
     assert!(new.exists(), "bytes with no entry yet, newer, stay");
     assert!(folder.join(&id).exists(), "a file's own bytes stay");
+}
+
+// ---------------------------------------------------------------------------
+// specs/108: a file that holds what looks like a key (FR-031, FR-032)
+
+/// A plain file an agent writes holding a token-shaped value: its id and
+/// the value (made at run time, never written down).
+async fn with_a_key(w: &World, a1: &Authorised) -> (String, String) {
+    let t = crate::core::secret_scan::tests::github_token();
+    let text = format!("Deploy notes for the cabin's camera.\nexport TOKEN={t}\n");
+    let out = ok(
+        w,
+        a1,
+        "write",
+        json!({"filename": "deploy.txt", "text": text}),
+    )
+    .await;
+    read_all(w).await;
+    (out["id"].as_str().unwrap().to_string(), t)
+}
+
+async fn search(w: &World, who: &Authorised, q: &str) -> Value {
+    w.kernel
+        .act(
+            who,
+            "library",
+            "search",
+            json!({"query": q, "kind": "file"}),
+        )
+        .await
+        .unwrap()
+        .result
+}
+
+#[tokio::test]
+async fn a_file_with_a_key_is_kept_and_not_indexed() {
+    // specs/108 US5 scenario 2 (T051): kept, out of the index, the value
+    // never in what an agent reads or in the description's model call.
+    use crate::core::testing::probe::PROBE;
+    static WITH_PROBE: &[&Feature] = &[&PROBE, &FILES, &LIBRARY];
+    let w = world_serving(WITH_PROBE, |_| {}, &["sesh-vision"]).await;
+    *w.router.chat.lock().unwrap() = says("DESCRIPTION: Deploy notes.\nSUBJECTS: deploy");
+    let a1 = w.agent("a1", 1);
+    let (id, t) = with_a_key(&w, &a1).await;
+    assert!(!kept_bytes(&w, &id).await.unwrap().is_empty());
+    assert!(indexed(&w, "ana").await.is_empty(), "left out of the index");
+    let rows =
+        w.db.admin_rows(&format!("SELECT withheld FROM files WHERE id = '{id}'"))
+            .await;
+    assert_eq!(rows[0].get::<_, String>("withheld"), "secret");
+    assert_eq!(
+        search(&w, &a1, "\"cabin's camera\"").await["results"],
+        json!([])
+    );
+    let o = w
+        .kernel
+        .act(&a1, "files", "read", json!({"id": id}))
+        .await
+        .unwrap();
+    let text = o.result["text"].as_str().unwrap();
+    assert!(!text.contains(&t), "{text}");
+    assert!(
+        text.contains("export TOKEN=[withheld: github pat]"),
+        "{text}"
+    );
+    assert_eq!(o.result["withheld"], json!(["github pat"]));
+    assert!(
+        o.effects
+            .iter()
+            .any(|e| matches!(e, crate::core::cx::Effect::Show(c) if c.card == super::WITHHELD)),
+        "the person is shown the card"
+    );
+    // Nor did the model that describes it see the value.
+    let seen = w.router.seen.lock().unwrap().clone();
+    let chats: Vec<&Value> = seen
+        .iter()
+        .filter(|s| s.0 == "/v1/chat/completions")
+        .map(|s| &s.2)
+        .collect();
+    assert_eq!(chats.len(), 1, "described once");
+    assert!(chats.iter().all(|b| !b.to_string().contains(&t)));
+    // Nor is it passed to another tool.
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    let e = w
+        .kernel
+        .act(&a1, "probe", "open", json!({"ref": r["ref"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 409, "{}", e.message);
+}
+
+#[tokio::test]
+async fn the_card_names_the_file_and_kind_never_the_value() {
+    // specs/108 US5 scenarios 2 and 4 (T051, T052): the card, then the
+    // person's "it's fine", which puts the file in the index as it is.
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let (id, t) = with_a_key(&w, &a1).await;
+    let card = w.card("ana", "files", "withheld", None, Some(A1)).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("deploy.txt"), "{html}");
+    assert!(html.contains("github pat"), "{html}");
+    assert!(!html.contains(&t));
+    // ben's card shows none of ana's.
+    let bens = w.card("ben", "files", "withheld", None, Some(B1)).await;
+    assert!(!w.draw(&bens).await.unwrap().contains("deploy.txt"));
+    let e = w.press(&bens, "fine", json!({"id": id})).await.unwrap_err();
+    assert_eq!(e.status, 404);
+    let crate::core::testing::world::Pressed::Said(m) =
+        w.press(&card, "fine", json!({"id": id})).await.unwrap()
+    else {
+        panic!()
+    };
+    assert!(m.contains("search"), "{m}");
+    assert_eq!(indexed(&w, "ana").await, [id.clone()]);
+    let found = search(&w, &a1, "\"cabin's camera\"").await;
+    assert_eq!(found["results"][0]["ref"], json!(id));
+    // Marked fine, it is read as it is.
+    let r = ok(&w, &a1, "read", json!({"id": id})).await;
+    assert!(r["text"].as_str().unwrap().contains(&t));
+    assert!(r.get("withheld").is_none());
 }

@@ -36,6 +36,7 @@
 
 mod actions;
 mod block;
+mod cards;
 #[cfg(test)]
 mod corpus_tests;
 mod make;
@@ -48,8 +49,9 @@ mod tests;
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::InJob;
 use crate::core::declare::{
-    Action, Ask, BeforeTurn, Change, Deferred, Does, Feature, FileSource, Hooks, Housekeeping,
-    Kind, Print, Rights, Schema, SchemaStep, Searches, Setting, Surfaces, ToolIn, Words,
+    Action, Ask, BeforeTurn, Button, CardDecl, Change, Deferred, Does, Feature, FileSource, Hooks,
+    Housekeeping, Icon, Kind, Lifetime, Print, Rights, Schema, SchemaStep, Searches, Setting,
+    Surfaces, ToolIn, Words,
 };
 use futures_util::future::BoxFuture;
 
@@ -59,6 +61,8 @@ pub const FILE_KIND: &str = "file";
 const READ: &str = "read";
 /// Deferred work: copy one chat file's bytes into sesh's store.
 const COPY: &str = "copy";
+/// The card of files left out of search (specs/108 FR-031).
+pub const WITHHELD: &str = "withheld";
 
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
@@ -183,8 +187,37 @@ the chat app, and from the gateway and the index.",
             },
             run: crate::typed!(actions::remove),
         },
+        Action {
+            id: "fine",
+            about: Words::new(
+                "Says that what looked like a key or a password in a file isn't one: the file is \
+searched as it is.",
+            ),
+            does: change(false, "marked fine"),
+            surfaces: Surfaces {
+                tool: None,
+                command: Some(Print::Json),
+            },
+            run: crate::typed!(actions::fine),
+        },
     ],
-    cards: &[],
+    cards: &[CardDecl {
+        id: WITHHELD,
+        icon: Icon::Key,
+        label: cards::LABEL,
+        lifetime: Lifetime(3600),
+        draw: cards::draw_withheld,
+        buttons: &[Button {
+            verb: "fine",
+            action: "fine",
+            confirm: false,
+        }],
+        opens: &[],
+        fixtures: cards::fixtures,
+        forecast: false,
+        map: false,
+        outs: &[],
+    }],
     hooks: Hooks {
         before_turn: Some(BeforeTurn {
             max_chars: 4000,
@@ -370,6 +403,10 @@ const NO_STRIP: Words =
 
 static SOURCE: Source = Source;
 
+const HELD: Words = Words::new(
+    "Something in the file looks like a key or a password, so it isn't passed on until the person says it's fine.",
+);
+
 impl FileSource for Source {
     fn bytes<'a>(
         &'a self,
@@ -378,6 +415,9 @@ impl FileSource for Source {
     ) -> BoxFuture<'a, Result<Vec<u8>, Refusal>> {
         Box::pin(async move {
             let e = store::get(&cx.rows, key).await?.ok_or(Refusal::NotFound)?;
+            if e.withheld() {
+                return Err(Refusal::Conflict(HELD));
+            }
             let bytes =
                 store::bytes(&cx.rows, &cx.files, &e.id)
                     .await?

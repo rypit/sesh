@@ -45,6 +45,7 @@ pub mod relay;
 pub mod rest_out;
 pub mod runs;
 pub mod seams;
+pub mod secret_scan;
 pub mod sessions;
 pub mod shown;
 pub mod tables;

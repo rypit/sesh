@@ -42,6 +42,7 @@ fn status(e: &Entry) -> String {
 
 /// The line for one file.
 pub fn file_line(e: &Entry, newest: bool) -> String {
+    let e = &*e.shown();
     format!(
         "- {} \"{}\" ({}, {}){}: {}",
         e.id,
