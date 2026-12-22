@@ -104,7 +104,12 @@
 - **Measures**: from the gateway's own record and the model server's
   `usage`, never from the model's words: characters added before each
   turn, prompt tokens, pre-turn assembly time, turn seconds and calls,
-  save-to-visible and forget times, stored bytes and file count.
+  save-to-visible and forget times, stored bytes and file count, and
+  each container's memory (peak, median) and CPU seconds, sampled once a
+  second from Docker's own counters (`docker stats`' numbers, read
+  through the CLI's Docker module) while the cases run. The household
+  stack, if up, gets one idle snapshot, since the eval runs its own
+  stack beside it. Peak matters most for the 64 GB server budget.
 - **Two tiers**: the reference run on the owner's Mac with his model
   (recall quality, whole suite, real timings); a stack group in CI on the
   stub (exact measures only: characters, calls, files, bytes), checked

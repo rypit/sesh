@@ -57,7 +57,11 @@ plan.
 - Q: Topics in this spec? → Proposed: no. A topic chat needs a pairing
   of an Open WebUI chat with a folder; that belongs with the chat move.
   The folder layout reserves `topics/`.
-- Q: Benchmark pass bar? → Proposed: SC-001 to SC-006 below.
+- Q: Benchmark pass bar? → Proposed: SC-001 to SC-007 below.
+- Q: "Memory usage" in the benchmark? → A: RAM and CPU of sesh's
+  containers, as well as the speed measures (owner, 2026-12-22: "The
+  benchmark should include overall memory usage as well as
+  performance").
 - Q: Does an agent's forget ask the person? → Proposed: yes, always. A
   hard forget can't be undone, so a page the agent read must not be able
   to make it wipe a memory. The person's own forget on their card acts
@@ -75,7 +79,8 @@ The owner runs one command on main and the same command on this branch,
 with the same model, and gets a side-by-side report: how often recall
 found what was saved days earlier, how the whole eval suite did, how much
 text each turn carries before the model sees the message, how long a
-turn takes to start, and how long saving and forgetting take. The report
+turn takes to start, how long saving and forgetting take, and how much
+RAM and CPU sesh's containers use while it runs. The report
 marks every number that moved past its bar.
 
 **Why this priority**: the owner asked for it before anything is built,
@@ -423,6 +428,16 @@ waits for a yes.
   calls; per case: save-to-visible and forget times; per run: the
   person's stored bytes and file count, the commit, the model and the
   benchmark version.
+- **FR-056**: Each run also records memory use (RAM, not the memory
+  feature) and CPU: every container of the eval's stack is sampled once
+  a second while the cases run, keeping for each its peak and median
+  memory and its CPU seconds, and the totals across sesh's containers.
+  Where the household stack is up, one idle snapshot of its containers'
+  memory is kept beside them. The inference server is the operator's
+  and is reported only when it runs as one of sesh's containers.
+- **FR-057**: Memory is sampled through the CLI's one Docker module
+  (`host/compose.rs`), from the containers' own counters; nothing is
+  read inside a container.
 - **FR-053**: `sesh eval compare` prints each measure for both runs with
   the difference and marks a missed bar.
 - **FR-054**: A stack group runs the bench on the stub in CI and checks
@@ -478,6 +493,9 @@ case run three times.
   under 5 seconds.
 - **SC-006**: A forgotten text is in no version, object, passage or
   backup taken after the forget (checked by the stack group).
+- **SC-007**: Memory use (RAM): the peak total across sesh's containers
+  during the bench is at most main's plus 10%, and the gateway's own
+  peak at most main's plus 50 MB, at the 2,000-line scale case.
 
 ## Assumptions
 

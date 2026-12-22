@@ -19,6 +19,7 @@ description: "Task list for spec 108: each person has a folder"
 - [ ] T002 [US1] `crates/sesh-cli/src/eval/store.rs` tests, failing first: `a_run_keeps_its_measures_commit_and_bench_version` and `compare_prints_each_measure_with_both_values_and_marks_a_missed_bar` (scenarios 1 to 3; FR-052, FR-053).
 - [ ] T003 [US1] `eval/score.rs`, `eval/store.rs`: `Measures` (per turn `pre_chars`, `prompt_tokens`, `pre_ms`, `seconds`, `calls`; per case `save_visible_ms`, `forget_ms`; `store.bytes`, `store.files`), `bench_version`, `commit`; compare's table reading `specs/108-folder-store/bench/bars.toml`. T002 passes.
 - [ ] T004 [US1] The gateway reports `pre_ms` and `pre_chars` for each turn on the test chat's answer (`/admin/test/chat`), from its own record; a test in `core/relay/` failing first (`a_test_chat_reports_what_it_added_before_the_turn`).
+- [ ] T004a [US1] `host/compose.rs` and `eval/` tests, failing first: `the_bench_samples_each_containers_memory_and_cpu_while_it_runs` (a fake Docker gives counters; peak, median and CPU seconds per container, and totals) and `compare_marks_a_memory_bar_missed` (FR-056, FR-057, SC-007). Then the sampler, started with the cases and stopped after, and the idle snapshot of the household stack when it is up.
 - [ ] T005 [US1] `eval/suite.rs` test, failing first: `no_bench_case_names_a_tool` (every `bench-*` case is chat messages and the clock; FR-051). Then the cases of contracts/benchmark.md, with main's seeding by the harness's `memory_remember` (FR-055).
 - [ ] T006 [US1] The stub's scripted conversations for the bench cases (`crates/sesh-stub-llm`), as main's agent would play them.
 - [ ] T007 [US1] `bench_stack` group in `crates/sesh-cli/tests/stack/main.rs`: runs `--only bench` on the stub, writes `specs/108-folder-store/bench/main-baseline.json` when asked to record (`SESH_BENCH_RECORD=1`), otherwise checks the exact measures against it (scenario 4; FR-054). Record the baseline on this pull request's head.
@@ -79,7 +80,7 @@ description: "Task list for spec 108: each person has a folder"
 
 - [ ] T080 `docs/architecture/solutions-architecture.md`, the diagram (`diagram.jsx`, `docs/architecture.svg`), `AGENTS.md` (the files rule names the person's folder; the map row for `core/folders/`).
 - [ ] T081 `make check`; every stack group; `make screenshots` committed.
-- [ ] T082 The owner's bench comparison on his Mac for each of pull requests 2 and 3 (his to run), against main of that day.
+- [ ] T082 The owner's bench comparison, speed and memory use, on his Mac for each of pull requests 2 and 3 (his to run), against main of that day.
 
 ## Dependencies
 

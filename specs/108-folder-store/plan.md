@@ -30,7 +30,7 @@ stack groups (`household_stack` gains the folder steps; a new
 `bench_stack`); the reference run on the owner's Mac.
 **Target Platform**: the household Mac (Docker Desktop); CI on Linux.
 **Project Type**: the gateway (web service) and its CLI.
-**Performance Goals**: spec SC-003 to SC-005.
+**Performance Goals**: spec SC-003 to SC-005 and SC-007 (memory use).
 **Constraints**: no path or text in the audit log or a commit message;
 memory's pre-turn limit 4,000 characters; the tool list under 41 KiB;
 built as if fresh.
@@ -102,9 +102,10 @@ compares; the pull request carries the comparison.
 
 ## Choices for the owner
 
-1. **Bars**: SC-001 to SC-005 as proposed (no recall loss, no suite
-   loss, pre-turn characters at most +20%, pre-turn time at most +100 ms
-   p95, forget under 5 s). Tighter or looser?
+1. **Bars**: SC-001 to SC-005 and SC-007 as proposed (no recall loss,
+   no suite loss, pre-turn characters at most +20%, pre-turn time at most
+   +100 ms p95, forget under 5 s, RAM peak of all containers at most
+   +10% and the gateway's at most +50 MB). Tighter or looser?
 2. **Topics**: left to a later spec, with the chat move. The layout
    reserves `topics/`.
 3. **An agent's forget asks** the person every time (a hard forget can't

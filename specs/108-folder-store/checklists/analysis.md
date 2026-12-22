@@ -20,10 +20,11 @@ the fixes it called for were made in the same commit.
 | FR-040, FR-041 | T060, T061 |
 | FR-042 | T070, T071 |
 | FR-050 to FR-055 | T002 to T008, T024 |
+| FR-056, FR-057 | T004a |
 | FR-060 | T017 |
 | FR-061 | T024 (inject-memory, inject-profile), T030 |
 | FR-062 | T016 |
-| SC-001 to SC-005 | T009, T082 (the owner's runs) |
+| SC-001 to SC-005, SC-007 | T009, T082 (the owner's runs); T004a reports them |
 | SC-006 | T044 |
 
 Every edge case has a task: removal (T015), a full volume (T013), a

@@ -31,6 +31,13 @@ Seeding is the harness calling the build's own save action (FR-055).
 - `cases[]`: `save_visible_ms` (a save to a recall that finds it),
   `forget_ms`.
 - `store`: `bytes`, `files` (the eval person's memory, however kept).
+- `resources[]`, one per container of the eval stack (gateway, Postgres,
+  converter, executor, runtime, and any other): `mem_peak_mb`,
+  `mem_median_mb`, `cpu_seconds`, sampled once a second from Docker's
+  counters while the cases run (FR-056, FR-057); `resources_total` the
+  same summed.
+- `household_idle[]`: where the household stack is up, one snapshot of
+  each of its containers' memory before the run (reported, not gated).
 - `commit`, `model`, `server`, `bench_version`.
 
 ## Compare's table
@@ -40,14 +47,20 @@ measure                     main(6782718)   branch(abc1234)   change
 recall cases (runs passed)  27/30           28/30             +1
 pre_chars median            2,410           2,690             +11.6%
 pre_ms p95                  38              71                +33 ms
+RAM peak, all containers    1,840 MB        1,905 MB          +3.5%
+RAM peak, gateway           112 MB          131 MB            +19 MB
+CPU seconds, all            212             240               +13%
 ...
 bars missed: none
 ```
 
-Bars are spec SC-001 to SC-005, read from `bench/bars.toml` so the owner
+Bars are spec SC-001 to SC-005 and SC-007, read from `bench/bars.toml` so the owner
 can change them in one place.
 
 ## The stack tier
+
+Memory and CPU on a CI runner are reported, never gated: the runner's
+load moves them. The owner's run on his Mac is what SC-007 is judged on.
 
 On the stub, each build carries its own scripted conversations for the
 bench cases (the stub plays the tool calls that build's agent would

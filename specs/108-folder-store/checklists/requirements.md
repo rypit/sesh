@@ -14,7 +14,7 @@
 - [ ] No open questions remain. **Open**: the seven choices in plan.md
       wait for the owner; the spec marks its proposed answers as such.
 - [x] Each requirement is testable and named by a task (checklists/analysis.md).
-- [x] Success criteria are measurable and compare with main on the same model (SC-001 to SC-006).
+- [x] Success criteria are measurable and compare with main on the same model (SC-001 to SC-007), speed and memory use (RAM) alike.
 - [x] Every user story has an independent test and acceptance scenarios.
 - [x] Edge cases are listed, each with a task.
 - [x] Assumptions are written down (the model, "current main", the turn budget).
