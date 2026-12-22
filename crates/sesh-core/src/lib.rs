@@ -396,8 +396,6 @@ pub fn new_agent_id() -> Result<String> {
     ))
 }
 
-/// A plain name: 1-32 characters of a-z, 0-9 and -, not starting with
-/// - (an outside service's name).
 /// A person's folder's name (specs/106, specs/108): the first 32 hex
 /// digits of the SHA-256 of their user name, never the name itself. The
 /// gateway's volume for them is mounted at `/folders/<this>`; the CLI
@@ -411,6 +409,8 @@ pub fn owner_folder(owner: &str) -> String {
         .collect()
 }
 
+/// A plain name: 1-32 characters of a-z, 0-9 and -, not starting with
+/// - (an outside service's name).
 pub fn valid_slug(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 32
