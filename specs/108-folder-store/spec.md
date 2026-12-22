@@ -91,8 +91,10 @@ plan.
   2026-12-22: "Allow sharing"), replacing the Doc's "never shareable".
   `memory/` is shared like any folder. A grantee's chats still load
   their own profile, never the owner's; shared memory reaches them only
-  as search hits labeled with the owner's name, and a change to the
-  owner's `profile.md` always asks the owner.
+  as search hits labeled with the owner's name. A change to the owner's
+  `profile.md` by anyone else always asks the owner (owner, 2026-12-22:
+  "Profile edits on another persons memory should always ask permission
+  of the owner").
 - Q: What may a person's own agents do, and can a grantee's agent be made
   to ask? → A: Owner, 2026-12-22: "By default a persons agents have read/write access to everything in
   that persons volume as well. Also should support making another
@@ -661,8 +663,11 @@ it sets no pass bar and fails nothing.
   name.
 - **FR-086**: Any folder may be shared, `memory/` included. Shared
   memory is never loaded before a grantee's turn as their own: it is
-  reached only by search, labeled as the owner's; a change to the
-  owner's `profile.md` by anyone but the owner asks the owner.
+  reached only by search, labeled as the owner's. A change to the
+  owner's `profile.md` (an edit, a move or a forget) by anyone but the
+  owner, a grantee person or a grantee's agent, always asks the owner,
+  whatever the grant says (`write` and `editor` included), in any run,
+  and no standing rule covers it.
 - **FR-087**: Removing a person removes every grant they gave or held,
   and every ask waiting on or from them.
 
