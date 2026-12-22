@@ -48,9 +48,14 @@ each.
 - **III. Agents never see secrets**: a file with a secret is kept out of
   the index, so no search returns it; the value moves into secrets only
   through the one-time form. PASS.
-- **IV. Per-user isolation**: every path comes from the transaction's
+- **IV. Per-user isolation**: amended by US9 (MAJOR, T100): a person may
+  share a folder by their own grant; nothing else is shared. Grants are
+  checked before the owner's transaction; negative tests for a third
+  person and a revoked grant.
+  Before US9: every path comes from the transaction's
   owner (`cx.folder`), never an argument; negative tests for another
-  owner's path, version and forget in the conformance walk. PASS.
+  owner's path, version and forget in the conformance walk. PASS once
+  T100 amends IV.
 - **V. Side effects need approval**: profile changes (a forget from the
   profile included), skill and schedule changes ask; other memory adds,
   edits and forgets don't, as `memory.remember` and `memory.forget` of an
@@ -99,6 +104,9 @@ Three pull requests, each green alone:
    `sesh eval --only bench --times 3` on main on his Mac.
 2. **Folder, memory, forget, files** (Phases 3 to 7, US2 to US5).
 3. **Plans, skills, schedules, topics** (Phases 8 to 10, US6 to US8).
+4. **Roles and sharing** (Phase 11, US9), with the constitution's
+   amendment (principle IV) and its ADR, in a draft, since it changes a
+   principle.
 
 Before 2 and 3 merge, the owner runs the bench on the branch and
 compares; the pull request carries the comparison.
@@ -113,9 +121,12 @@ Settled 2026-12-22: the benchmark has no bars; it only measures.
 Settled 2026-12-22: an agent's forget asks only for the profile; other
 memory is the agent's own to manage.
 
-2. **One volume per person** (the Doc's decision) costs a gateway restart
-   when a person is added; one volume with a folder each (as today)
-   doesn't, with the same isolation. Keep the decision, or switch?
+Settled 2026-12-22: one volume per person, with roles and sharing
+(US9; research R11).
+
+2. **Top-level memory never shared**: the Doc said a person's top
+   folder and memory are never shareable; the spec keeps `memory/` at
+   the top unshareable and lets everything else be shared.
 3. **Schedules' "when"**: a cron line (the Doc) or today's shape
    (`every`, `at`, `days`), which a small model writes more reliably.
 4. **index.md is cut first** when the pre-turn text is full, since recall
@@ -131,7 +142,7 @@ memory is the agent's own to manage.
 ```text
 specs/108-folder-store/
 ├── spec.md, plan.md, research.md, data-model.md, quickstart.md, tasks.md
-├── contracts/ (folder.md, tools.md, benchmark.md, topics.md)
+├── contracts/ (folder.md, tools.md, benchmark.md, topics.md, access.md)
 ├── checklists/ (requirements.md, analysis.md)
 ```
 
@@ -147,6 +158,7 @@ crates/sesh-gateway/src/features/schedule/ # definitions from schedules/
 crates/sesh-gateway/src/features/files/   # withheld state and its card
 crates/sesh-gateway/src/features/topic/   # new: topics, their table and cards
 crates/sesh-gateway/src/core/relay/       # a topic's picker entry, the topic on each turn
+crates/sesh-gateway/src/core/folders/access.rs  # roles, grants, agent settings
 crates/sesh-cli/src/eval/                 # bench cases, measures, compare's table
 crates/sesh-cli/src/user.rs, render.rs    # a volume per person
 crates/sesh-cli/tests/principles.rs       # component map rows: gix, croner, gitleaks rules
@@ -161,4 +173,5 @@ AGENTS.md                                 # the files rule names the folder
 | --- | --- | --- |
 | History rewrite for a forget | the owner chose a hard forget with git history | deleting only the current text leaves it in every version |
 | Change-intent table | a disk write and a Postgres transaction can't be one | without it a crash can leave the index and the file disagreeing |
-| A volume per person | the owner's decision | one volume is simpler (choice 4) |
+| A volume per person | the owner's decision | one volume is simpler (settled: per person) |
+| Amending principle IV | the owner asked for sharing with people and their agents | keeping no sharing would refuse what he asked |

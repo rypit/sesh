@@ -144,6 +144,23 @@
   is in the request body Open WebUI signs the user for; a person can
   only name their own topics, so a wrong model reaches nothing more.
 
+## R11. Sharing under one owner per transaction
+
+- **Decision**: keep the core's rule that a transaction is for one owner
+  (`sesh.owner`, forced row-level security). A grantee's action on a
+  shared folder is checked against `folder_grants` first, through one
+  Postgres function that returns only the caller's grants, then runs in
+  a transaction for the folder's owner with the grantee recorded as the
+  actor; its audit row goes to both owners.
+- **Why**: a policy of "owner, or anyone granted" on every table would
+  touch every feature's tables and every isolation test; a check before
+  the transaction touches one place, and every existing negative test
+  still holds.
+- **Constitution**: principle IV says nothing is shared between users.
+  Sharing at an owner's grant changes that principle, so the
+  constitution is amended (MAJOR, 5.0.0) with an ADR (T100), and IV's
+  checks gain the grant's negative tests.
+
 ## R9. The tool list
 
 - Memory's agent actions change from remember, recall, profile, forget,

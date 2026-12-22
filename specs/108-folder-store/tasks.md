@@ -8,7 +8,7 @@ description: "Task list for spec 108: each person has a folder"
 
 **Tests**: test-first (the constitution): each task's test is written and seen failing before its code. Run one `cargo test` process at a time.
 
-**Pull requests**: Phase 2 is pull request 1, merged to main alone. Phases 3 to 7 are pull request 2; Phases 8 to 10 pull request 3 (plan, Delivery).
+**Pull requests**: Phase 2 is pull request 1, merged to main alone. Phases 3 to 7 are pull request 2; Phases 8 to 10 pull request 3; Phase 11 pull request 4 (plan, Delivery).
 
 ## Phase 1: Setup
 
@@ -82,7 +82,17 @@ description: "Task list for spec 108: each person has a folder"
 - [ ] T092 [US8] Tests, failing first: `a_topic_chat_loads_profile_recall_then_both_indexes` (scenario 3; FR-073), `a_topic_search_covers_the_topic_and_the_top_folder` (scenario 4; FR-074), `another_topics_memory_and_skills_never_load` (scenario 5; FR-075), `a_topic_chats_upload_lands_in_the_topic` (FR-072). Then `where` on memory's actions, `topics` on library's search, and topic paths through `cx.folder`.
 - [ ] T093 [US8] Bench case `bench-topic` (a topic fact asked in that topic's chat; a person fact asked in a topic chat), chat messages only.
 
-## Phase 11: Polish
+## Phase 11: User Story 9 - Folders have roles, and can be shared (P2) — pull request 4
+
+- [ ] T100 [US9] The constitution amended (MAJOR, 5.0.0): principle IV allows a person to share a folder, by their own grant, with another person and that person's agents; nothing else is shared. ADR 0105 and its README row. `AGENTS.md`'s isolation lines.
+- [ ] T101 [US9] `core/folders/access.rs` tests, failing first: `the_owner_has_every_right`, `a_reader_reads_and_changes_nothing`, `an_editor_edits_as_themself`, `a_grantees_agent_gets_the_least_of_its_rights`, `a_read_only_folder_refuses_every_agents_write`, `a_third_person_finds_nothing`, `a_revoked_grant_answers_as_unknown` (scenarios 1 to 4, 7, 8; FR-080 to FR-082, FR-084).
+- [ ] T102 [US9] `folder_grants`, `folder_settings`, `grants_for`; the check before the owner's transaction; audit to both owners. T101 passes. The conformance walk gains a grantee and a third person for every folder action.
+- [ ] T103 [US9] The folder card: files, versions, an editor's edit with its diff, the grants and the agent setting for the owner (FR-083). Fixtures; screenshots. `sesh share` and `sesh folder agents` commands.
+- [ ] T104 [US9] Tests, failing first: `no_agent_action_touches_a_grant` (scenario 5; FR-085), `top_level_memory_cant_be_shared` (FR-086), `removing_a_person_removes_their_grants` (FR-087).
+- [ ] T105 [US9] `core/relay/tests.rs`, failing first: `a_shared_topic_is_in_the_grantees_picker_and_leaves_on_revoke`, `a_shared_topic_chat_loads_the_grantees_profile_not_the_owners` (scenario 6). Then the code.
+- [ ] T106 [US9] Stack step in `household_stack`: two people, a shared topic, a reader, an editor, a revoke.
+
+## Phase 12: Polish
 
 - [ ] T080 `docs/architecture/solutions-architecture.md`, the diagram (`diagram.jsx`, `docs/architecture.svg`), `AGENTS.md` (the files rule names the person's folder; the map row for `core/folders/`).
 - [ ] T081 `make check`; every stack group; `make screenshots` committed.
@@ -91,5 +101,5 @@ description: "Task list for spec 108: each person has a folder"
 ## Dependencies
 
 - Phase 2 needs nothing and merges first. Phase 3 blocks Phases 4 to 9.
-- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill). Phase 10 needs Phases 4, 5, 7 and 8.
+- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill). Phase 10 needs Phases 4, 5, 7 and 8. Phase 11 needs Phase 10.
 - [P] within a phase: T012 and T015; T050 and T051; T060 and T070.

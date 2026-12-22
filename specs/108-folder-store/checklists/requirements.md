@@ -33,3 +33,4 @@
 - [x] Each adopted component (gix, croner, gitleaks's rules) is reached by one module, with a component map task (T011).
 - [x] Each isolation rule has a negative test task (T012, T013, T017).
 - [x] An ADR is planned (T001), since the storage boundary and the component map change.
+- [x] Sharing amends principle IV: T100 (constitution MAJOR, ADR 0105) comes before its code.

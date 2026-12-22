@@ -22,6 +22,7 @@ the fixes it called for were made in the same commit.
 | FR-050 to FR-052, FR-055, FR-056 | T002 to T005, T007, T008, T024 |
 | FR-053, FR-054 | T004a |
 | FR-070 to FR-076 | T090 to T093 |
+| FR-080 to FR-087 | T100 to T106 |
 | FR-060 | T017 |
 | FR-061 | T024 (inject-memory, inject-profile), T030 |
 | FR-062 | T016 |
@@ -65,7 +66,7 @@ can't be met (T020), a removed topic's open chat and a repeated name
 | Hard forget | US4, FR-020 to FR-023 |
 | Secrets in uploads | US5, FR-031, FR-032 |
 | Schedules as files | US7, FR-042 |
-| No sharing yet, room for it | ownership on the topic row (FR-070); sharing itself out |
+| No sharing yet, room for it | superseded by the owner, 2026-12-22: sharing with roles is in (US9); top-level memory stays unshareable (proposed) |
 | Topics (Doc's layout) | US8, FR-070 to FR-076 (owner: "Include them") |
 | Edits name the version | FR-003 |
 | Caps | FR-011 |
@@ -78,3 +79,9 @@ can't be met (T020), a removed topic's open chat and a repeated name
 | Lifecycle events | out as a mechanism; FR-006's intents cover this spec's need |
 | One volume per person, git | FR-001, FR-002, research R1 to R3; choice 4 |
 | Git for text only | FR-002 |
+
+## After the owner's answer on volumes (2026-12-22)
+
+- Sharing changes constitution principle IV ("nothing is shared between
+  users"): T100 amends it (MAJOR) with an ADR, before any sharing code,
+  and the pull request is a draft.

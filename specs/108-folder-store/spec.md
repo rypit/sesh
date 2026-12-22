@@ -30,7 +30,12 @@ schedule file each; topics, each a smaller copy of the folder with its
 own chats; and a benchmark that compares the folder store with main,
 landed on main first so main can be measured.
 
-Out, each its own spec later: sharing a topic; moving off Open WebUI;
+In too, since the owner asked (2026-12-22): roles on folders, so a
+person can share a folder with another person and that person's agents,
+and can make a folder read-only to agents while people with rights edit
+it.
+
+Out, each its own spec later: moving off Open WebUI;
 dropping LiteLLM; features broadcasting lifecycle events as a general
 mechanism (this spec needs only the core's own change records); the ADR
 naming the required features; what sesh remembers by default; git LFS
@@ -77,9 +82,18 @@ plan.
   agent's own, as forgetting an ordinary fact is today. The person's own
   forget on their card acts at once.
 - Q: One volume per person or one volume with a folder per person? →
-  The Doc's decision is one volume per person, and this spec follows it.
-  The plan sets out the cost (the gateway restarts to mount a new
-  person's volume) and the alternative.
+  A: One volume per person, with roles (owner, 2026-12-22: "Volume per person with RBAC that supports sharing with other people
+  and other peoples agents. Some folders should be allowed to be read
+  only from the agent perspective but editable by humans with rights.
+  Users have full permissions to all their files/volumes.").
+  Adding a person restarts the gateway to mount their volume.
+- Q: Can a person's top folder and memory be shared? → Proposed: no,
+  as the Doc decided: `memory/` at the top level, with `profile.md`,
+  is never shareable; everything else is, folder by folder. Pending the
+  owner, since he now says users have full permissions to their files.
+- Q: Who may change a grant? → Proposed: only the folder's owner, on
+  their own card or by the operator; no agent creates, reads or changes
+  a grant, as no agent touches a standing rule (constitution V).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -357,6 +371,56 @@ does load the person's profile.
    card, **Then** its folder and history go for good, as a forget does,
    and its schedules end.
 
+---
+
+### User Story 9 - Folders have roles, and can be shared (Priority: P2)
+
+The person owns their volume and can do anything in it. They can share a
+folder (a topic, or one of their top-level folders other than
+`memory/`) with another person as a
+reader or an editor, and say whether that person's agents may read it,
+write it, or neither. They can make any of their folders read-only to
+agents, so agents read it but only people with rights change it, on the
+folder's card. A shared topic shows in the other person's model picker
+too.
+
+**Why this priority**: the owner asked for it (2026-12-22). It needs
+folders, topics and the folder card first.
+
+**Independent Test**: RJ shares `topics/rentals/` with his dad as editor,
+with his dad's agents as readers; his dad edits a file on the card; his
+dad's agent reads it and can't write it; a third person can't see it;
+RJ makes `skills/` read-only to agents and his own agent's edit is
+refused while his own edit on the card works.
+
+**Acceptance Scenarios**:
+
+1. **Given** RJ's folder, **When** RJ or RJ's operator acts on it,
+   **Then** RJ has every right on every file; no setting takes a right
+   from the owner.
+2. **Given** a grant to a person as reader, **When** that person opens
+   the folder's card, **Then** they read it and its versions and change
+   nothing; as editor, they also add, edit and forget, each recorded as
+   theirs.
+3. **Given** a grant's agent setting (none, read, write), **When** the
+   grantee's agent reads or writes the folder, **Then** it may do what
+   the setting and the grantee's own role both allow, and no more.
+4. **Given** a folder set read-only to agents, **When** any agent, the
+   owner's included, writes to it, **Then** the write is refused; a
+   person with rights edits it on its card.
+5. **Given** any agent, **When** it tries to make, read or change a
+   grant or a folder's agent setting, **Then** there is no such action.
+6. **Given** a shared topic, **When** the grantee opens Open WebUI,
+   **Then** the topic is in their picker under their agent, named with
+   the owner's name; their chats in it see its memory and their own
+   profile, never the owner's.
+7. **Given** a revoked grant, **When** the grantee or their agent next
+   reaches the folder, **Then** it answers as unknown, and the topic
+   leaves their picker.
+8. **Given** a third person with no grant, **When** they or their agent
+   name the folder in any way, **Then** it answers as it would for a
+   folder that never was.
+
 ### Edge Cases
 
 - A person is removed: their volume and its history go with them, and
@@ -541,6 +605,35 @@ it sets no pass bar and fails nothing.
   removes its folder and history, its index items and its schedules, as
   one change; the audit row names no topic.
 
+**Roles and sharing**
+
+- **FR-080**: The owner of a volume has every right on every file in
+  it, through their own cards, and through their agents within each
+  folder's agent setting.
+- **FR-081**: A grant is (folder, grantee person, role `reader` or
+  `editor`, agents `none`, `read` or `write`), kept by the core, made,
+  changed and revoked only by the folder's owner on the folder's card,
+  or by the operator. A grant on a folder covers what is under it; the
+  nearest grant wins.
+- **FR-082**: Every folder has an agent setting, `write` (the default)
+  or `read`; `plans/` is always `read` (the gateway writes it). An
+  agent's right is the least of its person's role, the grant's agents
+  setting (for a grantee) and the folder's agent setting.
+- **FR-083**: A person with editor rights edits a file on the folder's
+  card: the file's text, a diff of their change, the version they read;
+  the same edit, forget and version rules as an agent's.
+- **FR-084**: The core checks the grant before it opens a transaction
+  for the folder's owner on the grantee's behalf; the change runs in the
+  owner's scope, records the grantee as who made it, and is audited for
+  both, with no text or path.
+- **FR-085**: No agent action makes, reads or changes a grant or an
+  agent setting. The grantee's agent learns of a shared folder only as a
+  shared topic in its chat, or a search result labeled with the owner's
+  name.
+- **FR-086**: Top-level `memory/` (with `profile.md`) is never shared
+  (proposed; Clarifications).
+- **FR-087**: Removing a person removes every grant they gave or held.
+
 **Isolation and approval**
 
 - **FR-060**: Every new action passes the conformance walk: another
@@ -563,6 +656,8 @@ it sets no pass bar and fails nothing.
 - **Skill**: `skills/<name>.md`, a saved plan.
 - **Schedule file**: front matter (when or watch, tz, run) and body.
 - **Topic**: a slug and a name, its folder, its picker entry.
+- **Grant**: folder, owner, grantee, role, agents setting.
+- **Agent setting**: a folder's `write` or `read`, for agents.
 - **Bench run**: an eval run with its measures, commit and benchmark
   version.
 
