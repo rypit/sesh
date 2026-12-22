@@ -86,6 +86,7 @@ pub static TESTGATE: Feature = Feature {
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: None,
     empties: &[],

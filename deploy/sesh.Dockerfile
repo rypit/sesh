@@ -104,9 +104,9 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
  && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
  && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY --from=bins /out/sesh-gateway /usr/local/bin/sesh-gateway
-# Where files' bytes are kept (specs/106, ADR 0102): the gateway's own
-# volume, mounted here, takes this folder's owner when it is new.
-RUN mkdir -p /var/lib/sesh/files && chown 65534:65534 /var/lib/sesh/files && chmod 0700 /var/lib/sesh/files
+# Where each person's folder is mounted, one volume each, made owned by
+# the gateway's user by `sesh up` (specs/108, ADR 0104).
+RUN mkdir -p /folders
 USER 65534:65534
 EXPOSE 7000 7001
 ENTRYPOINT ["/usr/local/bin/sesh-gateway"]

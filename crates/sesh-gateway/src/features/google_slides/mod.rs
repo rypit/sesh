@@ -348,6 +348,7 @@ shared with sees the change.",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: None,
     empties: &[

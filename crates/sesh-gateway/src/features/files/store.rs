@@ -83,12 +83,54 @@ pub struct Entry {
     pub title: String,
     pub tags: Vec<String>,
     pub facts: Facts,
+    /// [`SECRET`], [`FINE`], [`MOVED`], or nothing found yet.
+    pub withheld: String,
+    /// How many values were moved into secrets from it.
+    pub moved: i32,
     pub created_at: i64,
+}
+
+/// Something in the file looks like a secret: out of the index, and
+/// out of what an agent reads.
+pub const SECRET: &str = "secret";
+/// The person's word that it is fine.
+pub const FINE: &str = "fine";
+/// The person confirmed it: the values are in secrets and out of its
+/// text, still in its own bytes.
+pub const MOVED: &str = "moved";
+
+impl Entry {
+    /// Whether its values are held back.
+    pub fn withheld(&self) -> bool {
+        self.withheld == SECRET
+    }
+
+    /// Whether its own bytes hold what looks like a secret: handing it to
+    /// another tool asks.
+    pub fn holds_secrets(&self) -> bool {
+        self.withheld == SECRET || self.withheld == MOVED
+    }
+
+    /// The entry as an agent may see it: a withheld file's description,
+    /// subjects, title and text with each value that looks like a secret
+    /// replaced by its kind.
+    pub fn shown(&self) -> std::borrow::Cow<'_, Entry> {
+        if !self.withheld() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        use crate::core::secret_scan::redact;
+        let mut e = self.clone();
+        e.description = redact(&e.description);
+        e.subjects = redact(&e.subjects);
+        e.title = redact(&e.title);
+        e.body = redact(&e.body);
+        std::borrow::Cow::Owned(e)
+    }
 }
 
 const COLUMNS: &str = "id, stored, name, kind, size, sha256, origin, state, why, description, \
      subjects, body, pages, pages_read, kept, title, tags, taken, zone, camera, width, height, \
-     lat, lon, author, created_at";
+     lat, lon, author, withheld, moved, created_at";
 
 fn entry(r: &data::Row) -> Result<Entry, data::Error> {
     Ok(Entry {
@@ -121,6 +163,8 @@ fn entry(r: &data::Row) -> Result<Entry, data::Error> {
             created_zone: None,
             author: data::col(r, "author")?,
         },
+        withheld: data::col(r, "withheld")?,
+        moved: data::col(r, "moved")?,
         created_at: data::col(r, "created_at")?,
     })
 }
@@ -312,6 +356,39 @@ pub async fn prune_bytes(rows: &Rows<'_>, files: &Files<'_>, older: u64) -> Resu
         if age >= older && get(rows, &id).await?.is_none() {
             files.drop_bytes(&id).await?;
         }
+    }
+    Ok(())
+}
+
+/// Marks whether a file's values are held back ([`SECRET`], [`FINE`]).
+pub async fn set_withheld(rows: &Rows<'_>, id: &str, w: &str) -> Result<(), Refusal> {
+    rows.execute("UPDATE files SET withheld = $2 WHERE id = $1", &[&id, &w])
+        .await?;
+    Ok(())
+}
+
+/// Records values moved into secrets: the file's text without them, how
+/// many in all, and where it stands now; its bytes and their size and
+/// SHA-256 if they changed (never yet: no cleaning, owner 2026-12-22).
+pub async fn record_moved(
+    rows: &Rows<'_>,
+    id: &str,
+    body: &str,
+    moved: i32,
+    withheld: &str,
+    bytes: Option<&[u8]>,
+) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE files SET body = $2, moved = $3, withheld = $4 WHERE id = $1",
+        &[&id, &body, &moved, &withheld],
+    )
+    .await?;
+    if let Some(b) = bytes {
+        rows.execute(
+            "UPDATE files SET size = $2, sha256 = $3 WHERE id = $1",
+            &[&id, &(b.len() as i64), &sha256(b)],
+        )
+        .await?;
     }
     Ok(())
 }

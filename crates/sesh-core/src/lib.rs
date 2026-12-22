@@ -396,6 +396,19 @@ pub fn new_agent_id() -> Result<String> {
     ))
 }
 
+/// A person's folder's name (specs/106, specs/108): the first 32 hex
+/// digits of the SHA-256 of their user name, never the name itself. The
+/// gateway's volume for them is mounted at `/folders/<this>`; the CLI
+/// names its Compose volume `folder-<this>`.
+pub fn owner_folder(owner: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(owner.as_bytes())
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// A plain name: 1-32 characters of a-z, 0-9 and -, not starting with
 /// - (an outside service's name).
 pub fn valid_slug(name: &str) -> bool {

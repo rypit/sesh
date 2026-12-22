@@ -96,7 +96,8 @@ fn ids(list: &Value) -> Vec<String> {
 #[test]
 fn the_declaration_is_what_it_should_be() {
     // L-FIL-008 (defaults and bounds), L-FIL-012 (no change asks or offers
-    // a standing rule), L-FIL-022 (the operator's commands take no name)
+    // a standing rule, but reading or handing over a sensitive file asks,
+    // every time), L-FIL-022 (the operator's commands take no name)
     let tools: Vec<(&str, bool)> = FILES
         .actions
         .iter()
@@ -107,12 +108,12 @@ fn the_declaration_is_what_it_should_be() {
         tools,
         [
             ("list", false),
-            ("read", false),
+            ("read", true),
             ("write", true),
             ("make", true),
             ("give", true),
             ("keep", true),
-            ("ref", false)
+            ("ref", true)
         ]
     );
     let commands: Vec<&str> = FILES
@@ -121,11 +122,12 @@ fn the_declaration_is_what_it_should_be() {
         .filter(|a| a.surfaces.command.is_some())
         .map(|a| a.id)
         .collect();
-    assert_eq!(commands, ["list", "remove"]);
+    assert_eq!(commands, ["list", "remove", "to_secrets", "fine"]);
     for a in FILES.actions {
         assert_ne!(a.surfaces.tool, Some(ToolIn::ChatRun));
         if let Does::Change(c) = &a.does {
-            assert!(matches!(c.ask, Ask::Never), "{}", a.id);
+            let held = matches!(a.id, "read" | "ref");
+            assert_eq!(matches!(c.ask, Ask::Never), !held, "{}", a.id);
             assert!(!c.standing && c.scope.is_empty(), "{}", a.id);
         }
         let input = a.run.input().unwrap();
@@ -1658,11 +1660,15 @@ async fn a_files_bytes_are_on_the_volume_and_go_with_it() {
     let id = made["id"].as_str().unwrap().to_string();
     // On the volume, in ana's folder; nothing in the database.
     assert_eq!(kept_bytes(&w, &id).await.unwrap(), b"High tide at six.");
-    let folder = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    let folder = w
+        .files_dir
+        .join(crate::core::blobs::owner_folder("ana"))
+        .join(crate::core::blobs::FILES);
     assert!(folder.join(&id).exists());
     assert!(
         !w.files_dir
             .join(crate::core::blobs::owner_folder("ben"))
+            .join(crate::core::blobs::FILES)
             .join(&id)
             .exists()
     );
@@ -1690,7 +1696,10 @@ async fn bytes_left_with_no_entry_go_after_an_hour() {
     )
     .await;
     let id = made["id"].as_str().unwrap().to_string();
-    let folder = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    let folder = w
+        .files_dir
+        .join(crate::core::blobs::owner_folder("ana"))
+        .join(crate::core::blobs::FILES);
     let old = folder.join("f_00000000000000000000000000000001");
     let new = folder.join("f_00000000000000000000000000000002");
     std::fs::write(&old, b"left behind").unwrap();
@@ -1712,4 +1721,245 @@ async fn bytes_left_with_no_entry_go_after_an_hour() {
     assert!(!old.exists(), "bytes with no entry, an hour old, go");
     assert!(new.exists(), "bytes with no entry yet, newer, stay");
     assert!(folder.join(&id).exists(), "a file's own bytes stay");
+}
+
+// ---------------------------------------------------------------------------
+// specs/108: a file that holds what looks like a key (FR-031, FR-032)
+
+/// A plain file an agent writes holding a token-shaped value: its id and
+/// the value (made at run time, never written down).
+async fn with_a_key(w: &World, a1: &Authorised) -> (String, String) {
+    let t = crate::core::secret_scan::tests::github_token();
+    let text = format!("Deploy notes for the cabin's camera.\nexport TOKEN={t}\n");
+    let out = ok(
+        w,
+        a1,
+        "write",
+        json!({"filename": "deploy.txt", "text": text}),
+    )
+    .await;
+    read_all(w).await;
+    (out["id"].as_str().unwrap().to_string(), t)
+}
+
+/// An agent's call the person says yes to if it asks: its result.
+async fn yes(w: &World, who: &Authorised, action: &str, args: Value) -> Value {
+    let r = ok(w, who, action, args).await;
+    if r["asked"] != true {
+        return r;
+    }
+    let ask = r["ask"].as_str().unwrap().to_string();
+    let by = w.channel.owner(&ask);
+    w.kernel
+        .answer(&ask, &by, crate::core::kernel::Answer::Yes)
+        .await
+        .unwrap();
+    let rows =
+        w.db.admin_rows(&format!(
+            "SELECT result::text AS r FROM asks WHERE id = '{ask}'"
+        ))
+        .await;
+    serde_json::from_str(rows[0].get::<_, &str>("r")).unwrap()
+}
+
+async fn search(w: &World, who: &Authorised, q: &str) -> Value {
+    w.kernel
+        .act(
+            who,
+            "library",
+            "search",
+            json!({"query": q, "kind": "file"}),
+        )
+        .await
+        .unwrap()
+        .result
+}
+
+#[tokio::test]
+async fn a_file_with_a_key_is_kept_and_not_indexed() {
+    // specs/108 US5 scenario 2 (T051): kept, out of the index, the value
+    // never in what an agent reads or in the description's model call.
+    use crate::core::testing::probe::PROBE;
+    static WITH_PROBE: &[&Feature] = &[&PROBE, &FILES, &LIBRARY];
+    let w = world_serving(WITH_PROBE, |_| {}, &["sesh-vision"]).await;
+    *w.router.chat.lock().unwrap() = says("DESCRIPTION: Deploy notes.\nSUBJECTS: deploy");
+    let a1 = w.agent("a1", 1);
+    let (id, t) = with_a_key(&w, &a1).await;
+    assert!(!kept_bytes(&w, &id).await.unwrap().is_empty());
+    assert!(indexed(&w, "ana").await.is_empty(), "left out of the index");
+    let rows =
+        w.db.admin_rows(&format!("SELECT withheld FROM files WHERE id = '{id}'"))
+            .await;
+    assert_eq!(rows[0].get::<_, String>("withheld"), "secret");
+    assert_eq!(
+        search(&w, &a1, "\"cabin's camera\"").await["results"],
+        json!([])
+    );
+    // Reading it asks, and even then the values are their kinds.
+    let asked = ok(&w, &a1, "read", json!({"id": id})).await;
+    assert_eq!(asked["asked"], true, "{asked}");
+    let r = yes(&w, &a1, "read", json!({"id": id})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(!text.contains(&t), "{text}");
+    assert!(
+        text.contains("export TOKEN=[withheld: github pat]"),
+        "{text}"
+    );
+    assert_eq!(r["withheld"], json!(["github pat"]));
+    // Nor did the model that describes it see the value.
+    let seen = w.router.seen.lock().unwrap().clone();
+    let chats: Vec<&Value> = seen
+        .iter()
+        .filter(|s| s.0 == "/v1/chat/completions")
+        .map(|s| &s.2)
+        .collect();
+    assert_eq!(chats.len(), 1, "described once");
+    assert!(chats.iter().all(|b| !b.to_string().contains(&t)));
+    // Nor is it handed to another tool without a yes.
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    assert_eq!(r["asked"], true, "{r}");
+}
+
+#[tokio::test]
+async fn the_card_names_the_file_and_kind_never_the_value() {
+    // specs/108 US5 scenarios 2 and 4 (T051, T052): the card, then the
+    // person's "it's fine", which puts the file in the index as it is.
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let (id, t) = with_a_key(&w, &a1).await;
+    let card = w.card("ana", "files", "withheld", None, Some(A1)).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("deploy.txt"), "{html}");
+    assert!(html.contains("github pat"), "{html}");
+    assert!(!html.contains(&t));
+    // ben's card shows none of ana's.
+    let bens = w.card("ben", "files", "withheld", None, Some(B1)).await;
+    assert!(!w.draw(&bens).await.unwrap().contains("deploy.txt"));
+    let e = w.press(&bens, "fine", json!({"id": id})).await.unwrap_err();
+    assert_eq!(e.status, 404);
+    let crate::core::testing::world::Pressed::Said(m) =
+        w.press(&card, "fine", json!({"id": id})).await.unwrap()
+    else {
+        panic!()
+    };
+    assert!(m.contains("search"), "{m}");
+    assert_eq!(indexed(&w, "ana").await, std::slice::from_ref(&id));
+    let found = search(&w, &a1, "\"cabin's camera\"").await;
+    assert_eq!(found["results"][0]["ref"], json!(id));
+    // Marked fine, it is read as it is.
+    let r = yes(&w, &a1, "read", json!({"id": id})).await;
+    assert!(r["text"].as_str().unwrap().contains(&t));
+    assert!(r.get("withheld").is_none());
+}
+
+#[tokio::test]
+async fn a_text_files_keys_move_to_secrets_and_it_is_searched_without_them() {
+    // specs/108 FR-032 (owner, 2026-12-22): the person confirms the
+    // values are secrets; they are kept in sesh's secrets, the file stays
+    // as it is, search gets its text without them, and sharing still
+    // asks; removing the file forgets the values.
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let (id, t) = with_a_key(&w, &a1).await;
+    let before = kept_bytes(&w, &id).await.unwrap();
+    let card = w.card("ana", "files", "withheld", None, Some(A1)).await;
+    assert!(w.draw(&card).await.unwrap().contains("Move to secrets"));
+    let crate::core::testing::world::Pressed::Said(m) = w
+        .press(&card, "to_secrets", json!({"id": id}))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(m.contains("secrets"), "{m}");
+    assert_eq!(kept_bytes(&w, &id).await.unwrap(), before, "not cleaned");
+    let kept: Vec<String> = w.store.all().into_iter().map(|(_, v)| v).collect();
+    assert_eq!(kept, std::slice::from_ref(&t), "the value, kept once");
+    assert_eq!(indexed(&w, "ana").await, std::slice::from_ref(&id));
+    let passages = w
+        .db
+        .admin_rows(&format!(
+            "SELECT string_agg(p.text, ' ') AS t FROM index_passages p JOIN index_items i ON i.id = p.item WHERE i.ref = '{id}'"
+        ))
+        .await;
+    let indexed_text: String = passages[0].get("t");
+    assert!(!indexed_text.contains(&t), "{indexed_text}");
+    assert!(
+        indexed_text.contains("[in secrets: github pat]"),
+        "{indexed_text}"
+    );
+    let r = yes(&w, &a1, "read", json!({"id": id})).await;
+    assert!(!r["text"].as_str().unwrap().contains(&t));
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    assert_eq!(r["asked"], true, "{r}");
+    ok(&w, &w.operator("ana").await, "remove", json!({"id": id})).await;
+    assert!(w.store.all().is_empty(), "the values go with the file");
+}
+
+#[tokio::test]
+async fn sharing_a_file_that_holds_a_key_asks_each_time() {
+    // specs/108 FR-033 (owner, 2026-12-22): not moved and not marked fine,
+    // a file is handed to another tool only on the person's yes.
+    use crate::core::testing::probe::PROBE;
+    static WITH_PROBE: &[&Feature] = &[&PROBE, &FILES, &LIBRARY];
+    let w = world(WITH_PROBE, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let (id, _) = with_a_key(&w, &a1).await;
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    assert_eq!(r["asked"], true, "{r}");
+    let given = yes(&w, &a1, "ref", json!({"id": id})).await;
+    let opened = w
+        .kernel
+        .act(&a1, "probe", "open", json!({"ref": given["ref"]}))
+        .await
+        .unwrap()
+        .result;
+    assert!(opened["text"].as_str().unwrap().contains("Deploy notes"));
+    // Asked again the next time.
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    assert_eq!(r["asked"], true, "{r}");
+    // Marked fine, it no longer asks.
+    let card = w.card("ana", "files", "withheld", None, Some(A1)).await;
+    w.press(&card, "fine", json!({"id": id})).await.unwrap();
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    assert!(r.get("asked").is_none(), "{r}");
+}
+
+#[tokio::test]
+async fn a_pdfs_keys_move_out_of_its_text_and_sharing_it_still_asks() {
+    // specs/108 FR-032 (owner, 2026-12-22): sesh can't take a value out
+    // of a PDF's own bytes yet (a cleaned copy is a later change): the
+    // values move, its text is searched without them, and handing the
+    // original to another tool still asks.
+    let w = world(REG, |_| {}).await;
+    let t = crate::core::secret_scan::tests::github_token();
+    let pdf = b"%PDF-1.7 router setup".to_vec();
+    w.converter.answer(
+        &pdf,
+        json!({"is": "pdf", "text": format!("Router setup.\nTOKEN={t}\n"), "pages": 1, "read": [1, 1]}),
+    );
+    upload(&w, "ana", "router.pdf", "application/pdf", &pdf, "");
+    let a1 = w.agent("a1", 1);
+    let id = ids(&ok(&w, &a1, "list", json!({})).await)[0].clone();
+    read_all(&w).await;
+    assert!(indexed(&w, "ana").await.is_empty());
+    let card = w.card("ana", "files", "withheld", None, Some(A1)).await;
+    w.press(&card, "to_secrets", json!({"id": id}))
+        .await
+        .unwrap();
+    assert_eq!(
+        kept_bytes(&w, &id).await.unwrap(),
+        pdf,
+        "its bytes are as sent"
+    );
+    assert_eq!(w.store.all().len(), 1);
+    assert_eq!(indexed(&w, "ana").await, std::slice::from_ref(&id));
+    let r = yes(&w, &a1, "read", json!({"id": id})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        !text.contains(&t) && text.contains("[in secrets: github pat]"),
+        "{text}"
+    );
+    let r = ok(&w, &a1, "ref", json!({"id": id})).await;
+    assert_eq!(r["asked"], true, "{r}");
 }

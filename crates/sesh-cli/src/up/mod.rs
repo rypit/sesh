@@ -634,6 +634,15 @@ impl<'a> Up<'a> {
         if has_zim_files(dir) {
             base.push("kiwix");
         }
+        // Each person's folder (specs/108): made before the gateway mounts
+        // it, so its top folder is the gateway's (65534) and no one else's.
+        let image = compose::postgres_image();
+        for u in &crate::user::load(dir)?.users {
+            let v = format!("folder-{}", sesh_core::owner_folder(&u.name));
+            if !compose.volume_exists(&v)? {
+                compose.make_owned_volume(&v, &image, "65534:65534")?;
+            }
+        }
         // Everything is set going at once, and Open WebUI with it as soon
         // as its router key exists: it takes half a minute to start, and
         // used to spend it after everything else was up. It is waited
@@ -1029,6 +1038,19 @@ impl<'a> Up<'a> {
                 compose.remove_network_if_unused(&n)?;
             }
         }
+        // A removed person's folder: the gateway no longer mounts it, so
+        // it goes now, as `sesh user remove --yes` said (specs/108).
+        let dropped = crate::user::dropped(self.dir)?;
+        for d in &dropped {
+            compose.drop_volume(&format!("folder-{d}"))?;
+        }
+        if !dropped.is_empty() {
+            crate::user::clear_dropped(self.dir)?;
+            self.report.push(format!(
+                "deleted {} removed person's folder(s)",
+                dropped.len()
+            ));
+        }
         self.report.push(format!(
             "stack is up: Open WebUI on http://127.0.0.1:{}, router on {}, gateway on http://127.0.0.1:7000/mcp ({} agents)",
             self.config.ports.webui,
@@ -1378,12 +1400,10 @@ mod tests {
             vec!["sesh-embed", "sesh-rerank", "sesh-vision"]
         );
         assert_eq!(g.search.embed_tag().as_deref(), Some("stub-embed/384"));
-        assert_eq!(
-            (
-                &g.features["memory"]["min_similarity"],
-                g.search.min_similarity
-            ),
-            (&json!(0.2), 0.2)
+        assert_eq!(g.search.min_similarity, 0.2);
+        assert!(
+            !g.features.contains_key("memory"),
+            "memory has no setting of its own for it"
         );
     }
 
@@ -2711,6 +2731,9 @@ mod tests {
                 "sql gateway",
                 "sql gateway",
                 "reload postgres",
+                // Each person's folder, made and handed to the gateway's
+                // user before anything starts.
+                "make_owned_volume folder-24d4b96f58da6d4a8512313bbd02a28e 65534:65534",
                 // Everything is set going without being waited for. Open
                 // WebUI joins as soon as the router answers and its key
                 // exists, and starts while the rest come up.

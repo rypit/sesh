@@ -42,7 +42,7 @@ An operator grants each agent the features it may use (`sesh agent add
 
 | Feature | What the agent can do | What waits for your yes |
 | --- | --- | --- |
-| `memory` | save facts about you and get them back every turn; you correct or forget them on a card | putting a fact in your profile, or restating or forgetting one there |
+| `memory` | keep what it learns about you in Markdown files in your own folder, every version kept, and get them back every turn; you correct or forget a line on a card | a change to your `profile.md` |
 | `library` | one search over everything sesh keeps of yours, by phrase, by words and by meaning | |
 | `web` | search the web through the install's own SearXNG | |
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
@@ -50,7 +50,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | `places` | find a place by name, or places of a kind near a place, by its name or coordinates (Nominatim) | |
 | `directions` | a route by car or on foot between two places, from OpenStreetMap's public OSRM servers (no key), shown on a card when you asked: the minutes, a map you can move, the steps, and buttons to open it in Apple Maps, Google Maps or Waze | |
 | `news` | read the RSS and Atom feeds you follow (Miniflux) | following a new feed |
-| `files` | keep every file you send in sesh's own store, read it (OCR for scans and long PDFs, a photo's date and camera), keep one under a title, make a text file, a PDF or a spreadsheet, and hand files back as cards | |
+| `files` | keep every file you send in your own folder, read it (OCR for scans and long PDFs, a photo's date and camera), keep one under a title, make a text file, a PDF or a spreadsheet, and hand files back as cards; a file that looks like it holds a key stays out of search until you say it's fine | |
 | `browser` | its own sandboxed Chromium: read pages, log in for you, download; you watch and take over in the chat | opening a site it hasn't opened in this chat, a site's first login, submitting a form, uploading a file, anything else a page tries to send |
 | `schedule` | do something again on a schedule, or when a page changes, while you're away: a request, or one of your recipes | setting one up, cancelling one |
 | `job` | do longer work as a plan of steps, one at a time, also while you're away, and show each step on a card as it is proven; a step can ask you something or wait for something; you stop a job, retry or skip a stuck step, and save a finished one as a recipe, to start again by name | starting one, with the plan on the card; anything a step would ask you in a chat |

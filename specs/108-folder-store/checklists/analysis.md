@@ -13,9 +13,8 @@ the fixes it called for were made in the same commit.
 | FR-010 to FR-012 | T020, T021 |
 | FR-013 to FR-015 | T030, T031 |
 | FR-016 | T022 |
-| FR-020, FR-022 | T040, T041 |
+| FR-020, FR-022 | T040, T041 (plain edit, owner 2026-12-22) |
 | FR-021 | T042 |
-| FR-023 | T043 |
 | FR-030 to FR-032 | T050 to T052 |
 | FR-040, FR-041 | T060, T061 |
 | FR-042, FR-043 | T070, T070a, T071 |
@@ -63,7 +62,7 @@ can't be met (T020), a removed topic's open chat and a repeated name
 
 | Decision (2026-12-22) | Here |
 | --- | --- |
-| Hard forget | US4, FR-020 to FR-023 |
+| Hard forget | replaced by the owner, 2026-12-22: a forget is a plain edit, no history rewrite (US4, FR-020 to FR-022) |
 | Secrets in uploads | US5, FR-031, FR-032 |
 | Schedules as files | US7, FR-042 |
 | No sharing yet, room for it | superseded by the owner, 2026-12-22: sharing with roles is in (US9); memory/ shareable too (owner: "Allow sharing") |

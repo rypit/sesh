@@ -264,6 +264,7 @@ impl Stack {
             "compose.relax.yaml",
             "compose.inference.yaml",
             "generated.yaml",
+            "folders.yaml",
             "ways-out.yaml",
         ] {
             if c.join(f).exists() {
@@ -798,6 +799,16 @@ impl Drop for Stack {
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             );
+            // The gateway's warnings and errors from the whole run: the
+            // last hundred lines are mostly requests.
+            let all = self.compose(&[], &[], &["logs", "--no-color", "gateway"]);
+            let said: Vec<String> = String::from_utf8_lossy(&all.stdout)
+                .lines()
+                .filter(|l| l.contains(" WARN ") || l.contains(" ERROR "))
+                .map(String::from)
+                .collect();
+            let from = said.len().saturating_sub(200);
+            eprintln!("---- gateway warnings ----\n{}", said[from..].join("\n"));
         }
         if self.keep {
             eprintln!(

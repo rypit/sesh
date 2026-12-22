@@ -201,6 +201,14 @@ impl Compose for FakeCompose {
         Ok(())
     }
 
+    fn drop_volume(&self, volume: &str) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("drop_volume {volume}"));
+        self.volumes.borrow_mut().retain(|v| v != volume);
+        Ok(())
+    }
+
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {
         self.calls
             .borrow_mut()
@@ -282,6 +290,16 @@ impl Compose for FakeCompose {
             .borrow_mut()
             .push(format!("volume_to_file {volume}"));
         std::fs::write(path, format!("files of {volume}"))?;
+        Ok(())
+    }
+
+    fn make_owned_volume(&self, volume: &str, _image: &str, owner: &str) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("make_owned_volume {volume} {owner}"));
+        if !self.volumes.borrow().iter().any(|v| v == volume) {
+            self.volumes.borrow_mut().push(volume.to_string());
+        }
         Ok(())
     }
 

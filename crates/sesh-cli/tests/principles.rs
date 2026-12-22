@@ -88,6 +88,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/seams/converter.rs"],
         cli: &[],
     },
+    // specs/108 (ADR 0104): gitoxide writes each person's folder's
+    // history, through the core's one module for git.
+    Component {
+        name: "gitoxide",
+        markers: &["gix::", "use gix"],
+        gateway: &["core/folders/git.rs"],
+        cli: &[],
+    },
     Component {
         name: "Infisical",
         markers: &[
@@ -301,6 +309,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/links/clean.rs"],
         cli: &[],
     },
+    // specs/108 (research R6): gitleaks's rules are data, read only by
+    // the secrets check; nothing reaches gitleaks itself.
+    Component {
+        name: "gitleaks's rules",
+        markers: &["gitleaks.toml"],
+        gateway: &["core/secret_scan.rs"],
+        cli: &[],
+    },
     // specs/025 (ADR 0032): the test-only inference stack is
     // configured only by `inference_stack.rs` (its image, its service, its ports).
     Component {
@@ -433,7 +449,9 @@ fn stray_trust(srcs: &Sources) -> Vec<String> {
     // (what, where it may appear)
     let rules: &[(&str, &[&str])] = &[
         // The gateway's settings: only from its own file, at start.
-        ("toml::from_str", &["main.rs"]),
+        // gitleaks's rules, built into the binary as data (specs/108 R6),
+        // are read only by the secrets check.
+        ("toml::from_str", &["main.rs", "core/secret_scan.rs"]),
         ("GatewaySettings>(", &[]),
         ("from_value::<GatewaySettings", &[]),
         // Agents and users: only from the files `sesh` writes, by the
@@ -727,6 +745,9 @@ const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
             "core/relay/mod.rs",
             "core/seams/webui.rs",
             "core/seams/webui/fake.rs",
+            // The folder in a person's folder that holds files' bytes
+            // (specs/108 FR-030), not the feature.
+            "core/blobs.rs",
         ],
     ),
     (

@@ -470,6 +470,7 @@ unasked, whatever it says; mail with a file is always asked.",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: None,
     empties: &[crate::core::declare::Empty {

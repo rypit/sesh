@@ -244,7 +244,19 @@ impl Kernel {
                         )))
                     })
             };
-            if r.is_err() {
+            if let Err(e) = &r {
+                // Fixed words only: never an argument, an owner or content.
+                let why = match e {
+                    Refusal::Invalid(w)
+                    | Refusal::Conflict(w)
+                    | Refusal::Unavailable(w)
+                    | Refusal::Outside(w) => w.text(),
+                    Refusal::NotFound => "not found".into(),
+                    Refusal::Data(_) => "the database failed".into(),
+                    Refusal::NeedGrant => "no grant".into(),
+                    Refusal::Confirm(_) => "the service asks to confirm".into(),
+                };
+                tracing::warn!(feature = f.id, kind = k.kind, tries = c.tries, %why, "deferred work refused; it is tried again");
                 tx.rollback().await?;
                 return Ok(false);
             }

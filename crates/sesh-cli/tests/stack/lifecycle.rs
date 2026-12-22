@@ -353,8 +353,8 @@ pub(crate) fn restore_stack() {
         "sam's things: a memory, a rule, a feed, a document, a login, a schedule, quiet hours",
     );
     let fact = "The spare key is under the blue flowerpot";
-    let out = s.call(SAM, "memory_remember", json!({"fact": fact}));
-    assert!(out.contains("\"result\""), "{out}");
+    let out = s.call(SAM, "memory_add", json!({"path": "house.md", "text": fact}));
+    assert!(out.contains("\"version\""), "{out}");
     if !s.sesh_ok(&["news", "list", "sam"]).contains("harbour") {
         s.sesh_ok(&[
             "news",
@@ -582,8 +582,8 @@ fn backup_and_restore(
 
     let out = s.call(
         SAM,
-        "memory_recall",
-        json!({"query": "where is the spare key"}),
+        "library_search",
+        json!({"query": "where is the spare key", "kind": "memory"}),
     );
     assert!(
         out.contains(fact),

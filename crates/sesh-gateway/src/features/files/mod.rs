@@ -36,6 +36,7 @@
 
 mod actions;
 mod block;
+mod cards;
 #[cfg(test)]
 mod corpus_tests;
 mod make;
@@ -48,10 +49,12 @@ mod tests;
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::InJob;
 use crate::core::declare::{
-    Action, Ask, BeforeTurn, Change, Deferred, Does, Feature, FileSource, Hooks, Housekeeping,
-    Kind, Print, Rights, Schema, SchemaStep, Searches, Setting, Surfaces, ToolIn, Words,
+    Action, Ask, BeforeTurn, Button, CardDecl, Change, Deferred, Does, Feature, FileSource, Hooks,
+    Housekeeping, Icon, KeyField, Kind, Lifetime, Print, Prompt, Rights, Sample, SampleAbout,
+    Schema, SchemaStep, Searches, Setting, Shows, Surfaces, ToolIn, Words,
 };
 use futures_util::future::BoxFuture;
+use serde_json::json;
 
 /// The index's kind for a file.
 pub const FILE_KIND: &str = "file";
@@ -59,6 +62,8 @@ pub const FILE_KIND: &str = "file";
 const READ: &str = "read";
 /// Deferred work: copy one chat file's bytes into sesh's store.
 const COPY: &str = "copy";
+/// The card of files left out of search (specs/108 FR-031).
+pub const WITHHELD: &str = "withheld";
 
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
@@ -74,6 +79,71 @@ const fn change(confirms: bool, done: &'static str) -> Does {
         standing: false,
         repeat_safe: false,
         confirms,
+        done: Words::new(done),
+        check: None,
+        counts: true,
+        in_job: InJob::Bound,
+    })
+}
+
+/// A sensitive file's ask, as its pictures show it.
+/// The file a sensitive file's ask is about, by its id: its name and
+/// what it holds come from `about`.
+const HELD_ID: &[KeyField] = &[KeyField {
+    arg: "id",
+    label: Words::new("File"),
+    kind: Shows::Internal,
+}];
+
+const HELD_SAMPLES: &[Sample] = &[Sample {
+    name: "held",
+    args: || json!({"id": "f_00000000000000000000000000000001"}),
+    about: &[
+        SampleAbout {
+            label: Words::new("File"),
+            value: "router-setup.txt",
+            kind: Shows::Line,
+        },
+        SampleAbout {
+            label: Words::new("Looks like it holds"),
+            value: "github pat",
+            kind: Shows::Line,
+        },
+    ],
+    here: false,
+    files: &[],
+}];
+
+/// A use of a file that asks when the file is sensitive (specs/108
+/// FR-033): a change only for its ask, every time, with no standing rule.
+const fn sensitive(
+    question: &'static str,
+    yes: &'static str,
+    samples: &'static [Sample],
+    about: crate::core::declare::About,
+    asks: crate::core::declare::Asks,
+    done: &'static str,
+) -> Does {
+    Does::Change(Change {
+        scope: &[],
+        ask: Ask::Reading(
+            Prompt {
+                question: Words::new(question),
+                note: Some(Words::new(
+                    "Something in it looks like a key, a token or a password.",
+                )),
+                yes: Words::new(yes),
+                no: Words::new("Keep it back"),
+                fields: HELD_ID,
+                choices: &[],
+                about: Some(about),
+                samples,
+            },
+            asks,
+        ),
+        standing: false,
+        repeat_safe: true,
+        confirms: false,
         done: Words::new(done),
         check: None,
         counts: true,
@@ -113,7 +183,16 @@ whether it has been read, and its description.",
                 "One file's description and text, by the id files.list or a conversation's files gave. Long \
 text comes a part at a time. A file still being read is waited for a little.",
             ),
-            does: Does::Read,
+            // A change only for its ask (specs/108 FR-033): a sensitive
+            // file is read only on the person's yes, every time.
+            does: sensitive(
+                "Let your agent read this file?",
+                "Read it",
+                HELD_SAMPLES,
+                crate::about!(actions::about_read),
+                crate::asks!(actions::asks_read),
+                "read",
+            ),
             surfaces: TOOL,
             run: crate::typed!(actions::read),
         },
@@ -164,9 +243,20 @@ to their files. A kept file is never removed for its age.",
             id: "ref",
             about: Words::new(
                 "A reference to one of the person's files, by its id, to hand to another tool that \
-takes one; the file itself never comes back.",
+takes one; the file itself never comes back. A file that looks like it holds a key asks the \
+person first.",
             ),
-            does: Does::Read,
+            // A change only for its ask (specs/108 FR-033): a file whose
+            // bytes hold what looks like a secret goes to another tool only
+            // on the person's yes, every time.
+            does: sensitive(
+                "Hand this file to another tool?",
+                "Hand it over",
+                HELD_SAMPLES,
+                crate::about!(actions::about_ref),
+                crate::asks!(actions::asks_ref),
+                "handed over",
+            ),
             surfaces: TOOL,
             run: crate::typed!(actions::file_ref),
         },
@@ -183,8 +273,57 @@ the chat app, and from the gateway and the index.",
             },
             run: crate::typed!(actions::remove),
         },
+        Action {
+            id: "to_secrets",
+            about: Words::new(
+                "Moves what looks like a key or a password out of a file and into sesh's secrets, as \
+the person asks on its card.",
+            ),
+            does: change(true, "moved into secrets"),
+            surfaces: Surfaces {
+                tool: None,
+                command: Some(Print::Json),
+            },
+            run: crate::typed!(actions::to_secrets),
+        },
+        Action {
+            id: "fine",
+            about: Words::new(
+                "Says that what looked like a key or a password in a file isn't one: the file is \
+searched as it is.",
+            ),
+            does: change(false, "marked fine"),
+            surfaces: Surfaces {
+                tool: None,
+                command: Some(Print::Json),
+            },
+            run: crate::typed!(actions::fine),
+        },
     ],
-    cards: &[],
+    cards: &[CardDecl {
+        id: WITHHELD,
+        icon: Icon::Key,
+        label: cards::LABEL,
+        lifetime: Lifetime(3600),
+        draw: cards::draw_withheld,
+        buttons: &[
+            Button {
+                verb: "to_secrets",
+                action: "to_secrets",
+                confirm: true,
+            },
+            Button {
+                verb: "fine",
+                action: "fine",
+                confirm: false,
+            },
+        ],
+        opens: &[],
+        fixtures: cards::fixtures,
+        forecast: false,
+        map: false,
+        outs: &[],
+    }],
     hooks: Hooks {
         before_turn: Some(BeforeTurn {
             max_chars: 4000,
@@ -216,6 +355,7 @@ the chat app, and from the gateway and the index.",
     searches: Searches::Own,
     files: Some(&SOURCE),
     shelf: true,
+    folders: &[],
     deferred: &[
         Deferred {
             kind: COPY,

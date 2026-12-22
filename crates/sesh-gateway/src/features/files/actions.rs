@@ -134,6 +134,7 @@ fn when(e: &Entry) -> Option<String> {
 /// An entry as an agent gets it; for the operator, no name, description,
 /// subjects, title, tags or facts (L-CNT-014). Never a place.
 fn summary(e: &Entry, names: bool) -> Value {
+    let e = &*e.shown();
     let mut v = json!({
         "id": e.id,
         "kind": e.kind,
@@ -198,6 +199,10 @@ fn names_for(cx: &Cx<'_>) -> bool {
 
 /// Forgets an entry: it, its bytes and its index item (FR-014).
 async fn forget(cx: &Cx<'_>, e: &Entry) -> Result<(), Refusal> {
+    // The values the person moved into secrets from it go with it.
+    if e.moved > 0 {
+        cx.secrets.forget_found(&e.id, e.moved as usize).await?;
+    }
     store::remove(&cx.rows, &cx.files, &e.id).await?;
     cx.index.remove(super::FILE_KIND, &e.id).await?;
     Ok(())
@@ -305,6 +310,12 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, 
     })
 }
 
+/// What an agent is told of a withheld file.
+const WITHHELD_NOTE: Words = Words::new(
+    "Something in this file looks like a key, a token or a password: each such value is replaced \
+by its kind here, and the file is left out of search. The person has a card to say it's fine.",
+);
+
 /// `files.read`: a file's description and its text, a part at a time. A
 /// file still waiting to be read is waited for, within the setting's
 /// time; one being read in batches gives what is read so far.
@@ -327,8 +338,18 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outc
             }
         }
         let mut out = summary(&e, true);
+        // Something in it looks like a secret: its kinds, its values
+        // taken out, and the card that lets the person say it's fine
+        // (specs/108 FR-031).
+        let mut effects = vec![];
+        if e.withheld() {
+            out["withheld"] = json!(crate::core::secret_scan::kinds(&e.body));
+            out["note"] = json!(WITHHELD_NOTE.text());
+            effects.push(Effect::Show(crate::core::cx::CardRef::of(super::WITHHELD)));
+        }
+        let e = e.shown().into_owned();
         if !matches!(e.state, State::Read | State::Reading) {
-            return Ok(Outcome::result(out));
+            return Ok(Outcome::with(out, effects));
         }
         let from = args.from.unwrap_or(0) as usize;
         let part: String = e.body.chars().skip(from).take(l.read_chars).collect();
@@ -339,7 +360,7 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: ReadArgs) -> BoxFuture<'a, Result<Outc
         if to < total {
             out["next"] = json!(to);
         }
-        Ok(Outcome::result(out))
+        Ok(Outcome::with(out, effects))
     })
 }
 
@@ -683,6 +704,140 @@ pub fn remove<'a>(cx: &'a mut Cx<'_>, args: Remove) -> BoxFuture<'a, Result<Outc
         };
         let (removed, kept) = remove_entries(cx, &targets).await?;
         Ok(Outcome::result(json!({"removed": removed, "kept": kept})))
+    })
+}
+
+/// `fine`: the person's word, on the withheld card, that what looked like
+/// a secret in a file isn't one; the file is indexed as it is
+/// (specs/108 FR-032).
+pub fn fine<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let e = store::get(&cx.rows, &args.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        store::set_withheld(&cx.rows, &e.id, store::FINE).await?;
+        let e = store::get(&cx.rows, &e.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        let r = Reading {
+            description: e.description.clone(),
+            subjects: e.subjects.clone(),
+            body: e.body.clone(),
+        };
+        read::index(cx, &e, &r).await?;
+        Ok(Outcome::result(json!({"id": e.id, "fine": true}))
+            .saying(Words::new("It's in search now, as it is.")))
+    })
+}
+
+/// `to_secrets`: the person's word, on the withheld card, that what
+/// looks like a secret in a file is one: each such value is kept in
+/// sesh's secrets, the file's own bytes stay as they are (no cleaning
+/// yet, owner 2026-12-22), its text is searched with those parts taken
+/// out, and handing it to another tool still asks (specs/108 FR-032).
+pub fn to_secrets<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let e = store::get(&cx.rows, &args.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        if !e.withheld() {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
+        use crate::core::secret_scan::take_out;
+        let (body, mut values) = take_out(&e.body);
+        let (title, more) = take_out(&e.title);
+        values.extend(more);
+        if values.is_empty() {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
+        let from = e.moved.max(0) as usize;
+        for (n, v) in values.iter().enumerate() {
+            cx.secrets.keep_found(&e.id, from + n, v).await?;
+        }
+        store::record_moved(
+            &cx.rows,
+            &e.id,
+            &body,
+            (from + values.len()) as i32,
+            store::MOVED,
+            None,
+        )
+        .await?;
+        let mut e = store::get(&cx.rows, &e.id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        e.title = title;
+        let r = Reading {
+            description: crate::core::secret_scan::redact(&e.description),
+            subjects: crate::core::secret_scan::redact(&e.subjects),
+            body: e.body.clone(),
+        };
+        read::index(cx, &e, &r).await?;
+        Ok(
+            Outcome::result(json!({"id": e.id, "moved": values.len()})).saying(Words::new(
+                "Kept in sesh's secrets; the file is searched without them.",
+            )),
+        )
+    })
+}
+
+const NOTHING_HELD: Words = Words::new("Nothing in this file is held back any more.");
+
+/// Whether an agent's `ref` asks: the file's own bytes hold what looks
+/// like a secret (specs/108 FR-033).
+pub fn asks_ref<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        Ok(store::get(&cx.rows, &a.id)
+            .await?
+            .is_some_and(|e| e.holds_secrets()))
+    })
+}
+
+/// Whether an agent's `read` asks: the file is sensitive (specs/108
+/// FR-033, owner 2026-12-22).
+pub fn asks_read<'a>(cx: &'a mut Cx<'_>, a: ReadArgs) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        Ok(store::get(&cx.rows, &a.id)
+            .await?
+            .is_some_and(|e| e.holds_secrets()))
+    })
+}
+
+/// What a `read` ask is about, as a `ref` ask's.
+pub fn about_read<'a>(
+    cx: &'a mut Cx<'_>,
+    a: ReadArgs,
+) -> BoxFuture<'a, Result<Vec<crate::core::declare::Described>, Refusal>> {
+    about_ref(cx, ById { id: a.id })
+}
+
+/// What a `ref` ask is about: the file's name and the kinds found in it.
+pub fn about_ref<'a>(
+    cx: &'a mut Cx<'_>,
+    a: ById,
+) -> BoxFuture<'a, Result<Vec<crate::core::declare::Described>, Refusal>> {
+    Box::pin(async move {
+        let Some(e) = store::get(&cx.rows, &a.id).await? else {
+            return Ok(vec![]);
+        };
+        let kinds = crate::core::secret_scan::kinds(&e.body).join(", ");
+        use crate::core::declare::{Described, Shows};
+        Ok(vec![
+            Described {
+                label: Words::new("File"),
+                value: block::name(&e.name),
+                kind: Shows::Line,
+            },
+            Described {
+                label: Words::new("Looks like it holds"),
+                value: if kinds.is_empty() {
+                    "a secret".to_string()
+                } else {
+                    kinds
+                },
+                kind: Shows::Line,
+            },
+        ])
     })
 }
 

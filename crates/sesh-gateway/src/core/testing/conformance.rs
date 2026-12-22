@@ -1766,6 +1766,7 @@ mod tests {
         searches: crate::core::declare::Searches::Own,
         files: None,
         shelf: false,
+        folders: &[],
         deferred: &[],
         runs: None,
         empties: &[
@@ -1941,6 +1942,7 @@ mod tests {
         searches: crate::core::declare::Searches::Own,
         files: None,
         shelf: false,
+        folders: &[],
         deferred: &[],
         runs: None,
         empties: &[],

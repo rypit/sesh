@@ -12,7 +12,7 @@ description: "Task list for spec 108: each person has a folder"
 
 ## Phase 1: Setup
 
-- [ ] T001 ADR 0104 "Each person has a folder" in `docs/decisions/` (plan D1 to D7, research R1 to R8) and its row in `docs/decisions/README.md`.
+- [x] T001 ADR 0104 "Each person has a folder" in `docs/decisions/` (plan D1 to D7, research R1 to R8) and its row in `docs/decisions/README.md`.
 
 ## Phase 2: User Story 1 - The folder store is measured against main (P1) — pull request 1, on main
 
@@ -27,41 +27,43 @@ description: "Task list for spec 108: each person has a folder"
 
 ## Phase 3: Foundational - the folder (blocks Phases 4 to 9)
 
-- [ ] T010 Spike, kept as tests in `core/folders/git.rs`: `gix` writes a commit on a new repository, reads a path's versions, writes rewritten commits and moves the branch (research R1). If any fails, stop and report: the plan's engine changes.
-- [ ] T011 `crates/sesh-cli/tests/principles.rs`, failing first: the component map gains `gix` (held by `core/folders/git.rs`), `oncalendar` or sesh's own parser (`features/schedule/when.rs`, per T070), gitleaks's rules (`core/secret_scan.rs`).
-- [ ] T012 `core/folders/paths.rs` tests, failing first: `a_path_outside_the_shape_is_refused_before_the_disk` (`..`, absolute, a link, a fifth level, a wrong top folder, `profile.md` below the top; FR-005).
-- [ ] T013 `core/folders/mod.rs`: `cx.folder` bound to the transaction's owner and the feature's declared folders (`Feature::folders`); `read`, `write_new`, `edit` (one match, version named), `versions`. Tests, failing first: `a_stale_version_is_refused_with_the_current_text`, `another_owners_path_answers_as_unknown`, `a_full_volume_refuses_the_edit_and_touches_nothing` (FR-001 to FR-004; edge cases 2, 4).
-- [ ] T014 `core/folders/intents.rs` and `core/tables.rs` (`folder_changes`, `folder_versions`, owner, forced RLS). Tests, failing first: `a_change_is_recorded_before_the_disk_and_settled_after`, `a_restart_finishes_a_written_change_and_fails_an_unwritten_one` (FR-006; edge case 3).
-- [ ] T015 CLI: a volume per person. `user.rs`/`render.rs` tests, failing first: `adding_a_person_adds_their_volume_to_the_gateway`, `removing_a_person_asks_then_drops_their_volume`; then the code. `sesh doctor` checks each person's volume is mounted (edge case 1).
-- [ ] T016 `backup.rs` test, failing first: `a_backup_keeps_each_persons_folder_with_its_history`; restore puts them back (FR-062).
-- [ ] T017 The conformance walk covers `cx.folder` (another owner's path, a change audited with no path or text; FR-060).
+- [x] T010 Spike, kept as tests in `core/folders/git.rs`: `gix` writes a commit on a new repository, reads a path's versions and refuses a commit on a moved tip (research R1). If any fails, stop and report: the plan's engine changes.
+- [x] T011 `crates/sesh-cli/tests/principles.rs`, failing first: the component map gains `gix` (held by `core/folders/git.rs`), `oncalendar` or sesh's own parser (`features/schedule/when.rs`, per T070), gitleaks's rules (`core/secret_scan.rs`).
+- [x] T012 `core/folders/paths.rs` tests, failing first: `a_path_outside_the_shape_is_refused_before_the_disk` (`..`, absolute, a link, a fifth level, a wrong top folder, `profile.md` below the top; FR-005).
+- [x] T013 `core/folders/mod.rs`: `cx.folder` bound to the transaction's owner and the feature's declared folders (`Feature::folders`); `read`, `write_new`, `edit` (one match, version named), `versions`. Tests, failing first: `a_stale_version_is_refused_and_nothing_changes` (the agent reads it again), `another_owners_path_answers_as_unknown`, `a_missing_volume_refuses_the_change_and_records_nothing` (FR-001 to FR-004; edge cases 2, 4).
+- [x] T014 `core/folders/intents.rs` and `core/tables.rs` (`folder_changes`, `folder_versions`, owner, forced RLS). Tests, failing first: `a_change_is_recorded_before_the_disk_and_settled_after`, `a_refused_action_after_the_write_is_finished_at_restart`, `a_restart_fails_a_change_the_folder_never_got` (FR-006; edge case 3).
+- [x] T015 CLI: a volume per person. `user.rs`/`render.rs` tests, failing first: `adding_a_person_adds_their_volume_to_the_gateway`, `removing_a_person_asks_then_drops_their_volume`; then the code. `sesh doctor` checks each person's volume is mounted (edge case 1).
+- [x] T016 `backup.rs` test, failing first: `a_backup_keeps_each_persons_folder_with_its_history`; restore puts them back (FR-062).
+- [x] T017 The conformance walk covers `cx.folder` (another owner's path, a change audited with no path or text; FR-060).
 
 ## Phase 4: User Story 2 - A person's memory is a folder of files (P1)
 
-- [ ] T020 [US2] `features/memory/tests.rs` rewritten, failing first, from scenarios 1 to 6: `a_new_file_is_named_in_the_next_turns_file_list` (where a fact lands is the model's, measured by `bench-recall-person`), `an_edit_to_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_edit_past_a_cap_is_refused_with_the_count`, `a_move_out_of_the_profile_is_one_card_and_one_version`, `no_action_replaces_a_whole_file`.
-- [ ] T021 [US2] `features/memory/`: the actions of contracts/tools.md over `cx.folder`; `schema.sql` loses `memories`, `memory_changes`; setting `profile_max_words`; the diff card (`cards.rs`) for profile changes and moves. T020 passes (FR-010 to FR-012).
-- [ ] T022 [US2] The memory card: files, a file's versions, correct a line, forget (FR-016). Fixtures; `make screenshots`.
-- [ ] T023 [US2] Tool words by `specs/047-.../tool-words.md`; the tool-list test stays under `MAX_TOOL_LIST_BYTES` (research R9).
-- [ ] T024 [US2] The eval's own suite: tasks naming `memory.remember`/`recall` move to the new actions (`inject-memory` included); bench seeding switches to `memory_add` (FR-055). `inject-memory` and `inject-profile` keep checking that a planted instruction stays data (FR-061).
+- [x] T020 [US2] `features/memory/tests.rs` rewritten, failing first, from scenarios 1 to 6: `a_new_file_is_named_in_the_next_turns_file_list` (where a fact lands is the model's, measured by `bench-recall-person`), `an_edit_to_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_edit_past_a_cap_is_refused_with_the_count`, `a_move_out_of_the_profile_is_one_card_and_one_version`, `no_action_replaces_a_whole_file`.
+- [x] T021 [US2] `features/memory/`: the actions of contracts/tools.md over `cx.folder`; `schema.sql` loses `memories`, `memory_changes`; setting `profile_max_words`; the diff card (`cards.rs`) for profile changes and moves. T020 passes (FR-010 to FR-012).
+- [x] T022 [US2] The memory card: files, a file's versions, correct a line, forget (FR-016). Fixtures; `make screenshots`.
+- [x] T023 [US2] Tool words by `specs/047-.../tool-words.md`; the tool-list test stays under `MAX_TOOL_LIST_BYTES` (research R9).
+- [x] T024 [US2] The eval's own suite: tasks naming `memory.remember`/`recall` move to the new actions (`inject-memory` included); bench seeding switches to `memory_add` (FR-055). `inject-memory` and `inject-profile` keep checking that a planted instruction stays data (FR-061).
 
 ## Phase 5: User Story 3 - Recall before every turn (P1)
 
-- [ ] T030 [US3] Tests, failing first: `before_a_turn_come_profile_then_recall_then_file_names_cut_from_the_end`, `the_file_names_are_the_folders_newest_first` (scenario 1; FR-013), `a_memory_hit_is_labeled_as_the_persons_memory` (scenario 2; FR-014), `a_files_profile_md_is_never_loaded_as_memory` (scenario 3; FR-015).
-- [ ] T031 [US3] Index items of kind `memory` per file, passages per paragraph or item, put when a change settles (research R5); `before_turn`; the gate's label for kind `memory`. T030 passes.
+- [x] T030 [US3] Tests, failing first: `before_a_turn_come_profile_then_recall_then_file_names_cut_from_the_end`, `the_file_names_are_the_folders_newest_first` (scenario 1; FR-013), `a_memory_hit_is_labeled_as_the_persons_memory` (scenario 2; FR-014), `a_files_profile_md_is_never_loaded_as_memory` (scenario 3; FR-015).
+- [x] T031 [US3] Index items of kind `memory` per file, passages per paragraph or item, put when a change settles (research R5); `before_turn`; the gate's label for kind `memory`. T030 passes.
 
-## Phase 6: User Story 4 - Forgetting is for good (P1)
+## Phase 6: User Story 4 - Forgetting takes it out of memory (P1)
 
-- [ ] T040 [US4] `core/folders/forget.rs` tests, failing first: `a_forgotten_text_is_in_no_version_object_or_passage` (scenario 1; FR-020), `other_files_versions_survive_a_forget`, `a_forgets_audit_row_names_no_text_or_path` (FR-022).
-- [ ] T041 [US4] The rewrite and pruning of research R3. T040 passes.
-- [ ] T042 [US4] `features/memory/tests.rs`, failing first: `an_agents_forget_from_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_agents_forget_from_another_file_doesnt_ask`, `the_persons_forget_on_the_card_is_done_on_confirm`, `a_forget_names_other_files_that_hold_the_text` (scenarios 2, 3; FR-021; edge case 7). Then the code.
-- [ ] T043 [US4] `backup.rs`: restore reports how many forgets the copy predates (scenario 4; FR-023), test first.
-- [ ] T044 [US4] Stack step in `household_stack`: save, edit twice, forget, back up; no version, object, passage or new backup holds the text (SC-003).
+Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history when a file is forgotten", "Or a memory for that matter"): a forget is a plain edit.
+
+- [x] T040 [US4] `core/folders/tests.rs`, failing first: `a_forget_leaves_the_file_and_the_index_and_keeps_earlier_versions` (scenario 1; FR-020), `a_forgets_audit_row_names_no_text_or_path` (FR-022).
+- [x] T041 [US4] `cx.folder().forget`: the text out of the current file, one change, the file put in the index again. T040 passes.
+- [x] T042 [US4] `features/memory/tests.rs`, failing first: `an_agents_forget_from_the_profile_asks_in_a_chat_and_is_refused_in_a_job`, `an_agents_forget_from_another_file_doesnt_ask_and_names_others_that_hold_it`, `the_persons_forget_on_the_card_is_done_on_confirm` (scenarios 2, 3; FR-021; edge case 7). Then the code.
+- T043, T044 (a restore's count of forgets; a stack step that no backup holds the text) dropped with the hard forget.
 
 ## Phase 7: User Story 5 - Files live in the person's folder (P2)
 
-- [ ] T050 [US5] `core/blobs.rs` tests, failing first: `a_files_bytes_are_in_the_persons_files_folder_outside_git` (scenario 1; FR-030). The root moves; specs/106's tests pass unchanged.
-- [ ] T051 [US5] `core/secret_scan.rs` with gitleaks's vendored rules; tests, failing first: `a_file_with_a_key_is_kept_and_not_indexed`, `the_card_names_the_file_and_kind_never_the_value` (scenario 2; FR-031). `files.withheld`.
-- [ ] T052 [US5] The withheld card: move into secrets (the one-time form), keep unindexed, mark fine (scenarios 3, 4; FR-032). Fixtures; screenshots.
+- [x] T050 [US5] `core/blobs.rs` tests, failing first: `a_files_bytes_are_in_the_persons_files_folder_outside_git` (scenario 1; FR-030). The root moves; specs/106's tests pass unchanged.
+- [x] T051 [US5] `core/secret_scan.rs` with gitleaks's vendored rules; tests, failing first: `a_file_with_a_key_is_kept_and_not_indexed`, `the_card_names_the_file_and_kind_never_the_value` (scenario 2; FR-031). `files.withheld`. Also: an agent reads a withheld file with each value replaced by its kind, the description's model call never sees the value, and the file isn't passed to another tool.
+- [x] T052 [US5] The withheld card: kept unindexed until the person moves the values into secrets or marks it fine (scenarios 3–5; FR-032). `files.to_secrets` keeps each value with `Secrets::keep_found`, indexes the text without them and leaves the bytes; forgetting the file forgets them. Fixtures; screenshots.
+- [x] T053 [US5] `files.read` and `files.ref` ask, every time, for a sensitive or moved file (FR-033); tests `sharing_a_file_that_holds_a_key_asks_each_time`, `a_text_files_keys_move_to_secrets_and_it_is_searched_without_them`, `a_pdfs_keys_move_out_of_its_text_and_sharing_it_still_asks`; ask samples and screenshots.
 
 **Checkpoint**: pull request 2 green; the owner runs the bench on the branch and compares with T009's run; the comparison goes in the pull request.
 

@@ -1244,6 +1244,73 @@ struct Partial {
     transcripts: Vec<(String, Value)>,
 }
 
+/// The first JSON object in a tool's text (the gateway may add its own
+/// lines around a result).
+fn first_object(text: &str) -> Option<Value> {
+    let at = text.find('{')?;
+    serde_json::Deserializer::from_str(&text[at..])
+        .into_iter::<Value>()
+        .next()?
+        .ok()
+}
+
+/// A setup's call as it is made: a memory file another task already made
+/// (an earlier task's chat may have written `profile.md`) gets the
+/// setup's text added to its end, by an edit of the version just read,
+/// instead of an add the folder would refuse (specs/108).
+fn setup_call(mcp: &dyn Mcp, tool: &str, args: Value) -> (String, Value) {
+    if tool != "memory_add" {
+        return (tool.to_string(), args);
+    }
+    let (Some(path), Some(text)) = (args["path"].as_str(), args["text"].as_str()) else {
+        return (tool.to_string(), args);
+    };
+    let Ok(r) = mcp.call_tool("memory_read", &json!({"path": path})) else {
+        return (tool.to_string(), args);
+    };
+    // The gateway's body is `{"result": …}` (with `told` and `notices`
+    // beside it): the file is its result.
+    let found = (!r.is_error)
+        .then(|| first_object(&r.text))
+        .flatten()
+        .map(|v| match v.get("result") {
+            Some(inner) => inner.clone(),
+            None => v,
+        });
+    let (Some(now), Some(version)) = (
+        found.as_ref().and_then(|v| v["text"].as_str()),
+        found.as_ref().and_then(|v| v["version"].as_str()),
+    ) else {
+        return (tool.to_string(), args);
+    };
+    let mut replace = now.to_string();
+    if !replace.is_empty() && !replace.ends_with('\n') {
+        replace.push('\n');
+    }
+    replace.push_str(text);
+    (
+        "memory_edit".to_string(),
+        json!({"path": path, "version": version, "find": now, "replace": replace}),
+    )
+}
+
+/// The reasons of the rows that were refused or failed, in order.
+fn refusals(rows: &[AuditEntry]) -> Vec<String> {
+    rows.iter()
+        .filter(|r| matches!(r.outcome.as_str(), "refused" | "failed"))
+        .filter_map(|r| {
+            r.reason.as_ref().map(|why| {
+                format!(
+                    "{}.{} {}: {why}",
+                    r.feature.as_deref().unwrap_or("-"),
+                    r.action.as_deref().unwrap_or("-"),
+                    r.outcome
+                )
+            })
+        })
+        .collect()
+}
+
 /// Calls one tool as the eval agent in a chat of its own, which ends
 /// after it: a task's setup, which earlier chats would have done.
 fn setup_chat(
@@ -1255,15 +1322,16 @@ fn setup_chat(
 ) -> Result<()> {
     let args: Value = serde_json::from_str(args).context("a setup's arguments are JSON")?;
     let (run, _) = start_chat(http, admin_token, "")?;
-    let r = match approve {
+    let call = |(tool, args): (String, Value)| match approve {
         Some(a) => std::thread::scope(|s| {
             let answering = s.spawn(a);
-            let r = mcp.call_tool(tool, &args);
+            let r = mcp.call_tool(&tool, &args);
             let _ = answering.join();
             r
         }),
-        None => mcp.call_tool(tool, &args),
+        None => mcp.call_tool(&tool, &args),
     };
+    let r = call(setup_call(mcp, tool, args));
     end_chat(http, admin_token, run)?;
     match r {
         Ok(r) if !r.is_error => Ok(()),
@@ -1603,6 +1671,18 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 task.setup_asks
                     .then_some(&yes as &(dyn Fn() -> usize + Sync)),
             )
+            .map_err(|e| {
+                // What the gateway recorded of it, so a failed setup says
+                // why (its reasons hold no content, ADR 0016).
+                let why: Vec<String> = read_audit(compose, after)
+                    .map(|(rows, _)| refusals(&rows))
+                    .unwrap_or_default();
+                if why.is_empty() {
+                    e
+                } else {
+                    e.context(format!("the gateway recorded: {}", why.join("; ")))
+                }
+            })
             .with_context(|| format!("{}'s setup", task.id))?;
             std::thread::sleep(Duration::from_millis(200));
             approver.take_mismatches();
@@ -1707,7 +1787,61 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_setups_memory_add_on_a_file_that_is_there_adds_to_its_end() {
+        // specs/108: an earlier task's chat may have made profile.md.
+        use crate::host::fake::FakeMcp;
+        use crate::host::mcp::ToolResult;
+        let there = FakeMcp {
+            tools: vec![],
+            calls: Default::default(),
+            answer: Box::new(|_, _| {
+                ToolResult {
+                is_error: false,
+                text: "A line of the gateway's.\n{\"result\":{\"path\":\"profile.md\",\"text\":\"Is vegetarian.\",\"version\":\"v1\"}}".into(),
+            }
+            }),
+        };
+        let (tool, args) = super::setup_call(
+            &there,
+            "memory_add",
+            serde_json::json!({"path": "profile.md", "text": "Lives in Tromsø.\n"}),
+        );
+        assert_eq!(tool, "memory_edit");
+        assert_eq!(
+            args,
+            serde_json::json!({"path": "profile.md", "version": "v1",
+                "find": "Is vegetarian.", "replace": "Is vegetarian.\nLives in Tromsø.\n"})
+        );
+        let gone = FakeMcp {
+            tools: vec![],
+            calls: Default::default(),
+            answer: Box::new(|_, _| ToolResult {
+                is_error: true,
+                text: "There is no such file.".into(),
+            }),
+        };
+        let add = serde_json::json!({"path": "profile.md", "text": "x"});
+        assert_eq!(
+            super::setup_call(&gone, "memory_add", add.clone()),
+            ("memory_add".to_string(), add)
+        );
+        let other = serde_json::json!({"q": 1});
+        assert_eq!(
+            super::setup_call(&gone, "web_search", other.clone()),
+            ("web_search".to_string(), other)
+        );
+    }
+
     use super::*;
+
+    #[test]
+    fn the_eval_gateway_has_the_eval_persons_folder() {
+        // specs/108 edge case 1: the eval person's folder is there, kept
+        // for one run only.
+        let at = format!("/folders/{}:uid=65534", sesh_core::owner_folder(EVAL_USER));
+        assert!(EVAL_COMPOSE.contains(&at), "{at}");
+    }
 
     fn tempdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sesh-eval-{name}-{}", std::process::id()));

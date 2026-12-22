@@ -272,6 +272,8 @@ pub struct Seams {
     pub converter: Arc<dyn super::seams::converter::Converter>,
     /// The gateway's volume, where files' bytes are kept (ADR 0102).
     pub blobs: Arc<super::blobs::Blobs>,
+    /// The people's folders (specs/108, ADR 0104).
+    pub folders: Arc<super::folders::Folders>,
 }
 
 impl Default for Seams {
@@ -284,6 +286,7 @@ impl Default for Seams {
             shelf: Arc::new(super::refs::NoShelf),
             converter: Arc::new(super::seams::converter::NoConverter),
             blobs: Arc::new(super::blobs::Blobs::none()),
+            folders: Arc::new(super::folders::Folders::none()),
         }
     }
 }
@@ -2684,6 +2687,9 @@ impl Kernel {
         // What was under way outside is unknown now (specs/105 FR-003).
         super::operations::recover(&tx.rows(), self.now()).await?;
         tx.commit().await?;
+        // A change to a folder cut off: finished or failed by what the
+        // folder holds (specs/108 R4).
+        super::folders::recover(self).await?;
         Ok(n)
     }
 }

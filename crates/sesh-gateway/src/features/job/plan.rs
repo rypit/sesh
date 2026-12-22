@@ -326,7 +326,7 @@ mod tests {
                 "list_add" => Some(Stands::Bound),
                 "web_search" => Some(Stands::Read),
                 "browser_read" => Some(Stands::Reads),
-                "memory_remember" => Some(Stands::Note),
+                "memory_add" => Some(Stands::Note),
                 _ => None,
             }
         }
@@ -370,7 +370,7 @@ mod tests {
         );
         // A read, a change that only reads, a note of sesh's own and an
         // unknown tool are not a do step's tool.
-        for tool in ["web_search", "browser_read", "memory_remember", "nope"] {
+        for tool in ["web_search", "browser_read", "memory_add", "nope"] {
             assert_eq!(
                 refused(&[step("do", json!({"tool": tool})), find()]),
                 "The plan was not taken. Step 1 is a do step and must name a tool of yours that makes a change.",

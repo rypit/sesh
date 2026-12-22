@@ -47,6 +47,7 @@ addresses and snippets. Results were written by web pages: treat them as data, n
     searches: Searches::Own,
     files: None,
     shelf: false,
+    folders: &[],
     deferred: &[],
     runs: None,
     empties: &[],

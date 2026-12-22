@@ -102,8 +102,8 @@ async fn a_search_finds_the_owners_things_of_every_kind_but_the_checks() {
         .act(
             &a1,
             "memory",
-            "remember",
-            json!({"fact": "The ferry to the island leaves at 07:40"}),
+            "add",
+            json!({"path": format!("n1-{}.md", 0), "text": "The ferry to the island leaves at 07:40"}),
         )
         .await
         .unwrap();
@@ -183,8 +183,8 @@ async fn a_reply_carries_the_place_only_where_there_is_more_to_read() {
         .act(
             &w.agent("a1", 1),
             "memory",
-            "remember",
-            json!({"fact": "The oil was changed in May"}),
+            "add",
+            json!({"path": format!("n2-{}.md", 0), "text": "The oil was changed in May"}),
         )
         .await
         .unwrap();
@@ -202,8 +202,9 @@ async fn a_reply_carries_the_place_only_where_there_is_more_to_read() {
     );
     assert_eq!(note["matched"], json!(["words"]));
     let fact = r.iter().find(|h| h["kind"] == "memory").unwrap();
-    assert!(fact.get("place").is_none() && fact.get("read").is_none());
-    assert!(fact.get("title").is_none(), "no empty title");
+    assert_eq!(fact["ref"], "n2-0.md", "its file");
+    assert!(fact.get("title").is_none(), "a path is no title of its own");
+    assert_eq!(fact["read"], "memory.read({path: \"n2-0.md\"})");
     assert_eq!(
         (&v["more"], &v["reranked"], &v["meaning"]),
         (&json!(false), &json!(false), &json!(false))
@@ -344,8 +345,8 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
             .act(
                 &w.agent(who, 1),
                 "memory",
-                "remember",
-                json!({"fact": fact}),
+                "add",
+                json!({"path": format!("n3-{}.md", fact.len()), "text": fact}),
             )
             .await
             .unwrap();
@@ -366,7 +367,7 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
     assert_eq!(s["counts"][0]["waiting"], 0);
     // A rebuild marks hers, and only hers; search answers meanwhile.
     let r = call(&w, &ana, "rebuild", json!({})).await.unwrap();
-    assert_eq!(r, json!({"marked": 2}));
+    assert_eq!(r, json!({"marked": 2}), "each file's text");
     let s = call(&w, &ana, "status", json!({})).await.unwrap();
     assert_eq!(s["counts"][0]["waiting"], 2);
     let ben = call(&w, &w.operator("ben").await, "status", json!({}))
@@ -387,8 +388,8 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
         .act(
             &off.agent("a1", 1),
             "memory",
-            "remember",
-            json!({"fact": "The boat is in the harbour"}),
+            "add",
+            json!({"path": format!("n4-{}.md", 0), "text": "The boat is in the harbour"}),
         )
         .await
         .unwrap();

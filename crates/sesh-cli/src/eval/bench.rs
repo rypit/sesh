@@ -7,7 +7,8 @@
 //!   reply alone is scored: it holds what was wanted, and none of what
 //!   was forgotten.
 //! - A scale case first has the harness save filler lines of memory with
-//!   the build's own save action ([`SEED_TOOL`]): setup, never measured
+//!   the build's own save action ([`SEED_TOOL`]), whole files at a time:
+//!   setup, never measured
 //!   (FR-055).
 //! - Every chat is measured (`measure::ChatMeasure`); a run also keeps how
 //!   long a told fact took to be found by a library search, and how long
@@ -27,10 +28,14 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-/// The build's own action that saves a line of memory, which the harness
-/// calls to seed a scale case: main's. A branch that keeps memory another
-/// way names its own here (specs/108 FR-055); only seeding may differ.
-pub const SEED_TOOL: (&str, &str) = ("memory_remember", "fact");
+/// The build's own action that saves memory, which the harness calls to
+/// seed a scale case: the folder store's `memory.add`, one file of
+/// [`LINES_PER_FILE`] lines a call (main's was `memory.remember`, a line a
+/// call). Only seeding differs between builds (specs/108 FR-055).
+pub const SEED_TOOL: &str = "memory_add";
+
+/// Lines in one seeded file.
+const LINES_PER_FILE: usize = 50;
 
 /// The library's search, by which the harness sees a told fact found.
 const SEARCH_TOOL: &str = "library_search";
@@ -43,10 +48,11 @@ const LOOKS_AT_MS: [u64; 8] = [0, 100, 250, 500, 1000, 2000, 3000, 3000];
 /// Lines seeded in one chat of the harness's: under a sitting's ten calls.
 const SEED_CHUNK: usize = 8;
 
-/// How much memory the eval person has, however this build keeps it:
-/// main's facts, counted and sized by Postgres.
-const STORE_SQL: &str =
-    "SELECT count(*) || ' ' || coalesce(sum(octet_length(text)), 0) FROM memories;";
+/// How much memory the eval person has, however this build keeps it: the
+/// folder store's files, as the index holds them (items, and the bytes
+/// of their passages).
+const STORE_SQL: &str = "SELECT (SELECT count(*) FROM index_items WHERE kind = 'memory') || ' ' || \
+     (SELECT coalesce(sum(octet_length(text)), 0) FROM index_passages WHERE kind = 'memory');";
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -111,12 +117,20 @@ fn chat(cx: &Ctx, message: &str, limits: &Limits) -> Result<(Outcome, ChatMeasur
 /// sitting's calls are counted): setup, not measured.
 pub fn seed(cx: &Ctx, from: usize, to: usize) -> Result<()> {
     let lines: Vec<usize> = (from..to).collect();
-    for chunk in lines.chunks(SEED_CHUNK) {
+    let files: Vec<&[usize]> = lines.chunks(LINES_PER_FILE).collect();
+    for chunk in files.chunks(SEED_CHUNK) {
         let (run, _) = start_chat(cx.http, cx.admin_token, "")?;
         let mut failed = None;
-        for i in chunk {
-            let (tool, arg) = SEED_TOOL;
-            match cx.mcp.call_tool(tool, &json!({ arg: seed_line(*i) })) {
+        for file in chunk {
+            let text: String = file
+                .iter()
+                .map(|i| format!("- {}\n", seed_line(*i)))
+                .collect();
+            let path = format!("seed/lines-{:05}.md", file[0]);
+            match cx
+                .mcp
+                .call_tool(SEED_TOOL, &json!({"path": path, "text": text}))
+            {
                 Ok(r) if !r.is_error => {}
                 Ok(r) => {
                     failed = Some(r.text.chars().take(300).collect::<String>());

@@ -120,11 +120,18 @@ pub trait Compose {
     fn unpause(&self, services: &[&str]) -> Result<()>;
     /// The project's volumes, without the project prefix.
     fn project_volumes(&self) -> Result<Vec<String>>;
+    /// Deletes a project volume no service mounts; one not there is no
+    /// error (a removed person's folder, specs/108).
+    fn drop_volume(&self, volume: &str) -> Result<()>;
     /// A project volume's files as a tar stream into `path`, read through
     /// a throwaway container with no network and the volume read-only.
     fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
     /// Fills a project volume, creating it, from a tar file.
     fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
+    /// Makes a project volume, labelled as Compose labels its own, whose
+    /// top folder belongs to `owner` (`uid:gid`) alone: a person's folder,
+    /// which the gateway writes as 65534 (specs/108).
+    fn make_owned_volume(&self, volume: &str, image: &str, owner: &str) -> Result<()>;
     /// What an image prints when run with `args`, with no network (the
     /// gateway image's `--version`, specs/017).
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String>;
@@ -439,6 +446,18 @@ impl Compose for DockerCompose {
         self.run(&args).map(|_| ())
     }
 
+    fn drop_volume(&self, volume: &str) -> Result<()> {
+        let name = format!("{}_{volume}", self.project);
+        let out = self.docker(&["volume", "rm", &name])?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.contains("no such volume") && !err.contains("No such volume") {
+                bail!("can't delete {name}: {}", err.trim());
+            }
+        }
+        Ok(())
+    }
+
     fn project_volumes(&self) -> Result<Vec<String>> {
         let filter = format!("label=com.docker.compose.project={}", self.project);
         let out = self.docker(&["volume", "ls", "-q", "--filter", &filter])?;
@@ -554,6 +573,47 @@ impl Compose for DockerCompose {
             None,
             Some(path),
         )
+    }
+
+    fn make_owned_volume(&self, volume: &str, image: &str, owner: &str) -> Result<()> {
+        if !owner.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+            bail!("an owner is a uid:gid");
+        }
+        let name = format!("{}_{volume}", self.project);
+        let created = self.docker(&[
+            "volume",
+            "create",
+            "--label",
+            &format!("com.docker.compose.project={}", self.project),
+            "--label",
+            &format!("com.docker.compose.volume={volume}"),
+            &name,
+        ])?;
+        if !created.status.success() {
+            bail!("can't create volume {volume}");
+        }
+        let mount = format!("{name}:/v");
+        let script = format!("chown {owner} /v && chmod 0700 /v");
+        let out = self.docker(&[
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            &mount,
+            "--entrypoint",
+            "sh",
+            image,
+            "-c",
+            &script,
+        ])?;
+        if !out.status.success() {
+            bail!(
+                "can't give {volume} to the gateway: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
     }
 
     fn volume_exists(&self, volume: &str) -> Result<bool> {

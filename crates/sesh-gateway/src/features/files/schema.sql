@@ -43,6 +43,17 @@ CREATE TABLE files (
     lat         double precision CHECK (lat BETWEEN -90 AND 90),
     lon         double precision CHECK (lon BETWEEN -180 AND 180),
     author      text CHECK (char_length(author) <= 120),
+    -- Something in it looks like a key, a token or a password
+    -- (specs/108 FR-031): `secret` keeps it out of the index and its
+    -- values out of what an agent reads; `fine` is the person's word that
+    -- it isn't. Never the value, nor its kind: those are found again.
+    -- `moved`: the person moved the values into secrets, but they are
+    -- still in the file's own bytes (a PDF, a scan): handing it to another
+    -- tool still asks.
+    withheld    text NOT NULL DEFAULT '' CHECK (withheld IN ('', 'secret', 'fine', 'moved')),
+    -- How many values the person moved into secrets from it: forgotten
+    -- with the file.
+    moved       integer NOT NULL DEFAULT 0 CHECK (moved >= 0),
     created_at  bigint NOT NULL,
     -- The order files came in, within one second too.
     seq         bigint GENERATED ALWAYS AS IDENTITY,

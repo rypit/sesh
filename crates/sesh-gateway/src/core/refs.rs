@@ -190,6 +190,7 @@ const NOT_AN_AGENT: Words = Words::new("A file reference is issued to an agent."
 const BAD_FILE: Words = Words::new("A file's key, name and type must be short and plain.");
 const NO_SHELF: Words = Words::new("This feature doesn't reach the person's own files.");
 const NO_DISK: Words = Words::new("sesh couldn't reach where it keeps files; try again later.");
+const NO_FOLDER: Words = Words::new("The person's folder isn't there; try again later.");
 const BAD_BLOB: Words = Words::new("A file's id must be one short name.");
 
 /// A feature's handle on file references, in its action's transaction.
@@ -487,6 +488,7 @@ impl Files<'_> {
 fn blob_refusal(e: super::blobs::BlobError) -> Refusal {
     match e {
         super::blobs::BlobError::BadId => Refusal::Invalid(BAD_BLOB),
+        super::blobs::BlobError::None => Refusal::Unavailable(NO_FOLDER),
         _ => Refusal::Unavailable(NO_DISK),
     }
 }

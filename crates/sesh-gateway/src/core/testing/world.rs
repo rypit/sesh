@@ -287,6 +287,7 @@ pub(crate) async fn world_serving(
             )),
             converter: converter.clone(),
             blobs: Arc::new(crate::core::blobs::Blobs::at(&files_dir)),
+            folders: Arc::new(crate::core::folders::Folders::at(&files_dir)),
         }),
     );
     // Each agent's chat runs, in progress.
@@ -316,8 +317,8 @@ pub(crate) async fn world_serving(
 }
 
 impl World {
-    /// The bytes kept on the volume for file `id`, read from its owner's
-    /// folder as the admin sees the entry's owner (specs/106).
+    /// The bytes kept for file `id`, read from its owner's folder's
+    /// `files/` as the admin sees the entry's owner (specs/106).
     pub async fn kept_bytes(&self, id: &str) -> Option<Vec<u8>> {
         let owner: String = self
             .db
@@ -328,6 +329,7 @@ impl World {
         std::fs::read(
             self.files_dir
                 .join(crate::core::blobs::owner_folder(&owner))
+                .join(crate::core::blobs::FILES)
                 .join(id),
         )
         .ok()
