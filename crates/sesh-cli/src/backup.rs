@@ -802,8 +802,8 @@ mod tests {
         assert_eq!(writer_of("ntfy-media"), "ntfy");
         assert_eq!(writer_of("miniflux-data"), "miniflux");
         // Files' bytes (specs/106, ADR 0102): copied with the gateway paused.
-        assert_eq!(writer_of("gateway-data"), "gateway");
-        assert!(is_data_volume("gateway-data"));
+        assert_eq!(writer_of("ntfy-data"), "ntfy");
+        assert!(is_data_volume("ntfy-data"));
         assert_eq!(writer_of("browser-ana-bot-profile"), "browser-ana-bot");
         // specs/108 T016: each person's folder, history and all, is a
         // data volume the gateway writes.

@@ -1,8 +1,9 @@
-//! Files' bytes on the gateway's own volume (specs/106, ADR 0102). Only
-//! the core names a path: one folder for each owner, the first 32 hex
-//! digits of the SHA-256 of the owner's id, and one file for each id a
-//! feature gives, which must be its own short name (letters, digits,
-//! `_`, `-`). A feature reaches these through `cx.files`, which passes
+//! Files' bytes in each person's own folder (specs/106, ADR 0102;
+//! specs/108 FR-030, ADR 0104). Only the core names a path: the person's
+//! folder (the first 32 hex digits of the SHA-256 of the owner's id, the
+//! volume `core/folders` writes its git repository in), its `files/`
+//! folder, outside git, and one file for each id a feature gives, which
+//! must be its own short name (letters, digits, `_`, `-`). A feature reaches these through `cx.files`, which passes
 //! the transaction's owner, never an argument's, so another owner's id
 //! finds nothing. A file is written beside its name and renamed into
 //! place, so a read never sees half of one.
@@ -24,7 +25,13 @@ pub enum BlobError {
 #[derive(Debug, Clone, Default)]
 pub struct Blobs {
     root: Option<PathBuf>,
+    /// Each person's folder is a volume of its own (specs/108): one
+    /// that isn't there refuses, rather than writing beside the volumes.
+    mounted: bool,
 }
+
+/// The folder in a person's folder that holds files' bytes.
+pub const FILES: &str = "files";
 
 /// Whether `id` may name a file: one short name, nothing that could
 /// reach another folder.
@@ -46,12 +53,25 @@ impl Blobs {
     pub fn at(root: impl Into<PathBuf>) -> Blobs {
         Blobs {
             root: Some(root.into()),
+            mounted: false,
+        }
+    }
+
+    /// Files kept in each person's folder under `root`, each a volume
+    /// mounted there: a person whose folder isn't there is refused.
+    pub fn mounted(root: impl Into<PathBuf>) -> Blobs {
+        Blobs {
+            root: Some(root.into()),
+            mounted: true,
         }
     }
 
     /// No volume: every call is refused.
     pub fn none() -> Blobs {
-        Blobs { root: None }
+        Blobs {
+            root: None,
+            mounted: false,
+        }
     }
 
     fn folder(&self, owner: &str) -> Result<PathBuf, BlobError> {
@@ -59,7 +79,11 @@ impl Blobs {
         if owner.is_empty() {
             return Err(BlobError::BadId);
         }
-        Ok(root.join(owner_folder(owner)))
+        let person = root.join(owner_folder(owner));
+        if self.mounted && !person.is_dir() {
+            return Err(BlobError::None);
+        }
+        Ok(person.join(FILES))
     }
 
     fn path(&self, owner: &str, id: &str) -> Result<PathBuf, BlobError> {
@@ -198,9 +222,50 @@ mod tests {
         assert_eq!(b.load("ana", "f_1").await.unwrap(), None);
         // The folder is never the owner's id, and nothing half-written is
         // left beside a file.
-        let folder = dir.join(owner_folder("ana"));
+        let folder = dir.join(owner_folder("ana")).join(FILES);
         assert!(folder.exists() && !dir.join("ana").exists());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_files_bytes_are_in_the_persons_files_folder_outside_git() {
+        // specs/108 FR-030 (T050): the person's folder holds the git
+        // repository and, beside it, `files/`, which no commit holds.
+        let (b, dir) = temp();
+        let person = dir.join(owner_folder("ana"));
+        let repo = crate::core::folders::git::Repo::open(&person).unwrap();
+        let (tip, _) = repo
+            .commit(
+                None,
+                &[("memory/a.md".into(), Some(b"a\n".to_vec()))],
+                "add",
+                0,
+            )
+            .unwrap();
+        b.save("ana", "f_1", b"tide".to_vec()).await.unwrap();
+        assert_eq!(std::fs::read(person.join("files/f_1")).unwrap(), b"tide");
+        let repo = crate::core::folders::git::Repo::open(&person).unwrap();
+        assert_eq!(repo.tip().unwrap(), Some(tip));
+        assert_eq!(
+            repo.files().unwrap().keys().cloned().collect::<Vec<_>>(),
+            ["memory/a.md"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_mounted_store_refuses_a_person_whose_folder_isnt_there() {
+        // specs/108 FR-002: a missing volume writes nothing anywhere.
+        let dir = std::env::temp_dir().join(format!(
+            "sesh-blobs-{}",
+            sesh_core::util::random_hex(8).unwrap()
+        ));
+        std::fs::create_dir_all(dir.join(owner_folder("ana"))).unwrap();
+        let b = Blobs::mounted(&dir);
+        b.save("ana", "f_1", b"tide".to_vec()).await.unwrap();
+        assert_eq!(b.save("ben", "f_1", vec![]).await, Err(BlobError::None));
+        assert!(!dir.join(owner_folder("ben")).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

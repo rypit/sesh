@@ -1658,11 +1658,15 @@ async fn a_files_bytes_are_on_the_volume_and_go_with_it() {
     let id = made["id"].as_str().unwrap().to_string();
     // On the volume, in ana's folder; nothing in the database.
     assert_eq!(kept_bytes(&w, &id).await.unwrap(), b"High tide at six.");
-    let folder = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    let folder = w
+        .files_dir
+        .join(crate::core::blobs::owner_folder("ana"))
+        .join(crate::core::blobs::FILES);
     assert!(folder.join(&id).exists());
     assert!(
         !w.files_dir
             .join(crate::core::blobs::owner_folder("ben"))
+            .join(crate::core::blobs::FILES)
             .join(&id)
             .exists()
     );
@@ -1690,7 +1694,10 @@ async fn bytes_left_with_no_entry_go_after_an_hour() {
     )
     .await;
     let id = made["id"].as_str().unwrap().to_string();
-    let folder = w.files_dir.join(crate::core::blobs::owner_folder("ana"));
+    let folder = w
+        .files_dir
+        .join(crate::core::blobs::owner_folder("ana"))
+        .join(crate::core::blobs::FILES);
     let old = folder.join("f_00000000000000000000000000000001");
     let new = folder.join("f_00000000000000000000000000000002");
     std::fs::write(&old, b"left behind").unwrap();

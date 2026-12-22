@@ -365,9 +365,10 @@ services:
       # The operator's list of bad sites, read as the gateway starts
       # (specs/090).
       - ${SESH_DATA_DIR:?}/bad-sites.txt:/etc/sesh-sites/bad-sites.txt:ro
-      # Files' bytes, one folder for each owner (specs/106, ADR 0102);
-      # `sesh backup` copies it with the gateway paused.
-      - gateway-data:/var/lib/sesh/files
+      # Each person's folder (their git repository and their files'
+      # bytes) is a volume of its own, added by `sesh up` in folders.yaml
+      # (specs/108, ADR 0104); `sesh backup` copies each with the gateway
+      # paused.
     ports:
       - "127.0.0.1:${SESH_GATEWAY_PORT:-7000}:7000"
       # Approval pages, cards and one-time forms; reach them from a phone
@@ -625,7 +626,6 @@ services:
 
 volumes:
   postgres-data:
-  gateway-data:
   redis-openwebui-data:
   redis-infisical-data:
   open-webui-data:
