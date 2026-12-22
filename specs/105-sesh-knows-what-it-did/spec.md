@@ -155,6 +155,47 @@ version, and the tests it names exist.
 
 ---
 
+### User Story 6 - A payment page's outcome is noted (Priority: P1)
+
+RJ's job pays for an order through a shop's checkout in the browser.
+After the submit, the page says "Thank you for your order, order number
+A-10492" or "Your card was declined". The owner (2026-12-21): "When
+submitting payment forms, the agent should look for order numbers,
+payment success mentions etc". With this change the gateway reads the
+page a browser change lands on for an order, confirmation or reference
+number and for wording that says a payment or order went through or
+failed, and keeps what it finds as that change's evidence; and a job's
+`do` step tells the agent to say, in its reply, what shows the change
+was made.
+
+**Why this priority**: a payment's outcome is the one thing an errand
+on a page must not get wrong.
+
+**Independent Test**: a confirmation page and a declined page, read by
+the gateway's evidence reader; a do step's page.
+
+**Acceptance Scenarios**:
+
+1. **Given** a browser change that lands on a page naming an order,
+   confirmation, booking or reference number, **When** it ends done,
+   **Then** that number, the page's site and title are kept as its
+   evidence.
+2. **Given** a page with wording that a payment or order went through
+   ("payment successful", "order confirmed", "thank you for your
+   order"), or that it failed ("declined", "payment failed"), **When**
+   the change ends, **Then** the evidence says so in the gateway's own
+   words (went through, failed), never the page's.
+3. **Given** a page with neither, **When** the change ends, **Then** the
+   evidence is the page's site and title only.
+4. **Given** a job's `do` step, **When** its sitting runs, **Then** the
+   step's page tells the agent to say what shows the change was made:
+   an order or confirmation number, or whether a payment went through,
+   and to download a receipt the page offers (the owner: "If printing
+   receipts is offered, this would be the best verification"); a
+   receipt downloaded is kept as a file, and the evidence says so.
+
+---
+
 ### Edge Cases
 
 - A change that asks the person first: its record starts only when the
@@ -210,6 +251,14 @@ version, and the tests it names exist.
 - **FR-008**: The records MUST be kept no longer than the run records
   are (`runs_keep_days`), and MUST be under the owner's row-level
   security like every other owner's row.
+- **FR-009**: A browser change's evidence MUST be read by the gateway
+  from the page it landed on: an order, confirmation, booking or
+  reference number if the page names one; "went through" or "failed"
+  in the gateway's words where the page has wording from a fixed list;
+  and the page's site and title; bounded, as any evidence is.
+- **FR-010**: A job's `do` step's page MUST tell the agent to say, in
+  its reply, what shows the change was made: an order or confirmation
+  number, or whether a payment went through.
 
 ### Key Entities
 
@@ -267,3 +316,22 @@ the repo's rules; the owner can overturn any in review.
 - Q: Should the core ask the provider whether an unknown change was
   made (reconcile)? → A: Not in this phase: no provider offers that in
   one shape, and the agent already has the feature's reads.
+
+### Session 2026-12-21 (evening)
+
+- The owner: "Would agents make note of site confirmation screens?",
+  then "When submitting payment forms, the agent should look for order
+  numbers, payment success mentions etc". → US6, FR-009, FR-010.
+- Q: Does "failed" wording stop the step being proven? → A: No: a
+  success page can mention failure ("if your payment failed, call
+  us"), so the gateway notes it and the agent judges; the evidence and
+  the agent's note say which.
+- Q: In which languages is the wording read? → A: English, from a fixed
+  list in the browser feature; a page in another language gives its
+  site, title and any number only.
+- The owner: "If printing receipts is offered, this would be the best
+  verification". → A receipt offered as a download is downloaded and
+  kept (US6 scenario 4). A print button opens the browser's print
+  dialog, which sesh's browser can't use; saving a page as a PDF is a
+  new browser tool, asked of the owner as a follow-up (the tool list
+  is within about 370 bytes of its bound).

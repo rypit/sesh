@@ -8,6 +8,10 @@ use super::plan::Kind;
 use super::store::{Job, Step};
 use crate::core::takes::Call;
 
+/// What a `do` step's page asks of the agent's reply (specs/105
+/// FR-010): what shows the change was made.
+pub const DO_LINE: &str = "When the change is made, say in your reply what shows it: an order or confirmation number, or whether a payment went through. If the page offers a receipt to download, download it.";
+
 /// The longest a held result or a call's arguments is shown.
 const HELD_MAX: usize = 200;
 
@@ -119,6 +123,12 @@ pub fn page(job: &Job, steps: &[Step], calls: &[Call], held: usize, sitting: i64
     let current = steps.iter().find(|s| Some(s.n) == here);
     if let Some(s) = current.filter(|s| s.kind.sits() && s.kind != Kind::Final) {
         out.push_str(&format!("\nStep {}: {}\n", s.n, one_line(&s.about, 200)));
+        if s.kind == Kind::Do {
+            // What shows a change was made goes in the step's note
+            // (specs/105 FR-010).
+            out.push_str(DO_LINE);
+            out.push('\n');
+        }
         if let Some(why) = s.why.filter(|_| s.tries > 0) {
             out.push_str(&format!(
                 "The last try did not count: {}.\n",
@@ -258,6 +268,7 @@ Request: Find three places for Mom's birthday dinner, and put the one I pick on 
 5. [ ] Final Review\n\
 \n\
 Step 4: What it is for.\n\
+When the change is made, say in your reply what shows it: an order or confirmation number, or whether a payment went through. If the page offers a receipt to download, download it.\n\
 The last try did not count: the step's tool did not make its change.\n\
 \n\
 Notes\n\

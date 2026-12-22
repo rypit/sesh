@@ -55,7 +55,15 @@ recover from anything in between. The owner chose this as phase 3.
    the step brought something new. Otherwise the step isn't proven, and
    the next sitting is told to look first. A confirming tool's step is
    proven as before.
-6. **Principle XI** in the constitution (4.1.0), with these checks.
+6. **A page's evidence**: a browser change's evidence is read by the
+   gateway from the page it landed on (`features/browser/evidence.rs`):
+   a number after an order, confirmation, booking or reference label;
+   "went through" or "failed" in the gateway's own words from fixed
+   English lists; the page's site and title; and that a downloaded
+   file was kept. A `do` step's page asks the agent to say what shows
+   the change was made and to download a receipt the page offers. The
+   gateway notes the wording; it doesn't judge the step by it.
+7. **Principle XI** in the constitution (4.1.0), with these checks.
 
 ## Consequences
 

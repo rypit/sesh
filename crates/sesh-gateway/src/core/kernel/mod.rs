@@ -1763,10 +1763,11 @@ impl Kernel {
                 let summary = Some(runs::bounded(&o.result.to_string()));
                 let confirms = rec.confirms && !waits;
                 let word = if waits { "asked" } else { "done" };
+                // Evidence is a change's: a read's outcome keeps none.
                 rec.made = o
                     .made
                     .as_deref()
-                    .filter(|_| !waits)
+                    .filter(|_| !waits && matches!(a.does, Does::Change(_)))
                     .map(super::operations::bounded);
                 match rec.write(&tx.rows(), word, confirms, summary, now).await {
                     Ok(()) => Ok((o, Some(rec))),

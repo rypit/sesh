@@ -61,6 +61,11 @@ principle XI.
 - `Proof::Do` gains `looked: bool`.
 - The `resume` path uses the same rule; a step not proven there runs again.
 
+### D6. A page's evidence (FR-009, FR-010)
+
+- `features/browser/evidence.rs`: `of(snapshot) -> Option<String>` reads the page a browser action returns (`url`, `title`, `text`): a number after an order, confirmation, booking or reference label (4 to 40 letters, digits and dashes); a status in the gateway's words from fixed English lists ("went through", "failed"); the page's host and title. `finish` puts it on the outcome as `made`; the kernel keeps `made` only for a change.
+- `features/job/page.rs`: a `do` step's page, under the step's words, adds `DO_LINE`: "When the change is made, say in your reply what shows it: an order or confirmation number, or whether a payment went through. If the page offers a receipt to download, download it." A receipt downloaded is kept as a file already (the browser's downloads); the evidence then starts "a file was kept".
+
 ### D5. Principle XI (FR-007)
 
 - `.specify/memory/constitution.md`: XI. sesh knows what it did, with its rationale and the tests that check it; Sync Impact Report; 4.1.0.

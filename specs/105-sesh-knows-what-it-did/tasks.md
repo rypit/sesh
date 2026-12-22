@@ -43,9 +43,19 @@ description: "Task list for spec 105: sesh knows what it did"
 - [x] T013 `docs/architecture/solutions-architecture.md` (the kernel's flow), `AGENTS.md` (the core's list: `core/operations.rs`).
 - [x] T014 `cargo fmt`, clippy, `cargo test --workspace`; CI: every stack group.
 
+## Phase 8: User Story 6 - A payment page's outcome is noted (P1)
+
+- [x] T015 [US6] `features/browser/evidence.rs` tests, failing first: `a_confirmation_page_gives_its_number_and_that_it_went_through`, `a_declined_page_says_it_failed_in_the_gateways_words`, `a_plain_page_gives_its_site_and_title` (scenarios 1 to 3).
+- [x] T016 [US6] `features/browser/evidence.rs`, `features/browser/actions.rs` (`finish` sets `made`; a kept download says so), `core/kernel/mod.rs` (`made` kept only for a change); a browser click's record carries its page's site (`features/browser/tests.rs`). T015 passes (FR-009).
+- [x] T017 [US6] `features/job/page.rs` test, failing first, then the step's page (`DO_LINE`): a `do` step's page asks for what shows the change was made (scenario 4, FR-010).
+
 ## Dependencies
 
 - T001 first. T003 before T004 and T005. T009 before T010. T006 and T007 are independent of the record. T011 last but one.
+
+## Analyze (2026-12-21, evening)
+
+- US6 added on the owner's word: FR-009 has T015 and T016, FR-010 has T017. No conflict with FR-006 (the look) or the constitution: the gateway notes wording, it doesn't judge it.
 
 ## Analyze (2026-12-21)
 

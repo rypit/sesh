@@ -50,6 +50,7 @@ mod actions;
 pub mod cards;
 pub mod cdp;
 pub mod downloads;
+pub mod evidence;
 pub mod sites;
 mod store;
 #[cfg(test)]
