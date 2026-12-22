@@ -88,6 +88,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/seams/converter.rs"],
         cli: &[],
     },
+    // specs/108 (ADR 0104): gitoxide writes each person's folder's
+    // history, through the core's one module for git.
+    Component {
+        name: "gitoxide",
+        markers: &["gix::", "use gix"],
+        gateway: &["core/folders/git.rs"],
+        cli: &[],
+    },
     Component {
         name: "Infisical",
         markers: &[

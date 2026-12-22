@@ -36,6 +36,7 @@ crc32fast.workspace = true
 pdf-writer.workspace = true
 psl.workspace = true
 regex-automata.workspace = true
+gix.workspace = true
 
 [lints]
 workspace = true
