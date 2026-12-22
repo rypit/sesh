@@ -53,6 +53,9 @@ pub struct Feature {
     /// It reaches the person's own files where the core keeps them (their
     /// chat app), as the person: `cx.files.stored()` and the rest.
     pub shelf: bool,
+    /// The smallest install profile it is in (specs/107, ADR 0103): the
+    /// CLI grants a profile's features, and the stack runs what they use.
+    pub profile: Profile,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
     /// What it makes due for the scheduler: a schedule's or a job's runs
@@ -710,6 +713,31 @@ pub struct Outside {
     pub gap_ms: u64,
 }
 
+/// An install profile (specs/107, ADR 0103): ordered, each holding the
+/// smaller ones' features. `sesh-gateway features` lists each one's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Profile {
+    /// Needs no stack service beyond the core's.
+    Essential,
+    /// What a person's own day needs: mail, calendar, the browser, jobs.
+    Personal,
+    /// Everything else.
+    Complete,
+}
+
+impl Profile {
+    pub const ALL: [Profile; 3] = [Profile::Essential, Profile::Personal, Profile::Complete];
+
+    /// Its name, as the CLI takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Essential => "essential",
+            Profile::Personal => "personal",
+            Profile::Complete => "complete",
+        }
+    }
+}
+
 /// Which hosts an outside service is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hosts {
@@ -1202,6 +1230,7 @@ mod tests {
         searches: Searches::Own,
         files: None,
         shelf: false,
+        profile: crate::core::declare::Profile::Complete,
         deferred: &[],
         runs: None,
         empties: &[],

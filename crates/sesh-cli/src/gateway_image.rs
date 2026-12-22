@@ -24,6 +24,13 @@ pub struct Served {
     pub outside: Vec<String>,
     /// The features a person connects with a grant of their own.
     pub grants: Vec<String>,
+    /// Each install profile and its features, smallest first, each
+    /// holding the smaller ones' (specs/107).
+    pub profiles: Vec<(String, Vec<String>)>,
+    /// What each feature reaches at one address, the converter included
+    /// for one that reads the person's files (specs/107): `sesh up`
+    /// starts the stack's services the agents' features reach.
+    pub reaches: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Served {
@@ -60,13 +67,80 @@ impl Served {
         if let Some(f) = grants.iter().find(|f| !features.contains(f)) {
             bail!("the gateway image's list names {f} as needing a grant, but doesn't serve it");
         }
+        let served = |f: &str| -> Result<String> {
+            if features.iter().any(|s| s == f) {
+                Ok(f.to_string())
+            } else {
+                bail!("the gateway image's list names {f:?}, which it doesn't serve")
+            }
+        };
+        let mut profiles = vec![];
+        for p in v["profiles"]
+            .as_array()
+            .context("the gateway image's list has no profiles")?
+        {
+            let name = p["name"]
+                .as_str()
+                .filter(|n| sesh_core::valid_slug(n))
+                .context("a profile's name in the gateway image's list isn't one")?;
+            let ids = p["features"]
+                .as_array()
+                .with_context(|| format!("profile {name} has no features"))?
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .context("a feature that isn't a name")
+                        .and_then(served)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            profiles.push((name.to_string(), ids));
+        }
+        let mut reaches = std::collections::BTreeMap::new();
+        for (f, r) in v["reaches"]
+            .as_object()
+            .context("the gateway image's list has no reaches")?
+        {
+            let comps = r
+                .as_array()
+                .with_context(|| format!("what {f} reaches isn't a list"))?
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .filter(|c| sesh_core::valid_slug(c))
+                        .map(String::from)
+                        .context("a component's name in the gateway image's list isn't one")
+                })
+                .collect::<Result<Vec<_>>>()?;
+            reaches.insert(served(f)?, comps);
+        }
         Ok(Served {
-            features,
+            features: features.clone(),
             tests: names("tests")?,
             adversarial,
             outside,
             grants,
+            profiles,
+            reaches,
         })
+    }
+
+    /// A profile's features, by its name.
+    pub fn profile(&self, name: &str) -> Option<&[String]> {
+        self.profiles
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, f)| f.as_slice())
+    }
+
+    /// The components any of `granted` reaches, sorted.
+    pub fn reached_by<'a>(&self, granted: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut out: Vec<String> = granted
+            .into_iter()
+            .flat_map(|f| self.reaches.get(f).into_iter().flatten().cloned())
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 }
 
@@ -155,10 +229,51 @@ pub fn schema(compose: &dyn Compose) -> Result<Schema> {
 mod tests {
     use super::*;
 
+    /// specs/107 T003: each profile's features, in order, and what each
+    /// feature reaches; a profile or a reach naming a feature the gateway
+    /// doesn't serve is refused.
+    #[test]
+    fn the_profiles_and_what_features_reach_are_read() {
+        let s = Served::parse(&with(
+            r#""profiles": [{"name": "essential", "features": ["memory"]}, {"name": "personal", "features": ["memory", "news"]}], "reaches": {"news": ["miniflux"]}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            s.profiles,
+            [
+                ("essential".to_string(), vec!["memory".to_string()]),
+                (
+                    "personal".to_string(),
+                    vec!["memory".to_string(), "news".to_string()]
+                ),
+            ]
+        );
+        assert_eq!(s.profile("personal").unwrap(), ["memory", "news"]);
+        assert!(s.profile("everything").is_none());
+        assert_eq!(s.reaches["news"], ["miniflux"]);
+        for bad in [
+            r#""profiles": [{"name": "essential", "features": ["weather"]}], "reaches": {}"#,
+            r#""profiles": [{"name": "Essential!", "features": []}], "reaches": {}"#,
+            r#""profiles": [], "reaches": {"weather": ["open-meteo"]}"#,
+            r#""profiles": [], "reaches": {"news": ["not a name"]}"#,
+            r#""reaches": {}"#,
+            r#""profiles": []"#,
+        ] {
+            assert!(Served::parse(&with(bad)).is_err(), "{bad}");
+        }
+    }
+
+    /// A list with the three-feature head and `tail`'s keys.
+    fn with(tail: &str) -> String {
+        format!(
+            r#"{{"features": ["memory", "news", "google_calendar"], "tests": [], "adversarial": [], "outside": ["miniflux"], "grants": [], {tail}}}"#
+        )
+    }
+
     #[test]
     fn the_list_and_the_schema_are_read_as_the_gateway_prints_them() {
         let s = Served::parse(
-            r#"{"features": ["memory", "news", "google_calendar"], "tests": ["testgate"], "adversarial": ["news"], "outside": ["miniflux", "google-oauth"], "grants": ["google_calendar"]}"#,
+            r#"{"features": ["memory", "news", "google_calendar"], "tests": ["testgate"], "adversarial": ["news"], "outside": ["miniflux", "google-oauth"], "grants": ["google_calendar"], "profiles": [], "reaches": {}}"#,
         )
         .unwrap();
         assert_eq!(s.features, ["memory", "news", "google_calendar"]);
@@ -168,13 +283,13 @@ mod tests {
         assert_eq!(s.outside, ["miniflux", "google-oauth"]);
         assert!(
             Served::parse(
-                r#"{"features": ["no way"], "tests": [], "adversarial": [], "outside": [], "grants": []}"#
+                r#"{"features": ["no way"], "tests": [], "adversarial": [], "outside": [], "grants": [], "profiles": [], "reaches": {}}"#
             )
             .is_err()
         );
         assert!(
             Served::parse(
-                r#"{"features": ["news"], "tests": [], "adversarial": ["weather"], "outside": [], "grants": []}"#
+                r#"{"features": ["news"], "tests": [], "adversarial": ["weather"], "outside": [], "grants": [], "profiles": [], "reaches": {}}"#
             )
             .is_err(),
             "content from a feature it doesn't serve"
@@ -182,9 +297,9 @@ mod tests {
         for bad in [
             // A grant for a feature it doesn't serve; a feature named as
             // a component is, and a component named as a feature is.
-            r#"{"features": ["news"], "tests": [], "adversarial": [], "outside": [], "grants": ["google_calendar"]}"#,
-            r#"{"features": ["google-calendar"], "tests": [], "adversarial": [], "outside": [], "grants": []}"#,
-            r#"{"features": ["news"], "tests": [], "adversarial": [], "outside": ["google_oauth"], "grants": []}"#,
+            r#"{"features": ["news"], "tests": [], "adversarial": [], "outside": [], "grants": ["google_calendar"], "profiles": [], "reaches": {}}"#,
+            r#"{"features": ["google-calendar"], "tests": [], "adversarial": [], "outside": [], "grants": [], "profiles": [], "reaches": {}}"#,
+            r#"{"features": ["news"], "tests": [], "adversarial": [], "outside": ["google_oauth"], "grants": [], "profiles": [], "reaches": {}}"#,
         ] {
             assert!(Served::parse(bad).is_err(), "{bad}");
         }

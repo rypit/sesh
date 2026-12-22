@@ -343,6 +343,7 @@ refreshes what is stale, removes what no memory stands behind.",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    profile: crate::core::declare::Profile::Essential,
     deferred: &[],
     runs: None,
     empties: &[crate::core::declare::Empty {

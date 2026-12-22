@@ -859,6 +859,7 @@ static KNOWER: Feature = Feature {
     searches: crate::core::declare::Searches::Own,
     files: None,
     shelf: false,
+    profile: crate::core::declare::Profile::Complete,
     deferred: &[],
     runs: None,
     empties: &[],

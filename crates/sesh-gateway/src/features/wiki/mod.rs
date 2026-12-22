@@ -66,6 +66,7 @@ and text (long articles are cut, and say so).",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    profile: crate::core::declare::Profile::Complete,
     deferred: &[],
     runs: None,
     empties: &[crate::core::declare::Empty {

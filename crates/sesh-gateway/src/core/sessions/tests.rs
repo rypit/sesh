@@ -139,6 +139,7 @@ static BENCH: Feature = Feature {
     searches: Searches::Own,
     files: None,
     shelf: false,
+    profile: crate::core::declare::Profile::Complete,
     deferred: &[],
     runs: None,
     empties: &[],

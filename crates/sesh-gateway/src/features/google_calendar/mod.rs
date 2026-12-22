@@ -450,6 +450,7 @@ a few words if wanted. Google tells the organizer.",
     searches: Searches::Own,
     files: None,
     shelf: false,
+    profile: crate::core::declare::Profile::Personal,
     deferred: &[],
     runs: None,
     empties: &[

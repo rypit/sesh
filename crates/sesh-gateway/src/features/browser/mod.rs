@@ -657,6 +657,7 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
     searches: Searches::Own,
     files: Some(&Downloads),
     shelf: false,
+    profile: crate::core::declare::Profile::Personal,
     deferred: &[],
     runs: None,
     empties: &[

@@ -557,6 +557,7 @@ pub(crate) static PROBE: Feature = Feature {
     searches: Searches::Own,
     files: Some(&FILES),
     shelf: false,
+    profile: crate::core::declare::Profile::Complete,
     deferred: &[Deferred {
         kind: "mark",
         at_most: 2,

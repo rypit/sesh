@@ -130,6 +130,7 @@ questions, answers with numbers only and removes it again.",
     searches: Searches::Every,
     files: None,
     shelf: false,
+    profile: crate::core::declare::Profile::Essential,
     deferred: &[],
     runs: None,
     empties: &[crate::core::declare::Empty {

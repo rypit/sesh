@@ -98,8 +98,38 @@ pub fn list_json() -> serde_json::Value {
         .collect();
     outside.sort_unstable();
     outside.dedup();
+    // specs/107: each profile's features, cumulative; and what each
+    // feature reaches at one address, with the converter for one that
+    // reads the person's files: the CLI starts the stack's services that
+    // the agents' features need.
+    let profiles: Vec<serde_json::Value> = crate::core::declare::Profile::ALL
+        .iter()
+        .map(|p| {
+            let ids: Vec<&str> = REGISTRY
+                .iter()
+                .filter(|f| f.profile <= *p)
+                .map(|f| f.id)
+                .collect();
+            serde_json::json!({"name": p.name(), "features": ids})
+        })
+        .collect();
+    let reaches: serde_json::Map<String, serde_json::Value> = REGISTRY
+        .iter()
+        .filter_map(|f| {
+            let r: Vec<&str> = f
+                .outside
+                .iter()
+                .filter(|o| matches!(o.hosts, crate::core::declare::Hosts::At(_)))
+                .map(|o| o.component)
+                .chain(f.shelf.then_some("converter"))
+                .collect();
+            (!r.is_empty()).then(|| (f.id.to_string(), serde_json::json!(r)))
+        })
+        .collect();
     serde_json::json!({
         "features": REGISTRY.iter().map(|f| f.id).collect::<Vec<_>>(),
+        "profiles": profiles,
+        "reaches": reaches,
         "tests": TESTS.iter().map(|f| f.id).collect::<Vec<_>>(),
         "adversarial": REGISTRY
             .iter()
@@ -138,6 +168,78 @@ mod tests {
         let outside = ids("outside");
         for c in ["searxng", "kiwix", "open-meteo", "nominatim", "miniflux"] {
             assert!(outside.contains(&c.to_string()), "{c}");
+        }
+    }
+
+    /// specs/107 FR-001 to FR-003: the profiles the CLI reads are
+    /// cumulative and cover the registry, and each feature that needs a
+    /// stack service says which component it reaches.
+    #[test]
+    fn the_list_says_each_profile_and_what_each_feature_reaches() {
+        let v = list_json();
+        let ids = |x: &serde_json::Value| -> Vec<String> {
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect()
+        };
+        // In order, smallest first.
+        let names: Vec<&str> = v["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["essential", "personal", "complete"]);
+        let essential = ids(&v["profiles"][0]["features"]);
+        let personal = ids(&v["profiles"][1]["features"]);
+        let complete = ids(&v["profiles"][2]["features"]);
+        assert!(!essential.is_empty());
+        assert!(essential.len() < personal.len() && personal.len() < complete.len());
+        assert!(essential.iter().all(|f| personal.contains(f)));
+        assert!(personal.iter().all(|f| complete.contains(f)));
+        assert_eq!(complete, REGISTRY.iter().map(|f| f.id).collect::<Vec<_>>());
+        for t in TESTS {
+            assert!(!complete.contains(&t.id.to_string()), "{}", t.id);
+        }
+        // What each feature reaches at one address, and the converter for
+        // one that reads the person's files.
+        let reaches = v["reaches"].as_object().unwrap();
+        for f in REGISTRY {
+            let want: Vec<String> = f
+                .outside
+                .iter()
+                .filter(|o| matches!(o.hosts, crate::core::declare::Hosts::At(_)))
+                .map(|o| o.component.to_string())
+                .chain(f.shelf.then(|| "converter".to_string()))
+                .collect();
+            match reaches.get(f.id) {
+                Some(got) => assert_eq!(ids(got), want, "{}", f.id),
+                None => assert!(want.is_empty(), "{} reaches {want:?}", f.id),
+            }
+        }
+        assert!(
+            reaches
+                .values()
+                .any(|r| ids(r).contains(&"searxng".to_string()))
+        );
+        assert!(
+            reaches
+                .values()
+                .any(|r| ids(r).contains(&"miniflux".to_string()))
+        );
+        assert!(
+            reaches
+                .values()
+                .any(|r| ids(r).contains(&"converter".to_string()))
+        );
+        // Essential needs no stack service beyond the core's.
+        for f in &essential {
+            let r = reaches.get(f).map(ids).unwrap_or_default();
+            for c in ["searxng", "miniflux", "converter"] {
+                assert!(!r.contains(&c.to_string()), "{f} reaches {c}");
+            }
         }
     }
 

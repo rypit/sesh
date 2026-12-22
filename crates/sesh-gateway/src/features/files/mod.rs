@@ -216,6 +216,7 @@ the chat app, and from the gateway and the index.",
     searches: Searches::Own,
     files: Some(&SOURCE),
     shelf: true,
+    profile: crate::core::declare::Profile::Personal,
     deferred: &[
         Deferred {
             kind: COPY,
