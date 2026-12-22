@@ -3,7 +3,7 @@
 ## In the folder
 
 `topics/<slug>/` with `memory/` (no `profile.md`: the person's profile
-loads in every chat), `files/`, `plans/`, `skills/`,
+loads in every chat), `files/`, `skills/`,
 `schedules/`. A slug is `[a-z0-9-]{1,32}`, unique per person, never
 changed. One level: no `topics/` inside a topic.
 

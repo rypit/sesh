@@ -5,12 +5,13 @@
 | Who | On their own volume | On a folder shared with them |
 | --- | --- | --- |
 | The owner (a person) | everything, on their cards | n/a |
-| The owner's agents | read and write everything, by default; only read where a folder is set read-only to agents, and in `plans/` | n/a |
+| The owner's agents | read and write everything, by default; only read where the owner set a folder read-only to agents | n/a |
 | A grantee (a person) | n/a | `reader`: read and versions; `editor`: also add, edit, forget, on the folder's card |
 | A grantee's agents | n/a | the least of the grantee's role, the grant's `agents` (`none`, `read`, `ask`, `write`) and the folder's agent setting; under `ask` every change waits for the owner's yes |
 | Anyone else | nothing; the folder answers as unknown | nothing |
 
-`plans/` is always `read` for agents. Any folder can be shared,
+No folder is read-only to agents unless the owner sets it. Any folder
+can be shared,
 `memory/` included; shared memory is searched, labeled as the owner's,
 never loaded as the grantee's own.
 

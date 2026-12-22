@@ -13,7 +13,7 @@ Measure first: `sesh eval` gains bench cases and measures, merged to
 main alone, so main can be measured. Then each person gets a volume with a
 git-versioned folder; memory becomes Markdown files in it, found by the
 library before every turn; a forget rewrites the file's history; files'
-bytes move into the folder with a secrets check before indexing; plans,
+bytes move into the folder with a secrets check before indexing;
 skills and schedules become files; topics are smaller copies of the
 folder, each its own entry in Open WebUI's picker. Open WebUI stays the
 chat.
@@ -138,11 +138,9 @@ Settled 2026-12-22:
 - No index.md: the core lists the memory file names before each turn;
   the 4,000-character limit stays.
 
-Open:
+- No `plans/` folder: a job's plan stays in its record and on its card.
 
-1. **plans/ stays read-only to agents**, against the default that a
-   person's agents write everything, because a job's step counts as done
-   only by the gateway's record.
+Open: none.
 
 ## Project Structure
 
@@ -162,7 +160,7 @@ crates/sesh-gateway/src/core/folders/     # new: mod.rs (cx.folder), git.rs (gix
 crates/sesh-gateway/src/core/secret_scan.rs  # new: gitleaks rules, the one reader
 crates/sesh-gateway/src/core/blobs.rs     # root moves to the person's files/
 crates/sesh-gateway/src/features/memory/  # rewritten over cx.folder
-crates/sesh-gateway/src/features/job/     # plans/, skills/ (recipes go)
+crates/sesh-gateway/src/features/job/     # skills/ (recipes go); plans stay in the record
 crates/sesh-gateway/src/features/schedule/ # definitions from schedules/
 crates/sesh-gateway/src/features/files/   # withheld state and its card
 crates/sesh-gateway/src/features/topic/   # new: topics, their table and cards

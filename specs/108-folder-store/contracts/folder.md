@@ -10,7 +10,6 @@
     people/<name>.md
     <subject>.md
   files/             specs/106's bytes, one file per file id; outside git
-  plans/<job id>.md  written by the gateway from the job's record
   skills/<name>.md   a saved plan
   schedules/<name>.md
   topics/<slug>/     the same shape, one level (contracts/topics.md)
@@ -22,7 +21,7 @@ of the SHA-256 of the owner's id). No path names the owner.
 ## Paths
 
 - Relative to one top folder the action allows (`memory/`, `skills/`,
-  `schedules/`; `plans/` and `files/` only to the core).
+  `schedules/`; `files/` only to the core).
 - Segments of `[a-z0-9_-]{1,48}`, at most four, the last ending `.md`;
   `profile.md` only at `memory/`'s top.
 - No `..`, no absolute path, no link followed; checked before the disk.
@@ -50,9 +49,4 @@ Front matter is plain `key: value` lines, not YAML, read by the core's
 own parser of exactly these keys; anything else is a parse
 failure that pauses the schedule.
 
-## A plan file
-
-Written by the gateway only: the job's title, then each step with its
-kind, its mark (to do, running, done, stuck, skipped) and its proof's
-kind, ending with Final Review. Never an agent's result text beyond the
-step's title.
+No `plans/`: a job's plan stays in its record (owner, 2026-12-22).

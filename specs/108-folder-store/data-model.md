@@ -18,7 +18,7 @@
 | `folder_grants` (core) | owner, folder_digest, grantee, role (`reader`, `editor`), agents (`none`, `read`, `ask`, `write`), created_at | FR-081; read by others only through `grants_for(grantee)`. |
 | `folder_settings` (core) | owner, folder_digest, agents (`read`, `write`) | FR-082. |
 | `topics` (topic feature) | owner, slug, name, created_at | FR-070; ownership on the topic, room for a second member later. |
-| `jobs`, `job_steps` (existing) | unchanged; the plan file is written from them | FR-040. |
+| `jobs`, `job_steps` (existing) | unchanged; the plan stays here, with no file (owner: "Drop plans/") | FR-040. |
 
 ## Gone
 

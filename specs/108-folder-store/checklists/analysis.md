@@ -55,7 +55,7 @@ can't be met (T020), a removed topic's open chat and a repeated name
 
 ## Findings, left for the owner
 
-- The one open choice in plan.md.
+- The no open choices in plan.md.
 - Settled 2026-12-22: no bars, no baseline, no CI bench group (the
   owner: measure for comparison only).
 

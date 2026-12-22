@@ -65,9 +65,9 @@ description: "Task list for spec 108: each person has a folder"
 
 **Checkpoint**: pull request 2 green; the owner runs the bench on the branch and compares with T009's run; the comparison goes in the pull request.
 
-## Phase 8: User Story 6 - Plans and skills are files (P2) — pull request 3
+## Phase 8: User Story 6 - Skills are files (P2) — pull request 3
 
-- [ ] T060 [US6] `features/job/tests.rs`, failing first: `a_plan_file_follows_the_jobs_record`, `an_agents_edit_to_a_plan_is_refused` (scenario 1; FR-040).
+- [ ] T060 [US6] `features/job/tests.rs`, failing first: `a_running_job_writes_nothing_to_the_folder` (scenario 1; FR-040).
 - [ ] T061 [US6] Tests, failing first: `saving_a_job_writes_a_skill_and_job_run_reads_it`, `an_agents_edit_to_a_skill_asks_in_any_run` (scenarios 2, 3; FR-041). `job_recipes` goes; the recipes card becomes the skills card.
 
 ## Phase 9: User Story 7 - Schedules are files (P3)

@@ -9,7 +9,8 @@
 **Input**: The owner's design talk-through of 2026-12-22, kept as the
 Claude Doc "sesh: simpler architecture with folders", whose Decisions
 section he settled that night: a folder for each person with `memory/`,
-`files/`, `plans/`, `skills/` and `schedules/`; memory as files reached
+`files/`, `skills/` and `schedules/` (the Doc's `plans/` dropped by the
+owner); memory as files reached
 through the library; a hard forget; edits that name the version they
 read; caps on the files loaded every turn; recall proven with eval
 cases; one volume per person, backed by git, for text files only; one
@@ -25,7 +26,7 @@ In: the person's folder and how it is versioned; memory as files in it
 (replacing the `memories` table); recall over it before every turn; the
 hard forget; files' bytes in the folder (moved from the gateway's files
 volume of specs/106); the check for secrets in a file before it is
-indexed; plans and skills as files (replacing the recipes table); one
+indexed; skills as files (replacing the recipes table); one
 schedule file each; topics, each a smaller copy of the folder with its
 own chats; and a benchmark that compares the folder store with main,
 landed on main first so main can be measured.
@@ -104,9 +105,11 @@ plan.
   agents, and a grant's agents setting gains `ask`: the grantee's agent
   proposes a change and the folder's owner approves it on a card. Access
   and asking are separate: a profile, skill or schedule change still
-  asks the owner, as FR-012, FR-041 and FR-042 say. `plans/` stays
-  read-only to agents (proposed), since a job's step counts as done only
-  by the gateway's record.
+  asks the owner, as FR-012, FR-041 and FR-042 say.
+- Q: Does a job's plan get a file in `plans/`? → A: No (owner,
+  2026-12-22: "Drop plans/"). A plan stays in the job's record, shown
+  on the job card and given to each step's run as today; the Doc's
+  `plans/` folder goes, so no folder is read-only to agents by default.
 - Q: Is there an `index.md`? → A: No (owner, 2026-12-22: "Why do we
   need index.md", then "Replace it"). The core lists the memory files'
   names before each turn instead: always right, kept by nobody.
@@ -296,25 +299,24 @@ kept, unsearchable, a card says so; clearing it makes it searchable.
 
 ---
 
-### User Story 6 - Plans and skills are files (Priority: P2)
+### User Story 6 - Skills are files (Priority: P2)
 
-Each job's plan is a readable file in `plans/`, written by the gateway
-from its record; the agent can read it but not change it. Saving a
-finished job as a skill copies its plan into `skills/` under the name
+A job's plan stays in its record, shown on its card as today. Saving a
+finished job as a skill writes its plan into `skills/` under the name
 the person types; a skill replaces today's recipe. A change to a skill
 waits for the person's yes on a diff card.
 
-**Why this priority**: a skill is a plan the person kept, and both need
-the folder.
+**Why this priority**: a skill is a plan the person kept, and needs the
+folder.
 
 **Independent Test**: finish a job, save it as a skill, edit the skill;
-the plan file matches the job's record, the skill exists, the edit waits
-for a yes.
+the skill exists, `job.run` starts it, the edit waits for a yes, and no
+plan file was written for the job.
 
 **Acceptance Scenarios**:
 
-1. **Given** a job, **When** a step changes state, **Then** its plan file
-   is rewritten from the record; an agent's edit to it is refused.
+1. **Given** a running job, **When** a step changes state, **Then**
+   nothing is written to the folder; the plan is the job's record.
 2. **Given** a job that ended with every step proven, **When** the
    person saves it as a skill, **Then** `skills/<name>.md` holds its plan
    and `job.run` starts it as it started a recipe.
@@ -354,7 +356,7 @@ waits for a yes.
 ### User Story 8 - Topics have their own folder and chats (Priority: P2)
 
 The person keeps a topic, such as Rentals. It is a smaller copy of their
-folder (`topics/rentals/` with `memory/`, `files/`, `plans/`, `skills/`,
+folder (`topics/rentals/` with `memory/`, `files/`, `skills/`,
 `schedules/`), and it shows in Open WebUI's model picker under their
 agent. A chat started there is a Rentals chat: a fact about the deals
 goes to the topic's memory, a fact about the person to their own; an
@@ -434,8 +436,8 @@ refused while his own edit on the card works.
    card with the diff, who asked and for whom; the change is made only on
    the owner's yes, and the agent is told it waits, then the outcome.
 3b. **Given** the owner's own agents, **When** they read or write any
-   folder of the owner's volume, **Then** they may, unless the folder is
-   set read-only to agents or is `plans/`.
+   folder of the owner's volume, **Then** they may, unless the owner set
+   the folder read-only to agents.
 4. **Given** a folder set read-only to agents, **When** any agent, the
    owner's included, writes to it, **Then** the write is refused; a
    person with rights edits it on its card.
@@ -484,12 +486,12 @@ refused while his own edit on the card works.
 **The folder**
 
 - **FR-001**: Each person has one folder, on a volume of its own, with
-  `memory/`, `files/`, `plans/`, `skills/`, `schedules/` and
+  `memory/`, `files/`, `skills/`, `schedules/` and
   `topics/`, whose folders have the same shape one level down (no topic
   within a topic). Only the core names a path in it; a
   feature reaches it through a narrowed handle bound to the
   transaction's owner, never an argument's (as `cx.files` does today).
-- **FR-002**: Text files (`memory/`, `plans/`, `skills/`,
+- **FR-002**: Text files (`memory/`, `skills/`,
   `schedules/`) are versioned in the folder's own git history: one
   commit per change, carrying who, where and when, never more. Files in
   `files/` sit beside them, outside git, without versions.
@@ -561,10 +563,10 @@ refused while his own edit on the card works.
   one-time form), keep the file unindexed, or mark it fine. The file's
   bytes change only on the person's yes.
 
-**Plans, skills, schedules**
+**Skills, schedules**
 
-- **FR-040**: A job's plan file is written by the gateway from the job's
-  record after each change; no agent action writes `plans/`.
+- **FR-040**: A job's plan is kept only in its record (`jobs`,
+  `job_steps`), as today; the folder has no `plans/`.
 - **FR-041**: The `job_recipes` table goes. Saving a job as a skill
   writes `skills/<name>.md`; `job.run` reads skills; an agent's change to
   a skill asks the person in any run.
@@ -627,7 +629,7 @@ it sets no pass bar and fails nothing.
   model, and only from the person's own topics.
 - **FR-072**: In a topic chat, memory's actions take `where: topic`
   (the default) or `where: me`; uploads and made files land in the
-  topic's `files/`; a job's plan in its `plans/`; a skill saved there in
+  topic's `files/`; a skill saved there in
   its `skills/`; a schedule made there in its `schedules/`, posting to
   the chat it was made in.
 - **FR-073**: A topic chat's pre-turn text is the person's profile,
@@ -653,7 +655,7 @@ it sets no pass bar and fails nothing.
   or by the operator. A grant on a folder covers what is under it; the
   nearest grant wins.
 - **FR-082**: Every folder has an agent setting, `write` (the default)
-  or `read`; `plans/` is always `read` (the gateway writes it). By
+  or `read`, set by the owner. By
   default a person's own agents read and write everything in their
   volume. An agent's right is the least of its person's role, the
   grant's agents setting (for a grantee: `none`, `read`, `ask`, `write`)
