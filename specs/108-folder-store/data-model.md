@@ -15,7 +15,7 @@
 | `index_items` (core, existing) | kind `memory` items keyed by path digest | R5. |
 | `files` (existing) | unchanged; `withheld` (`''`, `secret`) added | FR-031. |
 | `schedules` (existing) | definition columns (name, request, trigger, recipe) go; firing state stays; `path_digest` added | FR-042. |
-| `folder_grants` (core) | owner, folder_digest, grantee, role (`reader`, `editor`), agents (`none`, `read`, `write`), created_at | FR-081; read by others only through `grants_for(grantee)`. |
+| `folder_grants` (core) | owner, folder_digest, grantee, role (`reader`, `editor`), agents (`none`, `read`, `ask`, `write`), created_at | FR-081; read by others only through `grants_for(grantee)`. |
 | `folder_settings` (core) | owner, folder_digest, agents (`read`, `write`) | FR-082. |
 | `topics` (topic feature) | owner, slug, name, created_at | FR-070; ownership on the topic, room for a second member later. |
 | `jobs`, `job_steps` (existing) | unchanged; the plan file is written from them | FR-040. |

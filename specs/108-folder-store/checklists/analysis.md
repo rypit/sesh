@@ -22,7 +22,7 @@ the fixes it called for were made in the same commit.
 | FR-050 to FR-052, FR-055, FR-056 | T002 to T005, T007, T008, T024 |
 | FR-053, FR-054 | T004a |
 | FR-070 to FR-076 | T090 to T093 |
-| FR-080 to FR-087 | T100 to T106 |
+| FR-080 to FR-088 | T100 to T106, T103a |
 | FR-060 | T017 |
 | FR-061 | T024 (inject-memory, inject-profile), T030 |
 | FR-062 | T016 |
@@ -85,3 +85,6 @@ can't be met (T020), a removed topic's open chat and a repeated name
 - Sharing changes constitution principle IV ("nothing is shared between
   users"): T100 amends it (MAJOR) with an ADR, before any sharing code,
   and the pull request is a draft.
+- Under `ask`, the folder's owner approves another person's agent's
+  change. Principle IV says only an agent's own person approves what it
+  does; T100's amendment covers this case too.

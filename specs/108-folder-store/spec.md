@@ -91,6 +91,18 @@ plan.
   as the Doc decided: `memory/` at the top level, with `profile.md`,
   is never shareable; everything else is, folder by folder. Pending the
   owner, since he now says users have full permissions to their files.
+- Q: What may a person's own agents do, and can a grantee's agent be made
+  to ask? → A: Owner, 2026-12-22: "By default a persons agents have read/write access to everything in
+  that persons volume as well. Also should support making another
+  persons agent ask permission of the owner to make changes to a shared
+  file". So the owner's agents read
+  and write everywhere in the volume unless a folder is set read-only to
+  agents, and a grant's agents setting gains `ask`: the grantee's agent
+  proposes a change and the folder's owner approves it on a card. Access
+  and asking are separate: a profile, skill or schedule change still
+  asks the owner, as FR-012, FR-041 and FR-042 say. `plans/` stays
+  read-only to agents (proposed), since a job's step counts as done only
+  by the gateway's record.
 - Q: Who may change a grant? → Proposed: only the folder's owner, on
   their own card or by the operator; no agent creates, reads or changes
   a grant, as no agent touches a standing rule (constitution V).
@@ -402,9 +414,16 @@ refused while his own edit on the card works.
    the folder's card, **Then** they read it and its versions and change
    nothing; as editor, they also add, edit and forget, each recorded as
    theirs.
-3. **Given** a grant's agent setting (none, read, write), **When** the
-   grantee's agent reads or writes the folder, **Then** it may do what
-   the setting and the grantee's own role both allow, and no more.
+3. **Given** a grant's agent setting (none, read, ask, write), **When**
+   the grantee's agent reads or writes the folder, **Then** it may do
+   what the setting and the grantee's own role both allow, and no more.
+3a. **Given** a grant whose agents setting is `ask`, **When** the
+   grantee's agent sends a change, **Then** the folder's owner gets a
+   card with the diff, who asked and for whom; the change is made only on
+   the owner's yes, and the agent is told it waits, then the outcome.
+3b. **Given** the owner's own agents, **When** they read or write any
+   folder of the owner's volume, **Then** they may, unless the folder is
+   set read-only to agents or is `plans/`.
 4. **Given** a folder set read-only to agents, **When** any agent, the
    owner's included, writes to it, **Then** the write is refused; a
    person with rights edits it on its card.
@@ -616,9 +635,17 @@ it sets no pass bar and fails nothing.
   or by the operator. A grant on a folder covers what is under it; the
   nearest grant wins.
 - **FR-082**: Every folder has an agent setting, `write` (the default)
-  or `read`; `plans/` is always `read` (the gateway writes it). An
-  agent's right is the least of its person's role, the grant's agents
-  setting (for a grantee) and the folder's agent setting.
+  or `read`; `plans/` is always `read` (the gateway writes it). By
+  default a person's own agents read and write everything in their
+  volume. An agent's right is the least of its person's role, the
+  grant's agents setting (for a grantee: `none`, `read`, `ask`, `write`)
+  and the folder's agent setting.
+- **FR-088**: A grantee's agent's change under `ask` waits for the
+  folder's owner's yes on a card showing the diff, the agent and its
+  person; it is never asked of the grantee, and no standing rule allows
+  it. Unanswered, it lapses as any ask does. Access and approval are
+  separate: a change that asks the owner anyway (profile, skill,
+  schedule) asks once.
 - **FR-083**: A person with editor rights edits a file on the folder's
   card: the file's text, a diff of their change, the version they read;
   the same edit, forget and version rules as an agent's.
@@ -632,7 +659,8 @@ it sets no pass bar and fails nothing.
   name.
 - **FR-086**: Top-level `memory/` (with `profile.md`) is never shared
   (proposed; Clarifications).
-- **FR-087**: Removing a person removes every grant they gave or held.
+- **FR-087**: Removing a person removes every grant they gave or held,
+  and every ask waiting on or from them.
 
 **Isolation and approval**
 

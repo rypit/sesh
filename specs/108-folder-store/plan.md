@@ -49,7 +49,8 @@ each.
   the index, so no search returns it; the value moves into secrets only
   through the one-time form. PASS.
 - **IV. Per-user isolation**: amended by US9 (MAJOR, T100): a person may
-  share a folder by their own grant; nothing else is shared. Grants are
+  share a folder by their own grant, and approve a grantee's agent's
+  change to it under `ask`; nothing else is shared. Grants are
   checked before the owner's transaction; negative tests for a third
   person and a revoked grant.
   Before US9: every path comes from the transaction's
