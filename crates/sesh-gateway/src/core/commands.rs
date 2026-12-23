@@ -748,10 +748,11 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
         .kernel
         .before_turn(&owner, started.run, message, false)
         .await;
+    let notices = a.kernel.notices(&owner, &id).await;
     Json(json!({
         "run": started.run.0,
         "context": context,
-        "notices": started.notices.iter().map(|w| w.text()).collect::<Vec<_>>(),
+        "notices": notices.iter().map(|w| w.text()).collect::<Vec<_>>(),
     }))
     .into_response()
 }

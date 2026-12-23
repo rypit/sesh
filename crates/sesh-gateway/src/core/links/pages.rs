@@ -127,6 +127,24 @@ impl Streams {
         Some(k.with_judge(run, |j| s.push(chunk, j)))
     }
 
+    /// `chunk` of `field` of choice `index` as its last: what was held
+    /// and it, released as the end. None as for [`push`](Self::push).
+    pub(in crate::core) fn end(
+        &mut self,
+        k: &Kernel,
+        run: RunId,
+        index: i64,
+        field: &'static str,
+        chunk: &str,
+    ) -> Option<Vec<Piece>> {
+        let known = self.each.contains_key(&(index, field));
+        if !known && self.each.len() >= CHOICES_MAX * FIELDS.len() {
+            return None;
+        }
+        let s = self.each.entry((index, field)).or_default();
+        Some(k.with_judge(run, |j| s.end(chunk, j)))
+    }
+
     /// Everything held for choice `index` (all choices: `None`), as the
     /// reply ends, by field.
     pub(in crate::core) fn finish(

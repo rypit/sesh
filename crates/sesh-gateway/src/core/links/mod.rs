@@ -511,6 +511,15 @@ impl Stream {
         self.release(j, Mode::End)
     }
 
+    /// `chunk` as the text's last: everything held and it, released as
+    /// the end in one step. Unlike [`push`](Self::push) then
+    /// [`finish`](Self::finish), a chunk longer than [`HOLD_MAX`] is
+    /// judged whole, as [`check`] judges a whole text (specs/114).
+    pub fn end(&mut self, chunk: &str, j: &Judge) -> Vec<Piece> {
+        self.held.push_str(chunk);
+        self.release(j, Mode::End)
+    }
+
     fn release(&mut self, j: &Judge, mode: Mode) -> Vec<Piece> {
         if self.held.is_empty() {
             return Vec::new();

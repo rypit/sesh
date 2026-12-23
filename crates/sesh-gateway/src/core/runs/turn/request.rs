@@ -127,6 +127,35 @@ impl RunRequest {
     }
 }
 
+/// A chat message's text: a string, or its text parts joined.
+pub fn text_of(m: &Value) -> String {
+    match &m["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| p["type"] == "text")
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The text of each of the person's messages in a chat's request.
+pub fn person(body: &Value) -> impl Iterator<Item = String> + '_ {
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "user")
+        .map(text_of)
+}
+
+/// The text of the person's latest message in a chat's request.
+pub fn latest(body: &Value) -> String {
+    person(body).last().unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1291,7 +1291,12 @@ async fn a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat() {
         .start_chat(&AgentId(A1.into()), None)
         .await
         .unwrap();
-    assert!(next.notices.is_empty());
+    assert!(
+        w.kernel
+            .notices(&next.owner, &AgentId(A1.into()))
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -1312,7 +1317,7 @@ async fn a_declined_or_expired_ask_starts_nothing_and_its_notice_waits() {
         .unwrap();
     // The declined one's notice waits for the next run.
     assert_eq!(
-        texts(&chat.notices),
+        texts(&w.kernel.notices(&chat.owner, &AgentId(A1.into())).await),
         ["Your owner declined probe.remove; don't retry it."]
     );
     let o = w
@@ -1345,7 +1350,7 @@ async fn a_declined_or_expired_ask_starts_nothing_and_its_notice_waits() {
         .await
         .unwrap();
     assert_eq!(
-        texts(&next.notices),
+        texts(&w.kernel.notices(&next.owner, &AgentId(A1.into())).await),
         ["Your request for probe.remove expired unanswered; making the call again asks again."]
     );
 }

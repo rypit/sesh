@@ -594,7 +594,8 @@ async fn chat(
     // What came of the agent's earlier asks, and the core's other news
     // since it last heard: the start took them and marked them told, so
     // this request is where the agent hears (specs/111).
-    let told = super::effects::notices_block(&started.notices);
+    let notices = k.notices(&started.owner, &id).await;
+    let told = super::effects::notices_block(&notices);
     let blocks: Vec<&str> = [identity.as_str(), now.as_str()]
         .into_iter()
         .chain(context.as_deref())

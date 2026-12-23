@@ -502,20 +502,18 @@ pub(in crate::core) async fn pending_ask(
 
 use super::asks::Ask;
 use super::data::Scope;
-use super::declare::Words;
 use super::kernel::{Kernel, Refused};
 
 /// Why a chat's run can't start yet: the agent is doing a background run.
 pub const BUSY: &str = "the agent is busy with a background run";
 
-/// A run just started, and what the agent is to be told first.
+/// A chat's run just started.
 #[derive(Debug)]
 pub struct Started {
     pub run: RunId,
     pub owner: Owner,
-    /// News since the agent last heard, already marked told: for the
-    /// run's request, where the relay puts it (`effects::notices_block`).
-    pub notices: Vec<Words>,
+    /// The run's row, as a turn takes it.
+    pub row: Run,
 }
 
 impl Kernel {
@@ -542,7 +540,7 @@ impl Kernel {
         let owner = Owner(u.name);
         let now = self.now();
         let (o, ag, c) = (owner.0.clone(), agent.0.clone(), chat.map(str::to_string));
-        let run = self
+        let row = self
             .in_tx(&owner, |rows| {
                 Box::pin(async move {
                     // One run of an agent at a time: a chat waits for a
@@ -551,7 +549,7 @@ impl Kernel {
                     if busy_background(&rows, &ag).await? {
                         return Ok(None);
                     }
-                    insert(
+                    let id = insert(
                         &rows,
                         &NewRun {
                             owner: &o,
@@ -567,8 +565,8 @@ impl Kernel {
                             now,
                         },
                     )
-                    .await
-                    .map(Some)
+                    .await?;
+                    get(&rows, id).await
                 })
             })
             .await
@@ -580,11 +578,12 @@ impl Kernel {
                 status: 409,
                 message: BUSY.into(),
             })?;
-        let notices = self.notices(&owner, agent).await;
+        // What the agent is told first is taken where its turn begins
+        // (`turn::Turns::begin`), not here (specs/114).
         Ok(Started {
-            run,
+            run: row.id,
             owner,
-            notices,
+            row,
         })
     }
 
