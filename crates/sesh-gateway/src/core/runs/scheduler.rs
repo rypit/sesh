@@ -12,10 +12,14 @@
 //! - A run is started only for an agent that is still its owner's and
 //!   still granted the feature; otherwise it ends failed, the runtime is
 //!   not called, and the source is told why.
-//! - Each run is audited before and after with ids only; the agent is
-//!   given the identity block, the source's fixed words, then the request
-//!   and the record so far as untrusted content, and its notices.
-//! - A run past its time limit is cut short (`End::Limit`), not failed.
+//! - Each run is audited before and after with ids only. Its turn is
+//!   the turn's ([`super::turn`], specs/114): the scheduler hands it the
+//!   source's fixed words, the request and the record so far, and the
+//!   tools a job's step names, and keeps the reply's checked text. What
+//!   the gateway says first, asking the runtime, checking the reply and
+//!   the steps after it are not done here.
+//! - A run past its time limit is cut short (`End::Limit`), not failed;
+//!   one a chat asked to make way ends `End::MadeWay`.
 //! - The end and the status line come from the record. The source says
 //!   whether the result is posted; if not, the run's effects are dropped.
 //! - At start-up, runs a restart cut off end failed and are never run

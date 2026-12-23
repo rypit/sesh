@@ -3,7 +3,8 @@
 //! it is, what started it, what it called, how it ended.
 //!
 //! - The core starts every run: the relay a chat's (T012, through
-//!   [`Kernel::start_chat`]), the scheduler the others ([`scheduler`]).
+//!   [`Kernel::start_chat`]; so does a test stack's chat route), the
+//!   scheduler the others ([`scheduler`]).
 //!   An agent's call is accepted only in a run of that agent that is in
 //!   progress.
 //! - **The record** is the core's: the kernel writes one entry per call
@@ -12,6 +13,9 @@
 //! - A run's end and its status line come from the record alone
 //!   ([`status`]), never from the agent's reply.
 //! - Posting a background run's result is the core's ([`post`]).
+//! - **A turn** is put together in one place ([`turn`], specs/114, ADR
+//!   0109), whoever started the run; **a run ends** in one place
+//!   ([`ending`]), which forgets what it read.
 
 pub(in crate::core) mod ending;
 pub mod handed;
