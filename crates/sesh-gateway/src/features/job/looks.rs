@@ -80,7 +80,7 @@ pub async fn ended(
         store::waits(&cx.rows, &job.id, step.n, Some(e.run.0)).await?;
         return Ok(Posting::Post);
     }
-    let calls = cx.job_calls(&job.id).await?;
+    let calls = cx.runs()?.record(&job.id).await?.calls;
     let last = calls.iter().rev().find(|c| c.run == e.run.0);
     let next = cx.now + l.look_minutes.max(1) * 60;
     match last {

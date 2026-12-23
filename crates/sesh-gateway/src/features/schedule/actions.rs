@@ -202,7 +202,7 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
     }
     // A recipe is the owner's own, by its name: one that isn't there is
     // refused before anyone is asked.
-    if !recipe.is_empty() && !cx.work_known(recipe).await? {
+    if !recipe.is_empty() && !cx.runs()?.known(recipe).await? {
         return Err(Refusal::Invalid(NO_RECIPE));
     }
     Ok(Read {

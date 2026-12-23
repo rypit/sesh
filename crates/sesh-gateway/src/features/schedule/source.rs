@@ -14,7 +14,7 @@
 //! - A time that comes while the work its last run handed over is
 //!   unfinished is skipped and counted (specs/093 FR-043).
 //! - One that runs a recipe starts no run: its time begins the person's
-//!   saved work of that name through the core (`cx.work_begin`), with no
+//!   saved work of that name through the core (`cx.runs()`), with no
 //!   model run to plan it and no second ask, since the person approved
 //!   the schedule with the recipe's name on its card (FR-042). The
 //!   recipe gone, it pauses and says so; no time fires while what its
@@ -166,11 +166,7 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
         };
         // The work its last run handed over is unfinished: this time is
         // not fired, and is counted as skipped (specs/093 FR-043).
-        let began = match &s.job {
-            Some(job) => cx.work_unfinished(job).await?,
-            None => false,
-        };
-        if began || cx.work_left_by(&s.id).await? {
+        if cx.runs()?.unfinished(&s.id, s.job.as_deref()).await? {
             r.next_run_at = Some(following(&trigger, next, now, &tz));
             r.offered_at = None;
             r.skipped += 1;
@@ -236,7 +232,7 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
                 agent: AgentId(s.agent.clone()),
                 chat: s.chat.clone(),
             };
-            match cx.work_begin(&begin).await {
+            match cx.runs()?.begin(&begin).await {
                 Ok(job) => {
                     r.failures = 0;
                     store::ran(&cx.rows, &s.id, &r).await?;

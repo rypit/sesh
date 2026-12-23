@@ -74,14 +74,14 @@ description: "Task list for the features group"
 
 ### Tests for User Story 2 (first, seen failing)
 
-- [ ] T016 [US2] `gw/core/runs/tests.rs` (or `gw/core/takes.rs` tests): `a_feature_without_runs_or_a_hand_over_is_refused_every_question`, `only_a_feature_that_takes_work_takes_a_run_or_reads_the_run_it_took`, `a_features_record_holds_only_the_runs_it_started`, `here_says_whose_run_it_is_whether_it_is_spent_and_whether_it_ran_out` (contracts/runs.md `cx.runs()`); the browser's test of what a job's sitting keeps from its chat (`began_under`) passes unchanged (FR-013); the tests that used the old names call the new ones with the same expected values
+- [X] T016 [US2] `gw/core/runs/tests.rs` (or `gw/core/takes.rs` tests): `a_feature_without_runs_or_a_hand_over_is_refused_every_question`, `only_a_feature_that_takes_work_takes_a_run_or_reads_the_run_it_took`, `a_features_record_holds_only_the_runs_it_started`, `here_says_whose_run_it_is_whether_it_is_spent_and_whether_it_ran_out` (contracts/runs.md `cx.runs()`); the browser's test of what a job's sitting keeps from its chat (`began_under`) passes unchanged (FR-013); the tests that used the old names call the new ones with the same expected values
 
 ### Implementation for User Story 2
 
-- [ ] T017 [US2] `gw/core/takes.rs`: `Cx::runs`, `RunsOf::{calls, here, record, take, tool, unfinished, known, begin}`, `Here`, `Record`, `ToolOf::takes`; the thirteen methods go; `began_under` stays (plan D4)
-- [ ] T018 [US2] `gw/features/job/{source,looks,actions,page,proof}.rs`: on `cx.runs()`
-- [ ] T019 [P] [US2] `gw/features/schedule/{source,actions}.rs`: on `cx.runs()`
-- [ ] T020 [US2] Run: `cargo test -p sesh-gateway`; quickstart.md's search for the old names finds nothing; the questions on `RunsOf` number seven (SC-003)
+- [X] T017 [US2] `gw/core/takes.rs`: `Cx::runs`, `RunsOf::{calls, here, record, take, tool, unfinished, known, begin}`, `Here`, `Record`, `ToolOf::takes`; the thirteen methods go; `began_under` stays (plan D4)
+- [X] T018 [US2] `gw/features/job/{source,looks,actions,page,proof}.rs`: on `cx.runs()`
+- [X] T019 [P] [US2] `gw/features/schedule/{source,actions}.rs`: on `cx.runs()`
+- [X] T020 [US2] Run: `cargo test -p sesh-gateway`; quickstart.md's search for the old names finds nothing; the questions on `RunsOf` number seven (SC-003)
 
 **Checkpoint**: stories 1 and 2 hold.
 

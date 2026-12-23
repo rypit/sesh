@@ -102,8 +102,9 @@ pub async fn page_of(
     job: &Job,
     steps: &[Step],
 ) -> Result<String, Refusal> {
-    let calls = cx.job_calls(&job.id).await?;
-    Ok(page::page(job, steps, &calls, l.held, cx.sitting_calls()))
+    let runs = cx.runs()?;
+    let calls = runs.record(&job.id).await?.calls;
+    Ok(page::page(job, steps, &calls, l.held, runs.calls()))
 }
 
 async fn due_of(
@@ -118,7 +119,7 @@ async fn due_of(
         agent: AgentId(job.agent.clone()),
         words: match step.kind {
             Kind::Final => FINAL_WORDS,
-            _ => step_words(step.n, cx.sitting_calls()),
+            _ => step_words(step.n, cx.runs()?.calls()),
         },
         request: page_of(cx, l, job, steps).await?,
         chat: job.chat.clone(),
@@ -252,7 +253,7 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             store::rest_moved(&cx.rows, &rest.id, "due", "done").await?;
             continue;
         }
-        let calls = cx.job_calls(&rest.id).await?;
+        let calls = cx.runs()?.record(&rest.id).await?.calls;
         out.push(Due {
             id: rest.id.clone(),
             agent: AgentId(rest.agent.clone()),
@@ -391,7 +392,11 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     }
     let sat = store::runs(&cx.rows, &job.id).await?;
     let of_step = runs_of(&sat, step.n);
-    let calls = cx.job_calls(&job.id).await?;
+    let runs = cx.runs()?;
+    let crate::core::takes::Record {
+        calls,
+        changes: made,
+    } = runs.record(&job.id).await?;
     let note = if reply.is_empty() {
         proof::note_from(&calls, &of_step)
     } else {
@@ -399,16 +404,13 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     };
     let judged = match step.kind {
         Kind::Find => proof::find(&calls, &of_step, job.taken_run),
-        Kind::Do => {
-            let made = cx.job_made(&job.id).await?;
-            proof::made(
-                &made,
-                &calls,
-                &of_step,
-                job.taken_run,
-                step.tool.as_deref().unwrap_or_default(),
-            )
-        }
+        Kind::Do => proof::made(
+            &made,
+            &calls,
+            &of_step,
+            job.taken_run,
+            step.tool.as_deref().unwrap_or_default(),
+        ),
         _ => proof::wrote(&reply),
     };
     // A change that was made is its step's proof at once. Any other
@@ -416,7 +418,7 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     // another sitting before it is judged (FR-021).
     let made = step.kind == Kind::Do && judged.is_ok();
     let (counted, new) = proof::sitting(&calls, e.run.0);
-    if !made && counted >= cx.sitting_calls() && new >= 1 && step.sittings + 1 < l.sittings_a_try {
+    if !made && counted >= runs.calls() && new >= 1 && step.sittings + 1 < l.sittings_a_try {
         store::noted(&cx.rows, &job.id, step.n, &note).await?;
         return Ok(Posting::Nothing);
     }
@@ -449,8 +451,10 @@ async fn resume(cx: &mut Cx<'_>, id: String) -> Result<Option<Due>, Refusal> {
     store::waits(&cx.rows, &id, step.n, None).await?;
     if step.kind == Kind::Do {
         let sat = store::runs(&cx.rows, &id).await?;
-        let made = cx.job_made(&id).await?;
-        let calls = cx.job_calls(&id).await?;
+        let crate::core::takes::Record {
+            calls,
+            changes: made,
+        } = cx.runs()?.record(&id).await?;
         let tool = step.tool.as_deref().unwrap_or_default();
         if let Ok(p) = proof::made(&made, &calls, &runs_of(&sat, step.n), job.taken_run, tool) {
             let note = if step.note.is_empty() {
