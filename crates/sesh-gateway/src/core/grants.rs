@@ -136,6 +136,15 @@ impl Kernel {
         }))
     }
 
+    /// The lock a person's grant for a feature is refreshed and forgotten
+    /// under: one of the two at a time.
+    fn grant_lock(&self, key: &Key) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.grants.refreshing)
+            .entry(key.clone())
+            .or_default()
+            .clone()
+    }
+
     /// Where `owner`'s grant for `f` stands: the store's answer.
     pub(in crate::core) async fn grant_status(
         &self,
@@ -170,10 +179,7 @@ impl Kernel {
         if let Some(t) = fresh(self) {
             return Ok(t);
         }
-        let one = lock(&self.grants.refreshing)
-            .entry(key.clone())
-            .or_default()
-            .clone();
+        let one = self.grant_lock(&key);
         let _held = one.lock().await;
         // Another call refreshed it while this one waited.
         if let Some(t) = fresh(self) {
@@ -562,7 +568,11 @@ impl Kernel {
 
     /// Forgets `owner`'s grant for `f`, revoked at the authority first if
     /// it answers (a grant it can't reach is forgotten here all the
-    /// same). The person's client stays.
+    /// same). The person's client stays. It waits for a refresh under
+    /// way, under the lock `grant_token` refreshes under: a refresh that
+    /// ended after this did would store its access token, or a rotated
+    /// refresh token, for a grant the person had taken back (#253). What
+    /// is revoked and deleted is then what that refresh left.
     pub(in crate::core) async fn grant_forget(
         &self,
         f: &'static Feature,
@@ -570,6 +580,8 @@ impl Kernel {
     ) -> Result<(), Refusal> {
         let (c, g) = f.grant().ok_or(Refusal::NotFound)?;
         let (_, refresh_at) = Self::grant_keys(f, c, g, owner);
+        let one = self.grant_lock(&(owner.0.clone(), f.id.to_string()));
+        let _held = one.lock().await;
         let secrets = &self.seams.secrets;
         if let Some(t) = secrets.get(&refresh_at).await.map_err(|_| down())? {
             let _ = oauth::revoke(g.authority, &self.settings.outside, &t).await;

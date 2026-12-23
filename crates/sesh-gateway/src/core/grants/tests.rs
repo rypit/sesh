@@ -467,6 +467,52 @@ async fn a_grant_is_one_persons_and_disconnecting_revokes_and_forgets_it() {
     assert!(audit.contains("connect card: disconnect done") && !audit.contains("rt-1"));
 }
 
+#[tokio::test]
+async fn disconnecting_waits_for_a_refresh_under_way_and_forgets_what_it_left() {
+    // #253 (CWE-362): a refresh that ended after a disconnect stored its
+    // rotated token for a grant the person had taken back. The two now
+    // take turns under the grant's lock.
+    let l = linked().await;
+    l.connect("ana", "rt-rotating");
+    let (_, token_at) = Linked::keys("ana");
+    let k = l.w.kernel.clone();
+    // A refresh under way holds the grant's lock, as `grant_token` does.
+    let one = k.grant_lock(&("ana".to_string(), "linked_thing".to_string()));
+    let refreshing = one.lock().await;
+    let forget = tokio::spawn({
+        let k = k.clone();
+        async move { k.grant_forget(&LINKED, &Owner("ana".into())).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!forget.is_finished(), "it waits for the refresh");
+    assert!(l.authority.seen().is_empty(), "nothing revoked yet");
+    assert_eq!(l.stored(&token_at).as_deref(), Some("rt-rotating"));
+    // The refresh ends: the authority rotated the token, and it is kept.
+    l.w.store.set(&token_at, "rt-2");
+    drop(refreshing);
+    assert!(forget.await.unwrap().is_ok());
+    let revoke = l.authority.last();
+    assert_eq!(
+        (revoke.path.as_str(), revoke.field("token").as_deref()),
+        ("/revoke", Some("rt-2")),
+        "the token the refresh left is the one revoked"
+    );
+    assert!(l.stored(&token_at).is_none(), "and nothing is left of it");
+    assert_eq!(peek(&l, A1, 1).await["connected"], false);
+    // A refresh and a disconnect at once, either way round, leave no
+    // grant: the refresh's token is never stored after the disconnect.
+    let ana = Owner("ana".into());
+    for _ in 0..20 {
+        l.connect("ana", "rt-rotating");
+        let (forgot, _) = tokio::join!(k.grant_forget(&LINKED, &ana), async {
+            let _ = k.grant_token(&LINKED, &ana).await;
+        });
+        assert!(forgot.is_ok());
+        assert!(l.stored(&token_at).is_none());
+        assert_eq!(peek(&l, A1, 2).await["connected"], false);
+    }
+}
+
 /// `owner`'s connect card for `feature`, as `sesh card` issues it.
 async fn card_of(l: &Linked, owner: &str, feature: &str) -> TestCard {
     l.w.kernel
