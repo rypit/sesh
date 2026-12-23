@@ -46,6 +46,10 @@ enum Mode {
     /// (specs/090); streamed, or whole.
     Links,
     LinksWhole,
+    /// Streams an event that never ends, then goes on (#251).
+    Endless,
+    /// Streams a new choice in every event (#251).
+    Choices,
 }
 
 #[derive(Default)]
@@ -88,6 +92,26 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
                         [("content-type", "application/json")],
                         json!({"error": {"message": "boom", "detail": "secret stack"}}).to_string(),
                     );
+                }
+                if mode == Mode::Endless {
+                    let ev = |v: Value| format!("data: {v}\n\n");
+                    let said = |t: &str| ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": t}}]}));
+                    let mut out = said("Hel");
+                    out += "data: ";
+                    out += &"x".repeat(EVENT_MAX + 4096);
+                    out += "\n\n";
+                    out += &said("lo");
+                    out += "data: [DONE]\n\n";
+                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
+                }
+                if mode == Mode::Choices {
+                    let mut out = String::new();
+                    for i in 0..40 {
+                        let v = json!({"id": "c1", "choices": [{"index": i, "delta": {"content": format!("<{i}>"), "reasoning_content": format!("({i})")}}]});
+                        out += &format!("data: {v}\n\n");
+                    }
+                    out += "data: [DONE]\n\n";
+                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
                 }
                 if matches!(mode, Mode::Links | Mode::LinksWhole) {
                     let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
@@ -364,6 +388,68 @@ fn events_are_split_whole_whatever_the_chunking() {
 }
 
 #[test]
+fn an_event_or_a_stream_too_long_is_over_and_nothing_more_is_taken() {
+    // #251 (CWE-770): the runtime is untrusted, so what the relay keeps
+    // of its stream is bounded.
+    let mut e = Events::default();
+    assert_eq!(e.push(b"data: a\n\ndata: ").len(), 1);
+    let piece = vec![b'x'; 64 << 10];
+    for _ in 0..(EVENT_MAX / piece.len()) {
+        assert!(e.push(&piece).is_empty());
+    }
+    assert!(e.over(), "an event past its limit");
+    assert!(e.push(b"\n\ndata: b\n\n").is_empty(), "nothing more");
+    assert!(e.rest().is_empty(), "and nothing was kept");
+    // An event of an event's limit passes, with what follows it; one
+    // byte longer doesn't, though its end came in the same chunk, and
+    // what came before it does.
+    for (more, events, over) in [(0, 3, false), (1, 1, true)] {
+        let mut e = Events::default();
+        let mut big = b"data: a\n\n".to_vec();
+        big.resize(big.len() + EVENT_MAX - 2 + more, b'x');
+        big.extend_from_slice(b"\n\ndata: b\n\n");
+        assert_eq!(e.push(&big).len(), events);
+        assert_eq!(e.over(), over);
+    }
+    // Every event ends, and the stream is too long all the same.
+    let mut e = Events::default();
+    let mut ev = vec![b'x'; (1 << 20) - 2];
+    ev.extend_from_slice(b"\n\n");
+    for _ in 0..(STREAM_MAX >> 20) {
+        assert_eq!(e.push(&ev).len(), 1);
+    }
+    assert!(!e.over());
+    assert!(e.push(b"data: one more\n\n").is_empty());
+    assert!(e.over(), "a stream past its limit");
+}
+
+#[test]
+fn events_are_split_in_linear_time() {
+    // #251 (CWE-407): each byte is searched once for an event's end. An
+    // event that comes a few bytes at a time was searched whole again at
+    // every chunk, and a chunk of many events to its end for each. The
+    // limit is generous so a slow machine never fails it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut e = Events::default();
+        let slow = vec![b'x'; EVENT_MAX - 16];
+        let mut got = 0;
+        for chunk in slow.chunks(7) {
+            got += e.push(chunk).len();
+        }
+        got += e.push(b"\r\n\r").len();
+        got += e.push(b"\n").len();
+        let many = b"\n\n".repeat(256 << 10);
+        got += e.push(&many).len();
+        let _ = tx.send((got, e.over(), e.rest().len()));
+    });
+    let got = rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("took too long: work that should be linear in the input");
+    assert_eq!(got, (1 + (256 << 10), false, 0));
+}
+
+#[test]
 fn every_embeds_event_carries_all_cards_so_far_and_nothing_twice() {
     // L-CRD-022 (the relay's events)
     let mut f = Frames::default();
@@ -567,6 +653,49 @@ async fn a_failed_runtime_ends_the_run_and_only_its_message_passes() {
     );
     let (s, _) = send(&base, Some("webui-ana"), None, json!([1])).await;
     assert_eq!(s, 400, "not a JSON chat request");
+}
+
+#[tokio::test]
+async fn a_reply_with_an_event_that_never_ends_is_cut_and_its_run_failed() {
+    // #251: what came before passes, nothing after does, the run ends
+    // failed and the cut is audited with no content.
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let (base, _) = relay(&w, Mode::Endless, Duration::from_secs(1)).await;
+    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 200);
+    assert!(body.len() < 64 << 10, "{} bytes", body.len());
+    assert_eq!(reply_text(&body), "Hel");
+    assert!(!body.contains("[DONE]"));
+    let ended =
+        w.db.admin_rows("SELECT end_state FROM runs WHERE id >= 1000")
+            .await;
+    assert_eq!(
+        ended[0].get::<_, Option<String>>("end_state").as_deref(),
+        Some("failed")
+    );
+    let rows = w.db.audit_rows().await;
+    let cut: Vec<&Value> = rows.iter().filter(|r| r["reason"] == TOO_LONG).collect();
+    assert_eq!(cut.len(), 1, "{rows:#?}");
+    assert_eq!(cut[0]["args"], json!({}));
+}
+
+#[tokio::test]
+async fn a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing() {
+    // #251: each choice's held text is kept until the reply ends, so a
+    // runtime that names a new one in every event is kept nothing for
+    // past the most a reply is checked for; what isn't checked never
+    // goes.
+    use crate::core::links::pages::CHOICES_MAX;
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let (base, _) = relay(&w, Mode::Choices, Duration::from_secs(1)).await;
+    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 200);
+    for i in 0..40 {
+        let said = body.contains(&format!("<{i}>")) && body.contains(&format!("({i})"));
+        let unsaid = !body.contains(&format!("<{i}>")) && !body.contains(&format!("({i})"));
+        assert!(if i < CHOICES_MAX { said } else { unsaid }, "{i}: {body}");
+    }
+    assert!(body.contains("[DONE]"));
 }
 
 #[tokio::test]
