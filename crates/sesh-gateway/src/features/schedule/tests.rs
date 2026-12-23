@@ -63,7 +63,7 @@ impl crate::core::declare::Seed for ScheduleSeed {
 /// and no run in progress.
 struct S {
     w: World,
-    sched: Scheduler,
+    sched: Arc<Scheduler>,
     rt: Arc<FakeRuntime>,
     chats: Arc<FakeChats>,
 }
@@ -73,7 +73,7 @@ async fn s_with(tune: impl FnOnce(&mut Settings)) -> S {
     end_chats(&w).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     S {
         w,
         sched,
@@ -485,10 +485,10 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
     )
     .await;
     // Not before its time.
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     w.clock.set(START + 60);
     s.rt.reply(A1, "The first sailing is at 06:10.");
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     let seen = s.rt.seen();
     assert_eq!(seen[0].words.text(), RUN_WORDS.text());
     assert_eq!(seen[0].request, "Tell me the first sailing.");
@@ -504,7 +504,7 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
         })
     );
     // Once: its next time is an hour on, counted from when it was due.
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     assert_eq!(
         col(w, &id, "next_run_at").await,
         Some((START + 3660).to_string())
@@ -517,7 +517,7 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
         calls(w, A1, vec![("nothing", json!({}))], "nothing new"),
     );
     let before = w.channel.sent().len();
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(s.chats.posts().len(), 1);
     assert_eq!(w.channel.sent().len(), before);
     // Outside a scheduled run it does nothing, and says so.
@@ -561,7 +561,7 @@ async fn a_scheduled_run_that_made_way_posts_nothing_and_waits_for_its_next_time
             Ok(Reply::default())
         })
     });
-    tokio::join!(s.sched.tick(), async {
+    tokio::join!(async { s.sched.pass().await.settled().await }, async {
         while s.rt.seen().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
@@ -595,29 +595,29 @@ async fn a_watched_page_runs_only_when_its_text_changes() {
     // The first check records it; nothing runs.
     watch::tests::set(url, Ok("Status:  In transit"));
     w.clock.set(hour(0));
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     let first = col(w, &id, "page_digest").await.unwrap();
     assert_eq!(first, watch::digest("Status: In transit"));
     // A reflowed page is the same page.
     watch::tests::set(url, Ok("Status:\n In transit"));
     w.clock.set(hour(1));
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     // A changed one runs once; its run fails, so the old digest stays.
     watch::tests::set(url, Ok("Status: Delivered"));
     w.clock.set(hour(2));
     s.rt.then(A1, fails());
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(col(w, &id, "page_digest").await.unwrap(), first);
     // So the change is found again, and this time kept.
     w.clock.set(hour(3));
     s.rt.reply(A1, "It was delivered.");
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(
         col(w, &id, "page_digest").await.unwrap(),
         watch::digest("Status: Delivered")
     );
     w.clock.set(hour(4));
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     // No text of the page is kept anywhere.
     let kept = count(
         w,
@@ -628,10 +628,10 @@ async fn a_watched_page_runs_only_when_its_text_changes() {
     // A page that can't be read fails, then pauses the watch, saying why.
     watch::tests::set(url, Err(()));
     w.clock.set(hour(5));
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("active"));
     w.clock.set(hour(6));
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("paused"));
     assert_eq!(col(w, &id, "paused_why").await.as_deref(), Some("failures"));
     let last = s.chats.posts().last().unwrap().0.clone();
@@ -661,7 +661,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     for n in 0..2 {
         w.clock.set(START + 60 + n * 3600);
         s.rt.then(A1, fails());
-        assert_eq!(s.sched.tick().await.started, 1);
+        assert_eq!(s.sched.pass().await.settled().await.started, 1);
     }
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("paused"));
     // Nothing is posted for a failed run; the pause is said in the chat
@@ -682,7 +682,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     );
     // A paused schedule doesn't run; resuming forgets the failures.
     w.clock.set(START + 60 + 5 * 3600);
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     w.kernel
         .act(&w.person("ana"), "schedule", "resume", json!({"id": id}))
         .await
@@ -698,7 +698,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     let next: i64 = col(w, &id, "next_run_at").await.unwrap().parse().unwrap();
     w.clock.set(next);
     let seen = s.rt.seen().len();
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(s.rt.seen().len(), seen, "the runtime was not called");
     assert_eq!(
         col(w, &id, "paused_why").await.as_deref(),
@@ -727,10 +727,10 @@ async fn a_time_missed_while_the_agent_was_busy_is_skipped_and_counted() {
         .await
         .unwrap();
     w.clock.set(START + 60);
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     // Its next time comes while it still waits: that one is skipped.
     w.clock.set(START + 3700);
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     assert_eq!(col(w, &id, "skipped").await.as_deref(), Some("1"));
     assert_eq!(
         col(w, &id, "next_run_at").await,
@@ -741,7 +741,7 @@ async fn a_time_missed_while_the_agent_was_busy_is_skipped_and_counted() {
         .await
         .unwrap();
     w.clock.set(START + 3700 + 3600);
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
 }
 
 #[tokio::test]
@@ -761,8 +761,8 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
     // Its last week: offered once, by a note with its card and one
     // notification.
     w.clock.set(START + 24 * 86_400);
-    s.sched.tick().await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
+    s.sched.pass().await.settled().await;
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
     assert!(posts[0].0.text.contains("choose Extend on the card"));
@@ -795,7 +795,7 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
     );
     // Its date: it ends without running, said in the chat.
     w.clock.set(capped + 1);
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("ended"));
     assert!(
         s.chats
@@ -821,7 +821,7 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
         5 * 86_400
     ))
     .await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(
         col(w, &short, "extend_offered").await.as_deref(),
         Some("false")
@@ -1039,7 +1039,7 @@ async fn the_operators_commands_list_pause_and_run_and_the_person_is_told() {
         .await
         .unwrap();
     s.rt.reply(A1, "Now.");
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(
         col(w, &id, "next_run_at").await,
         Some((START + 3600).to_string())
@@ -1050,7 +1050,7 @@ async fn the_operators_commands_list_pause_and_run_and_the_person_is_told() {
         .await
         .unwrap();
     assert_eq!(col(w, &id, "paused_why").await.as_deref(), Some("operator"));
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert!(
         s.chats
             .posts()
@@ -1090,7 +1090,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
             "asked",
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let ask = w.channel.last();
     // The person says yes: one follow-up, which resumes the schedule's
     // request and posts.
@@ -1105,7 +1105,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
     );
     w.press(&card, "yes", json!({})).await.unwrap();
     s.rt.reply(A1, "Set up.");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[1].request, "Tell me the first sailing.");
@@ -1134,14 +1134,14 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
             "asked",
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let ask = w.channel.last();
     w.clock.set(START + 7260);
     s.rt.reply(A1, "later run");
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     let card = ask_card(w, &ask).await;
     w.press(&card, "yes", json!({})).await.unwrap();
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(
         count(w, "SELECT count(*) FROM runs WHERE started_by = 'answer'").await,
         1,
@@ -1187,11 +1187,11 @@ async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_the
     end_chats(w).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     // Its result's notification rings through quiet hours.
     w.clock.set(START + 3600);
     rt.reply(A1, "06:10.");
-    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(sched.pass().await.settled().await.started, 1);
     let rang = |w: &World| {
         w.channel
             .sent()
@@ -1211,7 +1211,7 @@ async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_the
     assert_eq!(col(w, &id, "rings").await.as_deref(), Some("false"));
     w.clock.set(START + 7200);
     rt.reply(A1, "06:10 again.");
-    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(sched.pass().await.settled().await.started, 1);
     assert_eq!(rang(w), [true, false]);
     // And lets it ring again; the operator may too, and the person is told.
     w.press(&list, "ring", json!({"id": id})).await.unwrap();
@@ -1221,7 +1221,7 @@ async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_the
         .act(&op, "schedule", "hush", json!({"id": id}))
         .await
         .unwrap();
-    sched.tick().await;
+    sched.pass().await.settled().await;
     assert!(
         chats
             .posts()
@@ -1500,7 +1500,7 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     end_chats(&w).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     let id = schedule(
         &w,
         "ana",
@@ -1541,7 +1541,7 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
             })
         })
     });
-    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(sched.pass().await.settled().await.started, 1);
     assert_eq!(rt.seen()[0].words.text(), RUN_WORDS.text());
     // The plan is put to the person outside a chat, naming the schedule.
     let ask: String = w.db.admin_rows("SELECT id FROM asks").await[0].get("id");
@@ -1572,7 +1572,7 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     // sitting is what runs.
     w.clock.set(START + 60 + 3600);
     rt.reply(A1, "Nothing yet.");
-    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(sched.pass().await.settled().await.started, 1);
     let seen = rt.seen();
     assert_eq!(seen.len(), 2);
     assert_ne!(seen[1].words.text(), RUN_WORDS.text());
@@ -1588,7 +1588,7 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     .await;
     w.clock.set(START + 60 + 2 * 3600);
     rt.reply(A1, "The 7:10 is first.");
-    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(sched.pass().await.settled().await.started, 1);
     assert_eq!(rt.seen()[2].words.text(), RUN_WORDS.text());
     assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
     let _ = chats;
@@ -1616,7 +1616,7 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     end_chats(&w).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     recipe(&w, "Ferry week").await;
     chats.own("ana", "c-ferry");
     let id = schedule(
@@ -1638,7 +1638,7 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     // the schedule's is started to plan it, and nobody is asked again.
     w.clock.set(START + 60);
     rt.reply(A1, "Nothing yet.");
-    sched.tick().await;
+    sched.pass().await.settled().await;
     assert!(
         rt.seen().iter().all(|r| r.words.text() != RUN_WORDS.text()),
         "no scheduled run"
@@ -1682,7 +1682,7 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     // and the time is counted as skipped.
     w.clock.set(START + 60 + 3600);
     rt.reply(A1, "Nothing yet.");
-    sched.tick().await;
+    sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 1);
     assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
     // That job over, the next time begins another.
@@ -1692,7 +1692,7 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     .await;
     w.clock.set(START + 60 + 2 * 3600);
     rt.reply(A1, "Nothing yet.");
-    sched.tick().await;
+    sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
     assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
     assert_eq!(count(&w, "SELECT used::bigint FROM job_recipes").await, 2);
@@ -1702,7 +1702,7 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     w.db.admin("DELETE FROM job_recipes").await;
     let told = notes(&w);
     w.clock.set(START + 60 + 3 * 3600);
-    sched.tick().await;
+    sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
     assert_eq!(col(&w, &id, "state").await.as_deref(), Some("paused"));
     assert_eq!(

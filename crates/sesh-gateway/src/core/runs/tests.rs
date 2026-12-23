@@ -235,7 +235,7 @@ async fn every_call_of_a_background_run_is_an_entry_kept_from_the_audit_log() {
             &out,
         ),
     );
-    let t = s.sched.tick().await;
+    let t = s.sched.pass().await.settled().await;
     assert_eq!(t.started, 1);
     let run = runs(w).await[0].0;
     let rec = record(w, run).await;
@@ -335,7 +335,7 @@ async fn a_change_an_earlier_run_of_the_job_made_is_not_made_again() {
         A1,
         script(&w.kernel, A1, vec![("add", json!({"text": "x"}))], "", &out),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     let audit_before = w.db.audit_rows().await.len();
     s.rt.then(
@@ -353,7 +353,7 @@ async fn a_change_an_earlier_run_of_the_job_made_is_not_made_again() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let got = out.lock().unwrap().clone();
     let again = got[1].as_ref().unwrap();
     assert_eq!(again.result["already_done"], true, "{:?}", again.result);
@@ -501,9 +501,9 @@ async fn a_jobs_next_run_carries_its_request_as_data_and_no_record_of_the_core()
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 2);
     assert!(seen[0].so_far.is_empty(), "nothing done yet");
@@ -539,7 +539,7 @@ async fn a_run_holds_the_feature_that_started_it_and_no_other_kind() {
     let w = &s.w;
     due(w, "ana", "s1", A1, "schedule", "Look.", None, false).await;
     due(w, "ben", "g1", B1, "work", "Work.", None, false).await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let kept: Vec<(String, Option<String>, String)> = w
         .db
         .admin_rows("SELECT started_by, feature, source FROM runs WHERE id >= 1000 ORDER BY source")
@@ -653,7 +653,7 @@ async fn an_asks_card_names_what_asked_in_its_features_words() {
                 &out,
             ),
         );
-        s.sched.tick().await;
+        s.sched.pass().await.settled().await;
         let ask = out.lock().unwrap()[0].as_ref().unwrap().result["ask"]
             .as_str()
             .unwrap()
@@ -667,7 +667,7 @@ async fn an_asks_card_names_what_asked_in_its_features_words() {
             .await
             .unwrap();
         w.db.admin("UPDATE probe_due SET state = 'ran'").await;
-        s.sched.tick().await;
+        s.sched.pass().await.settled().await;
     }
 }
 
@@ -677,8 +677,9 @@ async fn an_asks_card_names_what_asked_in_its_features_words() {
 #[tokio::test]
 async fn the_scheduler_runs_one_background_run_per_agent_and_never_beside_another() {
     // L-RUN-001, L-RUN-002, L-UNT-012 (a background run's identity block),
-    // L-OTH-013 (the core's half)
-    let s = s().await;
+    // L-OTH-013 (the core's half); with one background run an agent
+    // (specs/117 FR-008).
+    let s = s_with(|s| s.runs_at_once = 1).await;
     let w = &s.w;
     due(w, "ana", "s1", A1, "schedule", "One.", None, false).await;
     due(w, "ana", "s2", A1, "schedule", "Two.", None, false).await;
@@ -689,7 +690,7 @@ async fn the_scheduler_runs_one_background_run_per_agent_and_never_beside_anothe
         .start_chat(&AgentId(A1.into()), Some("c1"))
         .await
         .unwrap();
-    let t = s.sched.tick().await;
+    let t = s.sched.pass().await.settled().await;
     assert_eq!(t.started, 1);
     assert_eq!(s.rt.seen()[0].agent.0, B1);
     assert_eq!(due_state(w, "s1").await.0, "due");
@@ -698,12 +699,16 @@ async fn the_scheduler_runs_one_background_run_per_agent_and_never_beside_anothe
         .end_chat(&chat.owner, chat.run, false)
         .await
         .unwrap();
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(due_state(w, "s1").await.0, "ran");
     assert_eq!(due_state(w, "s2").await.0, "due");
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(due_state(w, "s2").await.0, "ran");
-    assert_eq!(s.sched.tick().await.started, 0, "nothing runs twice");
+    assert_eq!(
+        s.sched.pass().await.settled().await.started,
+        0,
+        "nothing runs twice"
+    );
     let seen = s.rt.seen();
     // The line its feature declares for its runs (specs/113 FR-004).
     assert!(
@@ -727,7 +732,7 @@ async fn a_run_is_never_started_for_an_agent_gone_or_without_the_feature() {
     due(w, "ben", "s3", B1, "schedule", "Owner gone.", None, false).await;
     w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
     w.dir.change(|_, u| u.users.retain(|x| x.name != "ben"));
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert!(s.rt.seen().is_empty(), "the runtime is never called");
     for id in ["s1", "s2"] {
         assert_eq!(
@@ -756,7 +761,7 @@ async fn a_run_past_its_time_is_cut_short_not_failed() {
             Ok(Reply::default())
         })
     });
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(due_state(w, "s1").await.2.as_deref(), Some("limit"));
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
@@ -800,7 +805,7 @@ async fn a_chat_makes_its_agents_background_run_make_way() {
     s.rt.then(A1, slow(60));
     s.rt.then(B1, slow(3));
     let a1 = AgentId(A1.into());
-    let (_, made) = tokio::join!(s.sched.tick(), async {
+    let (_, made) = tokio::join!(async { s.sched.pass().await.settled().await }, async {
         // a1's run has started when its runtime is asked.
         while s.rt.seen().len() < 2 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -865,7 +870,7 @@ async fn a_background_runs_after_steps_run_once_however_it_ends() {
             Err(RuntimeFailed)
         })
     });
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let (_, _, end, why) = due_state(w, "s1").await;
     assert_eq!(
         (end.as_deref(), why.as_deref()),
@@ -881,7 +886,7 @@ async fn a_background_runs_after_steps_run_once_however_it_ends() {
             Ok(Reply::default())
         })
     });
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(due_state(w, "s2").await.2.as_deref(), Some("limit"));
     assert_eq!(after_steps(w, A1).await, 1);
     let s = s_with(|_| {}).await;
@@ -895,7 +900,7 @@ async fn a_background_runs_after_steps_run_once_however_it_ends() {
             Ok(Reply::default())
         })
     });
-    tokio::join!(s.sched.tick(), async {
+    tokio::join!(async { s.sched.pass().await.settled().await }, async {
         while s.rt.seen().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
@@ -918,7 +923,7 @@ async fn a_pass_starts_nothing_for_an_agent_whose_chat_waits_or_is_in_progress()
     let first = w.kernel.chat(&a1, Some("c1"), wait).await.unwrap();
     due(w, "ana", "s1", A1, "schedule", "Look.", None, true).await;
     due(w, "ben", "s2", B1, "schedule", "Look.", None, true).await;
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(
         due_state(w, "s1").await.1,
         0,
@@ -934,21 +939,21 @@ async fn a_pass_starts_nothing_for_an_agent_whose_chat_waits_or_is_in_progress()
     tokio::time::timeout(wait, w.kernel.places.gives_way(&a1))
         .await
         .expect("the second chat came to wait");
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     // The first ends and the second, woken, has the agent: nothing yet.
     w.kernel
         .end_chat(&first.owner, first.run, false)
         .await
         .unwrap();
     let second = second.await.unwrap().unwrap();
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     assert_eq!(due_state(w, "s1").await.1, 0);
     // No chat waits or is in progress: a1's work starts at the next pass.
     w.kernel
         .end_chat(&second.owner, second.run, false)
         .await
         .unwrap();
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(due_state(w, "s1").await.1, 1);
 }
 
@@ -957,19 +962,21 @@ async fn a_schedules_run_names_no_tools() {
     // specs/104 FR-005: any run but a job's offers every tool, as today.
     let s = s().await;
     due(&s.w, "ana", "s1", A1, "schedule", "Look.", None, true).await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(s.rt.seen()[0].tools, None);
 }
 
 #[tokio::test]
 async fn a_pass_starts_another_agents_run_while_one_is_in_progress() {
-    // specs/104 FR-004, US2 scenarios 1 and 2.
-    let s = s().await;
+    // specs/104 FR-004, US2 scenarios 1 and 2; with one background run
+    // an agent (specs/117 FR-008).
+    let s = s_with(|s| s.runs_at_once = 1).await;
     let w = &s.w;
     due(w, "ana", "s1", A1, "schedule", "Slow.", None, true).await;
     s.rt.then(A1, slow(60));
     let started = std::time::Instant::now();
-    assert_eq!(s.sched.pass().await, 1);
+    let first = s.sched.pass().await;
+    assert_eq!(first.started, 1);
     assert!(
         started.elapsed().as_secs() < 5,
         "the pass waited on a1's run"
@@ -981,24 +988,419 @@ async fn a_pass_starts_another_agents_run_while_one_is_in_progress() {
     // it, and starts nothing more for a1.
     due(w, "ben", "s2", B1, "schedule", "Quick.", None, true).await;
     due(w, "ana", "s3", A1, "schedule", "Also due.", None, true).await;
-    assert_eq!(s.sched.pass().await, 1);
-    let asked = std::time::Instant::now();
-    while end_of(w, B1).await.is_none() {
-        assert!(asked.elapsed().as_secs() < 5, "b1's run never ended");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let second = s.sched.pass().await;
+    assert_eq!(second.started, 1);
+    tokio::time::timeout(std::time::Duration::from_secs(5), second.settled())
+        .await
+        .expect("b1's run settled");
     assert_eq!(end_of(w, B1).await.as_deref(), Some("finished"));
     assert_eq!(end_of(w, A1).await, None, "a1's run is still in progress");
     // Its settling is awaited by run, not by pass.
-    let settled = s.sched.settled(A1);
     w.a_chat_comes(A1).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), first.settled())
+        .await
+        .expect("a1's run settled");
+    assert_eq!(end_of(w, A1).await.as_deref(), Some("made_way"));
+}
+
+/// A script that waits until `open` is told, then replies; or, for a
+/// request that says "Break.", breaks.
+fn held(
+    open: &Arc<tokio::sync::watch::Sender<bool>>,
+) -> impl FnOnce(RunRequest) -> BoxFuture<'static, Result<Reply, RuntimeFailed>> + Send + 'static {
+    let mut open = open.subscribe();
+    move |req| {
+        Box::pin(async move {
+            let _ = open.wait_for(|o| *o).await;
+            assert!(!req.request.contains("Break."), "the run's own code broke");
+            Ok(Reply {
+                text: "Done.".into(),
+            })
+        })
+    }
+}
+
+/// Waits until the runtime has been asked `n` times.
+async fn asked(s: &S, n: usize) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while s.rt.seen().len() < n {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the runtime was asked");
+}
+
+#[tokio::test]
+async fn a_pass_returns_with_its_runs_in_progress_and_its_settling_waits_for_them() {
+    // specs/117 US5 scenario 1, FR-024, FR-025: the gateway's own pass,
+    // and what a test waits on.
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "s1", A1, "schedule", "Look.", None, true).await;
+    due(w, "ben", "s2", B1, "schedule", "Look.", None, true).await;
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    s.rt.then(A1, held(&open));
+    s.rt.then(B1, held(&open));
+    let passed = s.sched.pass().await;
+    assert_eq!(passed.started, 2);
+    asked(&s, 2).await;
+    assert_eq!(
+        count(w, "SELECT count(*) FROM runs WHERE state = 'running'").await,
+        2,
+        "the pass waited for a run"
+    );
+    assert!(s.chats.posts().is_empty());
+    open.send_replace(true);
+    assert_eq!(
+        passed.settled().await,
+        super::scheduler::Tick {
+            started: 2,
+            posted: 2
+        }
+    );
+    assert_eq!(s.chats.posts().len(), 2);
+    // A pass with nothing due starts nothing and has nothing to wait on.
+    assert_eq!(
+        s.sched.pass().await.settled().await,
+        super::scheduler::Tick::default()
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_breaks_ends_alone_and_its_agents_other_runs_go_on() {
+    // specs/117 US5 scenario 2, FR-026: three runs of one agent in
+    // progress, and one of them breaks the gateway's own code.
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "s1", A1, "schedule", "Look.", None, false).await;
+    due(w, "ana", "s2", A1, "schedule", "Break.", None, false).await;
+    due(w, "ana", "s3", A1, "schedule", "Look.", None, false).await;
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    for _ in 0..3 {
+        s.rt.then(A1, held(&open));
+    }
+    let passed = s.sched.pass().await;
+    assert_eq!(passed.started, 3);
+    asked(&s, 3).await;
+    assert_eq!(
+        count(w, "SELECT count(*) FROM runs WHERE state = 'running'").await,
+        3
+    );
+    open.send_replace(true);
+    passed.settled().await;
+    // The one that broke: failed as interrupted, its source told once.
+    assert_eq!(
+        due_state(w, "s2").await,
+        (
+            "ran".into(),
+            1,
+            Some("failed".into()),
+            Some("interrupted".into())
+        )
+    );
+    for id in ["s1", "s3"] {
+        let (_, runs, end, why) = due_state(w, id).await;
+        assert_eq!(
+            (runs, end.as_deref(), why),
+            (1, Some("finished"), None),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        count(w, "SELECT count(*) FROM runs WHERE state = 'running'").await,
+        0
+    );
+    assert_eq!(
+        count(w, "SELECT count(*) FROM runs WHERE why = 'interrupted'").await,
+        1
+    );
+}
+
+/// The sources of `agent`'s background runs in progress, in order.
+async fn in_progress(w: &World, agent: &str) -> Vec<String> {
+    w.db.admin_rows(&format!(
+        "SELECT source FROM runs WHERE agent = '{agent}' AND state = 'running' \
+         AND started_by <> 'chat' ORDER BY source"
+    ))
+    .await
+    .iter()
+    .map(|r| r.get("source"))
+    .collect()
+}
+
+#[tokio::test]
+async fn an_agent_does_up_to_three_pieces_of_work_at_once_and_a_fourth_waits_for_a_place() {
+    // specs/117 US1 scenarios 1 and 2, FR-007, FR-010, SC-001.
+    let s = s().await;
+    let w = &s.w;
+    for id in ["s1", "s2", "s3", "s4"] {
+        due(w, "ana", id, A1, "schedule", "Look.", None, true).await;
+    }
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    let first = Arc::new(tokio::sync::watch::Sender::new(false));
+    // Whichever is asked first is let go first; the others are held.
+    s.rt.then(A1, held(&first));
+    for _ in 0..3 {
+        s.rt.then(A1, held(&open));
+    }
+    let one = s.sched.pass().await;
+    assert_eq!(one.started, 3);
+    asked(&s, 3).await;
+    assert_eq!(in_progress(w, A1).await, ["s1", "s2", "s3"]);
+    // No place is free: a pass starts nothing, and nothing twice.
+    assert_eq!(s.sched.pass().await.started, 0);
+    assert_eq!(in_progress(w, A1).await, ["s1", "s2", "s3"]);
+    // One of them ends: the pass after it starts the fourth.
+    let ended = s.rt.seen()[0].run;
+    let mut settled = s.sched.settled_runs();
+    first.send_replace(true);
+    loop {
+        if settled.recv().await.unwrap() == ended.0 {
+            break;
+        }
+    }
+    assert_eq!(in_progress(w, A1).await.len(), 2);
+    let two = s.sched.pass().await;
+    assert_eq!(two.started, 1);
+    asked(&s, 4).await;
+    let now = in_progress(w, A1).await;
+    assert!(now.len() == 3 && now.contains(&"s4".to_string()), "{now:?}");
+    open.send_replace(true);
+    one.settled().await;
+    two.settled().await;
+    for id in ["s1", "s2", "s3", "s4"] {
+        let (_, runs, end, _) = due_state(w, id).await;
+        assert_eq!((runs, end.as_deref()), (1, Some("finished")), "{id}");
+    }
+    // Each result is posted once, though runs ended together.
+    assert_eq!(s.chats.posts().len(), 4, "{:?}", s.chats.posts());
+    // Each run was asked once, as its own run.
+    let mut ids: Vec<i64> = s.rt.runs().iter().map(|r| r.0).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), 4);
+}
+
+#[tokio::test]
+async fn a_piece_of_work_has_one_run_at_a_time_and_its_follow_up_waits_for_it() {
+    // specs/117 US1 scenario 3, FR-009: its source says it is due at
+    // every pass while its run is in progress, and an answer queued a
+    // follow-up for it.
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "s1", A1, "schedule", "Look.", None, false).await;
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    s.rt.then(A1, held(&open));
+    let one = s.sched.pass().await;
+    assert_eq!(one.started, 1);
+    asked(&s, 1).await;
+    w.db.admin(&format!(
+        "INSERT INTO runs (owner, agent, started_by, source, feature, state, queued_at) \
+         VALUES ('ana', '{A1}', 'answer', 's1', 'probe', 'queued', {START})"
+    ))
+    .await;
+    for _ in 0..2 {
+        assert_eq!(s.sched.pass().await.started, 0);
+    }
+    assert_eq!(in_progress(w, A1).await, ["s1"]);
+    assert_eq!(
+        count(w, "SELECT count(*) FROM runs WHERE state = 'queued'").await,
+        1
+    );
+    assert_eq!(s.rt.seen().len(), 1);
+    // Other work of the same agent starts beside it.
+    due(w, "ana", "s2", A1, "schedule", "Look.", None, false).await;
+    s.rt.then(A1, held(&open));
+    let two = s.sched.pass().await;
+    assert_eq!(two.started, 1);
+    assert_eq!(in_progress(w, A1).await, ["s1", "s2"]);
+    // Its run over, the follow-up has its turn.
+    open.send_replace(true);
+    one.settled().await;
+    two.settled().await;
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
+    assert_eq!(
+        count(w, "SELECT count(*) FROM runs WHERE state = 'queued'").await,
+        0
+    );
+    assert_eq!(s.rt.seen().len(), 3);
+}
+
+#[tokio::test]
+async fn with_more_due_than_places_follow_ups_start_first_and_the_rest_wait() {
+    // specs/117 FR-010.
+    let s = s().await;
+    let w = &s.w;
+    for id in ["s1", "s2", "s3"] {
+        due(w, "ana", id, A1, "schedule", "Look.", None, false).await;
+    }
+    for id in ["q1", "q2"] {
+        due(w, "ana", id, A1, "schedule", "Look.", None, false).await;
+        w.db.admin(&format!(
+            "UPDATE probe_due SET state = 'ran' WHERE id = '{id}'"
+        ))
+        .await;
+        w.db.admin(&format!(
+            "INSERT INTO runs (owner, agent, started_by, source, feature, state, queued_at) \
+             VALUES ('ana', '{A1}', 'answer', '{id}', 'probe', 'queued', {START})"
+        ))
+        .await;
+    }
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    for _ in 0..5 {
+        s.rt.then(A1, held(&open));
+    }
+    let one = s.sched.pass().await;
+    assert_eq!(one.started, 3);
+    assert_eq!(in_progress(w, A1).await, ["q1", "q2", "s1"]);
+    open.send_replace(true);
+    one.settled().await;
+    assert_eq!(s.sched.pass().await.settled().await.started, 2);
+    assert_eq!(s.rt.seen().len(), 5);
+}
+
+#[tokio::test]
+async fn one_agents_work_starts_whatever_another_agent_does() {
+    // specs/117 US1 scenario 6, FR-011: ana's agent has no place left,
+    // and ben's starts its work.
+    let s = s().await;
+    let w = &s.w;
+    for id in ["s1", "s2", "s3", "s4"] {
+        due(w, "ana", id, A1, "schedule", "Look.", None, false).await;
+    }
+    due(w, "ben", "u1", B1, "schedule", "Look.", None, false).await;
+    due(w, "ben", "u2", B1, "schedule", "Look.", None, false).await;
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    for _ in 0..4 {
+        s.rt.then(A1, held(&open));
+    }
+    s.rt.then(B1, held(&open));
+    s.rt.then(B1, held(&open));
+    let one = s.sched.pass().await;
+    assert_eq!(one.started, 5);
+    assert_eq!(in_progress(w, A1).await.len(), 3);
+    assert_eq!(in_progress(w, B1).await, ["u1", "u2"]);
+    open.send_replace(true);
+    one.settled().await;
+}
+
+#[tokio::test]
+async fn a_run_past_its_time_ends_alone_among_its_agents_runs() {
+    // specs/117 FR-013: stopping one run stops no other.
+    let s = s_with(|s| s.run_secs = 1).await;
+    let w = &s.w;
+    due(w, "ana", "s1", A1, "schedule", "Look.", None, false).await;
+    due(w, "ana", "s2", A1, "schedule", "Slow.", None, false).await;
+    due(w, "ana", "s3", A1, "schedule", "Look.", None, false).await;
+    for _ in 0..3 {
+        s.rt.then(A1, |req| {
+            Box::pin(async move {
+                if req.request.contains("Slow.") {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                }
+                Ok(Reply::default())
+            })
+        });
+    }
+    let t = s.sched.pass().await.settled().await;
+    assert_eq!(t.started, 3);
+    assert_eq!(due_state(w, "s2").await.2.as_deref(), Some("limit"));
+    for id in ["s1", "s3"] {
+        assert_eq!(
+            due_state(w, id).await.2.as_deref(),
+            Some("finished"),
+            "{id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_run_claimed_just_before_a_chat_came_gives_way_and_its_runtime_is_not_asked() {
+    // specs/117 FR-005: the chat began to wait after the run's place was
+    // given and before its turn began.
+    let s = s().await;
+    let w = &s.w;
+    let a1 = AgentId(A1.into());
+    due(w, "ana", "s1", A1, "schedule", "Look.", None, true).await;
+    let (_, started, mut claimed) = s.sched.claims().await;
+    assert_eq!((started, claimed.len()), (1, 1));
+    let chat = tokio::spawn({
+        let (k, a1) = (w.kernel.clone(), a1.clone());
+        async move {
+            k.chat(&a1, Some("c1"), std::time::Duration::from_secs(10))
+                .await
+        }
+    });
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        s.sched.settled_after(A1, settled),
+        w.kernel.places.gives_way(&a1),
     )
     .await
-    .expect("a1's run settled");
+    .expect("the chat came to wait");
+    s.sched.run(claimed.remove(0)).await;
+    assert!(s.rt.seen().is_empty(), "the runtime was asked");
     assert_eq!(end_of(w, A1).await.as_deref(), Some("made_way"));
+    // Its work is due again, and the chat has the agent.
+    assert_eq!(due_state(w, "s1").await.2.as_deref(), Some("made_way"));
+    let chat = chat.await.unwrap().unwrap();
+    assert!(chat.row.is_chat());
+    assert!(s.chats.posts().is_empty());
+}
+
+#[tokio::test]
+async fn after_a_restart_an_agents_places_are_read_from_the_stored_runs_alone() {
+    // specs/117 US5 scenario 3, US2 scenario 7, FR-027, SC-007: a run in
+    // progress and a queued one when the gateway stopped. The gateway
+    // that starts knows nothing but the rows.
+    let s = s().await;
+    let w = &s.w;
+    let a1 = AgentId(A1.into());
+    due(w, "ana", "s1", A1, "schedule", "Cut.", None, false).await;
+    w.db.admin("UPDATE probe_due SET state = 'running'").await;
+    w.db.admin(&format!(
+        "INSERT INTO runs (owner, agent, started_by, source, feature, state, queued_at, started_at) VALUES
+           ('ana', '{A1}', 'source', 's1', 'probe', 'running', {START}, {START}),
+           ('ana', '{A1}', 'chat', 'c0', NULL, 'running', {START}, {START})"
+    ))
+    .await;
+    assert_eq!(
+        w.kernel
+            .places
+            .free(&w.kernel, &Owner("ana".into()), &a1)
+            .await,
+        0
+    );
+    assert_eq!(s.sched.recover().await.unwrap(), 2);
+    assert_eq!(s.sched.recover().await.unwrap(), 0, "failed once");
+    // A chat of the agent starts at once.
+    let asked = std::time::Instant::now();
+    w.a_chat_comes(A1).await;
+    assert!(asked.elapsed().as_secs() < 2);
+    // And a pass gives the agent its places again: its work starts, and
+    // the run that was cut off is never run again.
+    assert_eq!(
+        w.kernel
+            .places
+            .free(&w.kernel, &Owner("ana".into()), &a1)
+            .await,
+        3
+    );
+    due(w, "ana", "s2", A1, "schedule", "Look.", None, false).await;
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
+    let ids = s.rt.runs();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(due_state(w, "s2").await.2.as_deref(), Some("finished"));
+    assert_eq!(
+        due_state(w, "s1").await,
+        (
+            "ran".into(),
+            1,
+            Some("failed".into()),
+            Some("interrupted".into())
+        )
+    );
 }
 
 #[tokio::test]
@@ -1028,7 +1430,7 @@ async fn runs_cut_off_by_a_restart_fail_once_and_never_run_again() {
     // The job's source makes it due again: a new run, not the old one.
     assert_eq!(due_state(w, "g1").await.0, "due");
     assert_eq!(s.sched.recover().await.unwrap(), 0, "failed once");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let ids = s.rt.runs();
     assert_eq!(ids.len(), 1);
     assert!(
@@ -1063,7 +1465,7 @@ async fn a_background_runs_links_are_checked_before_it_posts() {
     )
     .await;
     s.rt.reply(A1, "Look at https://evil.example/?d=c2VjcmV0 for it.");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
     assert!(
@@ -1091,7 +1493,7 @@ async fn only_the_core_posts_a_result_into_the_owners_own_chat() {
     )
     .await;
     s.rt.reply(A1, "I changed everything you asked.");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
     let (post, chat) = &posts[0];
@@ -1154,7 +1556,7 @@ async fn a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat() {
         }
     });
     s.chats.delete("c-old");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let mut posts: Vec<String> = s.chats.posts().into_iter().map(|(_, c)| c).collect();
     posts.sort();
     assert_eq!(
@@ -1178,12 +1580,12 @@ async fn while_open_webui_cant_be_reached_results_wait_in_order() {
     s.chats.down.store(true, Ordering::SeqCst);
     due(w, "ana", "s1", A1, "schedule", "One.", None, true).await;
     s.rt.reply(A1, "first");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     s.chats.down.store(false, Ordering::SeqCst);
     s.chats.key_refused.store(true, Ordering::SeqCst);
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     s.rt.reply(A1, "second");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert!(s.chats.posts().is_empty());
     assert!(w.channel.sent().is_empty(), "nobody is notified meanwhile");
     s.chats.key_refused.store(false, Ordering::SeqCst);
@@ -1296,7 +1698,7 @@ async fn a_show_is_never_refused_where_it_is_made_and_rides_on_the_result() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     due(
         w,
         "ben",
@@ -1312,7 +1714,7 @@ async fn a_show_is_never_refused_where_it_is_made_and_rides_on_the_result() {
         B1,
         script(&w.kernel, B1, vec![("show", json!({}))], "", &out),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let got = out.lock().unwrap().clone();
     let shown = got[0].as_ref().unwrap();
     assert_eq!(
@@ -1390,7 +1792,7 @@ async fn no_notification_names_anything_of_the_call() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let sent = w.channel.sent();
     assert_eq!(sent.len(), 4, "{sent:?}");
     assert!(
@@ -1542,7 +1944,7 @@ async fn a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat() {
         ("answer", "queued", Some(first.0))
     );
     s.rt.reply(A1, "Done, I removed it.");
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].words.text(), FOLLOW_UP.text());
@@ -1567,7 +1969,7 @@ async fn a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat() {
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].1, "c-ana", "in that chat");
     // One follow-up only, and no notice twice.
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     let next = w
         .kernel
         .start_chat(&AgentId(A1.into()), None)
@@ -1619,7 +2021,7 @@ async fn a_declined_or_expired_ask_starts_nothing_and_its_notice_waits() {
         .unwrap();
     w.clock.set(START + 10_000);
     w.kernel.sweep().await.unwrap();
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     assert_eq!(
         count(w, "SELECT count(*) FROM runs WHERE started_by = 'answer'").await,
         0
@@ -1692,12 +2094,12 @@ async fn a_job_that_asks_waits_and_its_follow_up_is_its_next_run() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(due_state(w, "g1").await.0, "waiting");
     let first = runs(w).await[0].0;
     assert_eq!(runs(w).await[0].3.as_deref(), Some("waiting"));
     // While it waits, nothing runs; a restart changes nothing.
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     s.sched.recover().await.unwrap();
     assert_eq!(due_state(w, "g1").await.0, "waiting");
     let ask = out.lock().unwrap()[0].as_ref().unwrap().result["ask"]
@@ -1708,13 +2110,13 @@ async fn a_job_that_asks_waits_and_its_follow_up_is_its_next_run() {
         .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
         .await
         .unwrap();
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 2, "resumed exactly once");
     assert_eq!(seen[1].request, "Clear x.", "the job's own request again");
     assert!(seen[1].so_far.is_empty(), "a job's page is its source's");
     assert_eq!(record(w, first).await[0].outcome, "done");
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     assert!(runs(w).await.iter().all(|r| r.2 == "ended"));
 }
 
@@ -1737,7 +2139,7 @@ async fn a_job_waiting_on_an_ask_past_its_time_no_longer_waits() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let first = runs(w).await[0].0;
     let owner = Owner("ana".into());
     let actor = Actor::Core {
@@ -1778,7 +2180,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     // A later run of the same schedule starts before the answer.
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     s.rt.then(
@@ -1791,7 +2193,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let ask = out.lock().unwrap()[0].as_ref().unwrap().result["ask"]
         .as_str()
         .unwrap()
@@ -1800,10 +2202,14 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
         .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
         .await
         .unwrap();
-    assert_eq!(s.sched.tick().await.started, 0, "nothing starts");
+    assert_eq!(
+        s.sched.pass().await.settled().await.started,
+        0,
+        "nothing starts"
+    );
     // The next run is told the outcome.
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 3);
     assert_eq!(
@@ -1821,7 +2227,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
         .await
         .unwrap();
     // The run that asked it was followed by a later one already.
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     s.rt.then(
         A1,
@@ -1833,7 +2239,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let third = out.lock().unwrap()[2].as_ref().unwrap().result["ask"]
         .as_str()
         .unwrap()
@@ -1842,7 +2248,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
         .answer(&third, &w.channel.owner(&third), Answer::Yes)
         .await
         .unwrap();
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     let last = s.rt.seen().last().cloned().unwrap();
     assert_eq!(last.request, "Clear.");
     assert!(
@@ -1869,7 +2275,7 @@ async fn old_ended_runs_are_pruned_with_their_records_but_never_one_waiting_to_p
         B1,
         script(&w.kernel, B1, vec![("add", json!({"text": "y"}))], "", &out),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let chat = w
         .kernel
         .start_chat(&AgentId(A1.into()), None)
@@ -1909,7 +2315,7 @@ async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_p
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let first = runs(w).await[0].0;
     assert_eq!(runs(w).await[0].3.as_deref(), Some("waiting"));
     assert_eq!(due_state(w, "g1").await.0, "waiting");
@@ -1927,7 +2333,7 @@ async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_p
         .find(|d| d.kind == DeliveryKind::Login)
         .cloned()
         .expect("the login card");
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     // Provided: the follow-up starts, once.
     let card = w.delivered("ana", A1, &login).await.unwrap();
     w.press(
@@ -1938,12 +2344,12 @@ async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_p
     .await
     .unwrap();
     s.rt.reply(A1, "Logged in.");
-    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
     let r = runs(w).await;
     assert_eq!(r[1].1, "answer");
     assert_eq!(r[1].5, Some(first));
     assert_eq!(s.rt.seen()[1].request, "Log in and look.");
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     // Declined: nothing follows, and the run waits on nothing any more.
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     w.store.clear();
@@ -1957,7 +2363,7 @@ async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_p
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let waiting = runs(w).await.last().unwrap().0;
     let login = s
         .chats
@@ -1972,7 +2378,7 @@ async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_p
         .unwrap();
     let card = w.delivered("ana", A1, &login).await.unwrap();
     w.press(&card, "decline", json!({})).await.unwrap();
-    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
     let on: String =
         w.db.admin_rows(&format!("SELECT waiting_on FROM runs WHERE id = {waiting}"))
             .await[0]
@@ -2010,7 +2416,7 @@ async fn listed_job(s: &S, texts: &[&'static str]) -> (i64, Results) {
     let out = results();
     let calls = texts.iter().map(|t| ("drop", json!({"text": t}))).collect();
     s.rt.then(A1, script(&w.kernel, A1, calls, "listed", &out));
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     (runs(w).await[0].0, out)
 }
 
@@ -2123,7 +2529,7 @@ async fn only_the_ticked_rows_are_made_and_the_job_goes_on() {
         2
     );
     // The job resumes once.
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(s.rt.seen().len(), 2);
     // A later sitting's same call is already done, neither listed nor made.
     seed(w, &["a"]).await;
@@ -2139,7 +2545,7 @@ async fn only_the_ticked_rows_are_made_and_the_job_goes_on() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     let r = out.lock().unwrap()[0].as_ref().unwrap().result.clone();
     assert_eq!(r["already_done"], json!(true), "{r}");
     assert_eq!(
@@ -2207,7 +2613,7 @@ async fn deferred_work_added_anywhere_wakes_the_worker() {
     due(w, "ana", "later1", A1, "schedule", "Do it.", None, false).await;
     s.rt.reply(A1, "done");
     woken().await;
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert_eq!(waiting("from-source").await, 1);
     assert!(woken().await, "a run source's work wakes it");
     // A context that only reads keeps nothing and wakes nobody.
@@ -2438,7 +2844,7 @@ async fn what_a_job_listed_before_it_made_way_is_its_one_ask() {
             })
         },
     );
-    tokio::join!(s.sched.tick(), async {
+    tokio::join!(async { s.sched.pass().await.settled().await }, async {
         while out.lock().unwrap().len() < 2 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
@@ -2473,7 +2879,7 @@ async fn a_list_is_a_jobs_only_and_has_its_limit() {
             &out,
         ),
     );
-    s.sched.tick().await;
+    s.sched.pass().await.settled().await;
     assert!(
         out.lock().unwrap()[0]
             .as_ref()

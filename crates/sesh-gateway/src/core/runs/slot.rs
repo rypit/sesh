@@ -71,6 +71,16 @@ struct Going {
     same: bool,
 }
 
+/// What a pass may try for one agent.
+pub(in crate::core) struct Room {
+    /// How many more background runs it could be given: none while a
+    /// chat waits or is in progress.
+    pub free: usize,
+    /// The pieces of work (a feature and its own id) it has a
+    /// background run in progress for.
+    pub at: std::collections::HashSet<(Option<String>, String)>,
+}
+
 /// Every agent's places.
 pub struct Places {
     /// The most background runs one agent has in progress at once.
@@ -351,23 +361,29 @@ impl Places {
         Ok(moved == 1)
     }
 
+    /// What a pass may try for `agent` now. A hint; the start decides.
+    pub(in crate::core) async fn room(&self, k: &Kernel, owner: &Owner, agent: &AgentId) -> Room {
+        let runs = self.in_progress(k, owner, agent).await;
+        let background = runs.iter().filter(|r| !r.is_chat()).count();
+        let free = if self.chat_waits(&agent.0) || background < runs.len() {
+            0
+        } else {
+            self.limit.saturating_sub(background)
+        };
+        Room {
+            free,
+            at: runs
+                .into_iter()
+                .filter(|r| !r.is_chat())
+                .map(|r| (r.feature, r.source))
+                .collect(),
+        }
+    }
+
     /// How many more background runs `agent` could be given now: none
-    /// while a chat waits or is in progress. A hint for a pass; the
-    /// start itself decides.
+    /// while a chat waits or is in progress.
     pub(in crate::core) async fn free(&self, k: &Kernel, owner: &Owner, agent: &AgentId) -> usize {
-        if self.chat_waits(&agent.0) {
-            return 0;
-        }
-        let a = agent.0.clone();
-        let g = k
-            .in_tx(owner, |rows| {
-                Box::pin(async move { going(&rows, &a, None).await })
-            })
-            .await;
-        match g {
-            Ok(g) if g.chats == 0 => self.limit.saturating_sub(g.background as usize),
-            _ => 0,
-        }
+        self.room(k, owner, agent).await.free
     }
 
     /// `agent`'s runs in progress, newest first.

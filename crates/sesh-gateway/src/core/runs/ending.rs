@@ -88,14 +88,14 @@ pub(in crate::core) async fn cancel_of(
 }
 
 /// Every run that was in progress and no longer can be ends failed, as
-/// interrupted, and is never run again: all of them at start (with
-/// `background_only`, only those the scheduler started), or `agent`'s
-/// when its runtime went away. The runs cut off, for their sources.
+/// interrupted, and is never run again: all of them at start, or `only`
+/// that run when its own task broke (its agent's other runs go on,
+/// specs/117 FR-026). The runs cut off, for their sources.
 pub(in crate::core) async fn cut_off(
     kernel: &Kernel,
-    background_only: bool,
-    agent: Option<&str>,
+    only: Option<RunId>,
 ) -> Result<Vec<Run>, Error> {
+    let only = only.map(|r| r.0);
     let now = kernel.now();
     let mut conn = kernel.pool.sweep().await?;
     let tx = conn.begin(Scope::all_owners()).await?;
@@ -104,10 +104,10 @@ pub(in crate::core) async fn cut_off(
         .all(
             &format!(
                 "UPDATE runs SET state = 'ended', end_state = 'failed', why = 'interrupted', \
-                 ended_at = $1 WHERE state = 'running' AND (NOT $2 OR started_by <> 'chat') \
-                 AND ($3::text IS NULL OR agent::text = $3::text) RETURNING {RUN_COLS}"
+                 ended_at = $1 WHERE state = 'running' \
+                 AND ($2::bigint IS NULL OR id = $2::bigint) RETURNING {RUN_COLS}"
             ),
-            &[&now, &background_only, &agent],
+            &[&now, &only],
         )
         .await?;
     for run in &cut {
@@ -232,7 +232,7 @@ mod tests {
         assert!(!read(&w, run), "a source's cancelled run");
         // A run a restart cut off.
         let run = reading(&w).await;
-        let cut = k.recover_runs(true, None).await.unwrap();
+        let cut = k.recover_runs(None).await.unwrap();
         assert_eq!(cut.iter().map(|r| r.id).collect::<Vec<_>>(), vec![run]);
         assert!(!read(&w, run), "a run a restart cut off");
         // A run that had already ended keeps its end, and moves nothing.

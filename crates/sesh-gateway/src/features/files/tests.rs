@@ -1050,7 +1050,7 @@ async fn a_background_runs_hand_overs_ride_on_its_posted_result() {
     .await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     upload(&w, "ben", "ben.txt", "text/plain", b"x", "Ben's.");
     ok(&w, &w.operator("ben").await, "list", json!({})).await;
     let bens = entries(&w, "ben").await[0].0.clone();
@@ -1086,7 +1086,7 @@ async fn a_background_runs_hand_overs_ride_on_its_posted_result() {
             })
         })
     });
-    sched.tick().await;
+    sched.pass().await.settled().await;
     let posts = chats.posts();
     assert_eq!(posts.len(), 1);
     let files = &posts[0].0.files;

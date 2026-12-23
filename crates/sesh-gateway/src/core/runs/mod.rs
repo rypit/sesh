@@ -675,15 +675,14 @@ impl Kernel {
             .await;
     }
 
-    /// At start: every run a restart cut off ends failed, as interrupted,
-    /// and is never run again (with `background_only`, only those the
-    /// scheduler started). The runs cut off, for their sources.
+    /// Every run a restart cut off ends failed, as interrupted, and is
+    /// never run again; or `only` that run, when its own task broke.
+    /// The runs cut off, for their sources.
     pub(in crate::core) async fn recover_runs(
         &self,
-        background_only: bool,
-        agent: Option<&str>,
+        only: Option<RunId>,
     ) -> Result<Vec<Run>, Error> {
-        ending::cut_off(self, background_only, agent).await
+        ending::cut_off(self, only).await
     }
 
     /// Housekeeping: deletes ended runs older than the setting, with their

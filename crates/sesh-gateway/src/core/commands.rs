@@ -911,7 +911,7 @@ async fn test_run(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value
         .into_response()
     };
     let s = hand.scheduler.clone();
-    let mut pass = tokio::spawn(async move { s.tick().await });
+    let mut pass = tokio::spawn(async move { s.pass().await.settled().await });
     loop {
         if let Some(req) = hand.handed.take(&agent) {
             // The pass goes on: it waits for this run's reply.
@@ -929,9 +929,10 @@ async fn test_run(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value
 /// its result is where the scheduler puts it.
 async fn test_run_end(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
     let agent = b["agent"].as_str().unwrap_or("");
-    if let Err(r) = test_agent(&a, &h, agent).await {
-        return refused(r);
-    }
+    let owner = match test_agent(&a, &h, agent).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
     let (Some(hand), Some(run)) = (&a.hand, b["run"].as_i64()) else {
         return refused(Refused {
             status: 404,
@@ -939,15 +940,31 @@ async fn test_run_end(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<V
         });
     };
     let reply = b["reply"].as_str().unwrap_or("").to_string();
-    // This agent's run is under way: it waits for the reply.
-    let settled = hand.scheduler.settled(agent);
+    // The run is under way and waits for the reply. Its settling is
+    // listened for before the reply is given, so it can't be missed.
+    let mut settled = hand.scheduler.settled_runs();
     if !hand.handed.end(run, reply) {
         return refused(Refused {
             status: 410,
             message: "that run is not waiting for a reply".into(),
         });
     }
-    hand.scheduler.settled_after(agent, settled).await;
+    loop {
+        match settled.recv().await {
+            Ok(id) if id == run => break,
+            // Another run's: this run's is still to come.
+            Ok(_) => {}
+            // More settled than were kept, this run's perhaps among
+            // them: its row says.
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                let row = a.kernel.run_by_id(&owner, RunId(run)).await;
+                if !matches!(row, Ok(Some(r)) if r.state == crate::core::runs::RunState::Running) {
+                    break;
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        }
+    }
     Json(json!({"ok": true})).into_response()
 }
 
@@ -1459,7 +1476,7 @@ mod tests {
         // The loop's pass, waiting its turn, with more work due by then.
         make_due(&w, "d2").await;
         let s = sched.clone();
-        let looped = tokio::spawn(async move { s.tick().await });
+        let looped = tokio::spawn(async move { s.pass().await.settled().await });
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let ended = tokio::time::timeout(
             std::time::Duration::from_secs(10),

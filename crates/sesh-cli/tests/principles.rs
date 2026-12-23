@@ -900,6 +900,67 @@ fn an_agents_place_in_a_run_is_decided_in_one_place() {
     }
 }
 
+/// What the scheduler's second way to make a pass was made of, and its
+/// own note of which agent had a run: gone from `core/runs/scheduler.rs`
+/// (specs/117 FR-024; ADR 0111 d9).
+const PASS_GONE: &[&str] = &["fn tick", "going", "give_back", "is_going"];
+
+/// What is wrong with the scheduler's source: more or fewer than one
+/// call of `due_now(` (its definition aside), or one of [`PASS_GONE`].
+fn passes_wrong(code: &str) -> Vec<String> {
+    let code = without_comments(code);
+    let calls = code.matches("due_now(").count() - code.matches("fn due_now(").count();
+    let mut out = vec![];
+    if calls != 1 {
+        out.push(format!("due_now( is called {calls} times"));
+    }
+    for what in PASS_GONE {
+        if code.contains(what) {
+            out.push(format!("{what} in the scheduler"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_scheduler_has_one_pass() {
+    // specs/117 FR-024 (ADR 0111 d9): what is due is picked and started
+    // by one function, which the gateway's loop and every test drive.
+    let gateway = sources("sesh-gateway");
+    let (_, scheduler) = gateway
+        .iter()
+        .find(|(f, _)| f == "core/runs/scheduler.rs")
+        .expect("core/runs/scheduler.rs");
+    let found = passes_wrong(scheduler);
+    assert!(found.is_empty(), "{found:#?}");
+
+    // It fails on each planted case.
+    let one = "async fn due_now(&self) {}\nasync fn pass(&self) { self.due_now().await; }\n";
+    assert_eq!(passes_wrong(one), Vec::<String>::new());
+    assert_eq!(
+        passes_wrong(&format!(
+            "{one}async fn other(&self) {{ self.due_now().await; }}\n"
+        )),
+        ["due_now( is called 2 times"]
+    );
+    assert_eq!(
+        passes_wrong("async fn due_now(&self) {}\n"),
+        ["due_now( is called 0 times"]
+    );
+    for what in PASS_GONE {
+        assert!(
+            passes_wrong(&format!("{one}    let x = {what};\n"))
+                .contains(&format!("{what} in the scheduler")),
+            "{what}"
+        );
+        // A comment may name what the code may not.
+        assert_eq!(
+            passes_wrong(&format!("{one}// {what}\n")),
+            Vec::<String>::new()
+        );
+    }
+}
+
 #[test]
 fn the_context_heading_is_one_text_everywhere() {
     // specs/037: the gateway writes the turn's context under it, and the

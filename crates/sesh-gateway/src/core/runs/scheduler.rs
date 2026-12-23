@@ -4,11 +4,15 @@
 //! - What is due comes from the features that declare a source
 //!   ([`RunSource`]), asked once per owner, and from the follow-up runs
 //!   an answer queued (d19). Follow-ups go first.
-//! - One background run at a time per agent, and none while that agent
-//!   has any run in progress (a chat's included). The core's loop starts
-//!   each on its own and waits for none ([`Scheduler::pass`]), so one
-//!   agent's long run never holds up another's (specs/104 FR-004); a
-//!   chat asks its agent's background run to make way (FR-001).
+//! - Which runs an agent is in is decided in `runs::slot` (specs/117,
+//!   ADR 0111): a pass claims each due run's place there, and no run is
+//!   in progress that has none. The scheduler keeps no note of its own
+//!   of which agent has a run.
+//! - One pass ([`Scheduler::pass`]): it posts what waits, claims what
+//!   is due, starts each claimed run on its own and waits for none, so
+//!   one long run never holds up another (specs/104 FR-004). The
+//!   gateway's loop makes it and drops what it returns; a test makes
+//!   the same pass and waits for its runs ([`Passed::settled`]).
 //! - A run is started only for an agent that is still its owner's and
 //!   still granted the feature; otherwise it ends failed, the runtime is
 //!   not called, and the source is told why.
@@ -19,13 +23,15 @@
 //!   the gateway says first, asking the runtime, checking the reply and
 //!   the steps after it are not done here.
 //! - A run past its time limit is cut short (`End::Limit`), not failed;
-//!   one a chat asked to make way ends `End::MadeWay`.
+//!   one that gave way to a chat ends `End::MadeWay`. A run whose own
+//!   task broke ends failed as interrupted, alone.
 //! - The end and the status line come from the record. The source says
 //!   whether the result is posted; if not, the run's effects are dropped.
 //! - At start-up, runs a restart cut off end failed and are never run
 //!   again ([`Scheduler::recover`]).
 
 use super::post::Chats;
+use super::slot::Room;
 use super::source::{Due, Ended, Posting, RunSource, Runs, Why};
 use super::status::{Status, so_far};
 use super::turn::{Asked, Turns};
@@ -35,9 +41,9 @@ use crate::core::cx::{Actor, AgentId, Cx, Open, Owner};
 use crate::core::data::{self, Scope};
 use crate::core::declare::{Feature, Words};
 use crate::core::kernel::Kernel;
-use futures_util::future::{BoxFuture, join_all};
+use futures_util::future::BoxFuture;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,12 +62,37 @@ pub use crate::core::seams::runtime::Runtime;
 #[cfg(test)]
 pub use crate::core::testing::fakes::{Reply, RuntimeFailed};
 
-/// What one pass of the scheduler did.
+/// What one pass of the scheduler did, once its runs have settled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tick {
     /// Runs started (including those that ended at once, refused).
     pub started: usize,
     pub posted: usize,
+}
+
+/// One pass, made: what it started may still be in progress.
+pub struct Passed {
+    /// Runs started (including those that ended at once, refused).
+    pub started: usize,
+    /// What the pass itself posted.
+    posted: usize,
+    /// Each started run's watcher, and what was posted when it settled.
+    runs: Vec<tokio::task::JoinHandle<usize>>,
+}
+
+impl Passed {
+    /// Waits for every run this pass started to settle (ended, and what
+    /// could be posted then posted): what the pass and its runs did.
+    pub async fn settled(self) -> Tick {
+        let mut posted = self.posted;
+        for run in self.runs {
+            posted += run.await.unwrap_or(0);
+        }
+        Tick {
+            started: self.started,
+            posted,
+        }
+    }
 }
 
 /// One run to start.
@@ -72,13 +103,29 @@ enum Work {
     Due(Owner, &'static Feature, Due),
 }
 
-impl Work {
-    fn agent(&self) -> &str {
+/// A run a pass claimed: its row is in progress, its work still to do.
+pub(super) enum Claimed {
+    /// A source's run, with what the source made due.
+    Due(Run, Due),
+    /// A follow-up run an answer queued.
+    Queued(Run),
+}
+
+impl Claimed {
+    pub(super) fn run(&self) -> &Run {
         match self {
-            Work::Queued(run) => &run.agent.0,
-            Work::Due(_, _, d) => &d.agent.0,
+            Claimed::Due(run, _) | Claimed::Queued(run) => run,
         }
     }
+}
+
+/// What came of claiming one run.
+enum Claim {
+    /// Its agent had no place for it: nothing written, it waits.
+    NoPlace,
+    /// Started and ended at once: its agent may not do it.
+    Ended,
+    Run(Claimed),
 }
 
 pub struct Scheduler {
@@ -90,18 +137,11 @@ pub struct Scheduler {
     passing: tokio::sync::Mutex<()>,
     /// How many passes have ended.
     passed: tokio::sync::watch::Sender<u64>,
-    /// Each agent with a run the scheduler started and has not yet
-    /// settled (ended and posted), and how many of its runs have settled.
-    going: tokio::sync::watch::Sender<HashMap<String, Going>>,
-}
-
-/// An agent's runs as the scheduler sees them (specs/104 FR-004).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Going {
-    /// A run of it is in progress.
-    pub on: bool,
-    /// How many of its runs have settled.
-    pub settled: u64,
+    /// Each run the scheduler started, by id, once it has settled.
+    settled_runs: tokio::sync::broadcast::Sender<i64>,
+    /// One posting of what waits at a time: two runs that end together
+    /// post each result once.
+    pub(super) posting: tokio::sync::Mutex<()>,
 }
 
 impl Scheduler {
@@ -112,81 +152,85 @@ impl Scheduler {
             chats,
             passing: tokio::sync::Mutex::new(()),
             passed: tokio::sync::watch::Sender::new(0),
-            going: tokio::sync::watch::Sender::new(HashMap::new()),
+            settled_runs: tokio::sync::broadcast::Sender::new(256),
+            posting: tokio::sync::Mutex::new(()),
         }
     }
 
-    /// How many of `agent`'s runs have settled: taken while one is in
-    /// progress, it names that run to [`Scheduler::settled_after`].
-    pub fn settled(&self, agent: &str) -> u64 {
-        self.going.borrow().get(agent).map_or(0, |g| g.settled)
+    /// The runs the scheduler started, each by id once it has settled
+    /// (ended, and what could be posted then posted): subscribed to
+    /// before a run is given what it waits for.
+    pub fn settled_runs(&self) -> tokio::sync::broadcast::Receiver<i64> {
+        self.settled_runs.subscribe()
     }
 
-    /// Resolves once more than `settled` of `agent`'s runs have settled,
-    /// or at once if none of its runs is in progress.
-    pub async fn settled_after(&self, agent: &str, settled: u64) {
-        let mut seen = self.going.subscribe();
-        let _ = seen
-            .wait_for(|m| m.get(agent).is_none_or(|g| !g.on || g.settled > settled))
-            .await;
-    }
-
-    /// Marks `agent` as having a run in progress; false if it had one.
-    fn take(&self, agent: &str) -> bool {
-        self.going.send_if_modified(|m| {
-            let g = m.entry(agent.to_string()).or_default();
-            !std::mem::replace(&mut g.on, true)
-        })
-    }
-
-    /// `agent`'s run has settled.
-    fn give_back(&self, agent: &str) {
-        self.going.send_modify(|m| {
-            let g = m.entry(agent.to_string()).or_default();
-            g.on = false;
-            g.settled += 1;
-        });
-    }
-
-    /// One pass of the core's loop (specs/104 FR-004): post what waits,
-    /// and start what is due (one run per agent, none for a busy agent)
-    /// each on its own, without waiting for any. Each started run, once
-    /// ended, posts what waits. How many started.
-    pub async fn pass(self: &Arc<Self>) -> usize {
-        let work = {
-            let _one = self.passing.lock().await;
-            self.post_pending().await;
-            let work: Vec<Work> = self
-                .due_now()
-                .await
-                .into_iter()
-                .filter(|w| self.take(w.agent()))
-                .collect();
-            self.passed.send_modify(|n| *n += 1);
-            work
-        };
-        let n = work.len();
-        for w in work {
-            let (s, agent) = (self.clone(), w.agent().to_string());
+    /// The one pass (specs/117 FR-024): post what waits, claim what is
+    /// due ([`Scheduler::claims`]), and start each claimed run on its
+    /// own, without waiting for any. Each run, once ended, posts what
+    /// waits. The gateway's loop drops what this returns; whoever wants
+    /// the runs' end waits on [`Passed::settled`].
+    pub async fn pass(self: &Arc<Self>) -> Passed {
+        let (posted, started, claimed) = self.claims().await;
+        let mut runs = vec![];
+        for c in claimed {
+            let s = self.clone();
+            let id = c.run().id;
             let run = tokio::spawn({
                 let s = s.clone();
                 async move {
-                    s.start(w).await;
-                    s.post_pending().await;
+                    s.run(c).await;
+                    s.post_pending().await
                 }
             });
-            tokio::spawn(async move {
-                if run.await.is_err() {
-                    // A run that broke the gateway's own code ends failed,
-                    // as a restart would end it; other agents' runs go on.
-                    if let Ok(cut) = s.kernel.recover_runs(true, Some(&agent)).await {
-                        s.cut_off(&cut).await;
+            runs.push(tokio::spawn(async move {
+                let posted = match run.await {
+                    Ok(posted) => posted,
+                    Err(_) => {
+                        // A run that broke the gateway's own code ends
+                        // failed, as a restart would end it, and alone:
+                        // its agent's other runs go on (FR-026).
+                        if let Ok(cut) = s.kernel.recover_runs(Some(id)).await {
+                            s.cut_off(&cut).await;
+                        }
+                        s.post_pending().await
                     }
-                }
-                s.give_back(&agent);
-            });
+                };
+                // Nobody may be listening.
+                let _ = s.settled_runs.send(id.0);
+                posted
+            }));
         }
-        n
+        Passed {
+            started,
+            posted,
+            runs,
+        }
+    }
+
+    /// A pass's first half, one at a time whoever asks: what waits is
+    /// posted, each run that is due is claimed (its row in progress, or
+    /// ended at once), and what the sources said meanwhile is posted.
+    /// What was posted, how many runs started, and the claimed runs
+    /// still to do.
+    pub(super) async fn claims(&self) -> (usize, usize, Vec<Claimed>) {
+        let _one = self.passing.lock().await;
+        let posted = self.post_pending().await;
+        let (mut started, mut claimed) = (0, vec![]);
+        for w in self.due_now().await {
+            match self.claim(w).await {
+                Claim::NoPlace => {}
+                Claim::Ended => started += 1,
+                Claim::Run(c) => {
+                    started += 1;
+                    claimed.push(c);
+                }
+            }
+        }
+        // What a source said as it was asked (a schedule that ended on
+        // its date, say) is posted by the pass that asked it.
+        let posted = posted + self.post_pending().await;
+        self.passed.send_modify(|n| *n += 1);
+        (posted, started, claimed)
     }
 
     /// How many passes have ended: taken while a pass is under way, it
@@ -204,47 +248,21 @@ impl Scheduler {
         let _ = seen.wait_for(|n| *n > passes).await;
     }
 
-    /// One pass: post what waits, start what is due (one run per agent,
-    /// none for a busy agent), wait for those runs, and post again.
-    pub async fn tick(&self) -> Tick {
-        let _one = self.passing.lock().await;
-        let mut t = Tick {
-            posted: self.post_pending().await,
-            ..Tick::default()
-        };
-        let work: Vec<Work> = self
-            .due_now()
-            .await
-            .into_iter()
-            .filter(|w| self.take(w.agent()))
-            .collect();
-        t.started = work.len();
-        join_all(work.into_iter().map(|w| async move {
-            let agent = w.agent().to_string();
-            self.start(w).await;
-            self.give_back(&agent);
-        }))
-        .await;
-        t.posted += self.post_pending().await;
-        self.passed.send_modify(|n| *n += 1);
-        t
-    }
-
-    /// What starts now: queued follow-ups first, then each source's due
-    /// runs, at most one per agent and none for a busy agent.
+    /// What a pass tries to start: queued follow-ups first, oldest
+    /// first, then each owner's sources' due work in the order given.
+    /// For each agent no more than it has places free, and nothing it
+    /// already has a run for (specs/117 FR-009, FR-010). A hint: the
+    /// claim decides.
     async fn due_now(&self) -> Vec<Work> {
         let k = &self.kernel;
-        let mut taken: HashSet<String> = HashSet::new();
+        // Each agent's room, read once and counted down as work is picked.
+        let mut rooms: HashMap<String, Room> = HashMap::new();
         let mut work = vec![];
         for run in self.queued().await.unwrap_or_default() {
-            if taken.contains(&run.agent.0)
-                || self.is_going(&run.agent.0)
-                || k.places.free(k, &run.owner, &run.agent).await == 0
-            {
-                continue;
+            let at = (run.feature.clone(), run.source.clone());
+            if self.picked(&mut rooms, &run.owner, &run.agent, at).await {
+                work.push(Work::Queued(run));
             }
-            taken.insert(run.agent.0.clone());
-            work.push(Work::Queued(run));
         }
         let now = k.now();
         for name in k.directory.owners() {
@@ -258,19 +276,43 @@ impl Scheduler {
                     .await
                     .unwrap_or_default();
                 for d in due {
-                    if !crate::core::deferred::item_id(&d.id)
-                        || taken.contains(&d.agent.0)
-                        || self.is_going(&d.agent.0)
-                        || k.places.free(k, &owner, &d.agent).await == 0
-                    {
+                    if !crate::core::deferred::item_id(&d.id) {
                         continue;
                     }
-                    taken.insert(d.agent.0.clone());
-                    work.push(Work::Due(owner.clone(), f, d));
+                    let at = (Some(f.id.to_string()), d.id.clone());
+                    if self.picked(&mut rooms, &owner, &d.agent, at).await {
+                        work.push(Work::Due(owner.clone(), f, d));
+                    }
                 }
             }
         }
         work
+    }
+
+    /// Whether a pass picks the piece of work `at` for `agent`: the
+    /// agent has a place free and no run for it. Picking takes the
+    /// place in `rooms`.
+    async fn picked(
+        &self,
+        rooms: &mut HashMap<String, Room>,
+        owner: &Owner,
+        agent: &AgentId,
+        at: (Option<String>, String),
+    ) -> bool {
+        let k = &self.kernel;
+        if !rooms.contains_key(&agent.0) {
+            let room = k.places.room(k, owner, agent).await;
+            rooms.insert(agent.0.clone(), room);
+        }
+        let Some(room) = rooms.get_mut(&agent.0) else {
+            return false;
+        };
+        if room.free == 0 || room.at.contains(&at) {
+            return false;
+        }
+        room.free -= 1;
+        room.at.insert(at);
+        true
     }
 
     /// The tools `run`'s source names for it (specs/104 FR-005), from the
@@ -320,11 +362,6 @@ impl Scheduler {
         Some(out)
     }
 
-    /// Whether the scheduler has a run of `agent` in progress.
-    fn is_going(&self, agent: &str) -> bool {
-        self.going.borrow().get(agent).is_some_and(|g| g.on)
-    }
-
     /// The follow-up runs waiting for their agent, oldest first.
     async fn queued(&self) -> Result<Vec<Run>, data::Error> {
         let mut conn = self.kernel.pool.sweep().await?;
@@ -359,10 +396,26 @@ impl Scheduler {
 
     // -- Starting a run -------------------------------------------------------
 
-    async fn start(&self, w: Work) {
+    /// Claims `w`'s run: in one transaction its agent's place is asked
+    /// for (`runs::slot`) and, given one, the run's row is in progress.
+    async fn claim(&self, w: Work) -> Claim {
         match w {
-            Work::Due(owner, f, due) => self.start_due(owner, f, due).await,
-            Work::Queued(run) => self.start_queued(run).await,
+            Work::Due(owner, f, due) => self.claim_due(owner, f, due).await,
+            Work::Queued(run) => self.claim_queued(run).await,
+        }
+    }
+
+    /// Does a claimed run to its end: a look or a turn.
+    pub(super) async fn run(&self, c: Claimed) {
+        match c {
+            Claimed::Due(run, due) => match due.look {
+                Some(look) => self.look(&run, look).await,
+                // Work done in sittings says what it has done on its
+                // own page: nothing else is carried from one sitting to
+                // the next (specs/093 FR-019, FR-054).
+                None => self.go(&run, due.words, due.request, String::new()).await,
+            },
+            Claimed::Queued(run) => self.run_queued(run).await,
         }
     }
 
@@ -378,7 +431,7 @@ impl Scheduler {
         })
     }
 
-    async fn start_due(&self, owner: Owner, f: &'static Feature, due: Due) {
+    async fn claim_due(&self, owner: Owner, f: &'static Feature, due: Due) -> Claim {
         let k = &self.kernel;
         let now = k.now();
         let allowed = self.may_run(&owner, &due.agent, Some(f.id));
@@ -420,22 +473,18 @@ impl Scheduler {
             })
             .await
         else {
-            return;
+            return Claim::NoPlace;
         };
-        let Some(run) = run else { return };
+        let Some(run) = run else {
+            return Claim::NoPlace;
+        };
         if !allowed {
             // L-RUN-043: never started; the source is told why.
-            return self
-                .finish(&run, End::Failed, Some(Why::AgentGone), "")
+            self.finish(&run, End::Failed, Some(Why::AgentGone), "")
                 .await;
+            return Claim::Ended;
         }
-        if let Some(look) = due.look {
-            return self.look(&run, look).await;
-        }
-        // Work done in sittings says what it has done on its own page:
-        // nothing else is carried from one sitting to the next
-        // (specs/093 FR-019, FR-054).
-        self.go(&run, due.words, due.request, String::new()).await;
+        Claim::Run(Claimed::Due(run, due))
     }
 
     /// A run with no model (specs/093 FR-025): its one call, made as
@@ -510,7 +559,7 @@ impl Scheduler {
         self.finish(run, end, None, "").await;
     }
 
-    async fn start_queued(&self, run: Run) {
+    async fn claim_queued(&self, run: Run) -> Claim {
         let k = &self.kernel;
         let now = k.now();
         let id = run.id;
@@ -521,11 +570,19 @@ impl Scheduler {
             })
             .await;
         if moved != Ok(true) {
-            return;
+            return Claim::NoPlace;
         }
-        let Ok(Some(run)) = k.run_by_id(&run.owner, id).await else {
-            return;
-        };
+        match k.run_by_id(&run.owner, id).await {
+            Ok(Some(run)) => Claim::Run(Claimed::Queued(run)),
+            // In progress with nobody to do it: as a restart finds one.
+            _ => Claim::NoPlace,
+        }
+    }
+
+    /// A claimed follow-up run: what it carries on from, then its look
+    /// or its turn.
+    async fn run_queued(&self, run: Run) {
+        let k = &self.kernel;
         let declared = k.runs_of(&run);
         if !self.may_run(&run.owner, &run.agent, run.feature.as_deref()) {
             return self
@@ -872,7 +929,7 @@ impl Scheduler {
         let k = &self.kernel;
         k.recover().await?;
         k.recover_deferred().await?;
-        let cut = k.recover_runs(false, None).await?;
+        let cut = k.recover_runs(None).await?;
         self.cut_off(&cut).await;
         Ok(cut.len())
     }
