@@ -33,8 +33,8 @@ then the core's tests and the test kit (US3), the paths and documents
 
 **Purpose**: what main does, kept to compare against
 
-- [X] T001 Record the baseline from main at ef9168b under `target/116/` as quickstart.md says: `features.main.json`, `schema.main.json`, `schema-tests.main.json`, `list.main.txt` (every test's name by crate), and the count of `.rs` files the principle checks read from `crates/sesh-gateway/src`
-- [X] T002 Put the move's script where other branches can use it, `/mnt/project-files/crate-move/crate_move.py` (research R2; outside the repository), with its rewrite-only mode, and note in it the commit it was written against
+- [x] T001 Record the baseline from main at ef9168b under `target/116/` as quickstart.md says: `features.main.json`, `schema.main.json`, `schema-tests.main.json`, `list.main.txt` (every test's name by crate), and the count of `.rs` files the principle checks read from `crates/sesh-gateway/src`
+- [x] T002 Put the move's script where other branches can use it, `/mnt/project-files/crate-move/crate_move.py` (research R2; outside the repository), with its rewrite-only mode, and note in it the commit it was written against
 
 ---
 
@@ -47,17 +47,17 @@ move that makes them pass. Every story needs both.
 
 ### Tests first
 
-- [X] T003 Write `a_feature_is_built_from_the_core_alone` and `the_core_is_built_from_no_feature` in `crates/sesh-cli/tests/principles.rs`, each over manifests read as TOML with a planted case that fails (contracts/layout.md); see both fail on main's layout (no `crates/features`)
-- [X] T004 Write `the_test_kit_is_switched_on_only_for_tests` in `crates/sesh-cli/tests/principles.rs` with planted cases (a `testing` in `[dependencies]`, a default, a feature crate whose `testing` does not pass the core's on, the list's crate missing one) (contracts/layout.md, contracts/test-kit.md); see it fail
-- [X] T005 Write `the_folders_the_workspace_and_the_list_name_the_same_features` in `crates/sesh-cli/tests/principles.rs` with planted cases (a folder not listed, a line with no folder, a package not named for its folder, a `lib.rs` without `#![forbid(unsafe_code)]`) (contracts/layout.md); see it fail
-- [X] T006 Write `the_checks_read_every_file_of_the_gateway` in `crates/sesh-cli/tests/principles.rs` (contracts/short-names.md): the readers return files from the core, every feature's folder, the list's crate and the program, and skip no `.rs` file but test code; see it fail
+- [x] T003 Write `a_feature_is_built_from_the_core_alone` and `the_core_is_built_from_no_feature` in `crates/sesh-cli/tests/principles.rs`, each over manifests read as TOML with a planted case that fails (contracts/layout.md); see both fail on main's layout (no `crates/features`)
+- [x] T004 Write `the_test_kit_is_switched_on_only_for_tests` in `crates/sesh-cli/tests/principles.rs` with planted cases (a `testing` in `[dependencies]`, a default, a feature crate whose `testing` does not pass the core's on, the list's crate missing one) (contracts/layout.md, contracts/test-kit.md); see it fail
+- [x] T005 Write `the_folders_the_workspace_and_the_list_name_the_same_features` in `crates/sesh-cli/tests/principles.rs` with planted cases (a folder not listed, a line with no folder, a package not named for its folder, a `lib.rs` without `#![forbid(unsafe_code)]`) (contracts/layout.md); see it fail
+- [x] T006 Write `the_checks_read_every_file_of_the_gateway` in `crates/sesh-cli/tests/principles.rs` (contracts/short-names.md): the readers return files from the core, every feature's folder, the list's crate and the program, and skip no `.rs` file but test code; see it fail
 
 ### The move
 
-- [X] T007 Run the script on the branch (research R2): the `git mv`s of `crates/sesh-gateway/src/core`, each `crates/sesh-gateway/src/features/<id>`, `src/features/mod.rs`, the assets, `examples/card-gallery.rs` and `tests/browser_chrome.rs` to their new places, and the path rewrites in the moved Rust files; then `cargo fmt --all`
-- [X] T008 Write the manifests: the root `Cargo.toml` (members `crates/features/*`, `crates/sesh-features`, `crates/sesh-gateway-core`; one `[workspace.dependencies]` line for each new crate), `crates/sesh-gateway-core/Cargo.toml` (with `[features] testing = []`), each `crates/features/<id>/Cargo.toml` (contracts/feature-crate.md), `crates/sesh-features/Cargo.toml`, `crates/sesh-gateway/Cargo.toml` (data-model.md "The crates"); update `Cargo.lock` for the new members only
-- [X] T009 Make the program build: `crates/sesh-gateway/src/lib.rs` names only `forward` and `proxy`; `main.rs` and `proxy.rs` name `sesh_gateway_core::…` and `sesh_features`; `#![forbid(unsafe_code)]` opens `crates/sesh-gateway-core/src/lib.rs`, `crates/sesh-features/src/lib.rs` and each `crates/features/<id>/src/lib.rs`; the paths of files built in (`core/cards/map.rs`, `core/cards/model/icon.rs`, `features/files/make/font.rs`) follow the assets; `cargo build --locked --workspace` passes
-- [X] T010 Prune each new manifest to what its crate's code names, with `RUSTFLAGS=-Wunused_crate_dependencies cargo check --workspace` read once (research R6); what only a crate's tests name goes under `[dev-dependencies]`
+- [x] T007 Run the script on the branch (research R2): the `git mv`s of `crates/sesh-gateway/src/core`, each `crates/sesh-gateway/src/features/<id>`, `src/features/mod.rs`, the assets, `examples/card-gallery.rs` and `tests/browser_chrome.rs` to their new places, and the path rewrites in the moved Rust files; then `cargo fmt --all`
+- [x] T008 Write the manifests: the root `Cargo.toml` (members `crates/features/*`, `crates/sesh-features`, `crates/sesh-gateway-core`; one `[workspace.dependencies]` line for each new crate), `crates/sesh-gateway-core/Cargo.toml` (with `[features] testing = []`), each `crates/features/<id>/Cargo.toml` (contracts/feature-crate.md), `crates/sesh-features/Cargo.toml`, `crates/sesh-gateway/Cargo.toml` (data-model.md "The crates"); update `Cargo.lock` for the new members only
+- [x] T009 Make the program build: `crates/sesh-gateway/src/lib.rs` names only `forward` and `proxy`; `main.rs` and `proxy.rs` name `sesh_gateway_core::…` and `sesh_features`; `#![forbid(unsafe_code)]` opens `crates/sesh-gateway-core/src/lib.rs`, `crates/sesh-features/src/lib.rs` and each `crates/features/<id>/src/lib.rs`; the paths of files built in (`core/cards/map.rs`, `core/cards/model/icon.rs`, `features/files/make/font.rs`) follow the assets; `cargo build --locked --workspace` passes
+- [x] T010 Prune each new manifest to what its crate's code names, with `RUSTFLAGS=-Wunused_crate_dependencies cargo check --workspace` read once (research R6); what only a crate's tests name goes under `[dev-dependencies]`
 
 **Checkpoint**: the programs build from the new crates; T003 and T005 pass; the tests do not build yet
 
@@ -83,8 +83,8 @@ move that makes them pass. Every story needs both.
 
 **Independent Test**: the three `diff`s of quickstart.md print nothing; the images build
 
-- [X] T014 [US2] Compare `sesh-gateway features`, `sesh-gateway schema` and the schema with the test features against T001's files: 0 bytes differ (FR-017, SC-002)
-- [ ] T015 [US2] Give the image's build every member's manifest: a manifests stage and placeholders beside every `Cargo.toml` in `deploy/sesh.Dockerfile` (research R9), the cargo command unchanged so `scripts/ci-binaries.sh` still reads it; `make images IMAGES="gateway stub"` builds and `docker run --rm sesh-gateway:dev features` prints T001's `features.main.json`
+- [x] T014 [US2] Compare `sesh-gateway features`, `sesh-gateway schema` and the schema with the test features against T001's files: 0 bytes differ (FR-017, SC-002)
+- [x] T015 [US2] Give the image's build every member's manifest: a manifests stage and placeholders beside every `Cargo.toml` in `deploy/sesh.Dockerfile` (research R9), the cargo command unchanged so `scripts/ci-binaries.sh` still reads it; `make images IMAGES="gateway stub"` builds and `docker run --rm sesh-gateway:dev features` prints T001's `features.main.json`
 - [x] T016 [US2] Check the move was a move where the runs group works: `git diff -M main -- crates/sesh-gateway-core/src/runs crates/sesh-gateway-core/src/relay crates/sesh-gateway-core/src/agents` shows only renamed files whose changed lines are rewritten paths, reformatted imports and (from story 3) tests taken out (FR-020); record the summary for the pull request
 
 **Checkpoint**: a gateway built from the branch is main's gateway
@@ -156,8 +156,8 @@ move that makes them pass. Every story needs both.
 - [x] T038 List every item of the core whose visibility or `cfg` condition differs from main (`git diff -M main -- crates/sesh-gateway-core | grep -E '^[-+].*(pub|cfg\()'`), each with the test in another crate that uses it; none is public in an ordinary build that was not public on main (FR-011, contracts/test-kit.md); the list goes in the pull request
 - [x] T039 `make check` passes here (fmt, clippy with `-D warnings`, every test, npm, vulnhunter, pinned skills, diagram, compose, the guards; cargo-deny in CI if it is not installed here)
 - [x] T040 `make screenshots-check`: no picture differs (FR-019, SC-003)
-- [ ] T041 Hand the script and a note on merging to the runs group's thread (research R10); open the draft pull request with "Choices for the owner" (the five clarifications, the seed's switch, the image's manifests stage, each with its alternatives), the evidence of T012, T014, T016, T036, T037 and T038, and what the folder store's branch, PR 226 and PR 266 do when they are next brought up to main
-- [ ] T042 Every check on the pull request's last commit passes in CI, each stack group and the card pictures included; a failure's cause is found, not only re-run (SC-008)
+- [x] T041 Hand the script and a note on merging to the runs group's thread (research R10); open the draft pull request with "Choices for the owner" (the five clarifications, the seed's switch, the image's manifests stage, each with its alternatives), the evidence of T012, T014, T016, T036, T037 and T038, and what the folder store's branch, PR 226 and PR 266 do when they are next brought up to main
+- [x] T042 Every check on the pull request's last commit passes in CI, each stack group and the card pictures included; a failure's cause is found, not only re-run (SC-008)
 
 ---
 
