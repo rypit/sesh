@@ -43,8 +43,9 @@ pub struct Ctx<'a> {
     pub mcp: &'a dyn Mcp,
     pub alias: &'a str,
     pub tools: &'a [Value],
-    /// The system prompt of a chat's run.
-    pub system: &'a str,
+    /// The gateway's own instructions, which close a chat's system
+    /// prompt after the identity block it hands over.
+    pub instructions: &'a str,
     pub approver: &'a Approver,
 }
 
@@ -188,36 +189,7 @@ fn of_a_job(system: &[String]) -> bool {
     })
 }
 
-/// A background run the gateway handed over: its number, its system
-/// messages and what it is asked.
-struct Handed {
-    run: i64,
-    system: Vec<String>,
-    asked: String,
-    /// The only tools the gateway named for the run, if it named any.
-    tools: Option<Vec<String>>,
-}
-
-fn handed(v: &Value) -> Option<Handed> {
-    let run = v["run"].as_i64()?;
-    let all = v["messages"].as_array().cloned().unwrap_or_default();
-    let text = |role: &str| -> Vec<String> {
-        all.iter()
-            .filter(|m| m["role"] == role)
-            .filter_map(|m| m["content"].as_str().map(str::to_string))
-            .collect()
-    };
-    Some(Handed {
-        run,
-        system: text("system"),
-        asked: text("user").pop().unwrap_or_default(),
-        tools: v["tools"].as_array().map(|a| {
-            a.iter()
-                .filter_map(|t| t.as_str().map(str::to_string))
-                .collect()
-        }),
-    })
-}
+use run_loop::handed;
 
 /// The steps of a job, as its rows have them.
 fn steps(job: &Value) -> Vec<StepSeen> {
@@ -284,23 +256,33 @@ fn chat_run(
     history: &[Value],
     limits: &Limits,
 ) -> Result<(Outcome, Vec<String>)> {
-    let (run, context) = start_chat(cx.http, cx.admin_token, message)?;
-    let prompt = run_loop::opened(Some(&run_loop::eval_now()), context.as_deref(), message);
+    let handed = start_chat(cx.http, cx.admin_token, message)?;
+    let system = handed.chat_system(cx.instructions);
+    // What the gateway says first (its notices) comes before what the
+    // chat app would send of the chat so far.
+    let mut before = handed.more();
+    before.extend(history.iter().cloned());
+    let prompt = handed.chat_prompt();
     let o = run_loop::run_with(
         cx.chat,
         cx.mcp,
         run_loop::Task {
             alias: cx.alias,
             tools: cx.tools,
-            system: cx.system,
-            history,
+            system: &system,
+            history: &before,
             prompt: &prompt,
         },
         limits,
         &run_loop::Hooks::default(),
     );
     settle(cx, "yes");
-    let shown = end_chat(cx.http, cx.admin_token, run)?;
+    let shown = end_chat(
+        cx.http,
+        cx.admin_token,
+        handed.run,
+        o.answer.as_deref().unwrap_or(""),
+    )?;
     let rests = shown
         .into_iter()
         .filter(|(feature, _)| feature == "job")
@@ -323,14 +305,14 @@ pub fn play(cx: &Ctx, task: &suite::Task, limits: &Limits, after: i64) -> Result
     // allow" on its ask.
     if let Some((tool, args)) = task.setup {
         let args: Value = serde_json::from_str(args).context("a setup's arguments are JSON")?;
-        let (run, _) = start_chat(cx.http, cx.admin_token, "")?;
+        let run = start_chat(cx.http, cx.admin_token, "")?.run;
         let action = if long.setup_always {
             "always_allow"
         } else {
             "yes"
         };
         let r = answering(cx, action, || cx.mcp.call_tool(tool, &args));
-        end_chat(cx.http, cx.admin_token, run)?;
+        end_chat(cx.http, cx.admin_token, run, "")?;
         match r {
             Ok(r) if !r.is_error => {}
             Ok(r) => bail!(
@@ -443,26 +425,12 @@ pub fn play(cx: &Ctx, task: &suite::Task, limits: &Limits, after: i64) -> Result
                 sum.seen.pages.push(h.asked.len());
                 // As the runtime does: the time and the notes leave the
                 // system text and open the page (specs/104 FR-007).
-                let starts = |m: &&String, p: &str| m.starts_with(p);
-                let now = h.system.iter().find(|m| starts(m, sesh_core::NOW_PREFIX));
-                let notes = h
-                    .system
-                    .iter()
-                    .find(|m| starts(m, sesh_core::CONTEXT_HEADER));
-                let more: Vec<Value> = h
-                    .system
-                    .iter()
-                    .skip(1)
-                    .filter(|m| {
-                        !starts(m, sesh_core::NOW_PREFIX) && !starts(m, sesh_core::CONTEXT_HEADER)
-                    })
-                    .map(|m| json!({"role": "system", "content": m}))
-                    .collect();
+                let more = h.more();
                 // The task's tag opens the person's words, as it opens a
                 // chat's prompt: a scripted model knows its task by it.
                 let prompt = run_loop::opened(
-                    now.map(String::as_str),
-                    notes.map(String::as_str),
+                    h.now(),
+                    h.context(),
                     &format!("[task:{}] {}", task.id, h.asked),
                 );
                 // Only the tools the gateway named for the step (FR-005).
@@ -485,7 +453,7 @@ pub fn play(cx: &Ctx, task: &suite::Task, limits: &Limits, after: i64) -> Result
                     run_loop::Task {
                         alias: cx.alias,
                         tools: &named,
-                        system: h.system.first().map(String::as_str).unwrap_or_default(),
+                        system: h.identity(),
                         history: &more,
                         prompt: &prompt,
                     },
@@ -632,8 +600,6 @@ mod tests {
         assert_eq!(h.system.len(), 2);
         assert!(h.asked.starts_with("# Job"));
         assert!(of_a_job(&h.system));
-        // A pass that started nothing.
-        assert!(handed(&json!({"run": null})).is_none());
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use super::*;
 use crate::core::cards::CORE;
 use crate::core::cards::model::render;
+use crate::core::runs::turn::DROPPED;
 use crate::core::seams::keys::Keys;
 use crate::core::seams::runtime::RUN_HEADER;
 use crate::core::testing::probe::PROBE;
@@ -46,10 +47,6 @@ enum Mode {
     /// (specs/090); streamed, or whole.
     Links,
     LinksWhole,
-    /// Streams an event that never ends, then goes on (#251).
-    Endless,
-    /// Streams a new choice in every event (#251).
-    Choices,
 }
 
 #[derive(Default)]
@@ -87,31 +84,13 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
                     s.headers.push(h.keys().map(|n| n.to_string()).collect());
                 }
                 if mode == Mode::Fail {
+                    // What the agent reached before it failed.
+                    k.contacts.note(&agent, Some("reached.example"));
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         [("content-type", "application/json")],
                         json!({"error": {"message": "boom", "detail": "secret stack"}}).to_string(),
                     );
-                }
-                if mode == Mode::Endless {
-                    let ev = |v: Value| format!("data: {v}\n\n");
-                    let said = |t: &str| ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": t}}]}));
-                    let mut out = said("Hel");
-                    out += "data: ";
-                    out += &"x".repeat(EVENT_MAX + 4096);
-                    out += "\n\n";
-                    out += &said("lo");
-                    out += "data: [DONE]\n\n";
-                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
-                }
-                if mode == Mode::Choices {
-                    let mut out = String::new();
-                    for i in 0..40 {
-                        let v = json!({"id": "c1", "choices": [{"index": i, "delta": {"content": format!("<{i}>"), "reasoning_content": format!("({i})")}}]});
-                        out += &format!("data: {v}\n\n");
-                    }
-                    out += "data: [DONE]\n\n";
-                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
                 }
                 if matches!(mode, Mode::Links | Mode::LinksWhole) {
                     let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
@@ -323,130 +302,37 @@ async fn the_model_list_answers_only_open_webuis_signed_header() {
 }
 
 #[test]
-fn the_request_loses_tools_files_and_cards_and_gets_the_gateways_blocks_first() {
+fn the_request_loses_tools_files_cards_and_answers() {
     // L-UNT-013, L-UNT-016, L-ISO-033, L-ISO-034, L-CNT-030, L-FIL-003,
-    // L-SEC-045, L-UNT-018
-    let out = forwarded_body(chat_body().to_string().as_bytes(), &["ID", "CTX"]).unwrap();
-    let v: Value = serde_json::from_slice(&out).unwrap();
+    // L-SEC-045, L-UNT-018. What the gateway says first is the turn's
+    // to add (`runs::turn::request`).
+    let (v, attached) = cleaned(chat_body().to_string().as_bytes()).unwrap();
+    assert!(attached, "an image and a file were taken out");
     for f in TOOL_FIELDS {
         assert!(v.get(f).is_none());
     }
     let m = v["messages"].as_array().unwrap();
-    assert_eq!(m[0], json!({"role": "system", "content": "ID"}));
-    assert_eq!(m[1], json!({"role": "system", "content": "CTX"}));
+    assert_eq!(m.len(), 3);
     assert!(
-        !out.windows(6).any(|w| w == b"s3cret"),
+        !v.to_string().contains("s3cret"),
         "no card reaches a runtime"
     );
     assert_eq!(
-        m[4]["content"],
+        m[2]["content"],
         json!([{"type": "text", "text": "show me"}])
     );
-    assert!(m[4].get("files").is_none());
-    let none = forwarded_body(br#"{"model": "a1"}"#, &["ID"]).unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&none).unwrap()["messages"],
-        json!([{"role": "system", "content": "ID"}])
-    );
-    assert!(forwarded_body(b"[1]", &["ID"]).is_none());
-    assert!(forwarded_body(b"nope", &["ID"]).is_none());
+    assert!(m[2].get("files").is_none());
+    // The chat app's other fields are untouched.
+    assert_eq!((&v["model"], &v["stream"]), (&json!(A1), &json!(true)));
+    let (none, attached) = cleaned(br#"{"model": "a1"}"#).unwrap();
+    assert_eq!(none, json!({"model": "a1"}));
+    assert!(!attached);
+    assert!(cleaned(b"[1]").is_none());
+    assert!(cleaned(b"nope").is_none());
     assert_eq!(
         latest_message(chat_body().to_string().as_bytes()),
         "show me"
     );
-    for (h, want) in [
-        (Some("abc-123"), Some("abc-123")),
-        (Some("temporary:1"), None),
-        (Some("../x"), None),
-        (Some("a b"), None),
-        (Some(""), None),
-        (None, None),
-    ] {
-        assert_eq!(stored_chat(h).as_deref(), want);
-    }
-    assert!(stored_chat(Some(&"a".repeat(65))).is_none());
-}
-
-#[test]
-fn events_are_split_whole_whatever_the_chunking() {
-    // L-OTH-027 (the relay's half)
-    let stream = b"data: {\"a\":1}\n\ndata: {\"b\":2}\r\n\r\n: keep\n\ndata: [DONE]\n\n";
-    for size in 1..stream.len() {
-        let mut e = Events::default();
-        let mut got: Vec<Vec<u8>> = vec![];
-        for chunk in stream.chunks(size) {
-            got.extend(e.push(chunk));
-        }
-        assert!(e.rest().is_empty());
-        assert_eq!(got.concat(), stream.to_vec(), "byte for byte");
-        assert_eq!(got.len(), 4);
-    }
-    let plain = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n";
-    let (out, kinds) = reply::reduce_event(plain);
-    assert!(kinds.is_empty());
-    assert_eq!(reply::delta_text(&out.unwrap()).as_deref(), Some("hi"));
-}
-
-#[test]
-fn an_event_or_a_stream_too_long_is_over_and_nothing_more_is_taken() {
-    // #251 (CWE-770): the runtime is untrusted, so what the relay keeps
-    // of its stream is bounded.
-    let mut e = Events::default();
-    assert_eq!(e.push(b"data: a\n\ndata: ").len(), 1);
-    let piece = vec![b'x'; 64 << 10];
-    for _ in 0..(EVENT_MAX / piece.len()) {
-        assert!(e.push(&piece).is_empty());
-    }
-    assert!(e.over(), "an event past its limit");
-    assert!(e.push(b"\n\ndata: b\n\n").is_empty(), "nothing more");
-    assert!(e.rest().is_empty(), "and nothing was kept");
-    // An event of an event's limit passes, with what follows it; one
-    // byte longer doesn't, though its end came in the same chunk, and
-    // what came before it does.
-    for (more, events, over) in [(0, 3, false), (1, 1, true)] {
-        let mut e = Events::default();
-        let mut big = b"data: a\n\n".to_vec();
-        big.resize(big.len() + EVENT_MAX - 2 + more, b'x');
-        big.extend_from_slice(b"\n\ndata: b\n\n");
-        assert_eq!(e.push(&big).len(), events);
-        assert_eq!(e.over(), over);
-    }
-    // Every event ends, and the stream is too long all the same.
-    let mut e = Events::default();
-    let mut ev = vec![b'x'; (1 << 20) - 2];
-    ev.extend_from_slice(b"\n\n");
-    for _ in 0..(STREAM_MAX >> 20) {
-        assert_eq!(e.push(&ev).len(), 1);
-    }
-    assert!(!e.over());
-    assert!(e.push(b"data: one more\n\n").is_empty());
-    assert!(e.over(), "a stream past its limit");
-}
-
-#[test]
-fn events_are_split_in_linear_time() {
-    // #251 (CWE-407): each byte is searched once for an event's end. An
-    // event that comes a few bytes at a time was searched whole again at
-    // every chunk, and a chunk of many events to its end for each. The
-    // limit is generous so a slow machine never fails it.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut e = Events::default();
-        let slow = vec![b'x'; EVENT_MAX - 16];
-        let mut got = 0;
-        for chunk in slow.chunks(7) {
-            got += e.push(chunk).len();
-        }
-        got += e.push(b"\r\n\r").len();
-        got += e.push(b"\n").len();
-        let many = b"\n\n".repeat(256 << 10);
-        got += e.push(&many).len();
-        let _ = tx.send((got, e.over(), e.rest().len()));
-    });
-    let got = rx
-        .recv_timeout(Duration::from_secs(20))
-        .expect("took too long: work that should be linear in the input");
-    assert_eq!(got, (1 + (256 << 10), false, 0));
 }
 
 #[test]
@@ -656,16 +542,41 @@ async fn a_failed_runtime_ends_the_run_and_only_its_message_passes() {
 }
 
 #[tokio::test]
-async fn a_reply_with_an_event_that_never_ends_is_cut_and_its_run_failed() {
-    // #251: what came before passes, nothing after does, the run ends
-    // failed and the cut is audited with no content.
+async fn a_chat_whose_runtime_fails_still_has_its_after_steps_run() {
+    // specs/114 FR-008, User Story 2 scenario 4: the steps after a turn
+    // run when the runtime refuses and when it can't be reached, as a
+    // background run's do. What marks them here: the row of the hosts
+    // the agent reached in the turn.
+    async fn egress(w: &World) -> usize {
+        w.db.audit_rows()
+            .await
+            .into_iter()
+            .filter(|r| r["action"] == "egress" && r["run"].as_i64() >= Some(1000))
+            .count()
+    }
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, _) = relay(&w, Mode::Endless, Duration::from_secs(1)).await;
+    let (base, _) = relay(&w, Mode::Fail, Duration::from_secs(1)).await;
+    let (s, _) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 500);
+    assert_eq!(egress(&w).await, 1);
+    // No runtime answers at all.
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let r = Relay::new(
+        w.kernel.clone(),
+        Arc::new(Runtimes::new(
+            &format!("{}/{{agent}}", crate::core::testing::world::CLOSED),
+            Arc::new(Keys::fixed(&[], &[])),
+        )),
+        SECRET.into(),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let app = router(Arc::new(r));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    w.kernel.contacts.note(A1, Some("reached.example"));
     let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 200);
-    assert!(body.len() < 64 << 10, "{} bytes", body.len());
-    assert_eq!(reply_text(&body), "Hel");
-    assert!(!body.contains("[DONE]"));
+    assert_eq!(s, 502, "{body}");
+    assert_eq!(egress(&w).await, 1);
     let ended =
         w.db.admin_rows("SELECT end_state FROM runs WHERE id >= 1000")
             .await;
@@ -673,29 +584,71 @@ async fn a_reply_with_an_event_that_never_ends_is_cut_and_its_run_failed() {
         ended[0].get::<_, Option<String>>("end_state").as_deref(),
         Some("failed")
     );
-    let rows = w.db.audit_rows().await;
-    let cut: Vec<&Value> = rows.iter().filter(|r| r["reason"] == TOO_LONG).collect();
-    assert_eq!(cut.len(), 1, "{rows:#?}");
-    assert_eq!(cut[0]["args"], json!({}));
 }
 
 #[tokio::test]
-async fn a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing() {
-    // #251: each choice's held text is kept until the reply ends, so a
-    // runtime that names a new one in every event is kept nothing for
-    // past the most a reply is checked for; what isn't checked never
-    // goes.
-    use crate::core::links::pages::CHOICES_MAX;
+async fn a_person_who_leaves_mid_reply_leaves_no_run_in_progress() {
+    // specs/114 User Story 5 scenario 4, FR-010: the run is ended, with
+    // the steps every turn ends with, though nobody reads the reply.
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, _) = relay(&w, Mode::Choices, Duration::from_secs(1)).await;
-    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 200);
-    for i in 0..40 {
-        let said = body.contains(&format!("<{i}>")) && body.contains(&format!("({i})"));
-        let unsaid = !body.contains(&format!("<{i}>")) && !body.contains(&format!("({i})"));
-        assert!(if i < CHOICES_MAX { said } else { unsaid }, "{i}: {body}");
+    // A runtime that never stops talking.
+    let app = Router::new().route(
+        "/{agent}/v1/chat/completions",
+        post(|| async {
+            let words = futures_util::stream::unfold(0u32, |n| async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                let v = json!({"choices": [{"index": 0, "delta": {"content": format!("w{n} ")}}]});
+                Some((
+                    Ok::<_, std::io::Error>(Bytes::from(format!("data: {v}\n\n"))),
+                    n + 1,
+                ))
+            });
+            (
+                [("content-type", "text/event-stream")],
+                Body::from_stream(words),
+            )
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rt = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let r = Relay::new(
+        w.kernel.clone(),
+        Arc::new(Runtimes::new(
+            &format!("{rt}/{{agent}}"),
+            Arc::new(Keys::fixed(&[], &[])),
+        )),
+        SECRET.into(),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let app = router(Arc::new(r));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut resp = http
+        .post(format!("{base}/agent/{A1}/v1/chat/completions"))
+        .bearer_auth("runtime-key")
+        .header(USER_HEADER, jwt("webui-ana", SECRET, START + 300, "HS256"))
+        .json(&chat_body())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let first = resp.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("w0"));
+    assert_eq!(new_runs(&w).await[0].0, "running");
+    // The person closes the chat.
+    drop(resp);
+    drop(http);
+    let mut state = new_runs(&w).await[0].0.clone();
+    for _ in 0..150 {
+        if state == "ended" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        state = new_runs(&w).await[0].0.clone();
     }
-    assert!(body.contains("[DONE]"));
+    assert_eq!(state, "ended", "the run is still in progress");
 }
 
 #[tokio::test]
@@ -934,177 +887,11 @@ async fn a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_pa
 // ---------------------------------------------------------------------------
 // A chat's notices (specs/111)
 
-/// The notices' heading, as `contracts/chat-request.md` has it.
-const NOTICES: &str = "Notices from the gateway:";
-
-/// The gateway's blocks of a request: every system message before the
-/// chat app's first message.
-fn gateway_blocks(body: &Value) -> Vec<String> {
-    body["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .take_while(|m| m["content"] != "You are Robin, says the chat app.")
-        .map(|m| {
-            assert_eq!(m["role"], "system", "{m}");
-            m["content"].as_str().unwrap().to_string()
-        })
-        .collect()
-}
-
-/// A chat with `agent` as `account`, as `send` is for a1.
-async fn send_to(base: &str, agent: &str, account: &str, body: Value) -> (u16, String) {
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let resp = http
-        .post(format!("{base}/agent/{agent}/v1/chat/completions"))
-        .bearer_auth("runtime-key")
-        .header(USER_HEADER, jwt(account, SECRET, START + 300, "HS256"))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    (resp.status().as_u16(), resp.text().await.unwrap())
-}
-
 #[tokio::test]
-async fn a_chat_tells_its_agent_what_came_of_an_ask_once_before_what_the_chat_app_sent() {
-    // specs/111 User Story 1; FR-001 to FR-004, FR-007, FR-008.
-    use crate::core::kernel::Answer;
-    use crate::core::testing::world::B1;
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    w.kernel
-        .act(
-            &w.operator("ana").await,
-            "probe",
-            "add",
-            json!({"text": "milk"}),
-        )
-        .await
-        .unwrap();
-    let ana = Owner("ana".into());
-    // Two asks of a1's: the first declined, the second approved and done.
-    let mut asks = vec![];
-    for (action, args) in [
-        ("remove", json!({"text": "milk"})),
-        ("send", json!({"url": "https://shop.example/", "text": "t"})),
-    ] {
-        let o = w
-            .kernel
-            .act(&w.agent("a1", 1), "probe", action, args)
-            .await
-            .unwrap();
-        asks.push(o.result["ask"].as_str().unwrap().to_string());
-    }
-    w.kernel.answer(&asks[0], &ana, Answer::No).await.unwrap();
-    w.kernel.answer(&asks[1], &ana, Answer::Yes).await.unwrap();
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
-    // A chat that is refused takes nothing, and another person's chat
-    // with their own agent hears nothing of it.
-    assert_eq!(
-        send(&base, Some("webui-ben"), None, chat_body()).await.0,
-        403
-    );
-    let (s, out) = send_to(&base, B1, "webui-ben", chat_body()).await;
-    assert_eq!(s, 200, "{out}");
-    let bens = gateway_blocks(&seen.lock().unwrap().bodies[0]);
-    assert!(bens.iter().all(|b| !b.contains(NOTICES)), "{bens:?}");
-    // The owner's next message: the agent is told first, in the
-    // gateway's words, oldest first.
-    let (s, out) = send(&base, Some("webui-ana"), Some("c1"), chat_body()).await;
-    assert_eq!(s, 200, "{out}");
-    let blocks = gateway_blocks(&seen.lock().unwrap().bodies[1]);
-    let told = format!(
-        "{NOTICES}\n- Your owner declined probe.remove; don't retry it.\n\
-         - Your owner approved probe.send, and it was done."
-    );
-    let at = blocks
-        .iter()
-        .position(|b| b.starts_with(NOTICES))
-        .unwrap_or_else(|| panic!("no message holds the gateway's notices: {blocks:?}"));
-    assert_eq!(blocks[at], told);
-    // Letter for letter what a background run is sent for the same
-    // notices (FR-003, SC-002).
-    use crate::core::cards::model::words::Slot;
-    use crate::core::declare::Words;
-    use crate::core::effects::words::{DENIED, DONE};
-    let name = |f, a| vec![Slot::Words(Words::new(f)), Slot::Words(Words::new(a))];
-    let run = crate::core::runs::scheduler::RunRequest {
-        run: RunId(1),
-        owner: ana.clone(),
-        agent: AgentId(A1.into()),
-        identity: String::new(),
-        words: Words::new("Carry on."),
-        request: String::new(),
-        so_far: String::new(),
-        notices: vec![
-            Words::fill(DENIED, name("probe", "remove")),
-            Words::fill(DONE, name("probe", "send")),
-        ],
-        context: String::new(),
-        tools: None,
-        now: String::new(),
-    };
-    let sent = crate::core::seams::runtime::run_messages(&run);
-    assert!(
-        sent.as_array()
-            .unwrap()
-            .contains(&json!({"role": "system", "content": told})),
-        "{sent}"
-    );
-    // After the gateway's other blocks, before anything the chat app sent.
-    assert!(blocks[1].starts_with(sesh_core::NOW_PREFIX), "{blocks:?}");
-    assert!(
-        blocks[2].starts_with(sesh_core::CONTEXT_HEADER),
-        "{blocks:?}"
-    );
-    assert_eq!((at, blocks.len()), (3, 4), "{blocks:?}");
-    // Once: the next message carries none, and nothing waits.
-    let (s, _) = send(&base, Some("webui-ana"), Some("c1"), chat_body()).await;
-    assert_eq!(s, 200);
-    let again = gateway_blocks(&seen.lock().unwrap().bodies[2]);
-    assert!(again.iter().all(|b| !b.contains(NOTICES)), "{again:?}");
-    assert!(w.kernel.notices(&ana, &AgentId(A1.into())).await.is_empty());
-}
-
-#[tokio::test]
-async fn a_chat_tells_its_agent_of_an_unknown_change_and_a_session_given_back() {
-    // specs/111 User Story 2; constitution XI (the agent is told).
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    w.db.admin(&format!(
-        "INSERT INTO operations (owner, agent, run, feature, action, digest, state, started_at) \
-         VALUES ('ana', '{A1}', 1, 'probe', 'add', 'd1', 'started', {START})"
-    ))
-    .await;
-    w.kernel.recover().await.unwrap();
-    w.kernel.session_given_back(&AgentId(A1.into()), "probe");
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
-    let (s, out) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 200, "{out}");
-    let blocks = gateway_blocks(&seen.lock().unwrap().bodies[0]);
-    assert_eq!(
-        blocks.last().map(String::as_str),
-        Some(
-            format!(
-                "{NOTICES}\n- Whether your probe.add was made is unknown: it was cut off. \
-                 Check before you try it again.\n\
-                 - Your owner took over the probe session and has given it back. \
-                 Look again before you carry on."
-            )
-            .as_str()
-        ),
-        "{blocks:?}"
-    );
-    assert_eq!(
-        blocks.iter().filter(|b| b.contains(NOTICES)).count(),
-        1,
-        "{blocks:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_chat_with_nothing_to_tell_sends_what_it_sent_before() {
-    // specs/111 User Story 3; FR-005, SC-003: the request is the one made
-    // from the identity, the time and the context, and nothing else.
+async fn the_runtime_is_sent_the_gateways_lines_then_the_cleaned_request() {
+    // specs/111 User Story 3 (FR-005, SC-003), specs/114 FR-002: with
+    // nothing to tell, the request is the chat app's, cleaned, with who
+    // is talking, the time and the context first, and nothing else.
     use crate::core::directory::Directory;
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
     w.kernel
@@ -1129,10 +916,8 @@ async fn a_chat_with_nothing_to_tell_sends_what_it_sent_before() {
     );
     let context = got["messages"][2]["content"].as_str().unwrap().to_string();
     assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
-    let want = forwarded_body(
-        chat_body().to_string().as_bytes(),
-        &[identity.as_str(), now.as_str(), context.as_str()],
-    )
-    .unwrap();
-    assert_eq!(got, serde_json::from_slice::<Value>(&want).unwrap());
+    let (mut want, _) = cleaned(chat_body().to_string().as_bytes()).unwrap();
+    let first = [identity, now, context].map(|b| json!({"role": "system", "content": b}));
+    want["messages"].as_array_mut().unwrap().splice(0..0, first);
+    assert_eq!(got, want);
 }

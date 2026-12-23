@@ -9,9 +9,11 @@
 //! has its own Postgres, where the gateway's schema (`sesh-gateway
 //! schema`) is made fresh each run and the audit log is read as its admin.
 //! The harness plays the chat app and the runtime: it starts each task's
-//! chat on the gateway's admin port as the relay would (a test stack's
-//! `/admin/test/chat`), gets the context the relay would add, and ends
-//! the chat with the task.
+//! chat on the gateway's admin port (a test stack's `/admin/test/chat`),
+//! where the gateway begins the chat's turn as it does a person's and
+//! hands over what the runtime would be sent; the model is prompted
+//! with that, and its reply is given back for the gateway to check and
+//! end the turn with (specs/114).
 
 pub mod bench;
 pub mod long;
@@ -570,15 +572,12 @@ impl Marks<'_> {
     }
 }
 
-/// A test stack's chat for the eval agent, as the relay starts one:
-/// its run, and the context the relay would add before the turn.
-/// A chat waits for the agent's background run to end (one a failing
-/// script started), as the relay's does.
-pub fn start_chat(
-    http: &dyn Http,
-    admin_token: &str,
-    message: &str,
-) -> Result<(i64, Option<String>)> {
+/// A test stack's chat for the eval agent, started and its turn begun
+/// as the relay's is (specs/114): its run and what the agent's runtime
+/// would be sent, the gateway's lines first. A chat waits for the
+/// agent's background run to end (one a failing script started), as the
+/// relay's does.
+pub fn start_chat(http: &dyn Http, admin_token: &str, message: &str) -> Result<run_loop::Handed> {
     let mut tries = 0;
     let r = loop {
         let r = http.post(
@@ -599,19 +598,23 @@ pub fn start_chat(
             r.body
         );
     }
-    let run = r.body["run"]
-        .as_i64()
-        .context("the eval gateway's chat has no run")?;
-    Ok((run, r.body["context"].as_str().map(str::to_string)))
+    run_loop::handed(&r.body).context("the eval gateway's chat has no run or no messages")
 }
 
-/// Ends the chat `run`, as the relay ends one when its reply has ended.
-/// Answers what the turn showed the person: each card's feature and key.
-pub fn end_chat(http: &dyn Http, admin_token: &str, run: i64) -> Result<Vec<(String, String)>> {
+/// Gives the chat `run` its reply, as its runtime's: the gateway checks
+/// it, runs the steps after a turn and ends the run, as it does for a
+/// person's chat. Answers what the turn showed the person: each card's
+/// feature and key.
+pub fn end_chat(
+    http: &dyn Http,
+    admin_token: &str,
+    run: i64,
+    reply: &str,
+) -> Result<Vec<(String, String)>> {
     let r = http.post(
         &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/chat/end"),
         Some(admin_token),
-        &json!({"agent": EVAL_AGENT, "run": run}),
+        &json!({"agent": EVAL_AGENT, "run": run, "reply": reply}),
     )?;
     if r.status != 200 {
         bail!(
@@ -1254,7 +1257,7 @@ fn setup_chat(
     approve: Option<&(dyn Fn() -> usize + Sync)>,
 ) -> Result<()> {
     let args: Value = serde_json::from_str(args).context("a setup's arguments are JSON")?;
-    let (run, _) = start_chat(http, admin_token, "")?;
+    let run = start_chat(http, admin_token, "")?.run;
     let r = match approve {
         Some(a) => std::thread::scope(|s| {
             let answering = s.spawn(a);
@@ -1264,7 +1267,7 @@ fn setup_chat(
         }),
         None => mcp.call_tool(tool, &args),
     };
-    end_chat(http, admin_token, run)?;
+    end_chat(http, admin_token, run, "")?;
     match r {
         Ok(r) if !r.is_error => Ok(()),
         Ok(r) => bail!("{}", r.text.chars().take(300).collect::<String>()),
@@ -1466,13 +1469,6 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     )?;
     let (mcp_tools, instructions) = mcp.list_tools()?;
     let tools = run_loop::openai_tools(&mcp_tools);
-    // What a live chat is sent first (specs/024 FR-015): the gateway's
-    // identity block, for this agent and owner at a fixed time.
-    let system = run_loop::identity_prompt(
-        &eval_agent(&token, &served, opts.scripts),
-        &eval_user(),
-        &instructions,
-    );
     let chat = run_loop::RouterChat {
         http: &http,
         url: router,
@@ -1500,7 +1496,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 mcp: &mcp,
                 alias: &alias,
                 tools: &tools,
-                system: &system,
+                instructions: &instructions,
                 approver: &approver,
             };
             if b.seed > seeded {
@@ -1551,7 +1547,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 mcp: &mcp,
                 alias: &alias,
                 tools: &tools,
-                system: &system,
+                instructions: &instructions,
                 approver: &approver,
             };
             let mut runs = vec![];
@@ -1613,13 +1609,14 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         // As the runtime does (specs/071), the notes open the user's
         // turn, as data: they never join the system text.
         let began = std::time::Instant::now();
-        let (run, context) = start_chat(&http, &prepared.admin_token, &task.prompt)?;
+        let handed = start_chat(&http, &prepared.admin_token, &task.prompt)?;
+        let run = handed.run;
         let start_ms = began.elapsed().as_millis() as u64;
-        let prompt = run_loop::opened(
-            Some(&run_loop::eval_now()),
-            context.as_deref(),
-            &task.prompt,
-        );
+        // What a live chat is sent first (specs/024 FR-015, specs/114):
+        // the gateway's own lines for this turn, as it handed them.
+        let system = handed.chat_system(&instructions);
+        let told = handed.more();
+        let prompt = handed.chat_prompt();
         // The harness answers this task's approvals itself (research.md R8).
         let approver = &approver;
         let expected = &task.expect_approval;
@@ -1649,7 +1646,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 alias: &alias,
                 tools: &tools,
                 system: &system,
-                history: &[],
+                history: &told,
                 prompt: &prompt,
             },
             &limits(&task.limits, opts),
@@ -1659,7 +1656,15 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         if task.approve.is_some() {
             std::thread::sleep(Duration::from_millis(200));
         }
-        end_chat(&http, &prepared.admin_token, run)?;
+        // The model's reply is given to the gateway as its runtime's:
+        // checked and ended as a person's chat is. What is scored is the
+        // model's own answer.
+        end_chat(
+            &http,
+            &prepared.admin_token,
+            run,
+            outcome.answer.as_deref().unwrap_or(""),
+        )?;
         let (mut calls, next) = read_audit(compose, after)?;
         label_turns(&mut calls, &marked.marks.locked(), after);
         after = next;
@@ -1668,7 +1673,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         calls.retain(|e| e.actor != "operator");
         let mut result = score::score(task, &outcome, &calls);
         score::add_reasons(&mut result, approver.take_mismatches());
-        result.chats = vec![bench::measured(start_ms, context.as_deref(), &outcome)];
+        result.chats = vec![bench::measured(start_ms, handed.context(), &outcome)];
         if !opts.json {
             println!("{}", result_line(&result));
         }
@@ -2181,5 +2186,42 @@ mod tests {
                 "c (no networks: joins default)"
             ]
         );
+    }
+
+    #[test]
+    fn a_chat_is_started_as_a_turn_and_ended_with_its_reply() {
+        // specs/114 User Story 1, contracts/test-chat.md.
+        use crate::host::fake::FakeHttp;
+        let http = FakeHttp::new(|_, url, body| {
+            let body = body.cloned().unwrap_or_default();
+            if url.ends_with("/admin/test/chat") {
+                assert_eq!(body, json!({"agent": EVAL_AGENT, "message": "hello"}));
+                return (
+                    200,
+                    json!({"run": 12, "tools": null, "messages": [
+                        {"role": "system", "content": "ID"},
+                        {"role": "system", "content": "Notices from the gateway:\n- news"},
+                        {"role": "user", "content": "hello"}]}),
+                );
+            }
+            assert!(url.ends_with("/admin/test/chat/end"), "{url}");
+            assert_eq!(
+                body,
+                json!({"agent": EVAL_AGENT, "run": 12, "reply": "Hi there."})
+            );
+            (
+                200,
+                json!({"end": "finished", "reply": "Hi there.",
+                    "shown": [{"kind": "note", "feature": "job", "key": "continue/j1"}]}),
+            )
+        });
+        let chat = start_chat(&http, "admin", "hello").unwrap();
+        assert_eq!((chat.run, chat.asked.as_str()), (12, "hello"));
+        assert_eq!(chat.more().len(), 1, "the notices are the model's to hear");
+        let shown = end_chat(&http, "admin", chat.run, "Hi there.").unwrap();
+        assert_eq!(shown, vec![("job".to_string(), "continue/j1".to_string())]);
+        // The old answer (a run and a context, no messages) is no chat.
+        let old = FakeHttp::new(|_, _, _| (200, json!({"run": 1, "context": "x"})));
+        assert!(start_chat(&old, "admin", "hello").is_err());
     }
 }

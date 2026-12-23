@@ -64,10 +64,18 @@ sesh is developed spec-first. Before changing anything:
   rows through `Audit::step` and is not made without the first, while a
   row nothing waits on goes through `Audit::note`. No audit write's
   failure is discarded.
-- A reply's links pass `core/links` on every way to the chat (the
-  relay, streamed or whole, and a background run's post): an address
-  sesh didn't see that turn becomes a link to its outside link page.
-  Nothing sends an address anywhere to be checked (ADR 0086).
+- A reply's links pass `core/links` in the turn (`core/runs/turn/`),
+  which every way to the chat goes through (a chat's reply, streamed or
+  whole, and a background run's post): an address sesh didn't see that
+  turn becomes a link to its outside link page. Nothing sends an address
+  anywhere to be checked (ADR 0086).
+- A turn is put together only in `core/runs/turn/` (ADR 0109): what the
+  gateway says first (who is talking, the time, the context, the
+  notices), asking the runtime, reducing and checking its reply, the
+  steps after it. A chat, a background run and the test stack's chat
+  differ only in what they hand it. A run is ended, and what it read
+  forgotten, only in `core/runs/ending.rs`
+  (`a_turn_is_put_together_in_one_place`, `principles.rs`).
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs` or one core seam, and its OAuth endpoints only
   by `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
@@ -193,8 +201,14 @@ forced row-level security (`core/data.rs`). Beside it: runs and the
 scheduler (`core/runs/`; a chat, a schedule, a job or an answer starts
 a run, one background run at a time for each agent and never during a
 chat's: a chat makes its agent's background run make way, and the
-scheduler waits on no run; ADR 0100), the
-chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
+scheduler waits on no run; ADR 0100; the scheduler keeps only what is a
+background run's: its time limit, making way, a job's list, which end
+its record means), the turn (`core/runs/turn/`: every request to an
+agent's runtime, from the gateway's opening lines to the steps after
+the reply, with the reply given as checked pieces; ADR 0109) and the
+one place a run ends (`core/runs/ending.rs`), the
+chat relay (`core/relay/`: only Open WebUI's side of a chat: who is
+signed in, an ask's answer, the cards under a reply, files), the agent's surface (`core/agents/`: one MCP tool
 per offered action, named `<feature>_<action>`, and, for an agent
 granted scripts, `execute` and the executor's `/call`; ADR 0044),
 the gate every result passes on its way to the agent
