@@ -615,7 +615,7 @@ impl Stack {
         let (st, v) = self.admin_call(
             "POST",
             "/admin/test/chat/end",
-            Some(json!({"agent": agent, "run": run})),
+            Some(json!({"agent": agent, "run": run, "reply": ""})),
         );
         assert_eq!(st, 200, "ending the test chat's run: {v}");
         out

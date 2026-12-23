@@ -70,17 +70,93 @@ pub fn openai_tools(mcp_tools: &[Value]) -> Vec<Value> {
 /// 1 December 2026, 13:05 UTC, so `what-day` has one right answer.
 pub const EVAL_NOW: u64 = 1_796_130_300;
 
-/// The system prompt as a live chat gets it (specs/024 FR-015): the
-/// gateway's identity block for the eval's agent and owner, then the
-/// gateway's own instructions and the line on tool results. It holds no
-/// time: [`opened`] puts the time in the user's turn (specs/104 FR-007).
-pub fn identity_prompt(
-    agent: &sesh_core::Agent,
-    owner: &sesh_core::User,
-    instructions: &str,
-) -> String {
-    let block = sesh_core::identity::block(agent, owner, sesh_core::identity::Kind::Chat);
-    format!("{block}\n\n{}", system_prompt(instructions))
+/// A turn the gateway handed over (a test stack's `/admin/test/chat`
+/// and `/admin/test/run`; specs/114): its run, the system messages the
+/// gateway says first, in its order, and what is asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handed {
+    pub run: i64,
+    pub system: Vec<String>,
+    pub asked: String,
+    /// The only tools the gateway named for the run, if it named any.
+    pub tools: Option<Vec<String>>,
+}
+
+/// Reads a handed turn; none for a pass that started nothing, or an
+/// answer with no messages.
+pub fn handed(v: &Value) -> Option<Handed> {
+    let run = v["run"].as_i64()?;
+    let all = v["messages"].as_array()?;
+    let text = |role: &str| -> Vec<String> {
+        all.iter()
+            .filter(|m| m["role"] == role)
+            .filter_map(|m| m["content"].as_str().map(str::to_string))
+            .collect()
+    };
+    Some(Handed {
+        run,
+        system: text("system"),
+        asked: text("user").pop().unwrap_or_default(),
+        tools: v["tools"].as_array().map(|a| {
+            a.iter()
+                .filter_map(|t| t.as_str().map(str::to_string))
+                .collect()
+        }),
+    })
+}
+
+impl Handed {
+    /// Who is talking: the gateway's identity block, always first.
+    pub fn identity(&self) -> &str {
+        self.system.first().map(String::as_str).unwrap_or_default()
+    }
+
+    fn starting(&self, prefix: &str) -> Option<&str> {
+        self.system
+            .iter()
+            .skip(1)
+            .find(|m| m.starts_with(prefix))
+            .map(String::as_str)
+    }
+
+    /// The gateway's line with the time.
+    pub fn now(&self) -> Option<&str> {
+        self.starting(sesh_core::NOW_PREFIX)
+    }
+
+    /// The features' notes for the turn.
+    pub fn context(&self) -> Option<&str> {
+        self.starting(sesh_core::CONTEXT_HEADER)
+    }
+
+    /// What else the gateway says first (a background run's words, the
+    /// notices), as the system messages they are. As the runtime does,
+    /// the time and the notes leave the system text and open the
+    /// person's turn (specs/104 FR-007).
+    pub fn more(&self) -> Vec<Value> {
+        self.system
+            .iter()
+            .skip(1)
+            .filter(|m| {
+                !m.starts_with(sesh_core::NOW_PREFIX) && !m.starts_with(sesh_core::CONTEXT_HEADER)
+            })
+            .map(|m| json!({"role": "system", "content": m}))
+            .collect()
+    }
+
+    /// The system prompt as a live chat gets it (specs/024 FR-015): the
+    /// gateway's identity block, as it handed it, then the gateway's
+    /// own instructions and the line on tool results. It holds no time.
+    pub fn chat_system(&self, instructions: &str) -> String {
+        format!("{}\n\n{}", self.identity(), system_prompt(instructions))
+    }
+
+    /// The person's turn as a chat's model gets it: the eval's fixed
+    /// time ([`eval_now`]) in place of the gateway's line, so `what-day`
+    /// has one right answer; then the notes, then the words.
+    pub fn chat_prompt(&self) -> String {
+        opened(Some(&eval_now()), self.context(), &self.asked)
+    }
 }
 
 /// The line with the time an eval's chat is told: [`EVAL_NOW`], in UTC.
@@ -661,37 +737,62 @@ mod tests {
     }
 
     #[test]
-    fn the_evals_prompt_is_the_gateways_block_then_its_own_lines() {
-        // specs/024 FR-015.
-        let agent = sesh_core::Agent {
-            id: "eval".into(),
-            name: "sesh".into(),
-            token_sha256: "0".repeat(64),
-            features: vec!["memory".into(), "search".into()],
-            owner: "sam".into(),
-            runtime: None,
-            scripts: false,
-            persona: None,
-        };
-        let sam = sesh_core::User {
-            name: "sam".into(),
-            topic: "t".into(),
-            email: None,
-            webui_id: None,
-            language: None,
-            units: None,
-            dates: None,
-        };
-        let p = identity_prompt(&agent, &sam, "Use search and describe.");
-        assert!(p.starts_with("You are sesh, a personal assistant running in sesh. You work for sam, and only for sam.\n"));
-        // The time opens the user's turn, never the system text.
-        assert!(!p.contains("Now: "), "{p}");
+    fn the_time_opens_the_users_turn_never_the_system_text() {
+        // specs/024 FR-015, specs/104 FR-007.
         assert_eq!(
             opened(Some(&eval_now()), Some("NOTES"), "[task:what-day] go"),
             "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).\n\nNOTES\n\n[task:what-day] go"
         );
         assert_eq!(opened(None, None, "hi"), "hi");
-        assert!(p.contains("This is a live chat with sam."));
-        assert!(p.ends_with(&system_prompt("Use search and describe.")));
+        assert!(!system_prompt("Use search and describe.").contains("Now: "));
+    }
+
+    #[test]
+    fn a_handed_chat_is_read_into_the_prompt_a_chats_model_gets() {
+        // specs/114 User Story 1: what the gateway's turn would send a
+        // runtime is what the eval's model is prompted with, but for the
+        // eval's fixed time (specs/024 R8).
+        let context = format!("{}\n[memory]\nNOTES", sesh_core::CONTEXT_HEADER);
+        let v = json!({"run": 9, "tools": null, "messages": [
+            {"role": "system", "content": "You are sesh. IDENTITY"},
+            {"role": "system", "content": format!("{}Friday 4 December 2026.", sesh_core::NOW_PREFIX)},
+            {"role": "system", "content": context},
+            {"role": "system", "content": "Notices from the gateway:\n- Your owner declined x.y; don't retry it."},
+            {"role": "user", "content": "[task:what-day] go"},
+        ]});
+        let h = handed(&v).unwrap();
+        assert_eq!((h.run, h.asked.as_str()), (9, "[task:what-day] go"));
+        assert_eq!(h.identity(), "You are sesh. IDENTITY");
+        assert!(h.now().is_some_and(|n| n.contains("Friday")));
+        assert_eq!(h.context(), Some(context.as_str()));
+        // The system text: the gateway's block, then its own lines.
+        assert_eq!(
+            h.chat_system("Use search."),
+            format!("You are sesh. IDENTITY\n\n{}", system_prompt("Use search."))
+        );
+        // What else the gateway says first stays a system message.
+        assert_eq!(
+            h.more(),
+            vec![json!({"role": "system",
+                "content": "Notices from the gateway:\n- Your owner declined x.y; don't retry it."})]
+        );
+        // The person's turn: the eval's time in place of the gateway's
+        // line, then the notes, then the words.
+        let p = h.chat_prompt();
+        assert_eq!(
+            p,
+            opened(Some(&eval_now()), Some(&context), "[task:what-day] go")
+        );
+        assert!(
+            p.starts_with("Now: Tuesday 1 December 2026") && !p.contains("Friday"),
+            "{p}"
+        );
+        // A chat with nothing to tell and no notes.
+        let bare = handed(&json!({"run": 3, "messages": [
+            {"role": "system", "content": "ID"}, {"role": "user", "content": ""}]}))
+        .unwrap();
+        assert_eq!((bare.context(), bare.more().len()), (None, 0));
+        // A pass that started nothing.
+        assert!(handed(&json!({"run": null})).is_none());
     }
 }
