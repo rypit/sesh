@@ -31,8 +31,8 @@ the eval (US1).
 
 **Purpose**: a green start, and the decision written down
 
-- [ ] T001 Start the tests' Postgres (`make test-db`) and run `cargo test -p sesh-gateway --lib relay`, `--lib runs`, `--lib seams::runtime`, `--lib commands`, `--lib links` and `cargo test -p sesh-cli --test principles --test specs` on the branch as it is; note the counts in the pull request's notes, and the lines of `core/relay/mod.rs` and `core/runs/scheduler.rs` before their tests (SC-007)
-- [ ] T002 Write ADR 0109 in `docs/decisions/0109-one-turn.md` (Status Proposed; Feature `specs/114-one-turn-module`; amends ADR 0043 d6 and d7, ADR 0086, ADR 0089 d12): the turn module, the one seam method, one link check, the after-steps and the reply's audit for every turn, one ending, the test stack's chat as a turn, and the choices left for the owner; add its line to `docs/decisions/README.md`
+- [x] T001 Start the tests' Postgres (`make test-db`) and run `cargo test -p sesh-gateway --lib relay`, `--lib runs`, `--lib seams::runtime`, `--lib commands`, `--lib links` and `cargo test -p sesh-cli --test principles --test specs` on the branch as it is; note the counts in the pull request's notes, and the lines of `core/relay/mod.rs` and `core/runs/scheduler.rs` before their tests (SC-007)
+- [x] T002 Write ADR 0109 in `docs/decisions/0109-one-turn.md` (Status Proposed; Feature `specs/114-one-turn-module`; amends ADR 0043 d6 and d7, ADR 0086, ADR 0089 d12): the turn module, the one seam method, one link check, the after-steps and the reply's audit for every turn, one ending, the test stack's chat as a turn, and the choices left for the owner; add its line to `docs/decisions/README.md`
 
 ---
 
