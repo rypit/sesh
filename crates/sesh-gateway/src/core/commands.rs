@@ -841,25 +841,36 @@ async fn test_chat_end(
     // The turn asks its runtime, which here is the harness: its reply
     // is given when the turn has come to wait for it.
     hand.handed.expect(run);
-    let give = async {
-        while hand.handed.take_run(run).is_none() {
+    let said = {
+        let give = async {
+            while hand.handed.take_run(run).is_none() {
+                tokio::select! {
+                    () = hand.handed.came() => {}
+                    () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+                }
+            }
+            hand.handed.end(run, reply);
+        };
+        let hear = async {
+            let mut said = String::new();
+            while let Some(piece) = turn.next().await {
+                if let Piece::Said(chunk) = piece {
+                    said.push_str(crate::core::seams::runtime::reply::answer(&chunk).unwrap_or(""));
+                }
+            }
+            said
+        };
+        // Should the turn end without asking, the reply is given to
+        // nobody and this still answers.
+        let (mut give, mut hear) = (std::pin::pin!(give), std::pin::pin!(hear));
+        let mut given = false;
+        loop {
             tokio::select! {
-                () = hand.handed.came() => {}
-                () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+                () = &mut give, if !given => given = true,
+                said = &mut hear => break said,
             }
         }
-        hand.handed.end(run, reply);
     };
-    let hear = async {
-        let mut said = String::new();
-        while let Some(piece) = turn.next().await {
-            if let Piece::Said(chunk) = piece {
-                said.push_str(crate::core::seams::runtime::reply::answer(&chunk).unwrap_or(""));
-            }
-        }
-        said
-    };
-    let ((), said) = tokio::join!(give, hear);
     // The steps after the turn have run: what it showed the person is
     // the harness's to read.
     let shown: Vec<Value> = a
