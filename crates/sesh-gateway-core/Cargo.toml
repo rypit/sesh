@@ -39,7 +39,6 @@ regex-automata.workspace = true
 workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["process"] }
 tokio-tungstenite.workspace = true
 # An in-process MCP client for the elicitation tests (specs/021).
 rmcp = { workspace = true, features = ["client", "transport-async-rw"] }
