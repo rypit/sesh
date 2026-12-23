@@ -2785,3 +2785,584 @@ fn a_vulnerability_is_reported_privately() {
         vec!["has no private way to report", "asks for a public issue"]
     );
 }
+
+// ---------------------------------------------------------------------------
+// The gateway's crates (specs/116, ADR 0110)
+//
+// The gateway is four kinds of crate: its core (`sesh-gateway-core`), one
+// crate a feature (`crates/features/<id>`, `sesh-feature-<id>`), the list
+// of features (`sesh-features`) and the program (`sesh-gateway`). The
+// compiler keeps a feature from naming another only while the manifests
+// say so; these checks read the manifests
+// (specs/116-feature-crates/contracts/layout.md).
+
+const CORE_CRATE: &str = "sesh-gateway-core";
+const LIST_CRATE: &str = "sesh-features";
+const PROGRAM_CRATE: &str = "sesh-gateway";
+const FEATURE_CRATES: &str = "sesh-feature-";
+/// The cargo feature that turns the core's test kit, or a feature's
+/// seed, on.
+const TEST_KIT: &str = "testing";
+
+/// A crate's manifest: its folder under `crates/`, and what it says.
+type Manifests = Vec<(String, toml::Table)>;
+
+fn crates_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The folders of a folder, by name, sorted.
+fn folders_of(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Every manifest under `crates/`: a crate's folder, and a feature's as
+/// `features/<id>`.
+fn manifests() -> Manifests {
+    let root = crates_dir();
+    let mut out = vec![];
+    let mut dirs: Vec<String> = folders_of(&root);
+    dirs.extend(
+        folders_of(&root.join("features"))
+            .into_iter()
+            .map(|f| format!("features/{f}")),
+    );
+    for d in dirs {
+        if let Ok(text) = std::fs::read_to_string(root.join(&d).join("Cargo.toml")) {
+            let m = text
+                .parse::<toml::Table>()
+                .unwrap_or_else(|e| panic!("{d}/Cargo.toml: {e}"));
+            out.push((d, m));
+        }
+    }
+    out
+}
+
+fn planted_manifests(ms: &[(&str, &str)]) -> Manifests {
+    ms.iter()
+        .map(|(d, text)| (d.to_string(), text.parse::<toml::Table>().unwrap()))
+        .collect()
+}
+
+fn package_of(m: &toml::Table) -> &str {
+    m.get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(|n| n.as_str())
+        .unwrap_or("")
+}
+
+/// A manifest's dependencies in one kind of section (`dependencies`,
+/// `dev-dependencies`, `build-dependencies`), the ones under a
+/// `[target.….<section>]` too: each crate's name and the features the
+/// line switches on.
+fn deps_of(m: &toml::Table, section: &str) -> Vec<(String, Vec<String>)> {
+    fn of(t: Option<&toml::Value>, out: &mut Vec<(String, Vec<String>)>) {
+        let Some(t) = t.and_then(|t| t.as_table()) else {
+            return;
+        };
+        for (name, v) in t {
+            let features = v
+                .get("features")
+                .and_then(|f| f.as_array())
+                .map(|f| {
+                    f.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            // A line may rename a crate (`package = "…"`).
+            let name = v
+                .get("package")
+                .and_then(|p| p.as_str())
+                .unwrap_or(name)
+                .to_string();
+            out.push((name, features));
+        }
+    }
+    let mut out = vec![];
+    of(m.get(section), &mut out);
+    if let Some(targets) = m.get("target").and_then(|t| t.as_table()) {
+        for t in targets.values() {
+            of(t.get(section), &mut out);
+        }
+    }
+    out
+}
+
+const SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+/// Where a feature's crate is built from more than the core
+/// (contracts/layout.md).
+fn feature_crate_breaks(ms: &Manifests) -> Vec<String> {
+    let mut out = vec![];
+    for (dir, m) in ms.iter().filter(|(d, _)| d.starts_with("features/")) {
+        for section in ["dependencies", "build-dependencies"] {
+            for (name, _) in deps_of(m, section) {
+                if name.starts_with("sesh-") && name != CORE_CRATE && name != "sesh-core" {
+                    out.push(format!("{dir} is built from {name}"));
+                }
+            }
+        }
+        for (name, features) in deps_of(m, "dev-dependencies") {
+            if name == LIST_CRATE || name == PROGRAM_CRATE {
+                out.push(format!("{dir}'s tests are built from {name}"));
+            }
+            // Another feature only for its declaration.
+            if name.starts_with(FEATURE_CRATES) && !features.is_empty() {
+                out.push(format!("{dir}'s tests switch {features:?} of {name} on"));
+            }
+        }
+    }
+    out
+}
+
+/// Where the core's crate is built from a feature, the list or the
+/// program, its tests too.
+fn core_crate_breaks(ms: &Manifests) -> Vec<String> {
+    let mut out = vec![];
+    for (dir, m) in ms.iter().filter(|(_, m)| package_of(m) == CORE_CRATE) {
+        for section in SECTIONS {
+            for (name, _) in deps_of(m, section) {
+                if name.starts_with(FEATURE_CRATES) || name == LIST_CRATE || name == PROGRAM_CRATE {
+                    out.push(format!("{dir} names {name} under [{section}]"));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_feature_is_built_from_the_core_alone() {
+    // specs/116 FR-003, FR-010: of sesh's own crates a feature's build
+    // names the core (and the shared types); its tests may name another
+    // feature for its declaration, never the list or the program.
+    let ms = manifests();
+    let features = ms.iter().filter(|(d, _)| d.starts_with("features/"));
+    assert!(features.count() >= 20, "no feature crate under crates/features");
+    assert_eq!(feature_crate_breaks(&ms), Vec::<String>::new());
+
+    let planted = planted_manifests(&[
+        (
+            "features/news",
+            "[package]\nname = \"sesh-feature-news\"\n[dependencies]\nsesh-gateway-core.workspace = true\n\
+             sesh-core.workspace = true\nserde.workspace = true\nsesh-feature-memory.workspace = true\n\
+             [target.'cfg(unix)'.dependencies]\nsesh-features.workspace = true\n\
+             [dev-dependencies]\nsesh-gateway-core = { workspace = true, features = [\"testing\"] }\n\
+             sesh-feature-web.workspace = true\nsesh-gateway.workspace = true\n\
+             sesh-feature-wiki = { workspace = true, features = [\"testing\"] }\n",
+        ),
+        (
+            "features/web",
+            "[package]\nname = \"sesh-feature-web\"\n[dependencies]\nsesh-gateway-core.workspace = true\n",
+        ),
+    ]);
+    assert_eq!(
+        feature_crate_breaks(&planted),
+        vec![
+            "features/news is built from sesh-feature-memory",
+            "features/news is built from sesh-features",
+            "features/news's tests are built from sesh-gateway",
+            "features/news's tests switch [\"testing\"] of sesh-feature-wiki on",
+        ]
+    );
+}
+
+#[test]
+fn the_core_is_built_from_no_feature() {
+    // specs/116 FR-001, FR-009: in any build, its tests included.
+    let ms = manifests();
+    assert!(
+        ms.iter().any(|(_, m)| package_of(m) == CORE_CRATE),
+        "no crate named {CORE_CRATE}"
+    );
+    assert_eq!(core_crate_breaks(&ms), Vec::<String>::new());
+
+    let planted = planted_manifests(&[(
+        "sesh-gateway-core",
+        "[package]\nname = \"sesh-gateway-core\"\n[dependencies]\nsesh-core.workspace = true\n\
+         [dev-dependencies]\nsesh-feature-memory.workspace = true\nsesh-features.workspace = true\n\
+         [build-dependencies]\nsesh-gateway.workspace = true\n",
+    )]);
+    assert_eq!(
+        core_crate_breaks(&planted),
+        vec![
+            "sesh-gateway-core names sesh-feature-memory under [dev-dependencies]",
+            "sesh-gateway-core names sesh-features under [dev-dependencies]",
+            "sesh-gateway-core names sesh-gateway under [build-dependencies]",
+        ]
+    );
+}
+
+/// Where the test kit's switch is on outside a crate's tests, or not
+/// wired as contracts/test-kit.md says.
+fn test_kit_breaks(ms: &Manifests) -> Vec<String> {
+    let mut out = vec![];
+    let has_kit = |name: &str| name == CORE_CRATE || name.starts_with(FEATURE_CRATES);
+    for (dir, m) in ms {
+        for section in ["dependencies", "build-dependencies"] {
+            for (name, features) in deps_of(m, section) {
+                if has_kit(&name) && features.iter().any(|f| f == TEST_KIT) {
+                    out.push(format!("{dir} switches {name}'s {TEST_KIT} on under [{section}]"));
+                }
+            }
+        }
+        let own = m.get("features").and_then(|f| f.as_table());
+        let list = |key: &str| -> Vec<&str> {
+            own.and_then(|f| f.get(key))
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default()
+        };
+        if has_kit(package_of(m)) {
+            if !list("default").is_empty() {
+                out.push(format!("{dir} has default features"));
+            }
+            if own.is_none_or(|f| !f.contains_key(TEST_KIT)) {
+                out.push(format!("{dir} has no {TEST_KIT} feature"));
+            }
+        }
+        // A feature's own switch passes the core's on, and nothing else
+        // of sesh's.
+        if package_of(m).starts_with(FEATURE_CRATES) && own.is_some_and(|f| f.contains_key(TEST_KIT)) {
+            let on = list(TEST_KIT);
+            if on != [format!("{CORE_CRATE}/{TEST_KIT}").as_str()] {
+                out.push(format!("{dir}'s {TEST_KIT} turns {on:?} on"));
+            }
+        }
+        // Any other feature of a crate that turns the kit on would be a
+        // second way to it.
+        if let Some(own) = own {
+            for (key, v) in own {
+                let turns_kit = v.as_array().is_some_and(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str())
+                        .any(|x| x.ends_with(&format!("/{TEST_KIT}")) || x == TEST_KIT)
+                });
+                if key != TEST_KIT && turns_kit {
+                    out.push(format!("{dir}'s feature {key} turns {TEST_KIT} on"));
+                }
+            }
+        }
+    }
+    // The list's tests walk every feature with its seed.
+    if let Some((dir, m)) = ms.iter().find(|(_, m)| package_of(m) == LIST_CRATE) {
+        let dev = deps_of(m, "dev-dependencies");
+        for (name, _) in deps_of(m, "dependencies") {
+            let on = dev
+                .iter()
+                .any(|(n, f)| *n == name && f.iter().any(|f| f == TEST_KIT));
+            if has_kit(&name) && !on {
+                out.push(format!("{dir}'s tests don't switch {name}'s {TEST_KIT} on"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_test_kit_is_switched_on_only_for_tests() {
+    // specs/116 FR-013, FR-014 (contracts/test-kit.md): the core's test
+    // kit and a feature's seed are behind a cargo feature only
+    // `[dev-dependencies]` switch on, so no program is built with them
+    // (`make no-test-kit-in-the-program` asks cargo the same).
+    let ms = manifests();
+    assert!(
+        ms.iter().any(|(_, m)| package_of(m) == LIST_CRATE),
+        "no crate named {LIST_CRATE}"
+    );
+    assert_eq!(test_kit_breaks(&ms), Vec::<String>::new());
+
+    let planted = planted_manifests(&[
+        (
+            "sesh-gateway-core",
+            "[package]\nname = \"sesh-gateway-core\"\n[features]\ndefault = [\"testing\"]\ntesting = []\n",
+        ),
+        (
+            "sesh-gateway",
+            "[package]\nname = \"sesh-gateway\"\n[dependencies]\n\
+             sesh-gateway-core = { workspace = true, features = [\"testing\"] }\n",
+        ),
+        (
+            "features/news",
+            "[package]\nname = \"sesh-feature-news\"\n[features]\ntesting = []\n\
+             [dependencies]\nsesh-gateway-core.workspace = true\n",
+        ),
+        (
+            "features/web",
+            "[package]\nname = \"sesh-feature-web\"\n[features]\n\
+             testing = [\"sesh-gateway-core/testing\"]\nextra = [\"testing\"]\n",
+        ),
+        ("features/wiki", "[package]\nname = \"sesh-feature-wiki\"\n"),
+        (
+            "sesh-features",
+            "[package]\nname = \"sesh-features\"\n[dependencies]\nsesh-gateway-core.workspace = true\n\
+             sesh-feature-news.workspace = true\nsesh-feature-web.workspace = true\n\
+             [dev-dependencies]\nsesh-gateway-core = { workspace = true, features = [\"testing\"] }\n\
+             sesh-feature-news = { workspace = true, features = [\"testing\"] }\n",
+        ),
+    ]);
+    assert_eq!(
+        test_kit_breaks(&planted),
+        vec![
+            "sesh-gateway-core has default features",
+            "sesh-gateway switches sesh-gateway-core's testing on under [dependencies]",
+            "features/news's testing turns [] on",
+            "features/web's feature extra turns testing on",
+            "features/wiki has no testing feature",
+            "sesh-features's tests don't switch sesh-feature-web's testing on",
+        ]
+    );
+}
+
+/// A feature crate's package, from its folder (its feature's id).
+fn feature_package(id: &str) -> String {
+    format!("{FEATURE_CRATES}{}", id.replace('_', "-"))
+}
+
+/// Where the folders under `crates/features/`, the workspace, the list's
+/// manifest and the list itself don't name the same features. `list` is
+/// the list's source before its tests; `lib_of` gives a crate's
+/// `src/lib.rs` by its folder under `crates/`.
+fn listing_breaks(
+    folders: &[String],
+    workspace: &toml::Table,
+    ms: &Manifests,
+    list: &str,
+    lib_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut out = vec![];
+    let want: Vec<String> = folders.iter().map(|f| feature_package(f)).collect();
+    // Each folder is a crate named for it, with unsafe code forbidden.
+    for id in folders {
+        let dir = format!("features/{id}");
+        if !sesh_core::valid_feature_id(id) {
+            out.push(format!("{dir} is not a feature's id"));
+        }
+        match ms.iter().find(|(d, _)| *d == dir) {
+            None => out.push(format!("{dir} has no manifest")),
+            Some((_, m)) if package_of(m) != feature_package(id) => {
+                out.push(format!("{dir} is named {}", package_of(m)))
+            }
+            Some(_) => {}
+        }
+    }
+    let mut roots: Vec<String> = folders.iter().map(|f| format!("features/{f}")).collect();
+    roots.extend(
+        ms.iter()
+            .filter(|(_, m)| [CORE_CRATE, LIST_CRATE, PROGRAM_CRATE].contains(&package_of(m)))
+            .map(|(d, _)| d.clone()),
+    );
+    for dir in roots {
+        if !lib_of(&dir).is_some_and(|lib| lib.contains("\n#![forbid(unsafe_code)]\n")) {
+            out.push(format!("{dir}/src/lib.rs doesn't forbid unsafe code"));
+        }
+    }
+    // The workspace's lines.
+    let lines = workspace
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(|d| d.as_table());
+    let mut in_workspace: Vec<String> = lines
+        .map(|t| {
+            t.keys()
+                .filter(|k| k.starts_with(FEATURE_CRATES))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    in_workspace.sort();
+    for id in folders {
+        let path = lines
+            .and_then(|t| t.get(&feature_package(id)))
+            .and_then(|l| l.get("path"))
+            .and_then(|p| p.as_str());
+        if path != Some(&format!("crates/features/{id}")) {
+            out.push(format!("the workspace has no line for crates/features/{id}"));
+        }
+    }
+    for name in &in_workspace {
+        if !want.contains(name) {
+            out.push(format!("the workspace names {name}, which has no folder"));
+        }
+    }
+    // The list's manifest and the list.
+    let listed: Vec<String> = ms
+        .iter()
+        .find(|(_, m)| package_of(m) == LIST_CRATE)
+        .map(|(_, m)| deps_of(m, "dependencies"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(n, _)| n)
+        .filter(|n| n.starts_with(FEATURE_CRATES))
+        .collect();
+    for (id, name) in folders.iter().zip(&want) {
+        if !listed.contains(name) {
+            out.push(format!("{LIST_CRATE} is not built from {name}"));
+        }
+        let times = list.matches(&format!("&sesh_feature_{id}::")).count();
+        if times != 1 {
+            out.push(format!("{LIST_CRATE} lists {id} {times} times"));
+        }
+    }
+    for name in &listed {
+        if !want.contains(name) {
+            out.push(format!("{LIST_CRATE} is built from {name}, which has no folder"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_folders_the_workspace_and_the_list_name_the_same_features() {
+    // specs/116 FR-002, FR-004, FR-007, FR-025: a feature is its folder
+    // under `crates/features/`, one line in the workspace and its lines
+    // in the list's crate; removing one is deleting them.
+    let root = crates_dir();
+    let folders = folders_of(&root.join("features"));
+    assert!(folders.len() >= 20, "no feature under crates/features");
+    let workspace = std::fs::read_to_string(root.join("../Cargo.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    let lib_of = |dir: &str| std::fs::read_to_string(root.join(dir).join("src/lib.rs")).ok();
+    let list = lib_of(LIST_CRATE).unwrap_or_default();
+    assert_eq!(
+        listing_breaks(&folders, &workspace, &manifests(), before_tests(&list), &lib_of),
+        Vec::<String>::new()
+    );
+
+    let planted = planted_manifests(&[
+        ("features/news", "[package]\nname = \"sesh-feature-news\"\n"),
+        ("features/google_mail", "[package]\nname = \"sesh-feature-mail\"\n"),
+        (
+            "sesh-features",
+            "[package]\nname = \"sesh-features\"\n[dependencies]\nsesh-feature-news.workspace = true\n\
+             sesh-feature-gone.workspace = true\n",
+        ),
+    ]);
+    let workspace = "[workspace.dependencies]\n\
+                     sesh-feature-news = { path = \"crates/features/news\" }\n\
+                     sesh-feature-old = { path = \"crates/features/old\" }\n"
+        .parse::<toml::Table>()
+        .unwrap();
+    let folders = vec![
+        "Wiki".to_string(),
+        "google_mail".to_string(),
+        "news".to_string(),
+    ];
+    let lib_of = |dir: &str| match dir {
+        "features/news" => Some("//! News.\n\n#![forbid(unsafe_code)]\n".to_string()),
+        "sesh-features" => Some("//! The list.\n\n#![forbid(unsafe_code)]\n".to_string()),
+        _ => Some("//! Nothing forbidden.\n".to_string()),
+    };
+    assert_eq!(
+        listing_breaks(
+            &folders,
+            &workspace,
+            &planted,
+            "static REGISTRY: &[&Feature] = &[&sesh_feature_news::NEWS, &sesh_feature_news::NEWS];",
+            &lib_of
+        ),
+        vec![
+            "features/Wiki is not a feature's id",
+            "features/Wiki has no manifest",
+            "features/google_mail is named sesh-feature-mail",
+            "features/Wiki/src/lib.rs doesn't forbid unsafe code",
+            "features/google_mail/src/lib.rs doesn't forbid unsafe code",
+            "the workspace has no line for crates/features/Wiki",
+            "the workspace has no line for crates/features/google_mail",
+            "the workspace names sesh-feature-old, which has no folder",
+            "sesh-features is not built from sesh-feature-Wiki",
+            "sesh-features lists Wiki 0 times",
+            "sesh-features is not built from sesh-feature-google-mail",
+            "sesh-features lists google_mail 0 times",
+            "sesh-features lists news 2 times",
+            "sesh-features is built from sesh-feature-gone, which has no folder",
+        ]
+    );
+}
+
+/// Where the gateway's source is, and the short name each place's files
+/// go by in these checks (specs/116 contracts/short-names.md): the core
+/// crate's as `core/…`, a feature crate's as `features/<id>/…`, the
+/// list's as `features/…`, the program's by its own name.
+fn gateway_places() -> Vec<(PathBuf, String)> {
+    let root = crates_dir();
+    let mut out = vec![(root.join(CORE_CRATE).join("src"), "core/".to_string())];
+    for id in folders_of(&root.join("features")) {
+        out.push((
+            root.join("features").join(&id).join("src"),
+            format!("features/{id}/"),
+        ));
+    }
+    out.push((root.join(LIST_CRATE).join("src"), "features/".to_string()));
+    out.push((root.join(PROGRAM_CRATE).join("src"), String::new()));
+    out
+}
+
+/// A file of the gateway's that is test code throughout, by its short
+/// name: a file of tests, the core's test kit, the list's tests over
+/// every feature.
+fn test_code(name: &str) -> bool {
+    name.ends_with("tests.rs")
+        || name.starts_with("core/testing/")
+        || name.starts_with("features/together/")
+}
+
+#[test]
+fn the_checks_read_every_file_of_the_gateway() {
+    // specs/116 FR-024: a check that read the gateway's source reads all
+    // of it in its new places; a file can't fall out of a check's view
+    // by moving.
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut all = vec![];
+    for (dir, prefix) in gateway_places() {
+        let mut files = vec![];
+        walk(&dir, &mut files);
+        assert!(!files.is_empty(), "no source under {}", dir.display());
+        for f in files {
+            let rest = f.strip_prefix(&dir).unwrap().display().to_string();
+            all.push(format!("{prefix}{rest}"));
+        }
+    }
+    all.sort();
+    for (what, read) in [
+        ("sources", sources("sesh-gateway")),
+        ("sources_to_tests", sources_to_tests("sesh-gateway")),
+    ] {
+        let mut read: Vec<String> = read.into_iter().map(|(f, _)| f).collect();
+        read.sort();
+        let want: Vec<String> = all.iter().filter(|f| !test_code(f)).cloned().collect();
+        assert_eq!(read, want, "{what}");
+        for must in ["core/lib.rs", "features/lib.rs", "main.rs", "core/kernel/mod.rs"] {
+            assert!(read.iter().any(|f| f == must), "{what} reads no {must}");
+        }
+        for id in folders_of(&crates_dir().join("features")) {
+            let lib = format!("features/{id}/lib.rs");
+            assert!(read.contains(&lib), "{what} reads no {lib}");
+        }
+    }
+    assert!(test_code("features/memory/tests.rs") && test_code("core/testing/world.rs"));
+    assert!(test_code("features/together/cards.rs"));
+    assert!(!test_code("features/memory/seed.rs") && !test_code("features/lib.rs"));
+}

@@ -33,8 +33,8 @@ then the core's tests and the test kit (US3), the paths and documents
 
 **Purpose**: what main does, kept to compare against
 
-- [ ] T001 Record the baseline from main at ef9168b under `target/116/` as quickstart.md says: `features.main.json`, `schema.main.json`, `schema-tests.main.json`, `list.main.txt` (every test's name by crate), and the count of `.rs` files the principle checks read from `crates/sesh-gateway/src`
-- [ ] T002 Put the move's script where other branches can use it, `/mnt/project-files/crate-move/crate_move.py` (research R2; outside the repository), with its rewrite-only mode, and note in it the commit it was written against
+- [X] T001 Record the baseline from main at ef9168b under `target/116/` as quickstart.md says: `features.main.json`, `schema.main.json`, `schema-tests.main.json`, `list.main.txt` (every test's name by crate), and the count of `.rs` files the principle checks read from `crates/sesh-gateway/src`
+- [X] T002 Put the move's script where other branches can use it, `/mnt/project-files/crate-move/crate_move.py` (research R2; outside the repository), with its rewrite-only mode, and note in it the commit it was written against
 
 ---
 
@@ -47,10 +47,10 @@ move that makes them pass. Every story needs both.
 
 ### Tests first
 
-- [ ] T003 Write `a_feature_is_built_from_the_core_alone` and `the_core_is_built_from_no_feature` in `crates/sesh-cli/tests/principles.rs`, each over manifests read as TOML with a planted case that fails (contracts/layout.md); see both fail on main's layout (no `crates/features`)
-- [ ] T004 Write `the_test_kit_is_switched_on_only_for_tests` in `crates/sesh-cli/tests/principles.rs` with planted cases (a `testing` in `[dependencies]`, a default, a feature crate whose `testing` does not pass the core's on, the list's crate missing one) (contracts/layout.md, contracts/test-kit.md); see it fail
-- [ ] T005 Write `the_folders_the_workspace_and_the_list_name_the_same_features` in `crates/sesh-cli/tests/principles.rs` with planted cases (a folder not listed, a line with no folder, a package not named for its folder, a `lib.rs` without `#![forbid(unsafe_code)]`) (contracts/layout.md); see it fail
-- [ ] T006 Write `the_checks_read_every_file_of_the_gateway` in `crates/sesh-cli/tests/principles.rs` (contracts/short-names.md): the readers return files from the core, every feature's folder, the list's crate and the program, and skip no `.rs` file but test code; see it fail
+- [X] T003 Write `a_feature_is_built_from_the_core_alone` and `the_core_is_built_from_no_feature` in `crates/sesh-cli/tests/principles.rs`, each over manifests read as TOML with a planted case that fails (contracts/layout.md); see both fail on main's layout (no `crates/features`)
+- [X] T004 Write `the_test_kit_is_switched_on_only_for_tests` in `crates/sesh-cli/tests/principles.rs` with planted cases (a `testing` in `[dependencies]`, a default, a feature crate whose `testing` does not pass the core's on, the list's crate missing one) (contracts/layout.md, contracts/test-kit.md); see it fail
+- [X] T005 Write `the_folders_the_workspace_and_the_list_name_the_same_features` in `crates/sesh-cli/tests/principles.rs` with planted cases (a folder not listed, a line with no folder, a package not named for its folder, a `lib.rs` without `#![forbid(unsafe_code)]`) (contracts/layout.md); see it fail
+- [X] T006 Write `the_checks_read_every_file_of_the_gateway` in `crates/sesh-cli/tests/principles.rs` (contracts/short-names.md): the readers return files from the core, every feature's folder, the list's crate and the program, and skip no `.rs` file but test code; see it fail
 
 ### The move
 
