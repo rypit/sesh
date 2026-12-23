@@ -571,6 +571,7 @@ last_end, run_now, rings, job, version)",
     folders: &[FolderDecl {
         top: file::TOP,
         kind: None,
+        topics: false,
     }],
     deferred: &[],
     runs: Some(&source::SOURCE),

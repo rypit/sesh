@@ -140,6 +140,10 @@ pub struct RunOf {
     /// The stored chat it is in or posts to, if it has one: a chat's own,
     /// or the one a background run's result goes to.
     pub chat: Option<String>,
+    /// That chat's topic: the folder `topics/<slug>/` its Open WebUI
+    /// name makes (specs/108 US8). None for a chat not yet named and for
+    /// a run with no chat.
+    pub topic: Option<String>,
     /// What a feature keeps under where the call is made: `chat:<id>` in
     /// a stored chat, `job:<id>` in every run of one job (specs/093
     /// FR-067), `run:<id>` in any other run.
@@ -331,6 +335,7 @@ impl<'a> Cx<'a> {
             id: run.id,
             kind: run.source_kind,
             by_chat: run.is_chat(),
+            topic: chat.as_ref().and(run.topic.clone()),
             chat,
             under,
             job,

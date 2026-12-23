@@ -399,3 +399,62 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
     assert_eq!(s["counts"][0]["waiting"], 0);
     assert_eq!(s["meaning"], json!({"model": null, "dimensions": null}));
 }
+
+#[tokio::test]
+async fn a_search_finds_another_topics_file_under_its_full_path() {
+    // specs/108 FR-074: a search covers everything of the person's from
+    // any chat; a topic's hit names its topic, and reads there.
+    let w = world(REG, |_| {}).await;
+    quiet(&w).await;
+    let turn = |chat: &'static str, title: &'static str| {
+        let w = &w;
+        async move {
+            w.webui.lock().unwrap().named_chat("ana", chat, title);
+            quiet(w).await;
+            let s = w
+                .kernel
+                .start_chat(&crate::core::cx::AgentId(A1.into()), Some(chat))
+                .await
+                .unwrap();
+            w.kernel
+                .topic_of_chat(&crate::core::cx::Owner("ana".into()), chat)
+                .await;
+            w.agent_in("a1", s.run)
+        }
+    };
+    let rentals = turn("c1", "Rentals").await;
+    w.kernel
+        .act(
+            &rentals,
+            "memory",
+            "add",
+            json!({"path": "topic/deals.md", "text": "The duplex on Elm Street is listed at 140,000.\n"}),
+        )
+        .await
+        .unwrap();
+    let boats = turn("c2", "Boats").await;
+    let found = search(&w, &boats, json!({"query": "\"Elm Street\""})).await;
+    let hit = &found["results"][0];
+    assert_eq!(hit["kind"], "memory");
+    assert_eq!(hit["ref"], "topics/rentals/deals.md");
+    assert_eq!(
+        hit["read"],
+        "memory.read({path: \"topics/rentals/deals.md\"})"
+    );
+    let r = w
+        .kernel
+        .act(&boats, "memory", "read", json!({"path": "topics/rentals/deals.md"}))
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(r["text"], "The duplex on Elm Street is listed at 140,000.\n");
+    // Another person's search finds nothing of it.
+    let s = w
+        .kernel
+        .start_chat(&crate::core::cx::AgentId(B1.into()), None)
+        .await
+        .unwrap();
+    let b1 = w.agent_in("b1", s.run);
+    let found = search(&w, &b1, json!({"query": "\"Elm Street\""})).await;
+    assert_eq!(found["results"], json!([]));
+}

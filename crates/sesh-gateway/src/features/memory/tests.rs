@@ -38,6 +38,7 @@ impl crate::core::declare::Seed for MemorySeed {
                         path: "seeded.md",
                         from: None,
                         text: &text,
+                        topic: None,
                     }],
                 )
                 .await?;
@@ -637,4 +638,398 @@ async fn a_profile_add_answered_while_it_waits_is_done_in_the_same_call() {
     let ran = person.await.unwrap();
     let audit = w.db.audit_rows().await;
     assert!(r.is_ok(), "{r:?} {ran:?} {audit:#?}");
+}
+
+// -- Topics: a chat's name is its topic (specs/108 US8, T095) ---------------------
+
+/// A turn of agent a1 in `chat`, which Open WebUI has named `title`: its
+/// run, started as the relay starts one (the run, then the topic).
+async fn in_chat(w: &World, chat: &str, title: &str) -> (RunId, Authorised) {
+    w.webui.lock().unwrap().named_chat("ana", chat, title);
+    quiet(w).await;
+    let (run, who) = fresh(w, A1, chat).await;
+    w.kernel.topic_of_chat(&ana(), chat).await;
+    (run, who)
+}
+
+async fn memory_block(w: &World, run: RunId, message: &str) -> Option<String> {
+    w.kernel
+        .before_turn(&ana(), run, message, false)
+        .await
+        .and_then(|t| t.split_once("[memory]\n").map(|(_, b)| b.to_string()))
+}
+
+#[tokio::test]
+async fn a_topic_fact_is_saved_under_the_chats_topic() {
+    // Scenario 4 (FR-072): `topic/` is the chat's topic's memory; a path
+    // without it is the person's own, as before.
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    let v = add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    add(&w, &a1, "house.md", "The bins go out on Tuesday.\n").await;
+    assert_eq!(
+        w.in_folder("ana", "topics/rentals/memory/deals.md").as_deref(),
+        Some("The duplex on Elm Street is listed at 140,000.\n")
+    );
+    assert!(w.in_folder("ana", "memory/house.md").is_some());
+    assert_eq!(w.in_folder("ana", "memory/topic/deals.md"), None);
+    // Read by either name; edited and forgotten under `topic/`.
+    let r = read(&w, &a1, "topic/deals.md").await;
+    assert_eq!(r["version"], v.as_str());
+    assert_eq!(r["path"], "topic/deals.md");
+    assert_eq!(read(&w, &a1, "topics/rentals/deals.md").await["text"], r["text"]);
+    let e = call(
+        &w,
+        &a1,
+        "edit",
+        json!({"path": "topic/deals.md", "version": v, "find": "140,000", "replace": "135,000"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(e["asked"], Value::Null, "a topic's file is the agent's to manage");
+    let v2 = e["version"].as_str().unwrap().to_string();
+    let f = call(
+        &w,
+        &a1,
+        "forget",
+        json!({"path": "topic/deals.md", "version": v2, "text": "The duplex on Elm Street is listed at 135,000."}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(f["forgotten"], true);
+    assert_eq!(read(&w, &a1, "topic/deals.md").await["text"], "");
+    // What the agent is shown of memory here: the person's own and this
+    // topic's, the topic's under `topic/`.
+    add(&w, &a1, "topic/people/agent.md", "Dana shows the houses.\n").await;
+    let shown = call(&w, &a1, "show", json!({})).await.unwrap();
+    let paths: Vec<&str> = shown["summary"]["memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{shown}"))
+        .iter()
+        .map(|m| m["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"house.md") && paths.contains(&"topic/people/agent.md"), "{shown}");
+    // A background run that posts to the chat is in its topic too.
+    w.db.admin(
+        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, queued_at, started_at) \
+         OVERRIDING SYSTEM VALUE VALUES \
+         (900, 'ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'c1', 'running', 0, 0)",
+    )
+    .await;
+    let later = w.agent_in("a1", RunId(900));
+    add(&w, &later, "topic/listings.md", "Two new listings on Monday.\n").await;
+    assert!(w.in_folder("ana", "topics/rentals/memory/listings.md").is_some());
+    // The operator's list names every file, a topic's by its full path.
+    let listed = call(&w, &w.operator("ana").await, "list", json!({})).await.unwrap();
+    let all: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(all.contains(&"house.md") && all.contains(&"topics/rentals/listings.md"), "{listed}");
+}
+
+#[tokio::test]
+async fn topic_paths_are_refused_where_the_chat_has_no_topic() {
+    // Scenario 2: a chat not yet named, and a call with no chat at all.
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let e = call(&w, &a1, "add", json!({"path": "topic/deals.md", "text": "x\n"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 400);
+    assert!(e.message.contains("no topic yet"), "{}", e.message);
+    let e = call(&w, &a1, "read", json!({"path": "topic/deals.md"}))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("no topic yet"), "{}", e.message);
+    let op = w.operator("ana").await;
+    assert!(call(&w, &op, "add", json!({"path": "topic/deals.md", "text": "x\n"})).await.is_err());
+    // `topic` and `topics` are no folders of the person's own memory.
+    for path in ["topics/deals.md", "topics/Rentals/deals.md", "topic", "topics"] {
+        let e = call(&w, &a1, "add", json!({"path": path, "text": "x\n"}))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("topics/<topic>/<file>.md"), "{path}: {}", e.message);
+    }
+    let n = w.db.admin_rows("SELECT 1 FROM folder_changes").await.len();
+    assert_eq!(n, 0, "nothing was written");
+}
+
+#[tokio::test]
+async fn a_chat_with_a_topic_loads_profile_recall_topic_then_own_file_names() {
+    // Scenario 3 (FR-073): in that order, a topic's hit and file under
+    // `topic/`, within the hook's bound.
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    add(&w, &a1, "profile.md", "Ana lives in Lauvik.\n").await;
+    add(&w, &a1, "ferry.md", "The ferry to Lauvik leaves at noon.\n").await;
+    add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    let (run, _) = in_chat(&w, "c1", "Rentals").await;
+    let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
+        .await
+        .unwrap();
+    let profile = block.find("## profile.md\nAna lives in Lauvik.").unwrap();
+    let found = block
+        .find("## Found for this message\n- topic/deals.md: The duplex on Elm Street is listed at 140,000.")
+        .unwrap();
+    let topic = block
+        .find("## This chat's topic: rentals\nWhat is only about this topic is saved under topic/ (topic/<name>.md); anything about the person stays in their own files.\ntopic/deals.md\n")
+        .unwrap();
+    let own = block.find("## Your memory files\nferry.md").unwrap();
+    assert!(profile < found && found < topic && topic < own, "{block}");
+    // The person's own memory is recalled in the topic's chat too.
+    let block = memory_block(&w, run, "When does the ferry leave?").await.unwrap();
+    assert!(block.contains("- ferry.md: The ferry to Lauvik leaves at noon."), "{block}");
+    assert!(block.chars().count() <= 4000);
+}
+
+#[tokio::test]
+async fn the_topic_is_named_before_a_turn_even_with_no_memory() {
+    // The one place the agent learns of `topic/`.
+    let w = world(REG, |_| {}).await;
+    let (run, _) = in_chat(&w, "c1", "Rentals").await;
+    let block = memory_block(&w, run, "What is the duplex listed at?").await.unwrap();
+    assert!(block.contains("## This chat's topic: rentals\n"), "{block}");
+    assert!(block.trim_end().ends_with("\nNo files yet."), "{block}");
+    assert!(!block.contains("## Your memory files"), "{block}");
+    // A chat with no topic and no memory still gets nothing.
+    quiet(&w).await;
+    let (run, _) = fresh(&w, A1, "chat-2").await;
+    assert_eq!(memory_block(&w, run, "What is the duplex listed at?").await, None);
+}
+
+#[tokio::test]
+async fn another_topics_memory_never_loads_and_is_read_by_its_full_path() {
+    // Scenario 6 (FR-075): nothing of another topic comes before a turn,
+    // in a chat of another name or of none; the agent reads it where a
+    // search shows it.
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    add(&w, &a1, "ferry.md", "The ferry to Lauvik leaves at noon.\n").await;
+    let (run, boats) = in_chat(&w, "c2", "Boats").await;
+    let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
+        .await
+        .unwrap();
+    assert!(!block.contains("Elm") && !block.contains("deals.md"), "{block}");
+    assert!(block.contains("## This chat's topic: boats\n"), "{block}");
+    assert!(block.contains("## Your memory files\nferry.md"), "{block}");
+    let r = read(&w, &boats, "topics/rentals/deals.md").await;
+    assert_eq!(r["text"], "The duplex on Elm Street is listed at 140,000.\n");
+    // A chat with no topic.
+    quiet(&w).await;
+    let (run, _) = fresh(&w, A1, "chat-2").await;
+    let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
+        .await
+        .unwrap();
+    assert!(!block.contains("Elm") && !block.contains("topic"), "{block}");
+    // Two chats of one name share it.
+    let (run, _) = in_chat(&w, "c3", "rentals").await;
+    let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
+        .await
+        .unwrap();
+    assert!(block.contains("- topic/deals.md: The duplex on Elm Street"), "{block}");
+}
+
+#[tokio::test]
+async fn an_agent_changes_only_its_chats_topic() {
+    // FR-075: another topic's memory is read, never changed, by an
+    // agent; the operator changes any.
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    let v = add(&w, &a1, "topic/deals.md", "The duplex on Elm Street.\n").await;
+    // Its own topic, by its full path.
+    add(&w, &a1, "topics/rentals/offers.md", "One offer so far.\n").await;
+    let (_, boats) = in_chat(&w, "c2", "Boats").await;
+    add(&w, &boats, "notes.md", "The skiff needs a motor.\nBoats are slow.\n").await;
+    let own = read(&w, &boats, "notes.md").await["version"].clone();
+    for (action, args) in [
+        ("add", json!({"path": "topics/rentals/new.md", "text": "x\n"})),
+        (
+            "edit",
+            json!({"path": "topics/rentals/deals.md", "version": v, "find": "Elm", "replace": "Oak"}),
+        ),
+        (
+            "forget",
+            json!({"path": "topics/rentals/deals.md", "version": v, "text": "The duplex on Elm Street."}),
+        ),
+        (
+            "move",
+            json!({"path": "notes.md", "version": own, "find": "Boats are slow.\n",
+                "to": "topics/rentals/deals.md", "pointer": "See the rentals."}),
+        ),
+    ] {
+        let e = call(&w, &boats, action, args).await.unwrap_err();
+        assert_eq!(e.status, 400, "{action}");
+        assert!(e.message.contains("Another topic's notes"), "{action}: {}", e.message);
+    }
+    assert_eq!(
+        read(&w, &boats, "topics/rentals/deals.md").await["text"],
+        "The duplex on Elm Street.\n"
+    );
+    assert_eq!(w.in_folder("ana", "topics/rentals/memory/new.md"), None);
+    let op = w.operator("ana").await;
+    call(&w, &op, "add", json!({"path": "topics/rentals/new.md", "text": "From the operator.\n"}))
+        .await
+        .unwrap();
+    assert!(w.in_folder("ana", "topics/rentals/memory/new.md").is_some());
+    // Another person's agent finds no such topic.
+    let s = w
+        .kernel
+        .start_chat(&AgentId(crate::core::testing::world::B1.into()), Some("b-chat"))
+        .await
+        .unwrap();
+    let b1 = w.agent_in("b1", s.run);
+    let e = call(&w, &b1, "read", json!({"path": "topics/rentals/deals.md"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 404);
+}
+
+#[tokio::test]
+async fn there_is_no_profile_in_a_topic() {
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    for path in ["topic/profile.md", "topic/people/profile.md"] {
+        let e = call(&w, &a1, "add", json!({"path": path, "text": "x\n"}))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("profile.md is only at the top"), "{}", e.message);
+    }
+    // And the person's own profile still asks in the topic's chat.
+    let r = call(&w, &a1, "add", json!({"path": "profile.md", "text": "Ana lives in Lauvik.\n"}))
+        .await
+        .unwrap();
+    assert_eq!(r["asked"], true);
+}
+
+#[tokio::test]
+async fn text_moves_from_the_persons_file_to_the_topics_in_one_change() {
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    let v = add(
+        &w,
+        &a1,
+        "notes.md",
+        "The bins go out on Tuesday.\nThe duplex on Elm Street is listed at 140,000.\n",
+    )
+    .await;
+    let r = call(
+        &w,
+        &a1,
+        "move",
+        json!({"path": "notes.md", "version": v,
+            "find": "The duplex on Elm Street is listed at 140,000.\n",
+            "to": "topic/deals.md", "pointer": "Rentals are in topic/deals.md.\n".trim_end()}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["to"], "topic/deals.md");
+    assert_eq!(
+        w.in_folder("ana", "memory/notes.md").as_deref(),
+        Some("The bins go out on Tuesday.\nRentals are in topic/deals.md.")
+    );
+    assert_eq!(
+        w.in_folder("ana", "topics/rentals/memory/deals.md").as_deref(),
+        Some("The duplex on Elm Street is listed at 140,000.\n")
+    );
+    let one = w.commit_of("ana", "memory/notes.md");
+    assert!(one.is_some());
+    assert_eq!(
+        one,
+        w.commit_of("ana", "topics/rentals/memory/deals.md"),
+        "one change"
+    );
+}
+
+#[tokio::test]
+async fn the_card_lists_a_topics_files_and_corrects_one() {
+    // FR-078: after the person's own, each under its full path, with the
+    // same correction and forget; another person's topic is never there.
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    add(&w, &a1, "house.md", "The bins go out on Tuesday.\n").await;
+    let v = add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    w.webui.lock().unwrap().named_chat("ben", "b-chat", "Rentals");
+    let (_, b1) = {
+        let s = w
+            .kernel
+            .start_chat(&AgentId(crate::core::testing::world::B1.into()), Some("b-chat"))
+            .await
+            .unwrap();
+        w.kernel.topic_of_chat(&Owner("ben".into()), "b-chat").await;
+        (s.run, w.agent_in("b1", s.run))
+    };
+    let bens = add(&w, &b1, "topic/deals.md", "Ben's own deal.\n").await;
+    let card = w.card("ana", "memory", "list", None, Some(A1)).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("From your chats"), "{html}");
+    assert!(html.contains("topics/rentals/deals.md"), "{html}");
+    assert!(!html.contains("Ben"), "only ana's");
+    let own = html.find("house.md").unwrap();
+    let topic = html.find("topics/rentals/deals.md").unwrap();
+    assert!(own < topic, "the person's own first");
+    let id = super::actions::row_id("topics/rentals/deals.md", &v);
+    assert!(html.contains(&id), "the row names the file by a digest");
+    assert!(id.len() <= 80);
+    // Ben's row of the same path on ana's card names a version her file
+    // never had: nothing of hers is touched.
+    let e = w
+        .press(
+            &card,
+            "strike",
+            json!({"id": super::actions::row_id("topics/rentals/deals.md", &bens), "text": "The duplex on Elm Street is listed at 140,000."}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 409);
+    assert_eq!(
+        read(&w, &a1, "topic/deals.md").await["text"],
+        "The duplex on Elm Street is listed at 140,000.\n"
+    );
+    w.press(&card, "correct", json!({"id": id, "find": "140,000", "replace": "135,000"}))
+        .await
+        .unwrap();
+    let now = read(&w, &a1, "topic/deals.md").await;
+    assert_eq!(now["text"], "The duplex on Elm Street is listed at 135,000.\n");
+    let id = super::actions::row_id("topics/rentals/deals.md", now["version"].as_str().unwrap());
+    let Pressed::Said(m) = w
+        .press(&card, "strike", json!({"id": id, "text": "The duplex on Elm Street is listed at 135,000."}))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(m.contains("Forgotten"), "{m}");
+    // And ben's own file is as he left it.
+    assert_eq!(
+        w.in_folder("ben", "topics/rentals/memory/deals.md").as_deref(),
+        Some("Ben's own deal.\n")
+    );
+}
+
+#[tokio::test]
+async fn reindex_keeps_the_topics_files() {
+    let w = world(REG, |_| {}).await;
+    let (_, a1) = in_chat(&w, "c1", "Rentals").await;
+    add(&w, &a1, "house.md", "The bins go out on Tuesday.\n").await;
+    add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    let op = w.operator("ana").await;
+    // A file changed behind sesh's back, and an index entry with no file.
+    w.behind("ana", "topics/rentals/memory/deals.md", Some("The duplex on Oak Street.\n"));
+    w.behind("ana", "memory/house.md", None);
+    let r = call(&w, &op, "reindex", json!({})).await.unwrap();
+    assert_eq!(r["changed"], 2);
+    let refs: Vec<String> =
+        w.db.admin_rows("SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'memory' ORDER BY ref")
+            .await
+            .iter()
+            .map(|r| r.get("ref"))
+            .collect();
+    assert_eq!(refs, vec!["topics/rentals/deals.md"]);
+    let (run, _) = in_chat(&w, "c1", "Rentals").await;
+    let block = memory_block(&w, run, "Which street is the duplex on?").await.unwrap();
+    assert!(block.contains("- topic/deals.md: The duplex on Oak Street."), "{block}");
 }

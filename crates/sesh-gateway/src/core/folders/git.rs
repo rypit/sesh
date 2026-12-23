@@ -224,6 +224,33 @@ impl Repo {
         Ok((hex(tip), written))
     }
 
+    /// Writes one commit on the tip `expected` that moves each `(from,
+    /// to)`: the same blob at the new path and nothing at the old, so no
+    /// version changes. Refused as [`GitError::Moved`] if the branch is
+    /// no longer there. The new tip.
+    pub fn rename(
+        &self,
+        expected: Option<&str>,
+        moves: &[(String, String)],
+        message: &str,
+        at: i64,
+    ) -> Result<String, GitError> {
+        let parent = expected.map(id).transpose()?;
+        let mut files = match parent {
+            Some(p) => self.flatten(self.tree_of(p)?)?,
+            None => BTreeMap::new(),
+        };
+        for (from, to) in moves {
+            if let Some(b) = files.remove(from) {
+                files.insert(to.clone(), b);
+            }
+        }
+        let tree = self.build(&files)?;
+        let tip = self.write_commit(tree, parent, message, at)?;
+        self.move_branch(parent, tip)?;
+        Ok(hex(tip))
+    }
+
     fn write_commit(
         &self,
         tree: ObjectId,

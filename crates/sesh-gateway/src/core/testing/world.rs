@@ -264,6 +264,13 @@ pub(crate) async fn world_serving(
         },
         Some("sk-gateway".into()),
     );
+    let webui_client = Arc::new(crate::core::seams::webui::Webui::new(
+        &webui_base,
+        Arc::new(crate::core::seams::keys::Keys::fixed(
+            &[],
+            &[("ana", "ck-ana"), ("ben", "ck-ben")],
+        )),
+    ));
     let kernel = Arc::new(
         Kernel::new(
             db.pool.clone(),
@@ -278,16 +285,11 @@ pub(crate) async fn world_serving(
         .with_seams(Seams {
             secrets: store.clone(),
             model: Arc::new(model),
-            shelf: Arc::new(crate::core::seams::webui::Webui::new(
-                &webui_base,
-                Arc::new(crate::core::seams::keys::Keys::fixed(
-                    &[],
-                    &[("ana", "ck-ana"), ("ben", "ck-ben")],
-                )),
-            )),
+            shelf: webui_client.clone(),
             converter: converter.clone(),
             blobs: Arc::new(crate::core::blobs::Blobs::at(&files_dir)),
             folders: Arc::new(crate::core::folders::Folders::at(&files_dir)),
+            names: webui_client,
         }),
     );
     // Each agent's chat runs, in progress.
@@ -349,6 +351,14 @@ impl World {
             0,
         )
         .expect("a commit");
+    }
+
+    /// The commit that wrote `path`'s current version in `owner`'s
+    /// folder: two files of one change name the same one.
+    pub fn commit_of(&self, owner: &str, path: &str) -> Option<String> {
+        let vol = self.kernel.seams.folders.volume(owner).ok()?;
+        let repo = crate::core::folders::git::Repo::open(&vol).ok()?;
+        repo.versions(path).ok()?.first().map(|v| v.commit.clone())
     }
 
     /// `path`'s text in `owner`'s folder, as its repository holds it now.

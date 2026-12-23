@@ -221,3 +221,51 @@ async fn a_persons_files_are_reached_only_as_them_and_only_by_a_uuid() {
         s.file_calls
     );
 }
+
+#[tokio::test]
+async fn a_chats_name_is_read_with_the_persons_own_key() {
+    // specs/108 FR-071: the name Open WebUI holds for the chat, asked as
+    // its person; and whether the chat has a reply yet.
+    use crate::core::topics::{ChatNames, NameError, Named};
+    let (st, w) = setup().await;
+    st.lock()
+        .unwrap()
+        .named_chat("ana", "named", "Rentals in Ohio");
+    assert_eq!(
+        w.named("ana", "named").await,
+        Ok(Named {
+            title: "Rentals in Ohio".into(),
+            replied: true
+        })
+    );
+    // A chat with only the person's message, and one whose reply is
+    // still empty, have no reply.
+    assert_eq!(
+        w.named("ana", "ana-chat").await,
+        Ok(Named {
+            title: "chat".into(),
+            replied: false
+        })
+    );
+    {
+        let mut s = st.lock().unwrap();
+        let c = s.chats.get_mut("ana-chat").unwrap();
+        c.messages.insert(
+            "m1".into(),
+            serde_json::json!({"id": "m1", "parentId": "m0", "childrenIds": [], "role": "assistant", "content": ""}),
+        );
+    }
+    assert!(!w.named("ana", "ana-chat").await.unwrap().replied);
+    // A long name is read to a bound.
+    st.lock().unwrap().rename("named", &"x".repeat(5000));
+    assert_eq!(w.named("ana", "named").await.unwrap().title.len(), 300);
+    // Another person's chat, a chat that never was and an id that is no
+    // id read as gone: nothing of them is returned.
+    assert_eq!(w.named("ana", "ben-chat").await, Err(NameError::Gone));
+    assert_eq!(w.named("ana", "no-such").await, Err(NameError::Gone));
+    assert_eq!(w.named("ana", "../ben-chat").await, Err(NameError::Gone));
+    // A refused key, or no key at all, is not a missing chat.
+    st.lock().unwrap().keys.remove("ck-ana");
+    assert_eq!(w.named("ana", "named").await, Err(NameError::Unreadable));
+    assert_eq!(w.named("cy", "named").await, Err(NameError::Unreadable));
+}

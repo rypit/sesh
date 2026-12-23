@@ -152,10 +152,22 @@ pub fn list(files: &[File]) -> Card {
         blocks.push(Block::Subheading(Words::new("Your profile")));
         blocks.push(file(f));
     }
-    let rest: Vec<&File> = files.iter().filter(|f| f.path != PROFILE).collect();
+    let in_topic = |f: &&File| crate::core::folders::paths::split_topic(&f.path).is_some();
+    let rest: Vec<&File> = files
+        .iter()
+        .filter(|f| f.path != PROFILE && !in_topic(f))
+        .collect();
     if !rest.is_empty() {
         blocks.push(Block::Subheading(Words::new("Everything else")));
         for f in rest {
+            blocks.push(file(f));
+        }
+    }
+    // A topic's files, each under its full path (specs/108 FR-078).
+    let topics: Vec<&File> = files.iter().filter(in_topic).collect();
+    if !topics.is_empty() {
+        blocks.push(Block::Subheading(Words::new("From your chats' topics")));
+        for f in topics {
             blocks.push(file(f));
         }
     }
@@ -239,10 +251,10 @@ pub fn draw_list<'a>(
     _: Option<String>,
 ) -> BoxFuture<'a, Result<Card, Refusal>> {
     Box::pin(async move {
-        let fo = cx.folder();
-        let listed = fo.list(TOP).await?;
+        let listed = super::actions::every_file(cx).await?;
         let mut files = vec![];
-        for l in listed.into_iter().take(SHOWN) {
+        for (reference, l) in listed.into_iter().take(SHOWN) {
+            let fo = super::place::Place::of_reference(&reference).folder(cx)?;
             let Some(t) = fo.read(TOP, &l.path).await? else {
                 continue;
             };
@@ -257,7 +269,7 @@ pub fn draw_list<'a>(
                 None => By::Sesh,
             };
             files.push(File {
-                path: l.path,
+                path: reference,
                 version: t.version,
                 text: t.text,
                 at: l.at,
@@ -319,6 +331,17 @@ fn sample(t: &Texts) -> Vec<File> {
             at: DAY - 86_400,
             by: By::Operator,
             versions: 2,
+        },
+        File {
+            path: match t {
+                Texts::Hostile(_) => t.t("topics/rentals/deals.md"),
+                Texts::Plain => "topics/rentals/deals.md".into(),
+            },
+            version: "4".repeat(40),
+            text: t.t("The duplex on Elm Street is listed at 140,000.\n"),
+            at: DAY - 172_800,
+            by: By::Agent(Some("Robin".into())),
+            versions: 1,
         },
     ]
 }

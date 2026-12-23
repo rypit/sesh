@@ -93,6 +93,9 @@ pub struct FolderDecl {
     /// one item a file, its path the item's reference; `None` keeps them
     /// out of the index.
     pub kind: Option<&'static str>,
+    /// Whether it is in each topic too (`topics/<slug>/<top>/`, specs/108
+    /// FR-072): its feature reaches one with `cx.folder().within(slug)`.
+    pub topics: bool,
 }
 
 impl Feature {
@@ -1315,7 +1318,8 @@ mod tests {
                 "site_logins",
                 "confirmations",
                 "folder_changes",
-                "folder_versions"
+                "folder_versions",
+                "chat_topics"
             ])
         );
     }

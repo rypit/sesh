@@ -84,6 +84,7 @@ pub static SCHEMA: Schema = Schema {
         "confirmations",
         "folder_changes",
         "folder_versions",
+        "chat_topics",
     ],
     grants: &[
         Rights {
@@ -136,6 +137,7 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE confirmations"),
         Rights::all("TABLE folder_changes"),
         Rights::all("TABLE folder_versions"),
+        Rights::all("TABLE chat_topics"),
     ],
 };
 
@@ -570,4 +572,17 @@ CREATE TABLE folder_versions (
 );
 CREATE INDEX folder_versions_path ON folder_versions (owner, path_digest, at DESC);
 REVOKE ALL ON folder_versions FROM PUBLIC;
+
+-- Which topic each stored chat is in (specs/108 FR-071, ADR 0104 d12):
+-- the slug its Open WebUI name made when its last turn started. Never
+-- the name.
+CREATE TABLE chat_topics (
+  owner text NOT NULL,
+  chat  text NOT NULL CHECK (chat ~ '^[A-Za-z0-9-]{1,64}$'),
+  slug  text NOT NULL CHECK (slug ~ '^[a-z0-9-]{1,40}$'),
+  at    bigint NOT NULL,
+  PRIMARY KEY (owner, chat)
+);
+CREATE INDEX chat_topics_slug ON chat_topics (owner, slug);
+REVOKE ALL ON chat_topics FROM PUBLIC;
 "#;

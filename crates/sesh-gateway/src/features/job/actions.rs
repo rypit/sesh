@@ -565,6 +565,7 @@ pub fn save<'a>(cx: &'a mut Cx<'_>, a: Save) -> Run<'a> {
                     path: &skill::path(&slug),
                     from: None,
                     text: &text,
+                    topic: None,
                 }],
             )
             .await?;
@@ -657,6 +658,7 @@ pub fn edit<'a>(cx: &'a mut Cx<'_>, a: Edit) -> Run<'a> {
                     path: &skill::path(&k.slug),
                     from: Some(&k.version),
                     text: &new,
+                    topic: None,
                 }],
             )
             .await?;

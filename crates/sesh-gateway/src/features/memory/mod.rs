@@ -22,6 +22,7 @@
 //! data, never read as an instruction (constitution VI).
 
 mod actions;
+mod place;
 mod cards;
 #[cfg(test)]
 mod tests;
@@ -368,6 +369,7 @@ forget a line. Returns what the card shows.",
     folders: &[FolderDecl {
         top: TOP,
         kind: Some(KIND),
+        topics: true,
     }],
     deferred: &[],
     runs: None,

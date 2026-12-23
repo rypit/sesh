@@ -554,6 +554,7 @@ wait_run, wake_at, began_at)",
     folders: &[FolderDecl {
         top: skill::TOP,
         kind: None,
+        topics: false,
     }],
     deferred: &[],
     runs: Some(&source::SOURCE),

@@ -82,6 +82,33 @@ pub struct Options<'b> {
     /// Kinds it reads that this search leaves out (a feature's own
     /// working items, never an agent's to find).
     pub leave_out: &'b [&'b str],
+    /// Where among the person's folder files it looks (specs/108 FR-075).
+    pub place: Place<'b>,
+}
+
+/// Where a search looks among items kept by a folder file's reference:
+/// a topic's begin `topics/<slug>/` (`folders::paths::reference`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Place<'b> {
+    /// Everything of the person's.
+    #[default]
+    Everywhere,
+    /// Nothing that is in a topic.
+    Own,
+    /// What is in no topic, and what is in this one.
+    Topic(&'b str),
+}
+
+impl Place<'_> {
+    /// The scope's sixth parameter: nothing for everywhere, else the
+    /// beginning a topic's reference must have (empty: none has it).
+    fn param(&self) -> Option<String> {
+        match self {
+            Place::Everywhere => None,
+            Place::Own => Some(String::new()),
+            Place::Topic(slug) => Some(super::folders::paths::topic_root(slug)),
+        }
+    }
 }
 
 /// One result: a passage, where it is, and how it matched.
@@ -248,11 +275,14 @@ const COLUMNS: &str =
     "p.id, i.kind, i.ref, i.title, i.fields::text AS fields, p.seq, p.starts, p.ends, p.text";
 /// Every search's scope: the owner, unexpired, the kinds it may read and
 /// the caller's limits. `$1` owner, `$2` now, `$3` kinds, `$4` item
-/// reference, `$5` the field that leaves an item out.
+/// reference, `$5` the field that leaves an item out, `$6` the topic a
+/// reference in `topics/` must be in (none: any; empty: no topic's).
 const SCOPE: &str = "FROM index_passages p JOIN index_items i ON i.id = p.item \
     WHERE p.owner = $1 AND i.owner = $1 AND (i.expires_at IS NULL OR i.expires_at > $2) \
     AND p.kind = ANY($3) AND ($4::text IS NULL OR i.ref = $4) \
-    AND NOT coalesce(i.fields -> $5::text = 'true'::jsonb, false)";
+    AND NOT coalesce(i.fields -> $5::text = 'true'::jsonb, false) \
+    AND ($6::text IS NULL OR NOT starts_with(i.ref, 'topics/') \
+         OR ($6 <> '' AND starts_with(i.ref, $6)))";
 
 fn row(r: &data::Row) -> Result<(i64, Row), data::Error> {
     let fields: String = data::col(r, "fields")?;
@@ -589,8 +619,9 @@ impl<'a> Index<'a> {
         n: i64,
     ) -> Result<(Lists, HashMap<i64, Row>), Refusal> {
         let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
-        let scope: [&(dyn data::ToSql + Sync); 5] =
-            [&owner, &self.now, &kinds, &o.item, &o.without];
+        let place = o.place.param();
+        let scope: [&(dyn data::ToSql + Sync); 6] =
+            [&owner, &self.now, &kinds, &o.item, &o.without, &place];
         let mut rows = HashMap::new();
         let mut lists = Lists::default();
         if !q.phrases.is_empty() {
@@ -605,7 +636,7 @@ impl<'a> Index<'a> {
             }
             params.push(&n);
             sql += &format!(
-                " ORDER BY ts_rank_cd(p.tsv, phraseto_tsquery('simple', $6)) DESC, p.id LIMIT ${}",
+                " ORDER BY ts_rank_cd(p.tsv, phraseto_tsquery('simple', $7)) DESC, p.id LIMIT ${}",
                 params.len()
             );
             for r in self.rows.query(&sql, &params).await? {
@@ -623,8 +654,8 @@ impl<'a> Index<'a> {
                 let mut params = scope.to_vec();
                 params.extend_from_slice(&[text, &n]);
                 let sql = format!(
-                    "SELECT {COLUMNS} {SCOPE} AND p.tsv @@ {make}('simple', $6) \
-                     ORDER BY ts_rank_cd(p.tsv, {make}('simple', $6)) DESC, p.id LIMIT $7"
+                    "SELECT {COLUMNS} {SCOPE} AND p.tsv @@ {make}('simple', $7) \
+                     ORDER BY ts_rank_cd(p.tsv, {make}('simple', $7)) DESC, p.id LIMIT $8"
                 );
                 for r in self.rows.query(&sql, &params).await? {
                     let (id, x) = row(&r)?;
@@ -642,10 +673,10 @@ impl<'a> Index<'a> {
             let mut params = scope.to_vec();
             params.extend_from_slice(&[&lit, &min, &n, &tag]);
             let sql = format!(
-                "SELECT {COLUMNS}, 1 - (p.embedding <=> $6::text::vector) AS sim {SCOPE} \
-                 AND p.embedding IS NOT NULL AND p.embed_model = $9 \
-                 AND 1 - (p.embedding <=> $6::text::vector) >= $7 \
-                 ORDER BY p.embedding <=> $6::text::vector LIMIT $8"
+                "SELECT {COLUMNS}, 1 - (p.embedding <=> $7::text::vector) AS sim {SCOPE} \
+                 AND p.embedding IS NOT NULL AND p.embed_model = $10 \
+                 AND 1 - (p.embedding <=> $7::text::vector) >= $8 \
+                 ORDER BY p.embedding <=> $7::text::vector LIMIT $9"
             );
             let mut scored = vec![];
             for r in self.rows.query(&sql, &params).await? {
