@@ -146,7 +146,10 @@ async fn with_no_grant_an_agent_is_answered_and_the_person_asked_to_connect() {
             .act(&op, "linked_thing", "status", json!({}))
             .await
             .unwrap();
-    assert_eq!(o.result, json!({"client": false, "connected": false}));
+    assert_eq!(
+        (&o.result["client"], &o.result["connected"]),
+        (&json!(false), &json!(false))
+    );
 }
 
 #[tokio::test]
@@ -1091,4 +1094,105 @@ async fn a_call_the_service_refuses_says_where_the_fix_is_told() {
     // With no setup declared, the words are as they were.
     let said = crate::core::declare::Words::new("It refused.");
     assert_eq!(l.w.kernel.grant_refused(&APART, said).text(), "It refused.");
+}
+
+// -- A server's tools, declared once (specs/113, ADR 0108) ---------------------
+
+#[tokio::test]
+async fn a_tool_the_feature_did_not_declare_is_refused_and_nothing_is_sent() {
+    // specs/113 FR-014, contracts/outside-tools.md "The rule"
+    let l = linked().await;
+    l.connect("ana", "rt-1");
+    let stray = |q: &'static str| {
+        let l = &l;
+        async move {
+            l.w.kernel
+                .act(&l.w.agent(A1, 1), "linked_thing", "stray", json!({"q": q}))
+                .await
+        }
+    };
+    let refused = stray("x").await.unwrap_err();
+    assert_eq!(refused.status, 503, "{}", refused.message);
+    assert!(
+        refused.message.contains("declares no such tool")
+            && refused.message.contains("Nothing was sent"),
+        "{}",
+        refused.message
+    );
+    // Neither the server nor the authority heard of it: the grant's
+    // token was never asked for.
+    assert!(l.service.seen().is_empty(), "nothing reached the server");
+    assert!(l.authority.seen().is_empty(), "no token was asked for");
+    // A declared tool goes through, with the grant.
+    assert_eq!(peek(&l, A1, 1).await["tool"], "peek_tool");
+    assert_eq!(l.service.seen().len(), 1);
+    // And with no grant at all, the undeclared one is still the
+    // gateway's own fault, never a request to connect.
+    let l = linked().await;
+    let refused =
+        l.w.kernel
+            .act(
+                &l.w.agent(A1, 1),
+                "linked_thing",
+                "stray",
+                json!({"q": "x"}),
+            )
+            .await
+            .unwrap_err();
+    assert_eq!(refused.status, 503, "{}", refused.message);
+}
+
+#[tokio::test]
+async fn the_cores_status_says_client_connected_and_which_declared_tools_are_missing() {
+    // specs/113 FR-017, contracts/outside-tools.md "The status of a grant"
+    let l = linked().await;
+    let op = l.w.operator("ana").await;
+    let status = || {
+        let (l, op) = (&l, &op);
+        async move {
+            l.w.kernel
+                .act(op, "linked_thing", "status", json!({}))
+                .await
+                .unwrap()
+                .result
+        }
+    };
+    // The server lists its tools to anyone: said before any grant.
+    assert_eq!(
+        status().await,
+        json!({"client": false, "connected": false, "server": true, "missing": ["lost_tool"]})
+    );
+    assert!(l.service.last().bearer.is_none(), "the list needs no grant");
+    l.connect("ana", "rt-1");
+    assert_eq!(
+        status().await,
+        json!({"client": true, "connected": true, "server": true, "missing": ["lost_tool"]})
+    );
+    // It is the operator's command, never an agent's tool.
+    let refused =
+        l.w.kernel
+            .act(&l.w.agent(A1, 1), "linked_thing", "status", json!({}))
+            .await
+            .unwrap_err();
+    assert!(!refused.message.contains("client"), "{}", refused.message);
+    // A server that can't be asked: the rest is still said.
+    *l.asks.lock().unwrap() = crate::core::testing::linked::Asks::Broken;
+    assert_eq!(
+        status().await,
+        json!({"client": true, "connected": true, "server": false, "missing": []})
+    );
+}
+
+#[tokio::test]
+async fn status_of_a_feature_with_no_tools_says_client_and_connected_alone() {
+    // specs/113 FR-017: a feature that reaches no tool server.
+    let l = linked_many().await;
+    let op = l.w.operator("ana").await;
+    let o =
+        l.w.kernel
+            .act(&op, "linked_other", "status", json!({}))
+            .await
+            .unwrap();
+    assert_eq!(o.result, json!({"client": false, "connected": false}));
+    assert!(l.service.seen().is_empty(), "no server is asked");
 }

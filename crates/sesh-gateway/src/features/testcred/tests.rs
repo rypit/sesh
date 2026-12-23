@@ -32,7 +32,7 @@ async fn the_credential_goes_to_its_own_upstream_and_only_whether_it_worked_come
         .unwrap_err();
     assert!(e.message.contains("not set"), "{}", e.message);
     assert!(svc.seen().is_empty(), "nothing sent without it");
-    let key = store_key("testcred", &TESTCRED.credentials[0], "ana", None);
+    let key = store_key("testcred", &TESTCRED.reaches.credentials[0], "ana", None);
     w.store.set(&key, "tok-wrong");
     let o = w
         .kernel

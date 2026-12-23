@@ -5,7 +5,6 @@
 
 use crate::core::cx::{Actor, Cx, Refusal};
 use crate::core::data::{self, AgentRef, FromRow, Row, Rows};
-use crate::core::runs::SourceKind;
 
 /// The changes kept for one memory: the newest.
 pub const HISTORY_MAX: i64 = 50;
@@ -244,9 +243,11 @@ fn source(cx: &Cx<'_>) -> (Option<String>, &'static str) {
     match cx.actor {
         Actor::Agent { agent, .. } => (
             Some(agent.0.clone()),
-            match cx.run.as_ref().map(|r| r.kind) {
-                Some(SourceKind::Schedule) => "schedule",
-                Some(SourceKind::Job) => "job",
+            // The places a memory's card has words for; any other
+            // run's is told as a chat's.
+            match cx.run.as_ref().and_then(|r| r.started_by.as_deref()) {
+                Some("schedule") => "schedule",
+                Some("job") => "job",
                 _ => "chat",
             },
         ),

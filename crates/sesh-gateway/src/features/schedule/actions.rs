@@ -21,7 +21,7 @@ use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{Described, Words};
 use crate::core::input::NoArgs;
 use crate::core::notify::NotifySettings;
-use crate::core::runs::{Background, SourceKind, Tell};
+use crate::core::runs::Tell;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -202,7 +202,7 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
     }
     // A recipe is the owner's own, by its name: one that isn't there is
     // refused before anyone is asked.
-    if !recipe.is_empty() && !cx.work_known(recipe).await? {
+    if !recipe.is_empty() && !cx.runs()?.known(recipe).await? {
         return Err(Refusal::Invalid(NO_RECIPE));
     }
     Ok(Read {
@@ -336,7 +336,7 @@ pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 pub fn nothing<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
         match &cx.run {
-            Some(r) if r.kind == SourceKind::Schedule => {
+            Some(r) if r.started_by.as_deref() == Some(super::SCHEDULE.id) => {
                 store::quiet(&cx.rows, r.id.0).await?;
                 Ok(Outcome::result(json!({"noted": true})))
             }
@@ -511,7 +511,7 @@ pub fn cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
         let Some(s) = store::change(&cx.rows, &s.id, Move::Cancel(by(cx))).await? else {
             return Err(Refusal::Conflict(NOT_LIVE));
         };
-        cx.cancel_runs(Background::Schedule, &s.id).await?;
+        cx.cancel_runs(&s.id).await?;
         tell_if_operator(
             cx,
             &s,

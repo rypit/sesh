@@ -19,7 +19,7 @@ use super::source::{NOTE_MAX, cut, fail};
 use super::store::{self, Job, Step};
 use crate::core::cx::{AgentId, Cx, Refusal, RunId};
 use crate::core::declare::Words;
-use crate::core::runs::{Background, Due, End, Ended, Look, Posting, Waits};
+use crate::core::runs::{Due, End, Ended, Look, Posting, Waits};
 
 /// Never read by a model: a look's run has none.
 const LOOK_WORDS: Words = Words::new("A wait's look: one read, made by the gateway.");
@@ -53,7 +53,6 @@ pub async fn wait(cx: &Cx<'_>, l: &Limits, job: &Job, step: &Step) -> Result<Opt
         _ => {}
     }
     Ok(Some(Due {
-        kind: Background::Job,
         id: job.id.clone(),
         agent: AgentId(job.agent.clone()),
         words: LOOK_WORDS,
@@ -81,7 +80,7 @@ pub async fn ended(
         store::waits(&cx.rows, &job.id, step.n, Some(e.run.0)).await?;
         return Ok(Posting::Post);
     }
-    let calls = cx.job_calls(&job.id).await?;
+    let calls = cx.runs()?.record(&job.id).await?.calls;
     let last = calls.iter().rev().find(|c| c.run == e.run.0);
     let next = cx.now + l.look_minutes.max(1) * 60;
     match last {

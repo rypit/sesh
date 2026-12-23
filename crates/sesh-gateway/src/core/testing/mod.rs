@@ -300,7 +300,7 @@ mod tests {
             crate::features::REGISTRY
                 .iter()
                 .chain(crate::features::TESTS)
-                .filter(|f| !f.schema.steps.is_empty())
+                .filter(|f| !f.keeps.schema.steps.is_empty())
                 .map(|f| f.id),
         );
         for part in parts {

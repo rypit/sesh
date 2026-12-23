@@ -883,20 +883,6 @@ mod tests {
         assert_eq!((s.approval_ttl_secs, s.form_ttl_secs), (900, 1800));
         assert_eq!((s.approvals_pending_max, s.approvals_per_hour), (10, 30));
         assert!(s.validate().is_ok());
-        // specs/100 FR-008: a job's script has its own budget, bounded.
-        assert_eq!((s.job_max_calls, s.job_deadline_secs), (500, 180));
-        for bad in [
-            GatewaySettings {
-                job_max_calls: 2001,
-                ..GatewaySettings::default()
-            },
-            GatewaySettings {
-                job_deadline_secs: 241,
-                ..GatewaySettings::default()
-            },
-        ] {
-            assert!(bad.validate().is_err());
-        }
         let bad = GatewaySettings {
             approval_ttl_secs: 1,
             ..GatewaySettings::default()
@@ -1051,12 +1037,6 @@ pub struct GatewaySettings {
     pub deadline_secs: u64,
     #[serde(default = "d_calls")]
     pub max_calls: u32,
-    /// A script's deadline in a job's run (specs/100 FR-008).
-    #[serde(default = "d_job_deadline")]
-    pub job_deadline_secs: u64,
-    /// The calls one script may make in a job's run.
-    #[serde(default = "d_job_calls")]
-    pub job_max_calls: u32,
     #[serde(default = "d_result")]
     pub max_result_bytes: usize,
     /// Where each outside service a gateway feature declares at one
@@ -1481,12 +1461,6 @@ impl Default for BrowserSettings {
     }
 }
 
-fn d_job_deadline() -> u64 {
-    180
-}
-fn d_job_calls() -> u32 {
-    500
-}
 fn d_deadline() -> u64 {
     30
 }
@@ -1552,8 +1526,6 @@ impl Default for GatewaySettings {
         GatewaySettings {
             deadline_secs: d_deadline(),
             max_calls: d_calls(),
-            job_deadline_secs: d_job_deadline(),
-            job_max_calls: d_job_calls(),
             max_result_bytes: d_result(),
             outside: BTreeMap::new(),
             features: BTreeMap::new(),
@@ -1593,13 +1565,6 @@ impl GatewaySettings {
         }
         if !(1..=1000).contains(&self.max_calls) {
             bail!("gateway.max_calls must be 1-1000");
-        }
-        // Under the runtime's 300 s tool timeout, with the hold added.
-        if !(1..=240).contains(&self.job_deadline_secs) {
-            bail!("gateway.job_deadline_secs must be 1-240");
-        }
-        if !(1..=2000).contains(&self.job_max_calls) {
-            bail!("gateway.job_max_calls must be 1-2000");
         }
         if !(1024..=1_048_576).contains(&self.max_result_bytes) {
             bail!("gateway.max_result_bytes must be 1 KiB-1 MiB");

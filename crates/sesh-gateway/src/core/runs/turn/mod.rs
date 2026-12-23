@@ -25,7 +25,7 @@ pub mod request;
 
 pub use request::{Chat, RunRequest};
 
-use super::{End, Run, SourceKind};
+use super::{End, Run};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
 use crate::core::declare::Words;
 use crate::core::kernel::Kernel;
@@ -113,10 +113,16 @@ impl Turns {
                 }
                 (Who::Chat, request::latest(body), *attached)
             }
-            Asked::Background { .. } => match run.source_kind {
-                SourceKind::Job => (Who::Job, String::new(), false),
-                _ => (Who::ScheduledRun, String::new(), false),
-            },
+            // The line its feature declares for its runs; the core's
+            // own for a run no feature started (a chat's follow-up).
+            Asked::Background { .. } => (
+                Who::Away(
+                    k.runs_of(run)
+                        .map_or(sesh_core::identity::AWAY, |(_, r)| r.turn),
+                ),
+                String::new(),
+                false,
+            ),
         };
         // What came of the agent's earlier asks, and the core's other
         // news since it last heard: taken here and marked told, so this

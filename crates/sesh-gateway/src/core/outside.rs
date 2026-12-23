@@ -409,11 +409,13 @@ impl<'a> Http<'a> {
     fn service(&self, url: &url::Url) -> Option<&'static Declared> {
         let at = self
             .feature
+            .reaches
             .outside
             .iter()
             .find(|o| self.at(o).is_some_and(|a| same_origin(&a, url)));
         at.or_else(|| {
             self.feature
+                .reaches
                 .outside
                 .iter()
                 .find(|o| matches!(o.hosts, Hosts::Public))
@@ -439,6 +441,7 @@ impl<'a> Http<'a> {
     ) -> Result<Reply, Refusal> {
         let Some(svc) = self
             .feature
+            .reaches
             .outside
             .iter()
             .find(|o| o.component == component)
@@ -626,6 +629,8 @@ mod tests {
             reply_max: 1,
             secs: 1,
             gap_ms: 1000,
+            tools: &[],
+            services: &[],
         };
         const UNPACED: Declared = Declared {
             component: "free",
@@ -633,6 +638,8 @@ mod tests {
             reply_max: 1,
             secs: 1,
             gap_ms: 0,
+            tools: &[],
+            services: &[],
         };
         let none = BTreeMap::new();
         assert!(paced(&NOMINATIM_LIKE, &none));

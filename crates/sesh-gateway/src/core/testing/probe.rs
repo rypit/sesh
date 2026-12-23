@@ -29,7 +29,9 @@
 //!
 //! Each is a tool and a command. It also has a deferred kind (`mark`), a
 //! housekeeping hook (one row in `probe_ticks` per owner per call), a
-//! source of runs (`probe_due`: rows a test writes as the admin), two
+//! source of runs (`probe_due`: rows a test writes as the admin; those of
+//! kind `work` are the second test feature's, `probe_work`, whose runs
+//! are sittings), two
 //! cards (`items`, and `other` about one item), two credentials, an
 //! outside service, a model purpose, two searchable kinds and a file
 //! source.
@@ -39,20 +41,21 @@ use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Ta
 use crate::core::cx::{
     AgentId, CardRef, Cx, Effect, FileRef, Notice, Outcome, Refusal, SessionRef,
 };
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::declare::Shows;
 use crate::core::declare::{
-    Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
-    CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon,
-    KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Rights,
-    Sample, Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
+    Action, AfterCallFn, Ask, Background, BeforeTurn, Button, Call, CardDecl, Carry, Change,
+    Credential, CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts,
+    Housekeeping, Icon, Keeps, KeyField, Kind as IndexKind, Lifetime, Offers, Outside as Service,
+    Print, Prompt, Purpose, Reaches, Rights, Sample, Schema, SchemaStep, Setting, Surfaces, Texts,
+    ToolIn, Turn, TurnEnded, Whose, Words,
 };
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
 use crate::core::outside::Req;
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::refs::NewFile;
-use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource};
+use crate::core::runs::{Due, End, Ended, Posting, RunSource, Runs, Script, Sittings};
 use crate::core::seams::model::{Content, Kind as ModelKind, RERANK, Reply};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -74,407 +77,434 @@ const SITE: ScopeField = ScopeField {
 
 pub(crate) static PROBE: Feature = Feature {
     id: "probe",
-    about: Words::new("Items the kernel's tests keep."),
-    actions: &[
-        Action {
-            id: "list",
-            about: Words::new("Lists the items."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(list),
-        },
-        Action {
-            id: "add",
-            about: Words::new("Adds an item."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("added"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(add),
-        },
-        Action {
-            id: "remove",
-            about: Words::new("Removes the items with this text."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Always(Prompt {
-                    question: Words::new("Remove these items?"),
-                    note: None,
-                    yes: Words::new("Remove"),
-                    no: Words::new("Keep them"),
-                    fields: &[KeyField {
-                        arg: "text",
-                        label: Words::new("Items"),
-                        kind: Shows::Quote,
-                    }],
-                    choices: &[],
-                    about: None,
-                    samples: &[Sample {
-                        name: "items",
-                        args: || json!({"text": "Old receipts"}),
-                        about: &[],
-                        here: false,
-                        files: &[],
-                    }],
+    about: &Words::new("Items the kernel's tests keep."),
+    offers: Offers {
+        actions: &[
+            Action {
+                id: "list",
+                about: Words::new("Lists the items."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(list),
+            },
+            Action {
+                id: "add",
+                about: Words::new("Adds an item."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("added"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
                 }),
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("removed"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(remove),
-        },
-        Action {
-            id: "drop",
-            about: Words::new("Removes the items with this text; listed in a job."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Always(Prompt {
-                    question: Words::new("Drop these items?"),
-                    note: None,
-                    yes: Words::new("Drop"),
-                    no: Words::new("Keep them"),
-                    fields: &[KeyField {
-                        arg: "text",
-                        label: Words::new("Items"),
-                        kind: Shows::Quote,
-                    }],
-                    choices: &[],
-                    about: Some(crate::about!(drop_about)),
-                    samples: &[Sample {
-                        name: "items",
-                        args: || json!({"text": "Old receipts"}),
-                        about: &[crate::core::declare::SampleAbout {
-                            label: Words::new("How many now"),
-                            value: "2",
-                            kind: Shows::Line,
-                        }],
-                        here: false,
-                        files: &[],
-                    }],
-                }),
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("dropped"),
-                check: None,
-                counts: true,
-                in_job: InJob::Listed(&DROP_LISTED),
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(remove),
-        },
-        Action {
-            id: "send",
-            about: Words::new("Sends an item to a site."),
-            does: Does::Change(Change {
-                scope: &[SITE],
-                ask: Ask::PerCall(
-                    Prompt {
-                        question: Words::new("Send this item?"),
+                surfaces: BOTH,
+                run: crate::typed!(add),
+            },
+            Action {
+                id: "remove",
+                about: Words::new("Removes the items with this text."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(Prompt {
+                        question: Words::new("Remove these items?"),
                         note: None,
-                        yes: Words::new("Send"),
-                        no: Words::new("Don't send"),
-                        fields: &[
-                            KeyField {
-                                arg: "url",
-                                label: Words::new("To"),
-                                kind: Shows::Site,
-                            },
-                            KeyField {
-                                arg: "text",
-                                label: Words::new("Item"),
-                                kind: Shows::Quote,
-                            },
-                        ],
+                        yes: Words::new("Remove"),
+                        no: Words::new("Keep them"),
+                        fields: &[KeyField {
+                            arg: "text",
+                            label: Words::new("Items"),
+                            kind: Shows::Quote,
+                        }],
                         choices: &[],
                         about: None,
                         samples: &[Sample {
-                            name: "item",
-                            args: || json!({"url": "https://shop.example/basket", "text": "Milk, bread, apples"}),
+                            name: "items",
+                            args: || json!({"text": "Old receipts"}),
                             about: &[],
                             here: false,
                             files: &[],
                         }],
-                    },
-                    asks_unless_quiet,
-                ),
-                standing: true,
-                repeat_safe: false,
-                confirms: false,
-                done: Words::new("sent"),
-                check: Some(crate::checked!(send_check)),
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(send),
-        },
-        Action {
-            id: "touch",
-            about: Words::new("Marks the items with this text as seen."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: true,
-                confirms: true,
-                done: Words::new("marked"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(touch),
-        },
-        Action {
-            id: "later",
-            about: Words::new("Adds an item and marks it later."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("added"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(later),
-        },
-        Action {
-            id: "show",
-            about: Words::new("Shows the items to the person."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(show),
-        },
-        Action {
-            id: "pin",
-            about: Words::new("Pins an item, in a chat only."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("pinned"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: Surfaces {
-                tool: Some(ToolIn::ChatRun),
-                command: Some(Print::Json),
-            },
-            run: crate::typed!(pin),
-        },
-        Action {
-            id: "forget",
-            about: Words::new("Forgets one item, by its id."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Always(Prompt {
-                    question: Words::new("Forget this item?"),
-                    note: None,
-                    yes: Words::new("Forget it"),
-                    no: Words::new("Keep it"),
-                    fields: &[KeyField {
-                        arg: "id",
-                        label: Words::new("Item"),
-                        kind: Shows::Line,
-                    }],
-                    choices: &[],
-                    about: None,
-                    samples: &[Sample {
-                        name: "item",
-                        args: || json!({"id": "17"}),
-                        about: &[],
-                        here: false,
-                        files: &[],
-                    }],
+                    }),
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("removed"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
                 }),
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("forgotten"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(forget),
-        },
-        Action {
-            id: "seen",
-            about: Words::new("Marks one item as seen, by its id."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: true,
-                confirms: true,
-                done: Words::new("marked"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(seen),
-        },
-        Action {
-            id: "fetch",
-            about: Words::new("Fetches a page from the probe's service."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(fetch),
-        },
-        Action {
-            id: "login_at",
-            about: Words::new("Says whether a site's login is stored, and asks for one."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(login_at),
-        },
-        Action {
-            id: "summarise",
-            about: Words::new("Summarises a text on the model channel."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(summarise),
-        },
-        Action {
-            id: "note",
-            about: Words::new("Keeps a note in the index."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: true,
-                confirms: true,
-                done: Words::new("kept"),
-                check: None,
-                counts: true,
-                in_job: InJob::Note,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(note),
-        },
-        Action {
-            id: "unnote",
-            about: Words::new("Removes a note from the index."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: true,
-                confirms: true,
-                done: Words::new("removed"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: BOTH,
-            run: crate::typed!(unnote),
-        },
-        Action {
-            id: "find",
-            about: Words::new("Searches the notes."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(find),
-        },
-        Action {
-            id: "share",
-            about: Words::new("Gives the agent a reference to an item's text."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(share),
-        },
-        Action {
-            id: "open",
-            about: Words::new("Reads the file a reference names."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(open),
-        },
-    ],
-    cards: &[
-        CardDecl {
-            id: "items",
-            icon: Icon::EditNote,
-            label: Words::new("Items"),
-            lifetime: Lifetime(3600),
-            draw: draw_items,
-            buttons: &[
-                Button {
-                    verb: "forget",
-                    action: "forget",
-                    confirm: true,
+                surfaces: BOTH,
+                run: crate::typed!(remove),
+            },
+            Action {
+                id: "drop",
+                about: Words::new("Removes the items with this text; listed in a job."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(Prompt {
+                        question: Words::new("Drop these items?"),
+                        note: None,
+                        yes: Words::new("Drop"),
+                        no: Words::new("Keep them"),
+                        fields: &[KeyField {
+                            arg: "text",
+                            label: Words::new("Items"),
+                            kind: Shows::Quote,
+                        }],
+                        choices: &[],
+                        about: Some(crate::about!(drop_about)),
+                        samples: &[Sample {
+                            name: "items",
+                            args: || json!({"text": "Old receipts"}),
+                            about: &[crate::core::declare::SampleAbout {
+                                label: Words::new("How many now"),
+                                value: "2",
+                                kind: Shows::Line,
+                            }],
+                            here: false,
+                            files: &[],
+                        }],
+                    }),
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("dropped"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Listed(&DROP_LISTED),
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(remove),
+            },
+            Action {
+                id: "send",
+                about: Words::new("Sends an item to a site."),
+                does: Does::Change(Change {
+                    scope: &[SITE],
+                    ask: Ask::PerCall(
+                        Prompt {
+                            question: Words::new("Send this item?"),
+                            note: None,
+                            yes: Words::new("Send"),
+                            no: Words::new("Don't send"),
+                            fields: &[
+                                KeyField {
+                                    arg: "url",
+                                    label: Words::new("To"),
+                                    kind: Shows::Site,
+                                },
+                                KeyField {
+                                    arg: "text",
+                                    label: Words::new("Item"),
+                                    kind: Shows::Quote,
+                                },
+                            ],
+                            choices: &[],
+                            about: None,
+                            samples: &[Sample {
+                                name: "item",
+                                args: || json!({"url": "https://shop.example/basket", "text": "Milk, bread, apples"}),
+                                about: &[],
+                                here: false,
+                                files: &[],
+                            }],
+                        },
+                        asks_unless_quiet,
+                    ),
+                    standing: true,
+                    repeat_safe: false,
+                    confirms: false,
+                    done: Words::new("sent"),
+                    check: Some(crate::checked!(send_check)),
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(send),
+            },
+            Action {
+                id: "touch",
+                about: Words::new("Marks the items with this text as seen."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: true,
+                    confirms: true,
+                    done: Words::new("marked"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(touch),
+            },
+            Action {
+                id: "later",
+                about: Words::new("Adds an item and marks it later."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("added"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(later),
+            },
+            Action {
+                id: "show",
+                about: Words::new("Shows the items to the person."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(show),
+            },
+            Action {
+                id: "pin",
+                about: Words::new("Pins an item, in a chat only."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("pinned"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::ChatRun),
+                    command: Some(Print::Json),
                 },
-                Button {
+                run: crate::typed!(pin),
+            },
+            Action {
+                id: "forget",
+                about: Words::new("Forgets one item, by its id."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(Prompt {
+                        question: Words::new("Forget this item?"),
+                        note: None,
+                        yes: Words::new("Forget it"),
+                        no: Words::new("Keep it"),
+                        fields: &[KeyField {
+                            arg: "id",
+                            label: Words::new("Item"),
+                            kind: Shows::Line,
+                        }],
+                        choices: &[],
+                        about: None,
+                        samples: &[Sample {
+                            name: "item",
+                            args: || json!({"id": "17"}),
+                            about: &[],
+                            here: false,
+                            files: &[],
+                        }],
+                    }),
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("forgotten"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(forget),
+            },
+            Action {
+                id: "seen",
+                about: Words::new("Marks one item as seen, by its id."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: true,
+                    confirms: true,
+                    done: Words::new("marked"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(seen),
+            },
+            Action {
+                id: "fetch",
+                about: Words::new("Fetches a page from the probe's service."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(fetch),
+            },
+            Action {
+                id: "login_at",
+                about: Words::new("Says whether a site's login is stored, and asks for one."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(login_at),
+            },
+            Action {
+                id: "summarise",
+                about: Words::new("Summarises a text on the model channel."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(summarise),
+            },
+            Action {
+                id: "note",
+                about: Words::new("Keeps a note in the index."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: true,
+                    confirms: true,
+                    done: Words::new("kept"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Note,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(note),
+            },
+            Action {
+                id: "unnote",
+                about: Words::new("Removes a note from the index."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: true,
+                    confirms: true,
+                    done: Words::new("removed"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(unnote),
+            },
+            Action {
+                id: "find",
+                about: Words::new("Searches the notes."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(find),
+            },
+            Action {
+                id: "share",
+                about: Words::new("Gives the agent a reference to an item's text."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(share),
+            },
+            Action {
+                id: "open",
+                about: Words::new("Reads the file a reference names."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(open),
+            },
+        ],
+        cards: &[
+            CardDecl {
+                id: "items",
+                icon: Icon::EditNote,
+                label: Words::new("Items"),
+                lifetime: Lifetime(3600),
+                draw: draw_items,
+                buttons: &[
+                    Button {
+                        verb: "forget",
+                        action: "forget",
+                        confirm: true,
+                    },
+                    Button {
+                        verb: "seen",
+                        action: "seen",
+                        confirm: false,
+                    },
+                ],
+                opens: &[],
+                fixtures: items_fixtures,
+                forecast: false,
+                map: false,
+                outs: &[],
+            },
+            CardDecl {
+                id: "other",
+                icon: Icon::CheckCircle,
+                label: Words::new("One item"),
+                lifetime: Lifetime(600),
+                draw: draw_one,
+                buttons: &[Button {
                     verb: "seen",
                     action: "seen",
                     confirm: false,
-                },
-            ],
-            opens: &[],
-            fixtures: items_fixtures,
-            forecast: false,
-            map: false,
-            outs: &[],
-        },
-        CardDecl {
-            id: "other",
-            icon: Icon::CheckCircle,
-            label: Words::new("One item"),
-            lifetime: Lifetime(600),
-            draw: draw_one,
-            buttons: &[Button {
-                verb: "seen",
-                action: "seen",
-                confirm: false,
-            }],
-            opens: &[],
-            fixtures: one_fixtures,
-            forecast: false,
-            map: false,
-            outs: &[],
-        },
-    ],
-    hooks: Hooks {
-        before_turn: Some(BeforeTurn {
-            max_chars: 200,
-            run: before_turn,
-        }),
-        before_call: Some(before_call),
-        after_call: Some(after_call),
-        session_start: Some(session_start),
-        after_turn: Some(after_turn),
-        housekeeping: Some(Housekeeping {
-            every_secs: 1,
-            run: tick,
-        }),
+                }],
+                opens: &[],
+                fixtures: one_fixtures,
+                forecast: false,
+                map: false,
+                outs: &[],
+            },
+        ],
+        ..Offers::NONE
     },
-    knows: None,
-    schema: Schema {
-        steps: &[SchemaStep {
-            n: 1,
-            sql: "CREATE TABLE probe_items (
+    reaches: Reaches {
+        outside: &[
+            Service {
+                component: "probe-service",
+                hosts: Hosts::At("http://probe-service:8080"),
+                reply_max: 4096,
+                secs: 5,
+                gap_ms: 0,
+                tools: &[],
+                services: &[],
+            },
+            Service {
+                component: "probe-web",
+                hosts: Hosts::Public,
+                reply_max: 4096,
+                secs: 5,
+                gap_ms: 0,
+                tools: &[],
+                services: &[],
+            },
+        ],
+        credentials: &[
+            Credential {
+                name: "TOKEN",
+                whose: Whose::Install,
+                kind: CredentialKind::Key,
+                rotate: None,
+            },
+            Credential {
+                name: "LOGIN",
+                whose: Whose::Person,
+                kind: CredentialKind::SiteLogin,
+                rotate: None,
+            },
+        ],
+        purposes: &[&SUMMARISE],
+        ..Reaches::NONE
+    },
+    keeps: Keeps {
+        schema: Schema {
+            steps: &[SchemaStep {
+                n: 1,
+                sql: "CREATE TABLE probe_items (
                 id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 owner   text NOT NULL,
                 text    text NOT NULL,
@@ -502,71 +532,59 @@ pub(crate) static PROBE: Feature = Feature {
                 last_why text,
                 changed  boolean
             );",
-        }],
-        owner_tables: &["probe_items", "probe_marks", "probe_ticks", "probe_due"],
-        grants: &[
-            Rights::all("TABLE probe_items"),
-            Rights::all("TABLE probe_marks"),
-            Rights::all("TABLE probe_ticks"),
-            Rights::all("TABLE probe_due"),
+            }],
+            owner_tables: &["probe_items", "probe_marks", "probe_ticks", "probe_due"],
+            grants: &[
+                Rights::all("TABLE probe_items"),
+                Rights::all("TABLE probe_marks"),
+                Rights::all("TABLE probe_ticks"),
+                Rights::all("TABLE probe_due"),
+            ],
+        },
+        searchable: &[
+            IndexKind {
+                id: "note",
+                ttl: None,
+                read: Some(|r, from| format!("probe.read({{ref: \"{r}\", from: {from}}})")),
+            },
+            IndexKind {
+                id: "scrap",
+                ttl: Some(60),
+                read: None,
+            },
         ],
+        files: Some(&FILES),
+        ..Keeps::NONE
     },
-    outside: &[
-        Service {
-            component: "probe-service",
-            hosts: Hosts::At("http://probe-service:8080"),
-            reply_max: 4096,
-            secs: 5,
-            gap_ms: 0,
-        },
-        Service {
-            component: "probe-web",
-            hosts: Hosts::Public,
-            reply_max: 4096,
-            secs: 5,
-            gap_ms: 0,
-        },
-    ],
-    credentials: &[
-        Credential {
-            name: "TOKEN",
-            whose: Whose::Install,
-            kind: CredentialKind::Key,
-            rotate: None,
-        },
-        Credential {
-            name: "LOGIN",
-            whose: Whose::Person,
-            kind: CredentialKind::SiteLogin,
-            rotate: None,
-        },
-    ],
-    purposes: &[&SUMMARISE],
-    searchable: &[
-        IndexKind {
-            id: "note",
-            ttl: None,
-            read: Some(|r, from| format!("probe.read({{ref: \"{r}\", from: {from}}})")),
-        },
-        IndexKind {
-            id: "scrap",
-            ttl: Some(60),
-            read: None,
-        },
-    ],
-    searches: Searches::Own,
-    files: Some(&FILES),
-    shelf: false,
-    deferred: &[Deferred {
-        kind: "mark",
-        at_most: 2,
-        handler: mark,
-    }],
-    runs: Some(&SOURCE),
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
+    background: Background {
+        deferred: &[Deferred {
+            kind: "mark",
+            at_most: 2,
+            handler: mark,
+        }],
+        runs: Some(&Runs {
+            source: &SOURCE,
+            called: Words::new("Your probe"),
+            turn: "This is a probe run. Nobody is in the chat.",
+            sittings: None,
+            latest_only: true,
+        }),
+        ..Background::NONE
+    },
+    hooks: Hooks {
+        before_turn: Some(BeforeTurn {
+            max_chars: 200,
+            run: before_turn,
+        }),
+        before_call: Some(before_call),
+        after_call: Some(after_call),
+        session_start: Some(session_start),
+        after_turn: Some(after_turn),
+        housekeeping: Some(Housekeeping {
+            every_secs: 1,
+            run: tick,
+        }),
+    },
     test_only: true,
     seed: Some(&SEED),
 };
@@ -1152,21 +1170,75 @@ impl crate::core::declare::Seed for ProbeSeed {
     }
 }
 
-/// The test feature's source of runs: the rows of `probe_due` whose state
-/// is `due`.
-pub(crate) struct Runs;
+/// A test feature's source of runs: the rows of `probe_due` whose state
+/// is `due`, of its own kind. `probe`'s are every kind but `work`, each
+/// a run that stands alone; `probe_work`'s are the `work` rows, each a
+/// sitting of that row's work.
+pub(crate) struct Dues {
+    work: bool,
+}
 
-pub(crate) static SOURCE: Runs = Runs;
+pub(crate) static SOURCE: Dues = Dues { work: false };
+pub(crate) static WORK: Dues = Dues { work: true };
 
 const RUN_WORDS: Words = Words::new("This is a probe run. Do what the request says.");
 
+/// What a row of `probe_due` is marked with when its runs are sittings.
+pub(crate) const WORK_KIND: &str = "work";
+
+/// The second test feature, `probe_work` (specs/113): what the core
+/// does for a feature whose runs are sittings of one piece of work (a
+/// step's tools asked for, changes listed, a script's own budget, one
+/// record across sittings), with no feature of the registry named.
+/// Its rows are `probe`'s `probe_due`, so it is registered beside it.
+pub(crate) static PROBE_WORK: Feature = Feature {
+    id: "probe_work",
+    about: &Words::new("Work the kernel's tests do in sittings."),
+    offers: Offers {
+        settings: &[
+            Setting {
+                key: "script_secs",
+                about: Words::new("A script's deadline in a sitting, in seconds."),
+                default: 180.0,
+                min: 1.0,
+                max: 240.0,
+            },
+            Setting {
+                key: "script_calls",
+                about: Words::new("The calls one script may make in a sitting."),
+                default: 500.0,
+                min: 1.0,
+                max: 2000.0,
+            },
+        ],
+        ..Offers::NONE
+    },
+    background: Background {
+        runs: Some(&Runs {
+            source: &WORK,
+            called: Words::new("Your work"),
+            turn: WORK_TURN,
+            sittings: Some(Sittings {
+                script: Some(Script {
+                    secs: "script_secs",
+                    calls: "script_calls",
+                }),
+                steps: true,
+                lists: true,
+            }),
+            latest_only: false,
+        }),
+        ..Background::NONE
+    },
+    test_only: true,
+    ..Feature::NONE
+};
+
+/// What `probe_work` has the agent told of the turn.
+pub(crate) const WORK_TURN: &str = "This is a sitting of the tests' work. Nobody is in the chat.";
+
 fn due_of(r: &crate::core::data::Row) -> Due {
     Due {
-        kind: if r.get::<_, String>("kind") == "job" {
-            Background::Job
-        } else {
-            Background::Schedule
-        },
         id: r.get("id"),
         agent: AgentId(r.get("agent")),
         words: RUN_WORDS,
@@ -1176,7 +1248,7 @@ fn due_of(r: &crate::core::data::Row) -> Due {
     }
 }
 
-impl RunSource for Runs {
+impl RunSource for Dues {
     fn due<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
@@ -1186,8 +1258,9 @@ impl RunSource for Runs {
             let rows = cx
                 .rows
                 .query(
-                    "SELECT id, agent, kind, request, chat FROM probe_due WHERE state = 'due' ORDER BY id",
-                    &[],
+                    "SELECT id, agent, request, chat FROM probe_due \
+                     WHERE state = 'due' AND (kind = $1) = $2 ORDER BY id",
+                    &[&WORK_KIND, &self.work],
                 )
                 .await?;
             Ok(rows.iter().map(due_of).collect())
@@ -1197,16 +1270,15 @@ impl RunSource for Runs {
     fn resume<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>> {
         Box::pin(async move {
             let r = cx
                 .rows
                 .query_opt(
-                    "SELECT id, agent, kind, request, chat FROM probe_due \
-                     WHERE id = $1 AND state <> 'cancelled'",
-                    &[&id],
+                    "SELECT id, agent, request, chat FROM probe_due \
+                     WHERE id = $1 AND state <> 'cancelled' AND (kind = $2) = $3",
+                    &[&id, &WORK_KIND, &self.work],
                 )
                 .await?;
             Ok(r.as_ref().map(due_of))
@@ -1216,7 +1288,6 @@ impl RunSource for Runs {
     fn named<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
         Box::pin(async move {
@@ -1234,11 +1305,11 @@ impl RunSource for Runs {
         e: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>> {
         Box::pin(async move {
-            // A job waits on its ask, and is due again after a failure;
+            // Work waits on its ask, and is due again after a failure;
             // anything else has run.
-            let state = match (&e.kind, &e.end) {
-                (Background::Job, End::Waiting(_)) => "waiting",
-                (Background::Job, End::Failed) => "due",
+            let state = match (self.work, &e.end) {
+                (true, End::Waiting(_)) => "waiting",
+                (true, End::Failed) => "due",
                 _ => "ran",
             };
             let r = cx

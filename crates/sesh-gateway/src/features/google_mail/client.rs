@@ -28,12 +28,9 @@ pub const MAIL: Outside = Outside {
     reply_max: 8 << 20,
     secs: 60,
     gap_ms: 0,
+    tools: TOOLS,
+    services: &["gmailmcp.googleapis.com", "gmail.googleapis.com"],
 };
-
-/// What the project of the person's client must have turned on for this
-/// feature, by Google's ids: its MCP service and the Gmail API (specs/096
-/// FR-002). The connect card offers Google's page that turns them on.
-pub const SERVICES: &[&str] = &["gmailmcp.googleapis.com", "gmail.googleapis.com"];
 
 /// The one scope every mapped tool takes: reading, drafting, sending
 /// and labelling. Not permanent deletion, not settings.
@@ -76,16 +73,6 @@ pub const NAMED_MAX: usize = 20;
 /// One tool call with the person's grant: the result's content.
 pub async fn call(cx: &Cx<'_>, tool: &'static str, arguments: Value) -> Result<Value, Refusal> {
     Ok(content(&cx.mcp(MAIL.component, tool, arguments).await?))
-}
-
-/// The mapped tools the server doesn't list.
-pub async fn missing(cx: &Cx<'_>) -> Result<Vec<&'static str>, Refusal> {
-    let listed = cx.mcp_tools(MAIL.component).await?;
-    Ok(TOOLS
-        .iter()
-        .copied()
-        .filter(|t| !listed.iter().any(|l| l == t))
-        .collect())
 }
 
 /// Whether `s` is shaped like a thread's, a message's or a draft's id.

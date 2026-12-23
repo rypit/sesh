@@ -420,7 +420,13 @@ impl Kernel {
                 self.registry
                     .iter()
                     .find(|f| f.id == c.feature)
-                    .and_then(|f| f.actions.iter().find(|a| a.id == c.action).map(|a| (f, a)))
+                    .and_then(|f| {
+                        f.offers
+                            .actions
+                            .iter()
+                            .find(|a| a.id == c.action)
+                            .map(|a| (f, a))
+                    })
                     .map(|(f, a)| {
                         vec![Slot::Words(Words::new(f.id)), Slot::Words(Words::new(a.id))]
                     })

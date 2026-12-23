@@ -98,6 +98,7 @@ fn the_declaration_is_what_it_should_be() {
     // L-FIL-008 (defaults and bounds), L-FIL-012 (no change asks or offers
     // a standing rule), L-FIL-022 (the operator's commands take no name)
     let tools: Vec<(&str, bool)> = FILES
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.tool.is_some())
@@ -116,13 +117,14 @@ fn the_declaration_is_what_it_should_be() {
         ]
     );
     let commands: Vec<&str> = FILES
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.command.is_some())
         .map(|a| a.id)
         .collect();
     assert_eq!(commands, ["list", "remove"]);
-    for a in FILES.actions {
+    for a in FILES.offers.actions {
         assert_ne!(a.surfaces.tool, Some(ToolIn::ChatRun));
         if let Does::Change(c) = &a.does {
             assert!(matches!(c.ask, Ask::Never), "{}", a.id);
@@ -135,7 +137,7 @@ fn the_declaration_is_what_it_should_be() {
             a.id
         );
     }
-    let d = |k: &str| FILES.settings.iter().find(|s| s.key == k).unwrap();
+    let d = |k: &str| FILES.offers.settings.iter().find(|s| s.key == k).unwrap();
     assert_eq!((d("wait_secs").default, d("wait_secs").max), (20.0, 120.0));
     assert_eq!(d("read_chars").default, 6000.0);
     assert_eq!(
@@ -143,12 +145,17 @@ fn the_declaration_is_what_it_should_be() {
         0.0,
         "nothing is removed for its age unless set"
     );
-    assert!(FILES.shelf && FILES.files.is_some());
+    assert!(FILES.keeps.shelf && FILES.keeps.files.is_some());
     assert_eq!(
-        FILES.purposes.iter().map(|p| p.name).collect::<Vec<_>>(),
+        FILES
+            .reaches
+            .purposes
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>(),
         ["read-image", "describe-file"]
     );
-    assert!(FILES.purposes.iter().all(|p| !p.background));
+    assert!(FILES.reaches.purposes.iter().all(|p| !p.background));
 }
 
 #[test]

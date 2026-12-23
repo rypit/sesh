@@ -78,7 +78,12 @@ fn sheets(mode: &Mutex<Mode>, a: &Asked) -> (u16, Vec<u8>) {
             .iter()
             .filter(|t| Some(**t) != m.lacks)
             .map(|t| json!({"name": t, "description": HOSTILE}))
-            .chain([json!({"name": "copy_sheet_to_another_spreadsheet"})])
+            // Drive's list is this fake's too: the one tool sheets asks
+            // Drive for, and one sesh never maps.
+            .chain([
+                json!({"name": "copy_sheet_to_another_spreadsheet"}),
+                json!({"name": "get_file_metadata"}),
+            ])
             .collect();
         return ok(json!({"tools": tools}));
     }
@@ -161,7 +166,7 @@ struct Gs {
 }
 
 fn keys(owner: &str) -> (String, String) {
-    let c = &GOOGLE_SHEETS.credentials[0];
+    let c = &GOOGLE_SHEETS.reaches.credentials[0];
     (
         client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_sheets", c, owner, None),
@@ -295,7 +300,12 @@ fn ran(a: Result<Answered, Refused>) -> &'static str {
 }
 
 fn action(id: &str) -> &'static crate::core::declare::Action {
-    GOOGLE_SHEETS.actions.iter().find(|a| a.id == id).unwrap()
+    GOOGLE_SHEETS
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
 }
 
 #[test]
@@ -303,8 +313,12 @@ fn the_declaration_is_what_it_should_be() {
     // FR-001 to FR-005; ADR 0047 d1 to d4
     let f = &GOOGLE_SHEETS;
     assert_eq!(f.id, "google_sheets");
-    assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
-    let outside: Vec<&str> = f.outside.iter().map(|o| o.component).collect();
+    assert!(
+        f.offers.cards.is_empty()
+            && f.keeps.schema.steps.is_empty()
+            && f.keeps.searchable.is_empty()
+    );
+    let outside: Vec<&str> = f.reaches.outside.iter().map(|o| o.component).collect();
     // Drive only to say who owns a spreadsheet (specs/087, ADR 0083).
     assert_eq!(outside, ["google-sheets", "google-drive"]);
     let (c, g) = f.grant().expect("a grant");
@@ -344,7 +358,7 @@ fn the_declaration_is_what_it_should_be() {
             "{id}: no command writes a spreadsheet"
         );
     }
-    assert_eq!(f.actions.len(), 8);
+    assert_eq!(f.offers.actions.len(), 8);
     // No tool that copies a tab elsewhere; the batch update is one
     // request sesh builds.
     assert_eq!(

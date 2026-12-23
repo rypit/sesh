@@ -60,14 +60,14 @@ async fn act(w: &World, action: &str, args: Value) -> Result<Value, Refused> {
 fn the_declaration_is_what_it_should_be() {
     // L-EGR-039 (wiki reaches Kiwix alone), d14
     assert_eq!(WIKI.id, "wiki");
-    let ids: Vec<&str> = WIKI.actions.iter().map(|a| a.id).collect();
+    let ids: Vec<&str> = WIKI.offers.actions.iter().map(|a| a.id).collect();
     assert_eq!(ids, ["search", "article"]);
-    for a in WIKI.actions {
+    for a in WIKI.offers.actions {
         assert!(matches!(a.does, Does::Read), "{}", a.id);
         assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
         assert_eq!(a.surfaces.command, None);
     }
-    let outside: Vec<&str> = WIKI.outside.iter().map(|o| o.component).collect();
+    let outside: Vec<&str> = WIKI.reaches.outside.iter().map(|o| o.component).collect();
     assert_eq!(outside, ["kiwix"]);
 }
 

@@ -41,7 +41,13 @@ impl<'a> Model<'a> {
         purpose: &'static Purpose,
         content: Content<'_>,
     ) -> Result<Reply, Failure> {
-        if !self.f.purposes.iter().any(|p| std::ptr::eq(*p, purpose)) {
+        if !self
+            .f
+            .reaches
+            .purposes
+            .iter()
+            .any(|p| std::ptr::eq(*p, purpose))
+        {
             return Err(Failure::Refused("not a purpose this feature declares"));
         }
         super::cx::not_holding(&self.rows, "a model call");
@@ -112,8 +118,8 @@ impl Kernel {
                 let r = tx
                     .rows()
                     .query_one(
-                        "SELECT EXISTS (SELECT 1 FROM runs WHERE source_kind = 'chat' \
-                         AND started_by = 'chat' AND state = 'running') AS busy",
+                        "SELECT EXISTS (SELECT 1 FROM runs WHERE started_by = 'chat' \
+                         AND state = 'running') AS busy",
                         &[],
                     )
                     .await

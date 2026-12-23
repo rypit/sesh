@@ -142,6 +142,7 @@ async fn the_declaration_is_what_it_should_be() {
     // (memory's part: no change of memory's asks)
     assert!(MEMORY.about.text().chars().count() < 480);
     let tools: Vec<(&str, bool)> = MEMORY
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.tool.is_some())
@@ -157,7 +158,7 @@ async fn the_declaration_is_what_it_should_be() {
             ("forget", true)
         ]
     );
-    for a in MEMORY.actions {
+    for a in MEMORY.offers.actions {
         assert_ne!(
             a.surfaces.tool,
             Some(ToolIn::ChatRun),
@@ -176,7 +177,7 @@ async fn the_declaration_is_what_it_should_be() {
             assert!(!c.standing, "{}", a.id);
         }
     }
-    let list = MEMORY.cards.iter().find(|c| c.id == "list").unwrap();
+    let list = MEMORY.offers.cards.iter().find(|c| c.id == "list").unwrap();
     assert!(
         list.buttons
             .iter()
@@ -511,9 +512,9 @@ async fn a_run_nobody_watches_leaves_the_profile_alone() {
     let asked = w.channel.all().len();
     for (n, kind) in [(5000, "schedule"), (5001, "job")] {
         w.db.admin(&format!(
-            "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
+            "INSERT INTO runs (id, owner, agent, started_by, feature, source, state, queued_at, \
              started_at) OVERRIDING SYSTEM VALUE VALUES \
-             ({n}, 'ana', '00000000-0000-4000-8000-0000000000a1', '{kind}', '{kind}', 's1', 'running', 0, 0)"
+             ({n}, 'ana', '00000000-0000-4000-8000-0000000000a1', 'source', '{kind}', 's1', 'running', 0, 0)"
         ))
         .await;
         let alone = w.agent_in("a1", RunId(n));
@@ -574,9 +575,9 @@ async fn a_memorys_history_says_who_and_where_and_never_its_text() {
     let id = f["id"].as_str().unwrap().to_string();
     // A scheduled run of the same agent.
     w.db.admin(
-        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
+        "INSERT INTO runs (id, owner, agent, started_by, feature, source, state, queued_at, \
          started_at) OVERRIDING SYSTEM VALUE VALUES \
-         (5000, 'ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 0, 0)",
+         (5000, 'ana', '00000000-0000-4000-8000-0000000000a1', 'source', 'schedule', 's1', 'running', 0, 0)",
     )
     .await;
     remember(
@@ -850,9 +851,9 @@ async fn show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called(
     assert_eq!(facts(&w, "ana").await.len(), 1);
     // In a schedule's run: not refused; it rides on the result.
     w.db.admin(
-        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, state, queued_at, \
+        "INSERT INTO runs (id, owner, agent, started_by, feature, source, state, queued_at, \
          started_at) OVERRIDING SYSTEM VALUE VALUES \
-         (5001, 'ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 0, 0)",
+         (5001, 'ana', '00000000-0000-4000-8000-0000000000a1', 'source', 'schedule', 's1', 'running', 0, 0)",
     )
     .await;
     let o = w

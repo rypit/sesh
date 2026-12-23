@@ -44,7 +44,8 @@ pub(in crate::core) const OTHER_ALPHABET: &str = "This address uses letters from
 /// The site-login credential a feature declares for its people: where a
 /// login typed on its card is kept. None: it can't ask for one.
 pub(in crate::core) fn credential_of(f: &Feature) -> Option<&'static Credential> {
-    f.credentials
+    f.reaches
+        .credentials
         .iter()
         .find(|c| c.kind == CredentialKind::SiteLogin && c.whose == Whose::Person)
 }

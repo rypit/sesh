@@ -340,8 +340,6 @@ async fn main() -> anyhow::Result<()> {
         agents::Settings {
             deadline: Duration::from_secs(s.deadline_secs),
             max_calls: s.max_calls,
-            job_deadline: Duration::from_secs(s.job_deadline_secs),
-            job_max_calls: s.job_max_calls,
             max_result_bytes: s.max_result_bytes,
             peer_check: true,
             status_base: s.approvals_base_url.clone(),

@@ -173,7 +173,7 @@ struct Gc {
 }
 
 fn keys(owner: &str) -> (String, String) {
-    let c = &GOOGLE_CONTACTS.credentials[0];
+    let c = &GOOGLE_CONTACTS.reaches.credentials[0];
     (
         client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_contacts", c, owner, None),
@@ -282,7 +282,12 @@ fn query(a: &Asked) -> Vec<(&str, &str)> {
 }
 
 fn action(id: &str) -> &'static crate::core::declare::Action {
-    GOOGLE_CONTACTS.actions.iter().find(|a| a.id == id).unwrap()
+    GOOGLE_CONTACTS
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
 }
 
 const SUMMARY_MASK: &str = "names,emailAddresses,phoneNumbers,organizations";
@@ -292,10 +297,14 @@ fn the_declaration_is_what_it_should_be() {
     // FR-004 to FR-006, FR-010
     let f = &GOOGLE_CONTACTS;
     assert_eq!(f.id, "google_contacts");
-    assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
-    assert!(f.files.is_none());
-    assert_eq!(f.outside.len(), 1);
-    assert_eq!(f.outside[0].component, "google-contacts");
+    assert!(
+        f.offers.cards.is_empty()
+            && f.keeps.schema.steps.is_empty()
+            && f.keeps.searchable.is_empty()
+    );
+    assert!(f.keeps.files.is_none());
+    assert_eq!(f.reaches.outside.len(), 1);
+    assert_eq!(f.reaches.outside[0].component, "google-contacts");
     let (c, g) = f.grant().expect("a grant");
     assert!(matches!(c.kind, CredentialKind::Grant(_)) && c.whose == Whose::Person);
     assert_eq!(g.authority.component, "google-oauth");
@@ -325,7 +334,7 @@ fn the_declaration_is_what_it_should_be() {
         assert!(!c.standing && c.scope.is_empty(), "{id}: no standing rule");
         assert!(c.check.is_some(), "{id}");
     }
-    assert_eq!(f.actions.len(), 6);
+    assert_eq!(f.offers.actions.len(), 6);
 }
 
 #[tokio::test]
@@ -910,8 +919,9 @@ async fn the_core_learns_which_addresses_are_contacts_and_nothing_else() {
 #[test]
 fn an_add_or_a_change_is_listed_in_a_job_and_a_remove_never_is() {
     // specs/100 FR-010, ADR 0098 d5
-    use crate::core::declare::InJob;
-    let in_job = |id: &str| match &GOOGLE_CONTACTS
+    use crate::core::declare::InStep;
+    let in_step = |id: &str| match &GOOGLE_CONTACTS
+        .offers
         .actions
         .iter()
         .find(|a| a.id == id)
@@ -920,11 +930,11 @@ fn an_add_or_a_change_is_listed_in_a_job_and_a_remove_never_is() {
     {
         Does::Change(c) => {
             assert!(matches!(c.ask, Ask::Always(_)) && !c.standing, "{id}");
-            c.in_job
+            c.in_step
         }
         Does::Read => panic!("{id} is a read"),
     };
-    assert!(matches!(in_job("add"), InJob::Listed(_)));
-    assert!(matches!(in_job("change"), InJob::Listed(_)));
-    assert_eq!(in_job("remove"), InJob::Bound);
+    assert!(matches!(in_step("add"), InStep::Listed(_)));
+    assert!(matches!(in_step("change"), InStep::Listed(_)));
+    assert_eq!(in_step("remove"), InStep::Bound);
 }

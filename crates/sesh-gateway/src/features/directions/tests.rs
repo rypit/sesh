@@ -154,22 +154,23 @@ async fn shown(w: &World, agent: &str, run: i64, args: Value) -> Result<(Value, 
 fn the_declaration_is_what_it_should_be() {
     // specs/098 FR-001, FR-009, FR-011 (ADR 0094 d1, ADR 0096 d1)
     assert_eq!(DIRECTIONS.id, "directions");
-    let ids: Vec<&str> = DIRECTIONS.actions.iter().map(|a| a.id).collect();
+    let ids: Vec<&str> = DIRECTIONS.offers.actions.iter().map(|a| a.id).collect();
     assert_eq!(ids, ["route", "open"]);
-    let (r, o) = (&DIRECTIONS.actions[0], &DIRECTIONS.actions[1]);
+    let (r, o) = (&DIRECTIONS.offers.actions[0], &DIRECTIONS.offers.actions[1]);
     assert!(matches!(r.does, Does::Read) && matches!(o.does, Does::Read));
     assert_eq!(r.surfaces.tool, Some(ToolIn::AnyRun));
     assert!(r.surfaces.command.is_none());
     // The buttons' action is the card's alone.
     assert!(o.surfaces.tool.is_none() && o.surfaces.command.is_none());
     let outside: Vec<(&str, u64)> = DIRECTIONS
+        .reaches
         .outside
         .iter()
         .map(|o| (o.component, o.gap_ms))
         .collect();
     assert_eq!(outside, [("osrm", 1000), ("nominatim", 1000)]);
-    let c = &DIRECTIONS.cards[0];
-    assert_eq!((DIRECTIONS.cards.len(), c.id), (1, "route"));
+    let c = &DIRECTIONS.offers.cards[0];
+    assert_eq!((DIRECTIONS.offers.cards.len(), c.id), (1, "route"));
     assert!(c.map && !c.forecast && c.buttons.is_empty() && c.opens.is_empty());
     let outs: Vec<(&str, &str, &[&str])> = c
         .outs
@@ -186,7 +187,7 @@ fn the_declaration_is_what_it_should_be() {
     );
     assert_eq!(c.lifetime.0, 86_400);
     assert_eq!(
-        DIRECTIONS.schema.owner_tables,
+        DIRECTIONS.keeps.schema.owner_tables,
         ["directions_shown", "directions_asked"]
     );
     assert_eq!(

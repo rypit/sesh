@@ -25,6 +25,8 @@ pub const NOMINATIM: Outside = Outside {
     secs: 15,
     // Its usage policy: at most one request a second (ADR 0094).
     gap_ms: 1000,
+    tools: &[],
+    services: &[],
 };
 
 const FAILED: Words = Words::new("The map service answered with an error; nothing was found.");

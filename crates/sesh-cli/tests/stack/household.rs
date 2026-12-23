@@ -1027,7 +1027,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
     );
     let posted = || {
         s.sql(&format!(
-            "SELECT count(*) FROM runs WHERE source_kind = 'schedule' \
+            "SELECT count(*) FROM runs WHERE feature = 'schedule' \
              AND source = '{id}' AND posted_at IS NOT NULL"
         ))
     };

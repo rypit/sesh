@@ -227,7 +227,7 @@ impl<'a> Files<'a> {
     /// A reference to one of this feature's own files, for the calling
     /// agent: 32 characters, unguessable, expiring.
     pub async fn issue(&self, file: NewFile<'_>) -> Result<FileRef, Refusal> {
-        if self.f.files.is_none() {
+        if self.f.keeps.files.is_none() {
             return Err(Refusal::Invalid(NO_SOURCE));
         }
         let Some(agent) = self.agent() else {
@@ -322,7 +322,7 @@ impl<'a> Files<'a> {
             .copied()
             .find(|f| f.id == feature)
             .ok_or(Refusal::NotFound)?;
-        let files = source.files.ok_or(Refusal::NotFound)?;
+        let files = source.keeps.files.ok_or(Refusal::NotFound)?;
         let mut cx = self.within.cx(source);
         files.bytes(&mut cx, &key).await
     }
@@ -332,7 +332,7 @@ impl Files<'_> {
     /// The shelf, for a feature that declares it, and no outside call
     /// while the handler holds rows it changed (contract §4).
     fn shelf(&self) -> Result<&dyn Shelf, Refusal> {
-        if !self.f.shelf {
+        if !self.f.keeps.shelf {
             return Err(Refusal::Invalid(NO_SHELF));
         }
         super::cx::not_holding(&self.rows, "a call to the person's files");
@@ -401,7 +401,7 @@ impl Files<'_> {
     /// The converter, for a feature that keeps the person's files, and
     /// no outside call while the handler holds rows it changed.
     fn converter(&self) -> Result<&dyn Converter, Refusal> {
-        if !self.f.shelf {
+        if !self.f.keeps.shelf {
             return Err(Refusal::Invalid(NO_SHELF));
         }
         super::cx::not_holding(&self.rows, "a call to the converter");
@@ -430,7 +430,7 @@ impl Files<'_> {
     /// The volume, for a feature that declares `shelf`; the owner is
     /// always the transaction's (specs/106, ADR 0102).
     fn blobs(&self) -> Result<&super::blobs::Blobs, Refusal> {
-        if !self.f.shelf {
+        if !self.f.keeps.shelf {
             return Err(Refusal::Invalid(NO_SHELF));
         }
         Ok(self.k.seams.blobs.as_ref())

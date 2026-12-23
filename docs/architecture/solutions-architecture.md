@@ -119,8 +119,9 @@ is two parts:
   path that makes the checks again; one method opens a feature's context
   and wakes the deferred worker after its commit; and a core step
   outside the action path that changes something has its audit row
-  first, or is not made. Around it: runs (a chat, a schedule, a job or a person's
-  answer starts one; one background run at a time for each agent, never
+  first, or is not made. Around it: runs (a chat, a feature's source or a person's
+  answer starts one, and a run's kind is the feature that started it: the core names no schedule and no job,
+  and what differs between their runs is what each declares, ADR 0108; one background run at a time for each agent, never
   during a chat's: a chat makes its agent's background run make way, and
   the scheduler starts each run on its own and waits on none, ADR 0100)
   and the scheduler; the turn (one module puts together every request

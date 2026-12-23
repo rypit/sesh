@@ -3,7 +3,7 @@
 //! the run ends; the person's yes makes the rows they left ticked.
 
 use super::*;
-use crate::core::declare::{Before, InJob, Now};
+use crate::core::declare::{Before, InStep, Now};
 use crate::core::lists::{self, LISTED, ListRow, NewRow};
 use std::collections::HashSet;
 
@@ -38,10 +38,11 @@ impl Tally {
 }
 
 impl Kernel {
-    /// Whether this call is listed: a change that lists, in a job's run.
-    pub(super) fn lists(change: &Change, rec: Option<&Rec>) -> bool {
-        matches!(change.in_job, InJob::Listed(_))
-            && rec.is_some_and(|r| r.run.source_kind == SourceKind::Job)
+    /// Whether this call is listed: a change that lists, in a sitting
+    /// of a feature whose sittings list.
+    pub(super) fn lists(&self, change: &Change, rec: Option<&Rec>) -> bool {
+        matches!(change.in_step, InStep::Listed(_))
+            && rec.is_some_and(|r| self.sittings_of(&r.run).is_some_and(|(_, s)| s.lists))
     }
 
     /// Appends the call to its run's list: audited once, never run.
@@ -146,20 +147,21 @@ impl Kernel {
     /// The action's feature and its listing's reader.
     fn before_of(&self, feature: &str, action: &str) -> Option<(&'static Feature, Before)> {
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
-        let a = f.actions.iter().find(|a| a.id == action)?;
+        let a = f.offers.actions.iter().find(|a| a.id == action)?;
         match &a.does {
-            Does::Change(c) => match c.in_job {
-                InJob::Listed(l) => Some((f, l.before)),
+            Does::Change(c) => match c.in_step {
+                InStep::Listed(l) => Some((f, l.before)),
                 _ => None,
             },
             Does::Read => None,
         }
     }
 
-    /// When a job's run ends: its list, if it listed anything, becomes
-    /// one ask, entered in the run's record; the person is told once.
+    /// When a sitting that lists ends: its list, if it listed anything,
+    /// becomes one ask, entered in the run's record; the person is told
+    /// once.
     pub(in crate::core) async fn close_list(&self, run: &Run) {
-        if run.source_kind != SourceKind::Job {
+        if !self.sittings_of(run).is_some_and(|(_, s)| s.lists) {
             return;
         }
         let id = run.id.0;
@@ -178,7 +180,8 @@ impl Kernel {
             .copied()
             .find(|f| f.id == first.feature)
             .and_then(|f| {
-                f.actions
+                f.offers
+                    .actions
                     .iter()
                     .find(|a| a.id == first.action)
                     .map(|a| (f, a))

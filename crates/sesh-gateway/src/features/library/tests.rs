@@ -62,6 +62,7 @@ async fn check_items(w: &World) -> usize {
 fn the_declaration_is_what_it_should_be() {
     // L-IDX-004 (needs no approval), L-OTH-024
     let tools: Vec<(&str, bool)> = LIBRARY
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.tool.is_some())
@@ -69,24 +70,30 @@ fn the_declaration_is_what_it_should_be() {
         .collect();
     assert_eq!(tools, [("search", false)]);
     let commands: Vec<&str> = LIBRARY
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.command.is_some())
         .map(|a| a.id)
         .collect();
     assert_eq!(commands, ["status", "rebuild", "check"]);
-    for a in LIBRARY.actions {
+    for a in LIBRARY.offers.actions {
         if let Does::Change(c) = &a.does {
             assert!(matches!(c.ask, crate::core::declare::Ask::Never));
             assert!(!c.standing);
         }
     }
-    assert_eq!(LIBRARY.searches, Searches::Every);
+    assert_eq!(LIBRARY.keeps.searches, Searches::Every);
     assert_eq!(
-        LIBRARY.searchable.iter().map(|k| k.id).collect::<Vec<_>>(),
+        LIBRARY
+            .keeps
+            .searchable
+            .iter()
+            .map(|k| k.id)
+            .collect::<Vec<_>>(),
         [CHECK]
     );
-    let input = LIBRARY.actions[0].run.input().unwrap();
+    let input = LIBRARY.offers.actions[0].run.input().unwrap();
     assert_eq!(input["required"], json!(["query"]));
     assert_eq!(input["properties"]["query"]["maxLength"], 500);
     assert_eq!(input["properties"]["limit"]["maximum"], 20);

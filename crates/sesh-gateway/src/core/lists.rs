@@ -2,7 +2,7 @@
 //! listed instead of making them, one row a change, under the owner
 //! policy. The kernel is the only caller: no feature reaches this module.
 //!
-//! A row is listed by the gate in a job's run (`InJob::Listed`), and
+//! A row is listed by the gate in a job's run (`InStep::Listed`), and
 //! closed into one ask when that run ends, with what its change was
 //! about then (its "before", from the action's `Prompt::about`). On the
 //! person's yes the kernel makes each ticked row and keeps where each

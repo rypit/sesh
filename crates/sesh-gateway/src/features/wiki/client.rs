@@ -19,6 +19,8 @@ pub const KIWIX: Outside = Outside {
     reply_max: 2 << 20,
     secs: 15,
     gap_ms: 0,
+    tools: &[],
+    services: &[],
 };
 
 /// Where the library's articles are.

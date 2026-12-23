@@ -22,7 +22,7 @@ use super::{Limits, REST, TRACK, limits};
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Actor, AgentId, CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, TurnEnded, Words};
-use crate::core::runs::{Background, Stands, Tell};
+use crate::core::runs::{Stands, Tell};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -120,11 +120,16 @@ pub(super) struct Its<'a, 'b> {
 
 impl Tools for Its<'_, '_> {
     fn stands(&self, name: &str) -> Option<Stands> {
-        self.cx.tool(self.agent, name).map(|t| t.stands)
+        let runs = self.cx.runs().ok()?;
+        runs.tool(self.agent, name).map(|t| t.stands)
     }
 
     fn takes(&self, name: &str, args: &Value) -> bool {
-        self.cx.tool_takes(self.agent, name, args)
+        self.cx
+            .runs()
+            .ok()
+            .and_then(|runs| runs.tool(self.agent, name))
+            .is_some_and(|t| t.takes(args))
     }
 }
 
@@ -145,7 +150,7 @@ fn read(cx: &Cx<'_>, l: &Limits, a: &Start) -> Result<Vec<Planned>, Refusal> {
 
 /// The rest whose run this call is in: the run the person continued.
 async fn continued(cx: &Cx<'_>) -> Result<Option<Rest>, Refusal> {
-    match cx.sitting_of() {
+    match cx.runs()?.here().await?.and_then(|h| h.of) {
         Some(id) => store::rest(&cx.rows, &id).await,
         None => Ok(None),
     }
@@ -160,7 +165,8 @@ pub fn check_start<'a>(cx: &'a mut Cx<'_>, a: Start) -> BoxFuture<'a, Result<(),
         let planned = read(cx, &l, &a)?;
         // A plan handed over once the sitting is spent, or in a run the
         // person continued, is a job whatever its shape (FR-034, FR-035).
-        if !plan::long(&planned) && !cx.sitting_spent().await? && continued(cx).await?.is_none() {
+        let spent = cx.runs()?.here().await?.is_some_and(|h| h.spent);
+        if !plan::long(&planned) && !spent && continued(cx).await?.is_none() {
             return Err(Refusal::Invalid(plan::SMALL));
         }
         if store::unfinished(&cx.rows).await? >= l.unfinished {
@@ -222,7 +228,7 @@ async fn begin(cx: &mut Cx<'_>, b: Beginning<'_>) -> Result<Outcome, Refusal> {
     if let Some(recipe) = b.recipe {
         store::recipe_used(&cx.rows, recipe).await?;
     }
-    let took = cx.take_run(&id).await?;
+    let took = cx.runs()?.take(&id).await?;
     // What was read before the job is the first step's record: the
     // run that handed over, or the one that used up its calls.
     if let Some(run) = rest.as_ref().map(|r| r.run).or(took.map(|t| t.run.0)) {
@@ -532,11 +538,12 @@ pub fn after_turn<'a>(
     _: TurnEnded,
 ) -> BoxFuture<'a, Result<Vec<Effect>, Refusal>> {
     Box::pin(async move {
-        let Some(out) = cx.ran_out().await? else {
+        let runs = cx.runs()?;
+        let Some(out) = runs.here().await?.and_then(|h| h.ran_out) else {
             return Ok(vec![]);
         };
         let id = new_id()?;
-        if cx.take_run(&id).await?.is_none() {
+        if runs.take(&id).await?.is_none() {
             return Ok(vec![]);
         }
         store::rested(
@@ -594,7 +601,7 @@ pub fn stop<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
         if !store::end(&cx.rows, &job.id, "stopped", by(cx), cx.now).await? {
             return Err(Refusal::Conflict(ENDED));
         }
-        cx.cancel_runs(Background::Job, &job.id).await?;
+        cx.cancel_runs(&job.id).await?;
         if matches!(cx.actor, Actor::Operator { .. }) && cx.agent_shown(&job.agent).is_some() {
             cx.tell(Tell {
                 agent: AgentId(job.agent.clone()),
