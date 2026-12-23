@@ -22,8 +22,8 @@ read; its phase is where that run is read.
 
 ## Phase 1: Setup
 
-- [ ] T001 Start the tests' Postgres (`make test-db`) and run the feature tier's corpus test as it is (`cargo test --locked -p sesh-gateway --lib corpus`), to have main's result before any change
-- [ ] T002 Remove the temporary probe `.github/workflows/ocr-probe.yml` (plan D6; FR-010); its result is research.md R2 and R4
+- [x] T001 Start the tests' Postgres (`make test-db`) and run the feature tier's corpus test as it is (`cargo test --locked -p sesh-gateway --lib corpus`), to have main's result before any change
+- [x] T002 Remove the temporary probe `.github/workflows/ocr-probe.yml` (plan D6; FR-010); its result is research.md R2 and R4
 
 ## Phase 2: Foundational
 
@@ -35,9 +35,9 @@ No shared code: each story's change is in its own lines.
 
 **Independent Test**: `cargo test --locked -p sesh-cli --test stack found_by` passes, having failed in T003; `cargo test --locked -p sesh-gateway --lib corpus` passes.
 
-- [ ] T003 [US1] The rule's test in `crates/sesh-cli/tests/stack/files_corpus.rs`, not ignored (plan D2): `a_file_is_found_by_its_words_or_a_phrase_never_by_meaning_alone`, over the table of `contracts/found.md` and a result for another file. Written against `found_by_its_words(results, file)` holding the step's rule as on main (any result for the file) and run: it fails at the meaning-only case
-- [ ] T004 [US1] `found_by_its_words` in `crates/sesh-cli/tests/stack/files_corpus.rs` counts a result for the file only when its `matched` holds `words` or `phrase` (plan D1; FR-001, FR-002), and `the_file_corpus` uses it; T003 passes. The module's opening comment says what found means (plan D5)
-- [ ] T005 [P] [US1] The same rule at step 5 of `crates/sesh-gateway/src/features/files/corpus_tests.rs` (FR-003), with its comment; `cargo test --locked -p sesh-gateway --lib corpus` passes with no row's `today` changed. A row that was found only by meaning is named in the pull request (FR-006)
+- [x] T003 [US1] The rule's test in `crates/sesh-cli/tests/stack/files_corpus.rs`, not ignored (plan D2): `a_file_is_found_by_its_words_or_a_phrase_never_by_meaning_alone`, over the table of `contracts/found.md` and a result for another file. Written against `found_by_its_words(results, file)` holding the step's rule as on main (any result for the file) and run: it fails at the meaning-only case
+- [x] T004 [US1] `found_by_its_words` in `crates/sesh-cli/tests/stack/files_corpus.rs` counts a result for the file only when its `matched` holds `words` or `phrase` (plan D1; FR-001, FR-002), and `the_file_corpus` uses it; T003 passes. The module's opening comment says what found means (plan D5)
+- [x] T005 [P] [US1] The same rule at step 5 of `crates/sesh-gateway/src/features/files/corpus_tests.rs` (FR-003), with its comment; `cargo test --locked -p sesh-gateway --lib corpus` passes with no row's `today` changed. A row that was found only by meaning is named in the pull request (FR-006)
 
 ## Phase 4: User Story 3 - when a row differs, the failure says what was read (P2)
 
@@ -45,7 +45,7 @@ No shared code: each story's change is in its own lines.
 
 **Independent Test**: the pull request's first `stack (household_stack)` job, on the old photo, fails with the photo's line as `contracts/found.md` gives it.
 
-- [ ] T006 [US3] `Found` in `crates/sesh-cli/tests/stack/files_corpus.rs` keeps the text's start (200 characters, whitespace runs made one space) and each answer's `matched` for the file; every difference's line ends with the text's start, and a difference of `found` says how many answers the search gave for the file and their ways (plan D4; FR-007; `contracts/found.md`). `Found::toml` is unchanged, so a passing row prints what it printed. A unit test beside T003's, `a_difference_says_how_the_text_starts_and_how_the_search_answered`, holds the lines
+- [x] T006 [US3] `Found` in `crates/sesh-cli/tests/stack/files_corpus.rs` keeps the text's start (200 characters, whitespace runs made one space) and each answer's `matched` for the file; every difference's line ends with the text's start, and a difference of `found` says how many answers the search gave for the file and their ways (plan D4; FR-007; `contracts/found.md`). `Found::toml` is unchanged, so a passing row prints what it printed. A unit test beside T003's, `a_difference_says_how_the_text_starts_and_how_the_search_answered`, holds the lines
 - [ ] T007 [US3] Push T002 to T006 and open the draft pull request. Read its `stack (household_stack)` job: it fails at `photo-of-page` with the line of quickstart.md step 4, which is the step seen failing on the old photo (SC-003) and the cause seen in the real stack (research R2). Record the run in the pull request
 
 ## Phase 5: User Story 2 - the photo of a printed page is read, and found by what is printed on it (P1)
