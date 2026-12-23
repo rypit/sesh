@@ -201,7 +201,7 @@ struct Gp {
 }
 
 fn keys(owner: &str) -> (String, String) {
-    let c = &GOOGLE_SLIDES.credentials[0];
+    let c = &GOOGLE_SLIDES.reaches.credentials[0];
     (
         client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_slides", c, owner, None),
@@ -335,7 +335,12 @@ fn ran(a: Result<Answered, Refused>) -> &'static str {
 }
 
 fn action(id: &str) -> &'static crate::core::declare::Action {
-    GOOGLE_SLIDES.actions.iter().find(|a| a.id == id).unwrap()
+    GOOGLE_SLIDES
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
 }
 
 const CHANGES: [&str; 5] = [
@@ -351,8 +356,12 @@ fn the_declaration_is_what_it_should_be() {
     // FR-001 to FR-005; ADR 0047 d1 to d4
     let f = &GOOGLE_SLIDES;
     assert_eq!(f.id, "google_slides");
-    assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
-    let outside: Vec<&str> = f.outside.iter().map(|o| o.component).collect();
+    assert!(
+        f.offers.cards.is_empty()
+            && f.keeps.schema.steps.is_empty()
+            && f.keeps.searchable.is_empty()
+    );
+    let outside: Vec<&str> = f.reaches.outside.iter().map(|o| o.component).collect();
     // Drive only to say who owns a presentation (specs/087, ADR 0083).
     assert_eq!(outside, ["google-slides", "google-drive"]);
     let (c, g) = f.grant().expect("a grant");
@@ -392,7 +401,7 @@ fn the_declaration_is_what_it_should_be() {
             "{id}: no command changes a presentation"
         );
     }
-    assert_eq!(f.actions.len(), 8);
+    assert_eq!(f.offers.actions.len(), 8);
     // No thumbnail (a link on one more host).
     assert_eq!(
         TOOLS,

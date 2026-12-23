@@ -6,7 +6,10 @@
 use super::mcp::{Courtesy, Plain};
 use super::*;
 use crate::core::cx::{AgentId, Owner, RunId};
+use crate::core::declare::Background;
 use crate::core::declare::InStep;
+use crate::core::declare::Keeps;
+use crate::core::declare::Offers;
 use crate::core::seams::executor::{Ran, Script};
 use crate::core::testing::probe::{PROBE, PROBE_WORK};
 use crate::core::testing::world::{A1, A2};
@@ -715,7 +718,7 @@ fn a_tool_is_listed_with_its_actions_schema_less_text_and_list_bounds() {
         let action = registry
             .iter()
             .find(|x| x.id == f)
-            .and_then(|x| x.actions.iter().find(|x| x.id == a))
+            .and_then(|x| x.offers.actions.iter().find(|x| x.id == a))
             .unwrap();
         let full = action.run.input().unwrap();
         let full = match &full {
@@ -763,7 +766,7 @@ fn that_a_tool_asks_the_person_is_said_once_by_the_core() {
         let action = registry
             .iter()
             .find(|x| x.id == f)
-            .and_then(|x| x.actions.iter().find(|x| x.id == a))
+            .and_then(|x| x.offers.actions.iter().find(|x| x.id == a))
             .unwrap();
         let asks = matches!(&action.does, Does::Change(c) if !matches!(c.ask, crate::core::declare::Ask::Never));
         assert_eq!(
@@ -948,36 +951,28 @@ fn two_read<'a>(
 
 static TWO_WORDS: Feature = Feature {
     id: "two_words",
-    about: crate::core::declare::Words::new("A feature whose id is two words."),
-    actions: &[crate::core::declare::Action {
-        id: "read_it",
-        about: crate::core::declare::Words::new("Reads it."),
-        does: crate::core::declare::Does::Read,
-        surfaces: crate::core::declare::Surfaces {
-            tool: Some(crate::core::declare::ToolIn::AnyRun),
-            command: Some(crate::core::declare::Print::Json),
-        },
-        run: crate::typed!(two_read),
-    }],
-    cards: &[],
+    about: &crate::core::declare::Words::new("A feature whose id is two words."),
+    offers: Offers {
+        actions: &[crate::core::declare::Action {
+            id: "read_it",
+            about: crate::core::declare::Words::new("Reads it."),
+            does: crate::core::declare::Does::Read,
+            surfaces: crate::core::declare::Surfaces {
+                tool: Some(crate::core::declare::ToolIn::AnyRun),
+                command: Some(crate::core::declare::Print::Json),
+            },
+            run: crate::typed!(two_read),
+        }],
+        ..Offers::NONE
+    },
+    keeps: Keeps {
+        schema: crate::core::declare::Schema::NONE,
+        searches: crate::core::declare::Searches::Own,
+        ..Keeps::NONE
+    },
     hooks: crate::core::declare::Hooks::NONE,
-    knows: None,
-    schema: crate::core::declare::Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: crate::core::declare::Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 static TWO: &[&Feature] = &[&PROBE, &TWO_WORDS];
@@ -1158,50 +1153,46 @@ fn taker_start<'a>(
 /// lines name.
 static TAKER: Feature = Feature {
     id: "taker",
-    about: crate::core::declare::Words::new("Takes long work."),
-    actions: &[crate::core::declare::Action {
-        id: "start",
-        about: crate::core::declare::Words::new("Starts it."),
-        does: crate::core::declare::Does::Change(crate::core::declare::Change {
-            scope: &[],
-            ask: crate::core::declare::Ask::Never,
-            standing: false,
-            repeat_safe: false,
-            confirms: true,
-            done: crate::core::declare::Words::new("started"),
-            check: None,
-            counts: true,
-            in_step: InStep::Bound,
+    about: &crate::core::declare::Words::new("Takes long work."),
+    offers: Offers {
+        actions: &[crate::core::declare::Action {
+            id: "start",
+            about: crate::core::declare::Words::new("Starts it."),
+            does: crate::core::declare::Does::Change(crate::core::declare::Change {
+                scope: &[],
+                ask: crate::core::declare::Ask::Never,
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: crate::core::declare::Words::new("started"),
+                check: None,
+                counts: true,
+                in_step: InStep::Bound,
+            }),
+            surfaces: crate::core::declare::Surfaces {
+                tool: Some(crate::core::declare::ToolIn::AnyRun),
+                command: None,
+            },
+            run: crate::typed!(taker_start),
+        }],
+        ..Offers::NONE
+    },
+    keeps: Keeps {
+        schema: crate::core::declare::Schema::NONE,
+        searches: crate::core::declare::Searches::Own,
+        ..Keeps::NONE
+    },
+    background: Background {
+        takes: Some(&crate::core::declare::Takes {
+            start: "start",
+            also: &[],
+            works: None,
         }),
-        surfaces: crate::core::declare::Surfaces {
-            tool: Some(crate::core::declare::ToolIn::AnyRun),
-            command: None,
-        },
-        run: crate::typed!(taker_start),
-    }],
-    cards: &[],
+        ..Background::NONE
+    },
     hooks: crate::core::declare::Hooks::NONE,
-    knows: None,
-    schema: crate::core::declare::Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: crate::core::declare::Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: Some(&crate::core::declare::Takes {
-        start: "start",
-        also: &[],
-        works: None,
-    }),
-    settings: &[],
-    session: None,
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 static TAKING: &[&Feature] = &[&PROBE, &PROBE_WORK, &TAKER];

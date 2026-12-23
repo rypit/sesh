@@ -8,8 +8,8 @@
 
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Credential, CredentialKind, Does, Feature, Hooks, Hosts, Outside, Schema, Searches,
-    Surfaces, ToolIn, Whose, Words,
+    Action, Credential, CredentialKind, Does, Feature, Hosts, Offers, Outside, Reaches, Surfaces,
+    ToolIn, Whose, Words,
 };
 use crate::core::input::NoArgs;
 use crate::core::outside::Req;
@@ -54,44 +54,34 @@ fn check<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Ref
 
 pub static TESTCRED: Feature = Feature {
     id: "testcred",
-    about: Words::new("Test stacks only: a read that uses the install's test credential."),
-    actions: &[Action {
-        id: "check",
-        about: Words::new(
-            "Calls the test service with the test credential; says only whether it was accepted.",
-        ),
-        does: Does::Read,
-        surfaces: Surfaces {
-            tool: Some(ToolIn::AnyRun),
-            command: Some(crate::core::declare::Print::Json),
-        },
-        run: crate::typed!(check),
-    }],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[UPSTREAM],
-    credentials: &[Credential {
-        name: "TOKEN",
-        whose: Whose::Install,
-        kind: CredentialKind::Key,
-        rotate: None,
-    }],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
+    about: &Words::new("Test stacks only: a read that uses the install's test credential."),
+    offers: Offers {
+        actions: &[Action {
+            id: "check",
+            about: Words::new(
+                "Calls the test service with the test credential; says only whether it was accepted.",
+            ),
+            does: Does::Read,
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: Some(crate::core::declare::Print::Json),
+            },
+            run: crate::typed!(check),
+        }],
+        ..Offers::NONE
+    },
+    reaches: Reaches {
+        outside: &[UPSTREAM],
+        credentials: &[Credential {
+            name: "TOKEN",
+            whose: Whose::Install,
+            kind: CredentialKind::Key,
+            rotate: None,
+        }],
+        ..Reaches::NONE
+    },
     test_only: true,
-    #[cfg(test)]
-    seed: None,
+    ..Feature::NONE
 };
 
 #[cfg(test)]

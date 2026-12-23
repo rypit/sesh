@@ -176,7 +176,7 @@ impl<'a> Section<'a> {
     /// `f`'s section of `k`'s settings.
     pub(in crate::core) fn of(k: &'a Kernel, f: &'static Feature) -> Section<'a> {
         Section {
-            declared: f.settings,
+            declared: f.offers.settings,
             set: k.settings.features.get(f.id),
         }
     }

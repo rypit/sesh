@@ -1052,7 +1052,7 @@ mod tests {
         // ADR 0073 d6: a column named agent holds an agent's id and nothing
         // else, so Postgres refuses anything that isn't a UUID.
         let mut schemas = vec![&crate::core::tables::SCHEMA];
-        schemas.extend(crate::features::REGISTRY.iter().map(|f| &f.schema));
+        schemas.extend(crate::features::REGISTRY.iter().map(|f| &f.keeps.schema));
         let db = testing::with_schemas(&schemas).await;
         let cols = db
             .admin_rows(

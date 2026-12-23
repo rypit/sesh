@@ -206,7 +206,7 @@ pub(crate) async fn world_serving(
     aliases: &[&str],
 ) -> World {
     let mut schemas = vec![&tables::SCHEMA];
-    schemas.extend(registry.iter().map(|f| &f.schema));
+    schemas.extend(registry.iter().map(|f| &f.keeps.schema));
     let db = with_schemas(&schemas).await;
     let all: Vec<&str> = registry.iter().map(|f| f.id).collect();
     let dir = Arc::new(Fixed::new(
@@ -230,7 +230,7 @@ pub(crate) async fn world_serving(
     };
     // No test reaches a service's declared address (the real one): each
     // is a closed port until the test puts its fake there.
-    for o in registry.iter().flat_map(|f| f.outside) {
+    for o in registry.iter().flat_map(|f| f.reaches.outside) {
         if matches!(o.hosts, crate::core::declare::Hosts::At(_)) {
             settings.outside.insert(o.component.into(), CLOSED.into());
         }

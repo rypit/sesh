@@ -702,10 +702,9 @@ impl Kernel {
     pub(in crate::core) async fn follow_up(&self, owner: &Owner, ask: &Ask) {
         // A plan the person started is the job's from here: its steps
         // are the runs that follow (specs/093 FR-015).
-        let takes = self
-            .registry
-            .iter()
-            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.hands(&ask.action)));
+        let takes = self.registry.iter().any(|f| {
+            f.id == ask.feature && f.background.takes.is_some_and(|t| t.hands(&ask.action))
+        });
         if takes {
             return;
         }
@@ -866,7 +865,7 @@ pub(in crate::core) fn declared(
 ) -> Option<(&'static super::declare::Feature, &'static Runs)> {
     let id = run.feature.as_deref()?;
     let f = registry.iter().copied().find(|f| f.id == id)?;
-    f.runs.map(|r| (f, r))
+    f.background.runs.map(|r| (f, r))
 }
 
 impl Kernel {

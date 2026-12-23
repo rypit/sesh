@@ -314,6 +314,7 @@ impl Cx<'_> {
         // the gateway's own otherwise, refused before the grant is read.
         let declared = self
             .feature()
+            .reaches
             .outside
             .iter()
             .find(|o| o.component == component);

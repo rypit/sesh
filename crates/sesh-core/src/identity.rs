@@ -13,14 +13,15 @@ use jiff::tz::TimeZone;
 pub enum Kind {
     /// The owner is in the chat.
     Chat,
-    /// The gateway started the turn and nobody is in the chat: a run a
-    /// feature made due, told so in that feature's own fixed line, or in
-    /// [`AWAY`] where it declares none (specs/113).
-    Away(Option<&'static str>),
+    /// The gateway started the turn and nobody is in the chat, told in
+    /// this fixed line: the one the feature that made the run due
+    /// declares for its runs, or [`AWAY`] for a run no feature started
+    /// (specs/113).
+    Away(&'static str),
 }
 
-/// What a turn nobody is in the chat for is told, where the feature that
-/// started it declares no line of its own.
+/// What a turn nobody is in the chat for is told when no feature started
+/// its run: the follow-up to an ask a chat's run made.
 pub const AWAY: &str = "This is a scheduled run. Nobody is in the chat.";
 
 /// Whether the memory paragraph tells the agent to mark profile facts:
@@ -57,7 +58,7 @@ pub fn block_with(agent: &Agent, owner: &User, kind: Kind, profile_marks: bool) 
         .unwrap_or_else(|| default_persona(who));
     let turn = match kind {
         Kind::Chat => format!("This is a live chat with {who}."),
-        Kind::Away(line) => line.unwrap_or(AWAY).to_string(),
+        Kind::Away(line) => line.to_string(),
     };
     let mut settings = String::new();
     settings.push_str(&match &owner.language {
@@ -259,12 +260,12 @@ Reply in plain text or Markdown.";
 
     #[test]
     fn a_scheduled_run_says_nobody_is_in_the_chat() {
-        let b = block(&agent(&["search"]), &ana(), Kind::Away(None));
+        let b = block(&agent(&["search"]), &ana(), Kind::Away(AWAY));
         assert!(b.contains("\nThis is a scheduled run. Nobody is in the chat.\n"));
         assert!(!b.contains("live chat"));
         // A feature's own line for its runs takes that line's place.
         const LINE: &str = "This is a run of a job your owner started. Nobody is in the chat.";
-        let t = block(&agent(&["search"]), &ana(), Kind::Away(Some(LINE)));
+        let t = block(&agent(&["search"]), &ana(), Kind::Away(LINE));
         assert!(t.contains(&format!("\n{LINE}\n")));
         assert!(!t.contains("live chat") && !t.contains("scheduled run"));
     }
@@ -302,11 +303,7 @@ Reply in plain text or Markdown.";
 
     #[test]
     fn the_data_line_is_always_there() {
-        for kind in [
-            Kind::Chat,
-            Kind::Away(None),
-            Kind::Away(Some("Nobody is here.")),
-        ] {
+        for kind in [Kind::Chat, Kind::Away(AWAY), Kind::Away("Nobody is here.")] {
             for features in [&["search"][..], &["memory", "browser"][..]] {
                 let b = block(&agent(features), &ana(), kind);
                 assert!(b.contains(DATA_LINE));

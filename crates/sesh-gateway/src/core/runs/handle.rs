@@ -166,7 +166,7 @@ impl Cx<'_> {
         }
         let f = self.feature();
         let card = match &t.card {
-            Some(c) if f.cards.iter().any(|d| d.id == c.card) => {
+            Some(c) if f.offers.cards.iter().any(|d| d.id == c.card) => {
                 Some(crate::core::effects::card_key(c))
             }
             Some(_) => return Err(Refusal::Invalid(Words::new("No such card."))),

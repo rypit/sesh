@@ -109,7 +109,12 @@ impl Kernel {
             .registry
             .iter()
             .find(|f| f.id == c.feature)
-            .and_then(|f| Some((f.grant()?.1, f.actions.iter().find(|a| a.id == c.action)?)));
+            .and_then(|f| {
+                Some((
+                    f.grant()?.1,
+                    f.offers.actions.iter().find(|a| a.id == c.action)?,
+                ))
+            });
         let (g, a) = found.ok_or_else(bad)?;
         let stands = match c.status.as_str() {
             "allowed" => Stands::Allowed,

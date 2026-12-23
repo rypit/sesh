@@ -35,8 +35,8 @@ mod tests;
 use crate::core::cards::{CardDecl, Lifetime};
 use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Does, Feature, Hooks, Housekeeping, Icon, Rights, Schema, SchemaStep, Searches,
-    Setting, Surfaces, ToolIn, Words,
+    Action, Does, Feature, Hooks, Housekeeping, Icon, Keeps, Offers, Reaches, Rights, Schema,
+    SchemaStep, Setting, Surfaces, ToolIn, Words,
 };
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -45,36 +45,63 @@ use serde_json::Value;
 
 pub static WEATHER: Feature = Feature {
     id: "weather",
-    about: Words::new(
+    about: &Words::new(
         "Weather forecasts: weather.forecast gives each day's highest and lowest temperature, \
 precipitation and a summary, in metric or imperial units, for a place.",
     ),
-    actions: &[Action {
-        id: "forecast",
-        about: Words::new(
-            "Forecast in metric (°C, mm) or imperial (°F, inches): place found, weather now, \
+    offers: Offers {
+        actions: &[Action {
+            id: "forecast",
+            about: Words::new(
+                "Forecast in metric (°C, mm) or imperial (°F, inches): place found, weather now, \
 each day's date, max/min, precipitation, summary.",
-        ),
-        does: Does::Read,
-        surfaces: Surfaces {
-            tool: Some(ToolIn::AnyRun),
-            command: None,
+            ),
+            does: Does::Read,
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: None,
+            },
+            run: crate::typed!(forecast),
+        }],
+        cards: &[CardDecl {
+            id: cards::FORECAST,
+            icon: Icon::PartlyCloudyDay,
+            label: cards::LABEL,
+            lifetime: Lifetime(store::KEPT),
+            draw: cards::draw,
+            buttons: &[],
+            opens: &[],
+            fixtures: cards::fixtures,
+            forecast: true,
+            map: false,
+            outs: &[],
+        }],
+        settings: &[Setting {
+            key: UNITS,
+            about: Words::new(
+                "The units of a forecast asked with none: 0 for metric (°C, mm), 1 for imperial (°F, inches).",
+            ),
+            default: 0.0,
+            min: 0.0,
+            max: 1.0,
+        }],
+        ..Offers::NONE
+    },
+    reaches: Reaches {
+        outside: &[client::OPEN_METEO, crate::core::seams::geocode::NOMINATIM],
+        ..Reaches::NONE
+    },
+    keeps: Keeps {
+        schema: Schema {
+            steps: &[SchemaStep {
+                n: 1,
+                sql: include_str!("schema.sql"),
+            }],
+            owner_tables: &["weather_shown"],
+            grants: &[Rights::all("TABLE weather_shown")],
         },
-        run: crate::typed!(forecast),
-    }],
-    cards: &[CardDecl {
-        id: cards::FORECAST,
-        icon: Icon::PartlyCloudyDay,
-        label: cards::LABEL,
-        lifetime: Lifetime(store::KEPT),
-        draw: cards::draw,
-        buttons: &[],
-        opens: &[],
-        fixtures: cards::fixtures,
-        forecast: true,
-        map: false,
-        outs: &[],
-    }],
+        ..Keeps::NONE
+    },
     hooks: Hooks {
         housekeeping: Some(Housekeeping {
             every_secs: 3600,
@@ -82,39 +109,7 @@ each day's date, max/min, precipitation, summary.",
         }),
         ..Hooks::NONE
     },
-    knows: None,
-    schema: Schema {
-        steps: &[SchemaStep {
-            n: 1,
-            sql: include_str!("schema.sql"),
-        }],
-        owner_tables: &["weather_shown"],
-        grants: &[Rights::all("TABLE weather_shown")],
-    },
-    outside: &[client::OPEN_METEO, crate::core::seams::geocode::NOMINATIM],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[Setting {
-        key: UNITS,
-        about: Words::new(
-            "The units of a forecast asked with none: 0 for metric (°C, mm), 1 for imperial (°F, inches).",
-        ),
-        default: 0.0,
-        min: 0.0,
-        max: 1.0,
-    }],
-    session: None,
-    test_only: false,
-    #[cfg(test)]
-    seed: None,
+    ..Feature::NONE
 };
 
 /// The setting for the units of a forecast asked with none, named as

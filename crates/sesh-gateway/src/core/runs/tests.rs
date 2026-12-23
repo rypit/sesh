@@ -705,8 +705,11 @@ async fn the_scheduler_runs_one_background_run_per_agent_and_never_beside_anothe
     assert_eq!(due_state(w, "s2").await.0, "ran");
     assert_eq!(s.sched.tick().await.started, 0, "nothing runs twice");
     let seen = s.rt.seen();
+    // The line its feature declares for its runs (specs/113 FR-004).
     assert!(
-        seen[1].identity.contains("scheduled run"),
+        seen[1]
+            .identity
+            .contains("\nThis is a probe run. Nobody is in the chat.\n"),
         "{}",
         seen[1].identity
     );
@@ -1420,6 +1423,14 @@ async fn a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat() {
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].words.text(), FOLLOW_UP.text());
+    // No feature started it: the core's own line says nobody is there.
+    assert!(
+        seen[0]
+            .identity
+            .contains(&format!("\n{}\n", sesh_core::identity::AWAY)),
+        "{}",
+        seen[0].identity
+    );
     assert_eq!(
         texts(&seen[0].notices),
         ["Your owner approved probe.remove, and it was done."]

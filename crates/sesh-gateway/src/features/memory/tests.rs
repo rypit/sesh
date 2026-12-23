@@ -142,6 +142,7 @@ async fn the_declaration_is_what_it_should_be() {
     // (memory's part: no change of memory's asks)
     assert!(MEMORY.about.text().chars().count() < 480);
     let tools: Vec<(&str, bool)> = MEMORY
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.tool.is_some())
@@ -157,7 +158,7 @@ async fn the_declaration_is_what_it_should_be() {
             ("forget", true)
         ]
     );
-    for a in MEMORY.actions {
+    for a in MEMORY.offers.actions {
         assert_ne!(
             a.surfaces.tool,
             Some(ToolIn::ChatRun),
@@ -176,7 +177,7 @@ async fn the_declaration_is_what_it_should_be() {
             assert!(!c.standing, "{}", a.id);
         }
     }
-    let list = MEMORY.cards.iter().find(|c| c.id == "list").unwrap();
+    let list = MEMORY.offers.cards.iter().find(|c| c.id == "list").unwrap();
     assert!(
         list.buttons
             .iter()

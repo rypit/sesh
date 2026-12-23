@@ -69,7 +69,13 @@ impl<'a> Later<'a> {
     /// Adds item `id` of `kind`, to run after this action commits. The
     /// same item already waiting is not added twice.
     pub async fn add(&self, kind: &str, id: &str) -> Result<(), Refusal> {
-        if !self.feature.deferred.iter().any(|k| k.kind == kind) {
+        if !self
+            .feature
+            .background
+            .deferred
+            .iter()
+            .any(|k| k.kind == kind)
+        {
             return Err(Refusal::Invalid(Words::new(
                 "No such kind of deferred work.",
             )));
@@ -128,7 +134,7 @@ impl Kernel {
             .iter()
             .copied()
             .chain(std::iter::once(&super::index::WORK))
-            .flat_map(|f| f.deferred.iter().map(move |k| (f, k)))
+            .flat_map(|f| f.background.deferred.iter().map(move |k| (f, k)))
             .collect();
         let each = kinds.into_iter().map(|(f, k)| self.run_kind(f, k));
         join_all(each)
@@ -870,7 +876,7 @@ mod tests {
         // re-add dropped because the item was running.
         let w = w().await;
         let a1 = w.agent("a1", 1);
-        let kind = &PROBE.deferred[0];
+        let kind = &PROBE.background.deferred[0];
         w.kernel
             .act(&a1, "probe", "later", json!({"item": "r-1"}))
             .await

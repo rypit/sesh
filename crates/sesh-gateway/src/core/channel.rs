@@ -41,7 +41,13 @@ impl<'a> Model<'a> {
         purpose: &'static Purpose,
         content: Content<'_>,
     ) -> Result<Reply, Failure> {
-        if !self.f.purposes.iter().any(|p| std::ptr::eq(*p, purpose)) {
+        if !self
+            .f
+            .reaches
+            .purposes
+            .iter()
+            .any(|p| std::ptr::eq(*p, purpose))
+        {
             return Err(Failure::Refused("not a purpose this feature declares"));
         }
         super::cx::not_holding(&self.rows, "a model call");

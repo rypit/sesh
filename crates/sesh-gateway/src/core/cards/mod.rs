@@ -259,7 +259,7 @@ impl Kernel {
         card: &str,
     ) -> Option<(&'static Feature, &'static CardDecl)> {
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
-        let c = f.cards.iter().find(|c| c.id == card)?;
+        let c = f.offers.cards.iter().find(|c| c.id == card)?;
         Some((f, c))
     }
 
@@ -689,6 +689,7 @@ impl Kernel {
         // of the button's declared origins. Never audited or logged.
         if let Some(out) = c.outs.iter().find(|x| x.verb == verb) {
             let a = f
+                .offers
                 .actions
                 .iter()
                 .find(|a| a.id == out.action)
@@ -715,6 +716,7 @@ impl Kernel {
             });
         };
         let a = f
+            .offers
             .actions
             .iter()
             .find(|a| a.id == b.action)
@@ -868,7 +870,8 @@ impl Texts<'_> {
 /// The icon of the feature that asks: its first card's, by the
 /// declaration, never by any text.
 pub(in crate::core) fn ask_icon(f: &Feature) -> Icon {
-    f.cards
+    f.offers
+        .cards
         .first()
         .map(|c| c.icon)
         .unwrap_or(Icon::VerifiedUser)
@@ -1072,12 +1075,12 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
     let mut out = vec![];
     let mut first_ask = None;
     for f in registry {
-        for c in f.cards {
+        for c in f.offers.cards {
             for fx in (c.fixtures)(t) {
                 out.push(Shot::new(stem(f.id, c.id, fx.state), fx.card));
             }
         }
-        for a in f.actions {
+        for a in f.offers.actions {
             let samples = match &a.does {
                 super::declare::Does::Change(c) => c.ask.prompt().map(|p| p.samples),
                 super::declare::Does::Read => None,
@@ -1092,7 +1095,7 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
                 out.push(Shot::new(format!("{}/list-{}", f.id, a.id), card));
             }
         }
-        if let Some(session) = f.session {
+        if let Some(session) = f.reaches.session {
             for (state, card, streamed) in super::sessions::fixtures(session, t) {
                 out.push(Shot {
                     stem: stem(f.id, LIVE, state),
@@ -1112,7 +1115,7 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
         // feature that declares sittings calls its work.
         let called = registry
             .iter()
-            .find_map(|f| f.runs.filter(|r| r.sittings.is_some()))
+            .find_map(|f| f.background.runs.filter(|r| r.sittings.is_some()))
             .map(|r| &r.called);
         if let Some(card) = called.and_then(|c| sample_ask_in_run(f, a, s, t, c)) {
             out.push(Shot::new(stem(CORE, ASK, Some("in-a-sitting")), card));

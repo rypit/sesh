@@ -60,12 +60,14 @@ and `Ended` lose `kind`. `allows` and `tools` are as before.
 `cx.run: Option<RunOf>`:
 
 - `id`, `by_chat`, `chat`, `under` as before;
-- `started_by: Option<&'static str>`: the id of the feature whose
-  source started it; `None` for a chat's (and an answer's that follows
-  one).
+- `started_by: Option<String>`: the id of the feature whose source
+  started it, as the run's row holds it; `None` for a chat's (and an
+  answer's that follows one). It is the row's own value, so a run
+  kept from before its feature was removed still reads as a run
+  nobody is in the chat for.
 
 A feature asks "is this one of my own runs" with
-`run.started_by == Some(MINE.id)`.
+`run.started_by.as_deref() == Some(MINE.id)`.
 
 ## `cx.runs()`
 

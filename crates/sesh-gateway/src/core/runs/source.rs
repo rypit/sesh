@@ -18,9 +18,9 @@ pub struct Runs {
     /// On an ask's card, which of its things asked, before the name
     /// [`RunSource::named`] gives: "Your schedule".
     pub called: Words,
-    /// The identity block's line for one of its runs; `None`: the
-    /// scheduler's own (`sesh_core::identity::AWAY`).
-    pub turn: Option<&'static str>,
+    /// The identity block's line for one of its runs, in place of "This
+    /// is a live chat with …".
+    pub turn: &'static str,
     /// Every run for one of its ids is a sitting of the same piece of
     /// work: a change an earlier sitting made is answered as already
     /// made, one status covers them all, an answer's follow-up carries

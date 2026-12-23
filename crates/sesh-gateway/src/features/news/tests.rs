@@ -217,11 +217,11 @@ fn the_declaration_is_what_it_should_be() {
     // Miniflux), d26, d27, L-APR-056 (add asks; its standing rules match
     // the feed's site)
     assert_eq!(NEWS.id, "news");
-    let ids: Vec<&str> = NEWS.actions.iter().map(|a| a.id).collect();
+    let ids: Vec<&str> = NEWS.offers.actions.iter().map(|a| a.id).collect();
     assert_eq!(ids, ["list", "latest", "add", "remove"]);
-    let outside: Vec<&str> = NEWS.outside.iter().map(|o| o.component).collect();
+    let outside: Vec<&str> = NEWS.reaches.outside.iter().map(|o| o.component).collect();
     assert_eq!(outside, ["miniflux"]);
-    let [list, latest, add, remove] = NEWS.actions else {
+    let [list, latest, add, remove] = NEWS.offers.actions else {
         panic!("four actions")
     };
     assert!(matches!(list.does, Does::Read) && matches!(latest.does, Does::Read));
@@ -238,12 +238,12 @@ fn the_declaration_is_what_it_should_be() {
     assert!(remove.surfaces.tool.is_none() && remove.surfaces.command.is_some());
     // L-EGR-030, L-CNT-039: nothing relaxed by default; the limit's
     // bounds are the declaration's.
-    let setting = |k: &str| NEWS.settings.iter().find(|x| x.key == k).unwrap();
+    let setting = |k: &str| NEWS.offers.settings.iter().find(|x| x.key == k).unwrap();
     let relaxed = setting("private_feeds");
     assert_eq!((relaxed.default, relaxed.max), (0.0, 1.0));
     let max = setting("max_feeds");
     assert_eq!((max.default, max.min, max.max), (50.0, 1.0, 1000.0));
-    let [cred] = NEWS.credentials else {
+    let [cred] = NEWS.reaches.credentials else {
         panic!("one credential")
     };
     assert_eq!(

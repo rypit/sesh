@@ -84,7 +84,7 @@ pub fn list_json() -> serde_json::Value {
     let mut outside: Vec<&str> = REGISTRY
         .iter()
         .chain(TESTS)
-        .flat_map(|f| f.outside)
+        .flat_map(|f| f.reaches.outside)
         .filter(|o| matches!(o.hosts, crate::core::declare::Hosts::At(_)))
         .map(|o| o.component)
         // And the authority of each grant, which is at one address too.
@@ -166,17 +166,24 @@ mod tests {
         // One that only computes from its arguments needs none; nor does
         // one that reads but offers agents no read.
         let computes = crate::core::declare::Feature {
-            about: super::weather::WEATHER.about.clone(),
-            outside: &[],
-            // Its own rows, a forecast's card's (specs/097), are words
-            // it read too.
-            schema: crate::core::declare::Schema::NONE,
+            reaches: crate::core::declare::Reaches {
+                outside: &[],
+                ..super::weather::WEATHER.reaches
+            },
+            keeps: crate::core::declare::Keeps {
+                // Its own rows, a forecast's card's (specs/097), are words
+                // it read too.
+                schema: crate::core::declare::Schema::NONE,
+                ..super::weather::WEATHER.keeps
+            },
             ..super::weather::WEATHER
         };
         assert!(!computes.returns_content());
         let no_read = crate::core::declare::Feature {
-            about: super::web::WEB.about.clone(),
-            actions: &[],
+            offers: crate::core::declare::Offers {
+                actions: &[],
+                ..super::web::WEB.offers
+            },
             ..super::web::WEB
         };
         assert!(!no_read.returns_content());
@@ -246,7 +253,8 @@ mod tests {
         // five it maps; no feature declares a tool where it has no grant.
         let drive = |id: &str| {
             let f = REGISTRY.iter().find(|f| f.id == id).unwrap();
-            f.outside
+            f.reaches
+                .outside
                 .iter()
                 .find(|o| o.component == "google-drive")
                 .unwrap_or_else(|| panic!("{id} declares no Drive"))
@@ -265,7 +273,7 @@ mod tests {
             ]
         );
         for f in REGISTRY {
-            let tools = f.outside.iter().any(|o| !o.tools.is_empty());
+            let tools = f.reaches.outside.iter().any(|o| !o.tools.is_empty());
             assert!(!tools || f.grant().is_some(), "{} declares tools", f.id);
         }
     }
@@ -327,7 +335,7 @@ mod tests {
     fn every_change_says_whether_its_reply_confirms_it() {
         let mut changes = 0;
         for f in REGISTRY {
-            for a in f.actions {
+            for a in f.offers.actions {
                 let Does::Change(c) = &a.does else { continue };
                 changes += 1;
                 if f.id == "browser" {
@@ -348,7 +356,7 @@ mod tests {
             REGISTRY
                 .iter()
                 .find(|f| f.id == feature)
-                .and_then(|f| f.actions.iter().find(|a| a.id == action))
+                .and_then(|f| f.offers.actions.iter().find(|a| a.id == action))
                 .and_then(|a| match &a.does {
                     Does::Change(c) => Some(c.confirms),
                     Does::Read => None,

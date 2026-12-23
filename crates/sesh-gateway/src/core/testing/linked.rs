@@ -14,8 +14,8 @@ use crate::core::credentials::{client_key, store_key};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::InStep;
 use crate::core::declare::{
-    Action, Ask, Authority, Change, Credential, CredentialKind, Does, Fault, Feature, Grant, Hooks,
-    Hosts, Outside, Print, Redirects, Schema, Searches, Setup, Surfaces, ToolIn, Whose, Words,
+    Action, Ask, Authority, Change, Credential, CredentialKind, Does, Fault, Feature, Grant, Hosts,
+    Offers, Outside, Print, Reaches, Redirects, Setup, Surfaces, ToolIn, Whose, Words,
 };
 use crate::core::mcp_out::content;
 use crate::core::outside::Method;
@@ -138,76 +138,67 @@ const BOTH: Surfaces = Surfaces {
 
 pub(crate) static LINKED: Feature = Feature {
     id: "linked_thing",
-    about: Words::new("Tests only: a thing reached with the person's grant."),
-    actions: &[
-        Action {
-            id: "peek",
-            about: Words::new("Looks at the thing."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(peek),
-        },
-        Action {
-            id: "poke",
-            about: Words::new("Pokes the thing."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Never,
-                standing: false,
-                repeat_safe: false,
-                confirms: true,
-                done: Words::new("poked"),
-                check: None,
-                counts: true,
-                in_step: InStep::Bound,
+    about: &Words::new("Tests only: a thing reached with the person's grant."),
+    offers: Offers {
+        actions: &[
+            Action {
+                id: "peek",
+                about: Words::new("Looks at the thing."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(peek),
+            },
+            Action {
+                id: "poke",
+                about: Words::new("Pokes the thing."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("poked"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: BOTH,
+                run: crate::typed!(poke),
+            },
+            crate::core::grants::STATUS,
+            Action {
+                id: "stray",
+                about: Words::new("Calls a tool the feature doesn't declare."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(stray),
+            },
+            Action {
+                id: "fetch",
+                about: Words::new("Asks the thing plainly."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(fetch),
+            },
+        ],
+        ..Offers::NONE
+    },
+    reaches: Reaches {
+        outside: &[SERVICE],
+        credentials: &[Credential {
+            name: "ACCOUNT",
+            whose: Whose::Person,
+            kind: CredentialKind::Grant(&Grant {
+                authority: &AUTHORITY,
+                scopes: SCOPES,
+                service: Words::new("Linked Thing"),
             }),
-            surfaces: BOTH,
-            run: crate::typed!(poke),
-        },
-        crate::core::grants::STATUS,
-        Action {
-            id: "stray",
-            about: Words::new("Calls a tool the feature doesn't declare."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(stray),
-        },
-        Action {
-            id: "fetch",
-            about: Words::new("Asks the thing plainly."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(fetch),
-        },
-    ],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[SERVICE],
-    credentials: &[Credential {
-        name: "ACCOUNT",
-        whose: Whose::Person,
-        kind: CredentialKind::Grant(&Grant {
-            authority: &AUTHORITY,
-            scopes: SCOPES,
-            service: Words::new("Linked Thing"),
-        }),
-        rotate: None,
-    }],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
+            rotate: None,
+        }],
+        ..Reaches::NONE
+    },
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 pub(crate) static REG: &[&Feature] = &[&LINKED];
@@ -236,36 +227,26 @@ macro_rules! granted {
     ($id:literal, $service:literal, $authority:expr, $scopes:expr, $actions:expr) => {
         Feature {
             id: $id,
-            about: Words::new("Tests only: another thing reached with a grant."),
-            actions: $actions,
-            cards: &[],
-            hooks: Hooks::NONE,
-            knows: None,
-            schema: Schema::NONE,
-            outside: &[],
-            credentials: &[Credential {
-                name: "ACCOUNT",
-                whose: Whose::Person,
-                kind: CredentialKind::Grant(&Grant {
-                    authority: $authority,
-                    scopes: $scopes,
-                    service: Words::new($service),
-                }),
-                rotate: None,
-            }],
-            purposes: &[],
-            searchable: &[],
-            searches: Searches::Own,
-            files: None,
-            shelf: false,
-            deferred: &[],
-            runs: None,
-            empties: &[],
-            takes: None,
-            settings: &[],
-            session: None,
+            about: &Words::new("Tests only: another thing reached with a grant."),
+            offers: Offers {
+                actions: $actions,
+                ..Offers::NONE
+            },
+            reaches: Reaches {
+                credentials: &[Credential {
+                    name: "ACCOUNT",
+                    whose: Whose::Person,
+                    kind: CredentialKind::Grant(&Grant {
+                        authority: $authority,
+                        scopes: $scopes,
+                        service: Words::new($service),
+                    }),
+                    rotate: None,
+                }],
+                ..Reaches::NONE
+            },
             test_only: true,
-            seed: None,
+            ..Feature::NONE
         }
     };
 }
@@ -478,7 +459,7 @@ impl Linked {
 
     /// Where `owner`'s refresh token for `f` is kept.
     pub fn token_of(f: &Feature, owner: &str) -> String {
-        store_key(f.id, &f.credentials[0], owner, None)
+        store_key(f.id, &f.reaches.credentials[0], owner, None)
     }
 
     /// Stores `owner`'s client and this refresh token, as a finished

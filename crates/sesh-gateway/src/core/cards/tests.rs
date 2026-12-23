@@ -1019,7 +1019,7 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
     unique.dedup();
     assert_eq!(unique.len(), stems.len(), "a stem twice: {stems:?}");
     for f in crate::features::REGISTRY {
-        for c in f.cards {
+        for c in f.offers.cards {
             assert!(
                 stems
                     .iter()
@@ -1028,7 +1028,7 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         }
         // Every action that may ask has its own ask drawn, in its own
         // words, for each of its samples.
-        for a in f.actions {
+        for a in f.offers.actions {
             let Does::Change(c) = &a.does else { continue };
             let Some(p) = c.ask.prompt() else { continue };
             assert!(!p.samples.is_empty(), "{}.{}", f.id, a.id);
@@ -1127,7 +1127,7 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
     assert!(feed.contains("Expires <time datetime=2026-01-15T10:00:00Z>in 1 hour</time>"));
     // Every argument of every sample is on its card.
     for f in crate::features::REGISTRY {
-        for a in f.actions {
+        for a in f.offers.actions {
             let Does::Change(c) = &a.does else { continue };
             let Some(p) = c.ask.prompt() else { continue };
             for s in p.samples {

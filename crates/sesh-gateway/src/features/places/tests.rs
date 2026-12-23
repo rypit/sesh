@@ -82,13 +82,13 @@ async fn near(w: &World, args: Value) -> Result<Value, Refused> {
 fn the_declaration_is_what_it_should_be() {
     // L-EGR-039 (places reaches Nominatim alone), d14
     assert_eq!(PLACES.id, "places");
-    let ids: Vec<&str> = PLACES.actions.iter().map(|a| a.id).collect();
+    let ids: Vec<&str> = PLACES.offers.actions.iter().map(|a| a.id).collect();
     assert_eq!(ids, ["geocode", "nearby"]);
-    for a in PLACES.actions {
+    for a in PLACES.offers.actions {
         assert!(matches!(a.does, Does::Read), "{}", a.id);
         assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
     }
-    let outside: Vec<&str> = PLACES.outside.iter().map(|o| o.component).collect();
+    let outside: Vec<&str> = PLACES.reaches.outside.iter().map(|o| o.component).collect();
     assert_eq!(outside, ["nominatim"]);
 }
 
@@ -204,7 +204,7 @@ async fn nearby_is_around_the_point_the_agent_gives_and_there_is_no_home() {
     // setting of the feature, and an install that still sets one is
     // refused at start.
     use crate::core::declare::check_settings;
-    let keys: Vec<&str> = PLACES.settings.iter().map(|s| s.key).collect();
+    let keys: Vec<&str> = PLACES.offers.settings.iter().map(|s| s.key).collect();
     assert_eq!(keys, ["units"]);
     for key in ["latitude", "longitude"] {
         let set = [("places".to_string(), json!({key: 60.0}))].into();

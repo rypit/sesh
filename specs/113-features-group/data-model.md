@@ -88,7 +88,7 @@ list, in order, each once.
 
 | Field | Before | After |
 | --- | --- | --- |
-| `kind: SourceKind` | chat, schedule, job | `started_by: Option<&'static str>`: the id of the feature whose source started it; none for a chat's |
+| `kind: SourceKind` | chat, schedule, job | `started_by: Option<String>`: the id of the feature whose source started it, as the run's row holds it (also once that feature is no longer registered); none for a chat's |
 | `under` | `chat:<id>`, `job:<id>`, `run:<id>` | `chat:<id>`, `<feature>:<id>` where the feature declares sittings (so `job:<id>`), `run:<id>` |
 | `job` (the core's) | the job's id | `work`: the work's id where the feature declares sittings |
 

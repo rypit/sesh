@@ -56,15 +56,15 @@ async fn search(w: &World, args: Value) -> Result<Value, Refused> {
 fn the_declaration_is_what_it_should_be() {
     // L-EGR-039 (web reaches SearXNG alone), d14
     assert_eq!(WEB.id, "web");
-    let ids: Vec<&str> = WEB.actions.iter().map(|a| a.id).collect();
+    let ids: Vec<&str> = WEB.offers.actions.iter().map(|a| a.id).collect();
     assert_eq!(ids, ["search"]);
-    let a = &WEB.actions[0];
+    let a = &WEB.offers.actions[0];
     assert!(matches!(a.does, Does::Read));
     assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
     assert_eq!(a.surfaces.command, None);
-    let outside: Vec<&str> = WEB.outside.iter().map(|o| o.component).collect();
+    let outside: Vec<&str> = WEB.reaches.outside.iter().map(|o| o.component).collect();
     assert_eq!(outside, ["searxng"]);
-    assert!(WEB.credentials.is_empty() && WEB.schema.owner_tables.is_empty());
+    assert!(WEB.reaches.credentials.is_empty() && WEB.keeps.schema.owner_tables.is_empty());
 }
 
 #[tokio::test]

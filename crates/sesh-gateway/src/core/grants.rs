@@ -692,6 +692,7 @@ fn status<'a>(
         let mut said = serde_json::json!({"client": s.client, "connected": s.connected});
         let servers: Vec<&Outside> = cx
             .feature()
+            .reaches
             .outside
             .iter()
             .filter(|o| !o.tools.is_empty())

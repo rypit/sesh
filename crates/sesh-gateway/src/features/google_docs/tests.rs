@@ -166,7 +166,7 @@ struct Gd {
 }
 
 fn keys(owner: &str) -> (String, String) {
-    let c = &GOOGLE_DOCS.credentials[0];
+    let c = &GOOGLE_DOCS.reaches.credentials[0];
     (
         client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_docs", c, owner, None),
@@ -278,7 +278,12 @@ fn ran(a: Result<Answered, Refused>) -> &'static str {
 }
 
 fn action(id: &str) -> &'static crate::core::declare::Action {
-    GOOGLE_DOCS.actions.iter().find(|a| a.id == id).unwrap()
+    GOOGLE_DOCS
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
 }
 
 #[test]
@@ -286,8 +291,12 @@ fn the_declaration_is_what_it_should_be() {
     // FR-003 to FR-005, FR-009, FR-010; ADR 0045 d3, d6, d8
     let f = &GOOGLE_DOCS;
     assert_eq!(f.id, "google_docs");
-    assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
-    let outside: Vec<&str> = f.outside.iter().map(|o| o.component).collect();
+    assert!(
+        f.offers.cards.is_empty()
+            && f.keeps.schema.steps.is_empty()
+            && f.keeps.searchable.is_empty()
+    );
+    let outside: Vec<&str> = f.reaches.outside.iter().map(|o| o.component).collect();
     assert_eq!(outside, ["google-drive", "google-docs"]);
     let (c, g) = f.grant().expect("a grant");
     assert!(matches!(c.kind, CredentialKind::Grant(_)) && c.whose == Whose::Person);
@@ -324,7 +333,7 @@ fn the_declaration_is_what_it_should_be() {
             "{id}: no command writes a document"
         );
     }
-    assert_eq!(f.actions.len(), 7);
+    assert_eq!(f.offers.actions.len(), 7);
     // No tool that shares, moves, trashes, copies, downloads or comments.
     assert_eq!(
         DRIVE_TOOLS,

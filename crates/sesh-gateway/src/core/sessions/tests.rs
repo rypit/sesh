@@ -5,9 +5,7 @@
 use super::*;
 use crate::core::cards::routes::{Site, router};
 use crate::core::cx::{Outcome, RunId};
-use crate::core::declare::{
-    Action, Does, Feature, Hooks, Schema, Searches, Surfaces, ToolIn, Words as W,
-};
+use crate::core::declare::{Action, Does, Feature, Offers, Reaches, Surfaces, ToolIn, Words as W};
 use crate::core::input::NoArgs;
 use crate::core::testing::world::{A1, B1};
 use crate::core::testing::world::{START, World, world};
@@ -117,36 +115,26 @@ fn drive<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Ref
 
 static BENCH: Feature = Feature {
     id: "bench",
-    about: W::new("A workbench the agent drives."),
-    actions: &[Action {
-        id: "drive",
-        about: W::new("Drives the workbench."),
-        does: Does::Read,
-        surfaces: Surfaces {
-            tool: Some(ToolIn::AnyRun),
-            command: None,
-        },
-        run: crate::typed!(drive),
-    }],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: Some(&SESSION),
+    about: &W::new("A workbench the agent drives."),
+    offers: Offers {
+        actions: &[Action {
+            id: "drive",
+            about: W::new("Drives the workbench."),
+            does: Does::Read,
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: None,
+            },
+            run: crate::typed!(drive),
+        }],
+        ..Offers::NONE
+    },
+    reaches: Reaches {
+        session: Some(&SESSION),
+        ..Reaches::NONE
+    },
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 static REG: &[&Feature] = &[&BENCH];

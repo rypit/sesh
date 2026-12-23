@@ -19,7 +19,10 @@ touch and the test that fails until it is done. `gw/` is
 service with an install credential, asks with standing rules, operator
 commands). The full guide is
 `specs/037-features-and-core/contracts/feature.md`; the shapes are
-`contracts/core.md`; the words are `vocabulary.md`. A feature writes no
+`contracts/core.md`; the words are `vocabulary.md`. The declaration's
+shape, what a feature declares of its runs and of a tool server's tools
+are `specs/113-features-group/contracts/` (ADR 0108), which replace the
+guide's on those points. A feature writes no
 route, no audit row, no grant, no migration and no list entry but its
 registry line: if the core lacks something you need, change the core
 (with a kernel test) and its contract, never work around it.
@@ -35,7 +38,14 @@ registry line: if the core lacks something you need, change the core
 
 ## 2. The folder and its one line
 
-- `gw/features/<id>/mod.rs`: one `pub static <ID>: Feature`. The id is
+- `gw/features/<id>/mod.rs`: one `pub static <ID>: Feature`, written
+  in parts over `Feature::NONE`: `id`, `about: &Words::new(..)`, then
+  only the parts it has, each over its own `NONE` (`offers: Offers {
+  actions, cards, settings, .. }`, `reaches: Reaches { outside,
+  credentials, purposes, session }`, `keeps: Keeps { schema,
+  searchable, files, .. }`, `background: Background { deferred, runs,
+  takes }`, `hooks`). A part or a field it doesn't use isn't written
+  (`gw/features/web/mod.rs` is the shortest). The id is
   what it does (`news`, `weather`), never the service behind it and
   never `core`. Its tools, command, fake and eval task carry the id:
   an agent's tool is `<id>_<action>`, so the id holds no underscore and
@@ -83,9 +93,14 @@ One `Action` per read or change, whatever surface reaches it
   one `Sample` of invented data (nothing from a household, nothing of
   Google, nothing secret-shaped). The gallery draws it as
   `<id>/ask-<action>-<name>`.
-- `surfaces`: `tool: Some(ToolIn::AnyRun)` (`ChatRun` only for a show
-  action), `command: Some(Print::Json)`; leave out a surface no one may
-  use, and test that it is absent.
+- `surfaces`: the core's `Surfaces::TOOL`, `Surfaces::TOOL_AND_COMMAND`,
+  `Surfaces::COMMAND` or `Surfaces::CARD`; write your own only for one
+  that differs (`tool: Some(ToolIn::ChatRun)` for a show action, a
+  command printed as lines). Offer no surface no one may use, and test
+  that it is absent.
+- A change that always asks, with no scope and no standing rule, is
+  `crate::asked!(Prompt { .. }, "done word", repeat_safe, checked!(..))`
+  (a fifth argument, `InStep::Listed(&LISTING)`, where a job lists it).
 - In a handler: never put `cx.owner` in a statement; make every outside
   or model call before the first write; return `Outcome::result(json)`
   with effects; refuse with `Invalid(Words)`, `NotFound`,
@@ -110,10 +125,13 @@ One `Action` per read or change, whatever surface reaches it
 
 - `gw/features/<id>/client.rs` is the one module that reaches it: `pub
   const X: Outside { component, hosts: Hosts::At("http://svc:port"),
-  reply_max, secs, gap_ms }`, named in the declaration's `outside`
+  reply_max, secs, gap_ms, tools, services }`, named in the
+  declaration's `reaches.outside`
   (`gap_ms`: a public service's own least time between two requests,
   which the core keeps across the install at its default address; `0`
-  for none; ADR 0094). Reach it
+  for none; ADR 0094. `tools`: every tool you call there, where it is a
+  tool server; `services`: what a person's client must have turned on
+  to reach it; both `&[]` for any other service). Reach it
   only with `cx.outside.call(..)`; map only the fields you give the
   agent; plain-text any markup (`crate::core::text::strip_tags`).
 - The component map in `crates/sesh-cli/tests/principles.rs`
@@ -128,7 +146,7 @@ One `Action` per read or change, whatever surface reaches it
 
 ## 6. Credentials
 
-- Declare each in `credentials: &[Credential { name, whose, kind, rotate }]`
+- Declare each in `reaches.credentials: &[Credential { name, whose, kind, rotate }]`
   and read it with `cx.secrets.get`. `Whose::Install` is the operator's:
   `sesh up` passes it as `SESH_CREDENTIAL_<ID>__<NAME>`
   (`deploy/compose.yaml`, `deploy/eval/compose.yaml`), with a row in
@@ -136,22 +154,28 @@ One `Action` per read or change, whatever surface reaches it
   value is applied) and a `rotate` through your seam. `Whose::Person` is
   asked for on the core's credential card (`Effect::NeedCredential`).
 - A person's account at an outside service is a grant:
-  `CredentialKind::Grant(&Grant { authority, scopes, service, services })`, one a
+  `CredentialKind::Grant(&Grant { authority, scopes, service })`, one a
   feature, with the least scopes its actions need (`google_calendar`;
-  specs/039 contracts/grant.md) and, in `services`, what the person's
-  client must have turned on for it at the authority, by the
-  authority's ids, held in your `client.rs` beside the host (the
-  connect card offers the page that turns them on, and says how the
-  client is made from the authority's own `setup`; specs/096), even when the feature reaches two of
+  specs/039 contracts/grant.md). What the person's client must have
+  turned on for it at the authority is declared with each service it
+  reaches, by the authority's ids (`Outside::services`, in your
+  `client.rs` beside the host; the connect card offers the page that
+  turns them on, and says how the client is made from the authority's
+  own `setup`; specs/096). A feature with a grant lists the core's
+  `crate::core::grants::STATUS` among its actions and writes no status
+  of its own (the walk checks). One grant, even when the feature reaches two of
   the service's servers (`google_docs`: Drive and Docs, each a declared
-  outside service, both held by its one `client.rs`; `google_sheets`:
+  outside service with the tools it maps there, both held by its one
+  `client.rs`; `google_sheets`:
   a grid of cells as an argument, `Vec<Vec<core::input::Cell>>`, shown
   on its ask by `about`; `google_slides`: a batch update built in
   `client.rs`, one function a request kind, and ids it makes itself;
   `google_mail`:
   a standing rule by recipient, `Kind::Address` over `Source::Lists`,
   and a list of file references on an ask). You never see a token: call the
-  service's hosted MCP server with `cx.mcp(component, tool, arguments)`
+  service's hosted MCP server with `cx.mcp(component, tool, arguments)`,
+  for a tool you declared in that service's `Outside::tools` (the core
+  refuses any other before anything is sent)
   (or, only where an ADR names a service whose server can't do the
   job, one REST request with `cx.rest(component, Rest { .. })`:
   `google_contacts`, ADR 0046; it gives you the reply for any status
@@ -207,11 +231,16 @@ One `Action` per read or change, whatever surface reaches it
   <owner> [--argument value]` works with no CLI code.
 - `hooks: Hooks { before_turn, after_turn, .., ..Hooks::NONE }`: bounded
   text before a turn, effects only after.
-- `settings: &[Setting { key, about, default, min, max }]`, read with
+- `offers.settings: &[Setting { key, about, default, min, max }]`, read with
   `cx.settings.get`; the operator sets them under
   `[gateway.features.<id>]`.
-- Findable things: `searchable: &[Kind { id, ttl, read }]`, then
+- Findable things: `keeps.searchable: &[Kind { id, ttl, read }]`, then
   `cx.index.put/remove/search` for those kinds only.
+- Runs of its own: `background.runs: Some(&Runs { source, called, turn,
+  sittings, latest_only })` (`gw/features/schedule/`, each run alone;
+  `gw/features/job/`, sittings of one piece of work). The core knows a
+  run only by the feature that started it; what you ask about your own
+  runs goes through `cx.runs()` (specs/113 contracts/runs.md).
 
 ## 9. The fake and the eval
 

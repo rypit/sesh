@@ -269,6 +269,7 @@ mod tests {
 
     fn contacts(action: &str) -> &'static crate::core::declare::Action {
         crate::features::google_contacts::GOOGLE_CONTACTS
+            .offers
             .actions
             .iter()
             .find(|a| a.id == action)
@@ -315,7 +316,12 @@ mod tests {
         for (f, a) in [
             (
                 &PROBE,
-                PROBE.actions.iter().find(|a| a.id == "drop").unwrap(),
+                PROBE
+                    .offers
+                    .actions
+                    .iter()
+                    .find(|a| a.id == "drop")
+                    .unwrap(),
             ),
             (
                 &crate::features::google_contacts::GOOGLE_CONTACTS,

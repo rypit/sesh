@@ -31,7 +31,7 @@ main, with nothing a person or an agent can see changed.
    `offers`, `reaches`, `keeps`, `background`, `hooks`, `test_only`,
    each part with a `NONE`, a feature written with struct-update
    syntax over `Feature::NONE`. The core provides `Surfaces::TOOL` and
-   its three siblings and `Change::asked`.
+   its three siblings and the `asked!` macro.
 
 ADR 0108 records what changes of ADR 0043 (d7, a run's kinds; d10, the
 declaration) and of ADR 0045 (a grant's services). It is written in
@@ -65,7 +65,7 @@ task T002.
 - **II. One way out**: narrowed. `cx.mcp` now refuses a tool the feature did not declare, where before only the host was held. PASS.
 - **III. Agents never see secrets**: untouched; a grant's token stays the core's. The status action returns two booleans and tool names, as the six did. PASS.
 - **IV. Per-user isolation**: every new query is over the owner's rows, in the owner's transaction; each question of `cx.runs()` is further held to the asking feature's own runs. The conformance walk's cross-owner checks run over the same actions. PASS.
-- **V. Side effects need approval**: no action's gate changes. `Change::asked` builds the same `Change` the five macros did; the conformance walk reads every change's rules as before. A listed change is listed under the same conditions (a run of a feature that declares lists). PASS.
+- **V. Side effects need approval**: no action's gate changes. the core's `asked!` builds the same `Change` the five macros did; the conformance walk reads every change's rules as before. A listed change is listed under the same conditions (a run of a feature that declares lists). PASS.
 - **VI. Agent-authored content never becomes trusted implicitly**: nothing an agent writes reaches a declaration. The identity block gains one input, a fixed line from a feature's declaration, which no agent writes; the principles check on the block's inputs is updated to name it. PASS.
 - **VII. Local-first**: no new outside service; Google's servers are reached by the same modules. PASS.
 - **VIII. Adopt before build**: the component map passes with no row changed (FR-019). `google_drive`'s seam still holds Drive's host; each feature declares its own tools on it. PASS.
@@ -158,7 +158,9 @@ What sittings mean in the core (each was a `SourceKind::Job` branch):
 `runs/scheduler.rs` `start_queued`. `called` replaces the match in
 `cards/ask.rs`. `turn` replaces `identity::Kind::{ScheduledRun, Job}`:
 `sesh_core::identity::Kind` is `Chat` or `Away(&str)`, the line given
-by the caller.
+by the caller. A follow-up to an ask a chat's run made, which no
+feature started, gets the core's own line (`identity::AWAY`): the
+words such a run was told before.
 
 The job feature declares `script_secs` (default 180, 1 to 240) and
 `script_calls` (default 500, 1 to 2000) among its settings;
@@ -290,9 +292,13 @@ filled template owns its slots). With every field a reference, a
 function pointer or a flag, `Feature` has none (research R4).
 
 The core provides `Surfaces::TOOL`, `Surfaces::TOOL_AND_COMMAND`,
-`Surfaces::COMMAND` and `Surfaces::CARD`, and
-`Change::asked(prompt, done, repeat_safe, check)` with
-`Change::listed(listing)`, both `const fn`. A feature's own constant or
+`Surfaces::COMMAND` and `Surfaces::CARD`, and one macro,
+`asked!(prompt, done, repeat_safe, check)`, with a fifth argument for
+a change that is listed (`InStep::Listed(&LISTING)`). It is a macro
+beside `typed!` and `checked!`, where a `const fn` was planned: a
+prompt's lists are written in place, and the compiler allows a list of
+values with a destructor in place only in a literal of a `static`,
+never in a call's arguments (E0493 again). A feature's own constant or
 macro that equals one of them goes; one that differs (a chat-only tool,
 mail's `tidy!`) stays.
 

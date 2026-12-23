@@ -1076,7 +1076,7 @@ fn ana() -> Owner {
 
 /// Stores ana's login for `site`, as the credential card would.
 fn store_login(w: &World, site: &str, password: &str, totp: Option<&str>) {
-    let c = &BROWSER.credentials[0];
+    let c = &BROWSER.reaches.credentials[0];
     w.store.set(
         &store_key("browser", c, "ana", Some(site)),
         &json!({"username": "ana@example.org", "password": password, "totp": totp}).to_string(),
@@ -1107,6 +1107,7 @@ fn the_declaration_is_what_it_should_be() {
     // (each change that names what the person sees declares it), L-RUN-008
     // (forgetting and replacing a login are no agent's tools)
     let tools: Vec<&str> = BROWSER
+        .offers
         .actions
         .iter()
         .filter(|a| a.surfaces.tool.is_some())
@@ -1128,7 +1129,7 @@ fn the_declaration_is_what_it_should_be() {
             "upload"
         ]
     );
-    for a in BROWSER.actions {
+    for a in BROWSER.offers.actions {
         let input = a.run.input().unwrap().to_string();
         for never in ["script", "code", "expression", "eval", "js"] {
             assert!(
@@ -1141,7 +1142,14 @@ fn the_declaration_is_what_it_should_be() {
             assert!(!c.confirms, "{} confirms", a.id);
         }
     }
-    let change = |id: &str| match &BROWSER.actions.iter().find(|a| a.id == id).unwrap().does {
+    let change = |id: &str| match &BROWSER
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
+        .does
+    {
         Does::Change(c) => c,
         Does::Read => panic!("{id} is a read"),
     };
@@ -1185,12 +1193,15 @@ fn the_declaration_is_what_it_should_be() {
         }
     }
     for id in ["forget", "replace", "add_login"] {
-        let a = BROWSER.actions.iter().find(|a| a.id == id).unwrap();
+        let a = BROWSER.offers.actions.iter().find(|a| a.id == id).unwrap();
         assert!(a.surfaces.tool.is_none(), "{id} is no agent's");
     }
-    assert_eq!(BROWSER.credentials[0].kind, CredentialKind::SiteLogin);
-    assert_eq!(BROWSER.credentials[0].whose, Whose::Person);
-    assert!(BROWSER.session.is_some() && BROWSER.outside.is_empty());
+    assert_eq!(
+        BROWSER.reaches.credentials[0].kind,
+        CredentialKind::SiteLogin
+    );
+    assert_eq!(BROWSER.reaches.credentials[0].whose, Whose::Person);
+    assert!(BROWSER.reaches.session.is_some() && BROWSER.reaches.outside.is_empty());
 }
 
 #[tokio::test]
@@ -1491,7 +1502,7 @@ async fn a_websocket_closes_when_the_window_it_opened_under_does() {
     call(&w, "open", json!({"url": "https://shop.example/settings"}))
         .await
         .unwrap();
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     screen
         .input(&chrome.at, Input::Text("x".into()))
         .await
@@ -2391,7 +2402,7 @@ async fn the_live_view_shows_the_browsers_pictures_and_passes_the_persons_input(
     call(&w, "open", json!({"url": "https://shop.example/form"}))
         .await
         .unwrap();
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     assert!(
         screen.watch("127.0.0.1:1").await.is_none(),
         "none open there"
@@ -2474,7 +2485,7 @@ async fn in_a_takeover_the_person_really_drives_the_browser() {
     call(&w, "open", json!({"url": "https://shop.example/form"}))
         .await
         .unwrap();
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     let send = |i: Input| screen.input(&chrome.at, i);
     let shift = Mods {
         shift: true,
@@ -2710,7 +2721,7 @@ async fn the_live_view_is_told_where_the_pointer_goes_and_the_page_never_is() {
     call(&w, "click", json!({"n": 6})).await.unwrap();
     assert_eq!(measured(&chrome), before);
 
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     let mut watching = screen.watch(&chrome.at).await.unwrap();
     assert_eq!(watching.place.as_deref(), Some("https://shop.example/form"));
     let mut next = async || {
@@ -2733,7 +2744,7 @@ async fn the_live_view_is_told_where_the_pointer_goes_and_the_page_never_is() {
         .unwrap();
     assert_eq!(next().await, point(1.0, false));
     // The person's pointer, and their press.
-    let p = BROWSER.session.unwrap().screen;
+    let p = BROWSER.reaches.session.unwrap().screen;
     p.input(&chrome.at, Input::Move { fx: 0.25, fy: 0.75 })
         .await
         .unwrap();
@@ -2980,7 +2991,7 @@ async fn a_site_the_person_was_on_is_used_again_only_after_their_yes() {
     approve(&w).await;
     call(&w, "snapshot", json!({})).await.unwrap();
     // The person takes over: types on the shop, then goes to their mail.
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     screen
         .input(&chrome.at, Input::Text("signing in".into()))
         .await
@@ -3161,7 +3172,7 @@ async fn a_page_goes_on_only_to_a_site_opened_in_this_chat() {
 
     // The person drives: where their own navigation is sent goes on.
     use crate::core::sessions::Input;
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     let made = chrome.st().fetch.len();
     screen
         .input(&chrome.at, Input::Go("shop.example/out".into()))
@@ -3240,7 +3251,7 @@ async fn handing_back_ends_what_the_persons_input_let_the_page_send() {
     call(&w, "open", json!({"url": "https://shop.example/settings"}))
         .await
         .unwrap();
-    let screen = BROWSER.session.unwrap().screen;
+    let screen = BROWSER.reaches.session.unwrap().screen;
     screen
         .input(&chrome.at, Input::Text("x".into()))
         .await

@@ -660,7 +660,7 @@ impl Kernel {
         action: &str,
     ) -> Option<(&'static Prompt, &'static crate::core::declare::Change, Icon)> {
         let f = self.registry.iter().find(|f| f.id == feature)?;
-        let a = f.actions.iter().find(|a| a.id == action)?;
+        let a = f.offers.actions.iter().find(|a| a.id == action)?;
         let Does::Change(c) = &a.does else {
             return None;
         };

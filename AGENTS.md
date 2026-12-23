@@ -64,7 +64,12 @@ sesh is developed spec-first. Before changing anything:
   `google_sheets`, Slides by `google_slides` (ADR 0047), and Drive by
   the core's seam `core/seams/google_drive.rs`, which `google_docs`
   maps and `google_sheets` and `google_slides` ask only a file's owner,
-  each with its own grant (ADR 0083). The one
+  each with its own grant (ADR 0083). A feature declares every tool it
+  calls at a server and what must be turned on for it
+  (`Outside::tools`, `Outside::services`); `cx.mcp` refuses any other
+  tool before the grant is read or anything is sent, and where a grant
+  stands is said by the core's one action, `grants::STATUS` (ADR 0108).
+  The one
   exception is the People REST API, by `google_contacts`' `client.rs`,
   because Google's server for contacts cannot write; it ends when
   that server can (ADR 0046). No other REST API of Google's is
@@ -174,8 +179,12 @@ or unknown, with the provider's id; a restart leaves it unknown and an
 agent's same call is held; ADR 0101), executes in one transaction bound
 to the owner and records. Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
-scheduler (`core/runs/`; a chat, a schedule, a job or an answer starts
-a run, one background run at a time for each agent and never during a
+scheduler (`core/runs/`; a chat, a feature's source or an answer starts
+a run, and a run's kind is the feature that started it: the core names
+no schedule and no job, and what differs between their runs is what
+each declares in `Runs` (its words, `latest_only`, and `Sittings` with
+a step's tools, a list of changes and a script's own budget; ADR 0108);
+one background run at a time for each agent and never during a
 chat's: a chat makes its agent's background run make way, and the
 scheduler waits on no run; ADR 0100), the
 chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
@@ -184,9 +193,11 @@ granted scripts, `execute` and the executor's `/call`; ADR 0044),
 the gate every result passes on its way to the agent
 (`core/agents/observe.rs`: a label, the gateway's fixed lines, the
 count of calls in a sitting, the record; ADR 0089), the hand-over of
-long work (`core/takes.rs`: a feature that takes it declares `takes`,
-and the core asks it whether work is unfinished or saved by a name and
-begins it for a schedule, naming no feature),
+long work and a feature's questions about runs (`core/takes.rs`:
+`cx.runs()`, for a feature that declares runs or `takes`; it reads only
+that feature's own runs, and the core asks the feature that takes work
+whether work is unfinished or saved by a name and begins it, naming no
+feature),
 effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
 the index (`core/index/`), file references (`core/refs.rs`), files' bytes on the gateway's volume (`core/blobs.rs`), hooks
@@ -216,7 +227,7 @@ to the one request a second a public service like it declares,
 `Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
 `cx.later`, `cx.outside`, `cx.mcp`, `cx.rest`, `cx.grant()`, `cx.secrets`,
 `cx.model`, `cx.index`, `cx.files`, `cx.known`, `cx.session()`, and, for
-a feature that declares `takes`, the hand-over's methods (`core/takes.rs`).
+a feature that declares runs or `takes`, `cx.runs()` (`core/takes.rs`).
 
 ### Features
 
@@ -225,11 +236,14 @@ a feature that declares `takes`, the hand-over's methods (`core/takes.rs`).
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
-with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
-actions with typed arguments, its schema, the outside services it
-reaches (its seam is its own `client.rs`), its credentials, cards,
-hooks, searchable kinds, files it provides, deferred work, settings,
-runs it starts and session. Its id is lowercase words joined by single
+with one declaration (`pub static <ID>: Feature` in its `mod.rs`),
+written in parts over `Feature::NONE`, naming only what it has
+(specs/113, ADR 0108): `offers` (its actions with typed arguments,
+cards, settings), `reaches` (the outside services it reaches, its seam
+being its own `client.rs`, its credentials, purposes and session),
+`keeps` (its schema, searchable kinds, files it provides), `background`
+(deferred work, the runs it starts, long work it takes) and `hooks`.
+Its id is lowercase words joined by single
 underscores (`sesh_core::valid_feature_id`); a tool's name is looked
 up, never split. Its tools, command, fake and eval task carry
 its name. It names no other feature except through what that one
@@ -237,8 +251,11 @@ declares, and it is removed by deleting its folder, its registry line,
 its fake and its eval task.
 
 To add one, follow `specs/037-features-and-core/contracts/feature.md`
-(memory is the worked example) and the `create-feature` skill
-(`.claude/skills/create-feature/SKILL.md`). A tool's words (an
+(memory is the worked example), `specs/113-features-group/contracts/`
+for the declaration's shape, runs and a tool server's tools, and the
+`create-feature` skill (`.claude/skills/create-feature/SKILL.md`). The
+core provides `Surfaces::TOOL` and its siblings and `asked!`, the
+change that always asks. A tool's words (an
 action's `about`, its arguments' doc comments) are carried on every
 turn: write them by
 `specs/047-shorter-tool-list/contracts/tool-words.md`. The conformance walk

@@ -107,7 +107,7 @@ impl<'a> Cx<'a> {
     /// runs of its own or that it takes long work over.
     pub fn runs(&self) -> Result<RunsOf<'_, 'a>, Refusal> {
         let f = self.feature();
-        if f.runs.is_none() && f.takes.is_none() {
+        if f.background.runs.is_none() && f.background.takes.is_none() {
             return Err(Refusal::Invalid(NEITHER));
         }
         Ok(RunsOf { cx: self })
@@ -116,14 +116,14 @@ impl<'a> Cx<'a> {
 
 impl RunsOf<'_, '_> {
     fn has_runs(&self) -> Result<(), Refusal> {
-        match self.cx.feature().runs {
+        match self.cx.feature().background.runs {
             Some(_) => Ok(()),
             None => Err(Refusal::Invalid(NO_RUNS)),
         }
     }
 
     fn taking(&self) -> Result<(), Refusal> {
-        match self.cx.feature().takes {
+        match self.cx.feature().background.takes {
             Some(_) => Ok(()),
             None => Err(Refusal::Invalid(NOT_TAKING)),
         }
@@ -137,7 +137,7 @@ impl RunsOf<'_, '_> {
             .registry
             .iter()
             .copied()
-            .find_map(|f| f.takes.and_then(|t| t.works).map(|w| (f, w)))
+            .find_map(|f| f.background.takes.and_then(|t| t.works).map(|w| (f, w)))
     }
 
     /// Whether the work `id` is the owner's and unfinished, asked of the
@@ -398,7 +398,7 @@ impl RunsOf<'_, '_> {
         let cx = self.cx;
         // The run work was taken from counts only for a feature that
         // takes work (FR-012).
-        let taken = cx.feature().takes.is_some();
+        let taken = cx.feature().background.takes.is_some();
         let rows = cx
             .rows
             .query(
@@ -466,7 +466,7 @@ impl RunsOf<'_, '_> {
             return None;
         }
         let f = k.registry.iter().copied().find(|f| f.id == feature)?;
-        let a = f.actions.iter().find(|a| a.id == action)?;
+        let a = f.offers.actions.iter().find(|a| a.id == action)?;
         (a.surfaces.tool == Some(super::declare::ToolIn::AnyRun)).then(|| ToolOf {
             name: name.to_string(),
             stands: Stands::of(a),
@@ -487,6 +487,7 @@ impl RunsOf<'_, '_> {
         };
         let hands: Vec<&str> = cx
             .feature()
+            .background
             .takes
             .map(|t| t.all().collect())
             .unwrap_or_default();
@@ -545,104 +546,59 @@ mod tests {
     use super::*;
     use crate::core::cx::Owner;
     use crate::core::data::Scope;
-    use crate::core::declare::{Hooks, Runs, Schema, Script, Searches, Sittings, Takes};
+    use crate::core::declare::{Background, Runs, Script, Sittings, Takes};
     use crate::core::testing::probe::{PROBE, PROBE_WORK, WORK};
     use crate::core::testing::world::{A1, B1, START, World, world};
 
     /// A feature with neither runs nor a hand-over.
     static PLAIN: Feature = Feature {
         id: "plain",
-        about: Words::new("Declares neither runs nor a hand-over."),
-        actions: &[],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema::NONE,
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        runs: None,
-        empties: &[],
-        takes: None,
-        settings: &[],
-        session: None,
+        about: &Words::new("Declares neither runs nor a hand-over."),
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
 
     /// A feature that takes work over and has no runs of its own.
     static TAKES_ONLY: Feature = Feature {
         id: "takes_only",
-        about: Words::new("Takes work over; has no runs."),
-        runs: None,
-        takes: Some(&Takes {
-            start: "start",
-            also: &[],
-            works: None,
-        }),
-        actions: &[],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema::NONE,
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        empties: &[],
-        settings: &[],
-        session: None,
+        about: &Words::new("Takes work over; has no runs."),
+        background: Background {
+            takes: Some(&Takes {
+                start: "start",
+                also: &[],
+                works: None,
+            }),
+            ..Background::NONE
+        },
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
 
     /// A feature that takes work over and does it in sittings.
     static HOLDER: Feature = Feature {
         id: "holder",
-        about: Words::new("Takes work over and does it in sittings."),
-        runs: Some(&Runs {
-            source: &WORK,
-            called: Words::new("Your held work"),
-            turn: None,
-            sittings: Some(Sittings {
-                script: None::<Script>,
-                steps: false,
-                lists: false,
+        about: &Words::new("Takes work over and does it in sittings."),
+        background: Background {
+            runs: Some(&Runs {
+                source: &WORK,
+                called: Words::new("Your held work"),
+                turn: "This is a sitting of held work. Nobody is in the chat.",
+                sittings: Some(Sittings {
+                    script: None::<Script>,
+                    steps: false,
+                    lists: false,
+                }),
+                latest_only: false,
             }),
-            latest_only: false,
-        }),
-        takes: Some(&Takes {
-            start: "start",
-            also: &[],
-            works: None,
-        }),
-        actions: &[],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema::NONE,
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        empties: &[],
-        settings: &[],
-        session: None,
+            takes: Some(&Takes {
+                start: "start",
+                also: &[],
+                works: None,
+            }),
+            ..Background::NONE
+        },
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
 
     static REG: &[&Feature] = &[&PROBE, &PROBE_WORK, &PLAIN, &TAKES_ONLY, &HOLDER];

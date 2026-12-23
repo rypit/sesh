@@ -195,6 +195,7 @@ async fn the_declaration_is_what_it_should_be() {
     // or change what was approved), L-RUN-045
     let tool = |id: &str| {
         SCHEDULE
+            .offers
             .actions
             .iter()
             .find(|a| a.id == id)
@@ -223,7 +224,7 @@ async fn the_declaration_is_what_it_should_be() {
     }
     // No action of any surface edits a schedule's name, request, trigger
     // or agent: there is none that takes them but the proposal.
-    for a in SCHEDULE.actions {
+    for a in SCHEDULE.offers.actions {
         let input = a.run.input().unwrap();
         let props = input["properties"].as_object().cloned().unwrap_or_default();
         if a.id != "propose" {
@@ -234,7 +235,12 @@ async fn the_declaration_is_what_it_should_be() {
     }
     // Propose always asks, offers no standing rule, and the person alone
     // chooses where results go.
-    let p = SCHEDULE.actions.iter().find(|a| a.id == "propose").unwrap();
+    let p = SCHEDULE
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == "propose")
+        .unwrap();
     let Does::Change(c) = &p.does else { panic!() };
     assert!(!c.standing && c.check.is_some());
     let Ask::Always(prompt) = &c.ask else {
@@ -249,7 +255,12 @@ async fn the_declaration_is_what_it_should_be() {
     );
     // Cancel always asks, offers no standing rule, and is asked about the
     // schedule's own row.
-    let c = SCHEDULE.actions.iter().find(|a| a.id == "cancel").unwrap();
+    let c = SCHEDULE
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == "cancel")
+        .unwrap();
     let Does::Change(c) = &c.does else { panic!() };
     assert!(!c.standing && c.check.is_some());
     let Ask::Always(prompt) = &c.ask else {
@@ -1356,6 +1367,7 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
     // the person sees for the same schedule, read from its own row.
     let w = world(REG, |_| {}).await;
     let Does::Change(c) = &SCHEDULE
+        .offers
         .actions
         .iter()
         .find(|a| a.id == "cancel")
@@ -1387,7 +1399,12 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
     let drawn = crate::core::cards::model::render::card(
         &crate::core::cards::sample_ask(
             &SCHEDULE,
-            SCHEDULE.actions.iter().find(|a| a.id == "cancel").unwrap(),
+            SCHEDULE
+                .offers
+                .actions
+                .iter()
+                .find(|a| a.id == "cancel")
+                .unwrap(),
             sample,
             &crate::core::cards::Texts::Plain,
             crate::core::cards::ask::Settled::Pending,
@@ -1449,7 +1466,12 @@ fn a_schedule_shows_pause_and_cancel_and_keeps_the_rest_under_more() {
 
 #[test]
 fn the_schedule_question_is_short_with_the_rest_quietly_under_it() {
-    let propose = SCHEDULE.actions.iter().find(|a| a.id == "propose").unwrap();
+    let propose = SCHEDULE
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == "propose")
+        .unwrap();
     let Does::Change(c) = &propose.does else {
         panic!("a change")
     };

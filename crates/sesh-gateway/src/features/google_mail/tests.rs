@@ -179,7 +179,7 @@ struct Gm {
 }
 
 fn keys(owner: &str) -> (String, String) {
-    let c = &GOOGLE_MAIL.credentials[0];
+    let c = &GOOGLE_MAIL.reaches.credentials[0];
     (
         client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_mail", c, owner, None),
@@ -313,7 +313,12 @@ fn ran(a: Result<Answered, Refused>) -> &'static str {
 }
 
 fn action(id: &str) -> &'static crate::core::declare::Action {
-    GOOGLE_MAIL.actions.iter().find(|a| a.id == id).unwrap()
+    GOOGLE_MAIL
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
 }
 
 fn letter() -> Value {
@@ -326,16 +331,19 @@ fn the_declaration_is_what_it_should_be() {
     // FR-004, FR-005, FR-007 to FR-009, FR-012, FR-013
     let f = &GOOGLE_MAIL;
     assert_eq!(f.id, "google_mail");
-    assert!(f.cards.is_empty() && f.searchable.is_empty());
+    assert!(f.offers.cards.is_empty() && f.keeps.searchable.is_empty());
     // Its one table counts plain drafts, and holds nothing of one
     // (specs/082 FR-001).
-    assert_eq!(f.schema.owner_tables, ["google_mail_drafts"]);
-    assert_eq!(f.settings.len(), 1);
-    assert_eq!(f.settings[0].key, "drafts_per_hour");
-    assert_eq!(f.settings[0].default, 20.0);
-    assert!(f.files.is_none(), "an attachment's bytes are never read");
-    assert_eq!(f.outside.len(), 1);
-    assert_eq!(f.outside[0].component, "google-mail");
+    assert_eq!(f.keeps.schema.owner_tables, ["google_mail_drafts"]);
+    assert_eq!(f.offers.settings.len(), 1);
+    assert_eq!(f.offers.settings[0].key, "drafts_per_hour");
+    assert_eq!(f.offers.settings[0].default, 20.0);
+    assert!(
+        f.keeps.files.is_none(),
+        "an attachment's bytes are never read"
+    );
+    assert_eq!(f.reaches.outside.len(), 1);
+    assert_eq!(f.reaches.outside[0].component, "google-mail");
     let (c, g) = f.grant().expect("a grant");
     assert!(matches!(c.kind, CredentialKind::Grant(_)) && c.whose == Whose::Person);
     assert_eq!(g.authority.component, "google-oauth");
@@ -383,7 +391,7 @@ fn the_declaration_is_what_it_should_be() {
         assert!(matches!(c.ask, Ask::Always(_)), "{id} always asks");
         assert!(!c.standing && c.scope.is_empty(), "{id}: no standing rule");
     }
-    assert_eq!(f.actions.len(), 9);
+    assert_eq!(f.offers.actions.len(), 9);
     // No tool that filters, forwards, marks spam, makes a label, reads
     // or sends a draft by its id, or untrashes.
     assert_eq!(

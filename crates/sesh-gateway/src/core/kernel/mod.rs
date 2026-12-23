@@ -593,7 +593,9 @@ pub(in crate::core) const UNKNOWN_REASON: &str =
 /// Whether a feature may act outside the gateway: it declares an outside
 /// service, a credential or a session (specs/102 FR-003).
 pub(in crate::core) fn reaches_outside(f: &Feature) -> bool {
-    !f.outside.is_empty() || !f.credentials.is_empty() || f.session.is_some()
+    !f.reaches.outside.is_empty()
+        || !f.reaches.credentials.is_empty()
+        || f.reaches.session.is_some()
 }
 
 pub const ALREADY_MADE: &str = "This change was already made in this job. It was not made again.";
@@ -1089,7 +1091,12 @@ impl Kernel {
             .copied()
             .find(|f| f.id == feature)
             .ok_or_else(none)?;
-        let a = f.actions.iter().find(|a| a.id == action).ok_or_else(none)?;
+        let a = f
+            .offers
+            .actions
+            .iter()
+            .find(|a| a.id == action)
+            .ok_or_else(none)?;
         // Offered on the actor's surface: a tool to an agent, a command to
         // the operator; a person's card and the core may name any.
         let offered = match actor {
@@ -1636,7 +1643,8 @@ impl Kernel {
         // question, not a repeat.
         let confirmed = match (&confirmed, actor, &a.does) {
             (None, Actor::Agent { agent, .. }, Does::Read)
-                if f.credentials
+                if f.reaches
+                    .credentials
                     .iter()
                     .any(|c| matches!(c.kind, super::declare::CredentialKind::Grant(_))) =>
             {
@@ -2131,10 +2139,9 @@ impl Kernel {
         // Work handed over is put to the person every time (specs/093
         // FR-014, FR-047): its outcome is the held call's alone, and a
         // later call in the same words is a new ask, never a collection.
-        let handed = self
-            .registry
-            .iter()
-            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.hands(&ask.action)));
+        let handed = self.registry.iter().any(|f| {
+            f.id == ask.feature && f.background.takes.is_some_and(|t| t.hands(&ask.action))
+        });
         let held = if handed {
             0
         } else {
@@ -2465,7 +2472,7 @@ impl Kernel {
         action: &str,
     ) -> Option<&'static Change> {
         let f = self.registry.iter().find(|f| f.id == feature)?;
-        let a = f.actions.iter().find(|a| a.id == action)?;
+        let a = f.offers.actions.iter().find(|a| a.id == action)?;
         match &a.does {
             Does::Change(c) => Some(c),
             Does::Read => None,

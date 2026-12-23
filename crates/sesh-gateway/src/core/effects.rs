@@ -352,7 +352,7 @@ impl Kernel {
             .registry
             .iter()
             .find(|f| f.id == feature)
-            .map(|f| f.cards.iter().map(|c| c.id).collect::<Vec<_>>())
+            .map(|f| f.offers.cards.iter().map(|c| c.id).collect::<Vec<_>>())
             .unwrap_or_default();
         let shown = if run.is_chat() {
             words::SHOWN
@@ -500,7 +500,7 @@ impl Kernel {
             .into_iter()
             .filter_map(|s| {
                 let f = self.registry.iter().find(|f| f.id == s.feature)?;
-                let a = f.actions.iter().find(|a| a.id == s.action)?;
+                let a = f.offers.actions.iter().find(|a| a.id == s.action)?;
                 let template = match (s.state.as_str(), s.outcome.as_deref()) {
                     ("done", Some("done")) => words::DONE,
                     ("done", Some("unknown")) => words::UNKNOWN,
@@ -525,7 +525,7 @@ impl Kernel {
             .unwrap_or_default();
         out.extend(unknown.into_iter().filter_map(|(f, a)| {
             let f = self.registry.iter().find(|x| x.id == f)?;
-            let a = f.actions.iter().find(|x| x.id == a)?;
+            let a = f.offers.actions.iter().find(|x| x.id == a)?;
             Some(Words::fill(
                 super::operations::UNKNOWN_OPERATION,
                 vec![Slot::Words(Words::new(f.id)), Slot::Words(Words::new(a.id))],

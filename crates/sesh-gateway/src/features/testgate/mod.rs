@@ -7,8 +7,7 @@
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::InStep;
 use crate::core::declare::{
-    Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Sample, Schema, Searches,
-    Surfaces, ToolIn, Words,
+    Action, Ask, Change, Does, Feature, KeyField, Offers, Prompt, Sample, Surfaces, ToolIn, Words,
 };
 use crate::core::policy::{Kind, ScopeField, Source};
 use futures_util::future::BoxFuture;
@@ -31,68 +30,53 @@ fn act<'a>(_: &'a mut Cx<'_>, _: Act) -> BoxFuture<'a, Result<Outcome, Refusal>>
 
 pub static TESTGATE: Feature = Feature {
     id: "testgate",
-    about: Words::new("Test stacks only: an action that always asks the person first."),
-    actions: &[Action {
-        id: "act",
-        about: Words::new("A test action that changes nothing; it asks the person first."),
-        does: Does::Change(Change {
-            scope: &[ScopeField {
-                name: "note",
-                kind: Kind::Exact,
-                source: Source::Arg("note"),
-            }],
-            ask: Ask::Always(Prompt {
-                question: Words::new("Carry out the test action?"),
-                note: None,
-                yes: Words::new("Carry it out"),
-                no: Words::new("Don't"),
-                fields: &[KeyField {
-                    arg: "note",
-                    label: Words::new("Note"),
-                    kind: crate::core::declare::Shows::Quote,
-                }],
-                choices: &[],
-                about: None,
-                samples: &[Sample {
+    about: &Words::new("Test stacks only: an action that always asks the person first."),
+    offers: Offers {
+        actions: &[Action {
+            id: "act",
+            about: Words::new("A test action that changes nothing; it asks the person first."),
+            does: Does::Change(Change {
+                scope: &[ScopeField {
                     name: "note",
-                    args: || json!({"note": "A test note"}),
-                    about: &[],
-                    here: false,
-                    files: &[],
+                    kind: Kind::Exact,
+                    source: Source::Arg("note"),
                 }],
+                ask: Ask::Always(Prompt {
+                    question: Words::new("Carry out the test action?"),
+                    note: None,
+                    yes: Words::new("Carry it out"),
+                    no: Words::new("Don't"),
+                    fields: &[KeyField {
+                        arg: "note",
+                        label: Words::new("Note"),
+                        kind: crate::core::declare::Shows::Quote,
+                    }],
+                    choices: &[],
+                    about: None,
+                    samples: &[Sample {
+                        name: "note",
+                        args: || json!({"note": "A test note"}),
+                        about: &[],
+                        here: false,
+                        files: &[],
+                    }],
+                }),
+                standing: true,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("done"),
+                check: None,
+                counts: true,
+                in_step: InStep::Bound,
             }),
-            standing: true,
-            repeat_safe: false,
-            confirms: true,
-            done: Words::new("done"),
-            check: None,
-            counts: true,
-            in_step: InStep::Bound,
-        }),
-        surfaces: Surfaces {
-            tool: Some(ToolIn::AnyRun),
-            command: None,
-        },
-        run: crate::typed!(act),
-    }],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: None,
+            },
+            run: crate::typed!(act),
+        }],
+        ..Offers::NONE
+    },
     test_only: true,
-    #[cfg(test)]
-    seed: None,
+    ..Feature::NONE
 };

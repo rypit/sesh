@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::core::cx::{Outcome, Owner};
-use crate::core::declare::{Action, Does, Print, Surfaces, ToolIn};
+use crate::core::declare::{Action, Does, Keeps, Offers, Print, Surfaces, ToolIn};
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::A2;
 use crate::core::testing::world::{START, World, world, world_serving};
@@ -14,48 +14,38 @@ use serde_json::json;
 /// put of another's kind is refused.
 static LIB: Feature = Feature {
     id: "lib",
-    about: Words::new("Searches everything."),
-    actions: &[
-        Action {
-            id: "search",
-            about: Words::new("Searches everything the person has."),
-            does: Does::Read,
-            surfaces: Surfaces {
-                tool: Some(ToolIn::AnyRun),
-                command: Some(Print::Json),
+    about: &Words::new("Searches everything."),
+    offers: Offers {
+        actions: &[
+            Action {
+                id: "search",
+                about: Words::new("Searches everything the person has."),
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: Some(Print::Json),
+                },
+                run: crate::typed!(lib_search),
             },
-            run: crate::typed!(lib_search),
-        },
-        Action {
-            id: "steal",
-            about: Words::new("Puts an item of a kind it doesn't declare."),
-            does: Does::Read,
-            surfaces: Surfaces {
-                tool: Some(ToolIn::AnyRun),
-                command: None,
+            Action {
+                id: "steal",
+                about: Words::new("Puts an item of a kind it doesn't declare."),
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
+                },
+                run: crate::typed!(lib_steal),
             },
-            run: crate::typed!(lib_steal),
-        },
-    ],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Every,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
+        ],
+        ..Offers::NONE
+    },
+    keeps: Keeps {
+        searches: Searches::Every,
+        ..Keeps::NONE
+    },
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 /// `search`'s arguments.

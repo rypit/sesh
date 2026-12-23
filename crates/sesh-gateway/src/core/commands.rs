@@ -148,17 +148,18 @@ impl Kernel {
 
     /// Every feature's commands: what `sesh <feature> <action>` offers.
     pub fn commands(&self) -> Value {
-        let features: Vec<Value> = self
-            .registry
-            .iter()
-            .filter_map(|f| {
-                let cards: Vec<Value> = f
-                    .cards
-                    .iter()
-                    .map(|c| json!({"id": c.id, "label": c.label.text()}))
-                    .collect();
-                let actions: Vec<Value> = f
-                    .actions
+        let features: Vec<Value> =
+            self.registry
+                .iter()
+                .filter_map(|f| {
+                    let cards: Vec<Value> = f
+                        .offers
+                        .cards
+                        .iter()
+                        .map(|c| json!({"id": c.id, "label": c.label.text()}))
+                        .collect();
+                    let actions: Vec<Value> = f
+                    .offers.actions
                     .iter()
                     .filter_map(|a| {
                         let print = a.surfaces.command?;
@@ -171,11 +172,11 @@ impl Kernel {
                         }))
                     })
                     .collect();
-                (!actions.is_empty() || !cards.is_empty()).then(|| {
+                    (!actions.is_empty() || !cards.is_empty()).then(|| {
                     json!({"id": f.id, "about": f.about.text(), "actions": actions, "cards": cards})
                 })
-            })
-            .collect();
+                })
+                .collect();
         let mut all = features;
         all.push(rules_commands());
         json!({"features": all})
@@ -360,6 +361,7 @@ impl Kernel {
             .find(|f| f.id == feature)
             .ok_or_else(none)?;
         let c = f
+            .reaches
             .credentials
             .iter()
             .find(|c| c.name == name && c.whose == super::declare::Whose::Install)

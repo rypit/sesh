@@ -46,7 +46,9 @@ use crate::core::credentials::{store_key, valid_name};
 use crate::core::cx::Outcome;
 use crate::core::cx::{AgentId, Owner};
 use crate::core::declare::InStep;
-use crate::core::declare::{Action, Ask, Does, Feature, Ids, Schema, ToolIn, Words};
+use crate::core::declare::{
+    Action, Ask, Background, Does, Feature, Ids, Keeps, Offers, Reaches, Schema, ToolIn, Words,
+};
 use crate::core::declare::{CredentialKind, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::input;
@@ -135,8 +137,8 @@ fn sample(schema: &Value, field: &str, mark: &str) -> Value {
 
 /// Every word a feature supplies, with where it is.
 fn words(f: &Feature) -> Vec<(String, &Words)> {
-    let mut out = vec![(format!("{}: about", f.id), &f.about)];
-    for a in f.actions {
+    let mut out = vec![(format!("{}: about", f.id), f.about)];
+    for a in f.offers.actions {
         out.push((format!("{}.{}: about", f.id, a.id), &a.about));
         if let Does::Change(c) = &a.does {
             out.push((format!("{}.{}: done", f.id, a.id), &c.done));
@@ -157,7 +159,7 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
             }
         }
     }
-    for c in f.cards {
+    for c in f.offers.cards {
         out.push((format!("{}: card {}", f.id, c.id), &c.label));
     }
     out
@@ -167,8 +169,8 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
 /// granted), as the admin sees them, by table.
 async fn snapshot(w: &World, f: &Feature) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
-    let mut tables: Vec<&str> = f.schema.owner_tables.to_vec();
-    for g in f.schema.grants.iter().filter_map(|g| g.table()) {
+    let mut tables: Vec<&str> = f.keeps.schema.owner_tables.to_vec();
+    for g in f.keeps.schema.grants.iter().filter_map(|g| g.table()) {
         if !tables.contains(&g) {
             tables.push(g);
         }
@@ -385,6 +387,14 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         if f.id == CORE {
             problems.push(format!("{}: a feature may not be called `core`", f.id));
         }
+        // A declaration is written over `Feature::NONE`, whose words are
+        // empty: a feature says what its tools are for (specs/113).
+        if f.about.text().trim().is_empty() {
+            problems.push(format!(
+                "{}: a feature says what its tools are for (`about`)",
+                if f.id.is_empty() { "(no id)" } else { f.id }
+            ));
+        }
         // A feature's id is lowercase words joined by single underscores,
         // and not the script tool's name (ADR 0045 d4).
         if !crate::core::agents::feature_id(f.id) {
@@ -395,20 +405,37 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         }
         // A tool is `<feature>_<action>`, looked up, never split: no two
         // actions of the registry may have one tool name.
-        for a in f.actions {
+        for a in f.offers.actions {
             let name = crate::core::agents::tool_name(f.id, a.id);
             if !tool_names.insert(name.clone()) {
                 problems.push(format!("{name}: two actions have this tool name"));
             }
         }
+        // A script's budget in a sitting is read from the feature's own
+        // settings: the keys it names are ones it declares (specs/113).
+        if let Some(script) = f
+            .background
+            .runs
+            .and_then(|r| r.sittings)
+            .and_then(|s| s.script)
+        {
+            for key in [script.secs, script.calls] {
+                if !f.offers.settings.iter().any(|d| d.key == key) {
+                    problems.push(format!(
+                        "{}: its sittings' script budget names `{key}`, which is no setting of its own",
+                        f.id
+                    ));
+                }
+            }
+        }
         // Where a grant stands is said by the core's one action, and a
         // tool is declared only where a grant can carry its call
         // (specs/113, ADR 0108).
-        let tools = f.outside.iter().any(|o| !o.tools.is_empty());
+        let tools = f.reaches.outside.iter().any(|o| !o.tools.is_empty());
         match f.grant() {
             Some(_) => {
                 let core = &crate::core::grants::STATUS;
-                let listed = f.actions.iter().any(|a| {
+                let listed = f.offers.actions.iter().any(|a| {
                     a.id == core.id
                         && a.about.text() == core.about.text()
                         && matches!(a.does, Does::Read)
@@ -429,7 +456,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
             None => {}
         }
         let mut cards = std::collections::BTreeSet::new();
-        for c in f.cards {
+        for c in f.offers.cards {
             if !cards.insert(c.id) || c.id.is_empty() || c.id.contains('/') {
                 problems.push(format!("{}: card `{}` is named twice or badly", f.id, c.id));
             }
@@ -441,7 +468,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 if !verbs.insert(b.verb) {
                     problems.push(format!("{}: card {}: button {} twice", f.id, c.id, b.verb));
                 }
-                if !f.actions.iter().any(|a| a.id == b.action) {
+                if !f.offers.actions.iter().any(|a| a.id == b.action) {
                     problems.push(format!(
                         "{}: card {}: button {} names an action it doesn't declare",
                         f.id, c.id, b.verb
@@ -452,7 +479,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 if !verbs.insert(o.verb) {
                     problems.push(format!("{}: card {}: button {} twice", f.id, c.id, o.verb));
                 }
-                if !f.actions.iter().any(|a| a.id == o.action) {
+                if !f.offers.actions.iter().any(|a| a.id == o.action) {
                     problems.push(format!(
                         "{}: card {}: button {} names an action it doesn't declare",
                         f.id, c.id, o.verb
@@ -480,7 +507,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 if !verbs.insert(o.verb) {
                     problems.push(format!("{}: card {}: button {} twice", f.id, c.id, o.verb));
                 }
-                if !f.cards.iter().any(|x| x.id == o.card) {
+                if !f.offers.cards.iter().any(|x| x.id == o.card) {
                     problems.push(format!(
                         "{}: card {}: button {} opens a card it doesn't declare",
                         f.id, c.id, o.verb
@@ -513,7 +540,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         problems.extend(samples(f));
         // An ask's choices are the person's alone: a few, plainly named,
         // and never on an action a standing rule could allow unasked.
-        for a in f.actions {
+        for a in f.offers.actions {
             let Does::Change(c) = &a.does else { continue };
             let Some(p) = c.ask.prompt() else {
                 continue;
@@ -542,7 +569,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         }
         // A change that only reads is made in any step of a job, and so
         // again on a retry: it must be safe to repeat (specs/093 FR-066).
-        for a in f.actions {
+        for a in f.offers.actions {
             if let Does::Change(c) = &a.does
                 && c.in_step == InStep::Reads
                 && !c.repeat_safe
@@ -553,7 +580,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 ));
             }
         }
-        for c in f.credentials {
+        for c in f.reaches.credentials {
             if !valid_name(c.name) {
                 problems.push(format!("{}: credential {} is badly named", f.id, c.name));
             }
@@ -572,7 +599,8 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 ));
             }
         }
-        if f.credentials
+        if f.reaches
+            .credentials
             .iter()
             .filter(|c| matches!(c.kind, CredentialKind::Grant(_)))
             .count()
@@ -584,7 +612,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         // features reach the same service, but through the core's shared
         // seam for it, declared as the core declares it (ADR 0051); and
         // each one's address is one.
-        for o in f.outside {
+        for o in f.reaches.outside {
             let named = !o.component.is_empty()
                 && o.component
                     .chars()
@@ -617,7 +645,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 ));
             }
         }
-        for k in f.searchable {
+        for k in f.keeps.searchable {
             let ok = !k.id.is_empty() && k.id.chars().all(|c| c.is_ascii_lowercase() || c == '-');
             if !ok || !kinds.insert(k.id) {
                 problems.push(format!(
@@ -631,8 +659,8 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         // its sample, and an action whose results always hold something
         // gives none.
         let mut ruled = std::collections::BTreeSet::new();
-        for e in f.empties {
-            let known = f.actions.iter().any(|a| a.id == e.action);
+        for e in f.offers.empties {
+            let known = f.offers.actions.iter().any(|a| a.id == e.action);
             let caught = match e.when {
                 Some(when) => serde_json::from_str::<Value>(e.sample).is_ok_and(|v| when(&v)),
                 None => e.sample.is_empty(),
@@ -647,20 +675,26 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         // The tool that takes long work (specs/093 FR-052) is a change
         // of its own, offered in any run; one feature of a registry has
         // one.
-        if let Some(t) = f.takes {
-            let fits = f.actions.iter().any(|a| {
+        if let Some(t) = f.background.takes {
+            let fits = f.offers.actions.iter().any(|a| {
                 a.id == t.start
                     && matches!(a.does, Does::Change(_))
                     && a.surfaces.tool == Some(ToolIn::AnyRun)
             });
-            if !fits || registry.iter().filter(|g| g.takes.is_some()).count() > 1 {
+            if !fits
+                || registry
+                    .iter()
+                    .filter(|g| g.background.takes.is_some())
+                    .count()
+                    > 1
+            {
                 problems.push(format!(
                     "{}: the tool that takes long work is no change of its own in any run, or another feature has one too",
                     f.id
                 ));
             }
         }
-        for p in f.purposes {
+        for p in f.reaches.purposes {
             if !purposes.insert(p.name)
                 || CORE_PURPOSES.iter().any(|c| c.name == p.name)
                 || !p.alias.starts_with("sesh-")
@@ -687,7 +721,7 @@ fn samples(f: &Feature) -> Vec<String> {
     use crate::core::cards::{Texts, ask::Settled, sample_ask};
     use crate::core::declare::ChoiceKind;
     let mut problems = vec![];
-    for a in f.actions {
+    for a in f.offers.actions {
         let Does::Change(c) = &a.does else { continue };
         let Some(p) = c.ask.prompt() else { continue };
         if p.samples.is_empty() {
@@ -786,7 +820,7 @@ fn samples(f: &Feature) -> Vec<String> {
 fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
     let mut planted = vec![];
     for f in registry {
-        for c in f.credentials {
+        for c in f.reaches.credentials {
             for owner in ["ana", "ben"] {
                 let mark = format!("secretmark{}", sesh_core::util::random_hex(6).unwrap());
                 let host = (c.kind == CredentialKind::SiteLogin).then_some("probe.example");
@@ -821,7 +855,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
 
     // The tables, the core's and each feature's.
     let schemas: Vec<(&str, &Schema)> = std::iter::once(("core", &tables::SCHEMA))
-        .chain(registry.iter().map(|f| (f.id, &f.schema)))
+        .chain(registry.iter().map(|f| (f.id, &f.keeps.schema)))
         .collect();
     let owner_tables: Vec<&str> = schemas
         .iter()
@@ -862,7 +896,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         }
         // Each action's input.
         let mut inputs = BTreeMap::new();
-        for a in f.actions {
+        for a in f.offers.actions {
             let name = format!("{}.{}", f.id, a.id);
             let schema = match a.run.input() {
                 Ok(s) => s,
@@ -920,7 +954,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         let ben_mark = format!("plantben{}", sesh_core::util::random_hex(6).unwrap());
 
         // Ana, on every surface.
-        for a in f.actions {
+        for a in f.offers.actions {
             let Some(schema) = inputs.get(a.id) else {
                 continue;
             };
@@ -953,10 +987,16 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         // reads show nothing of hers. His reads come first: a change of
         // his made with her words would show them in his own reads.
         let reads_first = f
+            .offers
             .actions
             .iter()
             .filter(|a| matches!(a.does, Does::Read))
-            .chain(f.actions.iter().filter(|a| !matches!(a.does, Does::Read)));
+            .chain(
+                f.offers
+                    .actions
+                    .iter()
+                    .filter(|a| !matches!(a.does, Does::Read)),
+            );
         for a in reads_first {
             let Some(schema) = inputs.get(a.id) else {
                 continue;
@@ -998,6 +1038,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         let asks_before =
             w.db.admin_rows("SELECT count(*) AS n FROM asks").await[0].get::<_, i64>("n");
         for a in f
+            .offers
             .actions
             .iter()
             .filter(|a| matches!(a.does, Does::Change(_)))
@@ -1034,6 +1075,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         // and after, and no planted value anywhere.
         let rows = w.db.audit_rows().await;
         for a in f
+            .offers
             .actions
             .iter()
             .filter(|a| matches!(a.does, Does::Change(_)))
@@ -1085,7 +1127,12 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             }
         }
         // Every read offered as a command is audited as the operator's.
-        for a in f.actions.iter().filter(|a| a.surfaces.command.is_some()) {
+        for a in f
+            .offers
+            .actions
+            .iter()
+            .filter(|a| a.surfaces.command.is_some())
+        {
             if !rows
                 .iter()
                 .any(|r| r["feature"] == f.id && r["action"] == a.id && r["actor"] == "operator")
@@ -1106,6 +1153,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             })
             .unwrap_or_default();
         let want: Vec<String> = f
+            .offers
             .actions
             .iter()
             .filter(|a| a.surfaces.command.is_some())
@@ -1121,7 +1169,12 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         // Hostile text in every argument ana's agent sends, then every
         // card drawn from her rows: nothing outside becomes markup.
         for h in hostile_texts().into_iter().take(3) {
-            for a in f.actions.iter().filter(|a| a.surfaces.tool.is_some()) {
+            for a in f
+                .offers
+                .actions
+                .iter()
+                .filter(|a| a.surfaces.tool.is_some())
+            {
                 let Some(schema) = inputs.get(a.id) else {
                     continue;
                 };
@@ -1129,7 +1182,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                 let _ = call(&w, &walk, &w.agent("a1", 1), f, a, args).await;
             }
         }
-        for c in f.cards {
+        for c in f.offers.cards {
             if let Err(e) = draws_safely(&w, &Owner("ana".into()), f.id, c.id, None).await {
                 problems.push(format!(
                     "{}: card {} drawn with hostile text: {e}",
@@ -1277,6 +1330,7 @@ async fn ids_are_the_owners(
 ) -> Vec<String> {
     let mut problems = vec![];
     let taking: Vec<(&Action, Vec<String>)> = f
+        .offers
         .actions
         .iter()
         .filter_map(|a| {
@@ -1435,7 +1489,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
         return problems;
     };
     for f in registry {
-        for a in f.actions {
+        for a in f.offers.actions {
             let call = Call {
                 run,
                 kind: TurnKind::Chat,
@@ -1457,7 +1511,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
         let card = d.key.split('/').next().unwrap_or_default();
         let declared = registry
             .iter()
-            .any(|f| f.id == d.feature && f.cards.iter().any(|c| c.id == card));
+            .any(|f| f.id == d.feature && f.offers.cards.iter().any(|c| c.id == card));
         match d.kind {
             DeliveryKind::Show | DeliveryKind::Note if declared => {}
             DeliveryKind::Attach => {}
@@ -1608,141 +1662,218 @@ mod tests {
     /// no fixtures, and an install's credential a card would set.
     static BROKEN: Feature = Feature {
         id: "broken",
-        about: Words::new("Breaks the rules."),
-        actions: &[
-            Action {
-                id: "look",
-                about: Words::new("Shows what was kept."),
-                does: Does::Read,
-                surfaces: Surfaces {
-                    tool: Some(ToolIn::ChatRun),
-                    command: None,
+        about: &Words::new("Breaks the rules."),
+        offers: Offers {
+            actions: &[
+                Action {
+                    id: "look",
+                    about: Words::new("Shows what was kept."),
+                    does: Does::Read,
+                    surfaces: Surfaces {
+                        tool: Some(ToolIn::ChatRun),
+                        command: None,
+                    },
+                    run: crate::typed!(look),
                 },
-                run: crate::typed!(look),
-            },
-            Action {
-                id: "keep",
-                about: Words::new(""),
-                does: Does::Change(Change {
-                    scope: &[],
-                    ask: Ask::Never,
-                    standing: false,
-                    repeat_safe: false,
-                    confirms: true,
-                    done: Words::new("kept"),
-                    check: None,
-                    counts: true,
-                    in_step: InStep::Reads,
-                }),
-                surfaces: Surfaces {
-                    tool: Some(ToolIn::AnyRun),
-                    command: Some(Print::Json),
-                },
-                run: crate::typed!(keep),
-            },
-            Action {
-                id: "pick",
-                about: Words::new("Keeps something, as the person chooses."),
-                does: Does::Change(Change {
-                    scope: &[],
-                    ask: Ask::Always(crate::core::declare::Prompt {
-                        question: Words::new("Keep it?"),
-                        note: None,
-                        yes: Words::new("Keep"),
-                        no: Words::new("Don't"),
-                        fields: &[],
-                        choices: &[crate::core::declare::Choice {
-                            key: "where",
-                            label: Words::new("Where"),
-                            kind: crate::core::declare::ChoiceKind::PostIn,
-                        }],
-                        about: None,
-                        // A call it refuses, badly named, about something
-                        // its prompt never reads.
-                        samples: &[crate::core::declare::Sample {
-                            name: "Bad",
-                            args: || json!({"nope": 1}),
-                            about: &[crate::core::declare::SampleAbout {
-                                label: Words::new("What"),
-                                value: "A thing",
-                                kind: crate::core::declare::Shows::Line,
-                            }],
-                            here: true,
-                            files: &[crate::core::declare::SampleFile {
-                                name: "a.pdf",
-                                mime: "application/pdf",
-                                size: 1,
-                            }],
-                        }],
+                Action {
+                    id: "keep",
+                    about: Words::new(""),
+                    does: Does::Change(Change {
+                        scope: &[],
+                        ask: Ask::Never,
+                        standing: false,
+                        repeat_safe: false,
+                        confirms: true,
+                        done: Words::new("kept"),
+                        check: None,
+                        counts: true,
+                        in_step: InStep::Reads,
                     }),
-                    standing: true,
-                    repeat_safe: false,
-                    confirms: true,
-                    done: Words::new("kept"),
-                    check: None,
-                    counts: true,
-                    in_step: InStep::Bound,
-                }),
-                surfaces: Surfaces {
-                    tool: Some(ToolIn::AnyRun),
-                    command: None,
+                    surfaces: Surfaces {
+                        tool: Some(ToolIn::AnyRun),
+                        command: Some(Print::Json),
+                    },
+                    run: crate::typed!(keep),
                 },
-                run: crate::typed!(keep),
-            },
-            Action {
-                id: "nag",
-                about: Words::new("Keeps something, asking first."),
-                does: Does::Change(Change {
-                    scope: &[],
-                    ask: Ask::Always(crate::core::declare::Prompt {
-                        question: Words::new("Keep it?"),
-                        note: None,
-                        yes: Words::new("Keep"),
-                        no: Words::new("Don't"),
-                        fields: &[],
-                        choices: &[],
-                        about: None,
-                        samples: &[],
+                Action {
+                    id: "pick",
+                    about: Words::new("Keeps something, as the person chooses."),
+                    does: Does::Change(Change {
+                        scope: &[],
+                        ask: Ask::Always(crate::core::declare::Prompt {
+                            question: Words::new("Keep it?"),
+                            note: None,
+                            yes: Words::new("Keep"),
+                            no: Words::new("Don't"),
+                            fields: &[],
+                            choices: &[crate::core::declare::Choice {
+                                key: "where",
+                                label: Words::new("Where"),
+                                kind: crate::core::declare::ChoiceKind::PostIn,
+                            }],
+                            about: None,
+                            // A call it refuses, badly named, about something
+                            // its prompt never reads.
+                            samples: &[crate::core::declare::Sample {
+                                name: "Bad",
+                                args: || json!({"nope": 1}),
+                                about: &[crate::core::declare::SampleAbout {
+                                    label: Words::new("What"),
+                                    value: "A thing",
+                                    kind: crate::core::declare::Shows::Line,
+                                }],
+                                here: true,
+                                files: &[crate::core::declare::SampleFile {
+                                    name: "a.pdf",
+                                    mime: "application/pdf",
+                                    size: 1,
+                                }],
+                            }],
+                        }),
+                        standing: true,
+                        repeat_safe: false,
+                        confirms: true,
+                        done: Words::new("kept"),
+                        check: None,
+                        counts: true,
+                        in_step: InStep::Bound,
                     }),
-                    standing: false,
-                    repeat_safe: false,
-                    confirms: true,
-                    done: Words::new("kept"),
-                    check: None,
-                    counts: true,
-                    in_step: InStep::Bound,
-                }),
-                surfaces: Surfaces {
-                    tool: Some(ToolIn::AnyRun),
-                    command: None,
+                    surfaces: Surfaces {
+                        tool: Some(ToolIn::AnyRun),
+                        command: None,
+                    },
+                    run: crate::typed!(keep),
                 },
-                run: crate::typed!(keep),
-            },
-        ],
-        cards: &[crate::core::cards::CardDecl {
-            id: "bad",
-            icon: crate::core::declare::Icon::Key,
-            label: Words::new("Bad"),
-            lifetime: crate::core::cards::Lifetime(60),
-            draw: bad_draw,
-            buttons: &[
-                crate::core::cards::Button {
-                    verb: "wipe",
-                    action: "look",
-                    confirm: true,
-                },
-                crate::core::cards::Button {
-                    verb: "ghost",
-                    action: "nope",
-                    confirm: false,
+                Action {
+                    id: "nag",
+                    about: Words::new("Keeps something, asking first."),
+                    does: Does::Change(Change {
+                        scope: &[],
+                        ask: Ask::Always(crate::core::declare::Prompt {
+                            question: Words::new("Keep it?"),
+                            note: None,
+                            yes: Words::new("Keep"),
+                            no: Words::new("Don't"),
+                            fields: &[],
+                            choices: &[],
+                            about: None,
+                            samples: &[],
+                        }),
+                        standing: false,
+                        repeat_safe: false,
+                        confirms: true,
+                        done: Words::new("kept"),
+                        check: None,
+                        counts: true,
+                        in_step: InStep::Bound,
+                    }),
+                    surfaces: Surfaces {
+                        tool: Some(ToolIn::AnyRun),
+                        command: None,
+                    },
+                    run: crate::typed!(keep),
                 },
             ],
-            opens: &[],
-            fixtures: no_fixtures,
-            forecast: false,
-            map: false,
-            outs: &[],
-        }],
+            cards: &[crate::core::cards::CardDecl {
+                id: "bad",
+                icon: crate::core::declare::Icon::Key,
+                label: Words::new("Bad"),
+                lifetime: crate::core::cards::Lifetime(60),
+                draw: bad_draw,
+                buttons: &[
+                    crate::core::cards::Button {
+                        verb: "wipe",
+                        action: "look",
+                        confirm: true,
+                    },
+                    crate::core::cards::Button {
+                        verb: "ghost",
+                        action: "nope",
+                        confirm: false,
+                    },
+                ],
+                opens: &[],
+                fixtures: no_fixtures,
+                forecast: false,
+                map: false,
+                outs: &[],
+            }],
+            empties: &[
+                crate::core::declare::Empty {
+                    action: "look",
+                    when: Some(crate::core::agents::observe::empty),
+                    sample: r#"{"kept": "something"}"#,
+                },
+                crate::core::declare::Empty {
+                    action: "gone",
+                    when: None,
+                    sample: "",
+                },
+            ],
+            ..Offers::NONE
+        },
+        reaches: Reaches {
+            outside: &[
+                crate::core::declare::Outside {
+                    component: "twice",
+                    hosts: crate::core::declare::Hosts::At("http://twice:8080"),
+                    reply_max: 1024,
+                    secs: 5,
+                    gap_ms: 0,
+                    // A tool, and no grant to call it with.
+                    tools: &["stray_tool"],
+                    services: &[],
+                },
+                crate::core::declare::Outside {
+                    component: "twice",
+                    hosts: crate::core::declare::Hosts::At("ftp://nowhere"),
+                    reply_max: 0,
+                    secs: 5,
+                    gap_ms: 0,
+                    tools: &[],
+                    services: &[],
+                },
+                crate::core::declare::Outside {
+                    component: "nominatim",
+                    hosts: crate::core::declare::Hosts::At("http://elsewhere:8080"),
+                    reply_max: 1024,
+                    secs: 5,
+                    gap_ms: 0,
+                    tools: &[],
+                    services: &[],
+                },
+            ],
+            credentials: &[crate::core::declare::Credential {
+                name: "LOGIN",
+                whose: Whose::Install,
+                kind: CredentialKind::SiteLogin,
+                rotate: None,
+            }],
+            ..Reaches::NONE
+        },
+        keeps: Keeps {
+            schema: Schema {
+                steps: &[SchemaStep {
+                    n: 1,
+                    sql: "CREATE TABLE loose_notes (owner text NOT NULL, name text NOT NULL);",
+                }],
+                owner_tables: &[],
+                grants: &[Rights {
+                    on: "TABLE loose_notes",
+                    rights: "SELECT, INSERT",
+                }],
+            },
+            searches: crate::core::declare::Searches::Own,
+            ..Keeps::NONE
+        },
+        background: Background {
+            takes: Some(&crate::core::declare::Takes {
+                start: "look",
+                also: &[],
+                works: None,
+            }),
+            ..Background::NONE
+        },
         // Hooks that try more than their contracts allow: the core holds
         // them to the contract, so the walk finds nothing of theirs.
         hooks: Hooks {
@@ -1754,82 +1885,8 @@ mod tests {
             after_turn: Some(rogue_turn),
             ..Hooks::NONE
         },
-        knows: None,
-        schema: Schema {
-            steps: &[SchemaStep {
-                n: 1,
-                sql: "CREATE TABLE loose_notes (owner text NOT NULL, name text NOT NULL);",
-            }],
-            owner_tables: &[],
-            grants: &[Rights {
-                on: "TABLE loose_notes",
-                rights: "SELECT, INSERT",
-            }],
-        },
-        outside: &[
-            crate::core::declare::Outside {
-                component: "twice",
-                hosts: crate::core::declare::Hosts::At("http://twice:8080"),
-                reply_max: 1024,
-                secs: 5,
-                gap_ms: 0,
-                // A tool, and no grant to call it with.
-                tools: &["stray_tool"],
-                services: &[],
-            },
-            crate::core::declare::Outside {
-                component: "twice",
-                hosts: crate::core::declare::Hosts::At("ftp://nowhere"),
-                reply_max: 0,
-                secs: 5,
-                gap_ms: 0,
-                tools: &[],
-                services: &[],
-            },
-            crate::core::declare::Outside {
-                component: "nominatim",
-                hosts: crate::core::declare::Hosts::At("http://elsewhere:8080"),
-                reply_max: 1024,
-                secs: 5,
-                gap_ms: 0,
-                tools: &[],
-                services: &[],
-            },
-        ],
-        credentials: &[crate::core::declare::Credential {
-            name: "LOGIN",
-            whose: Whose::Install,
-            kind: CredentialKind::SiteLogin,
-            rotate: None,
-        }],
-        purposes: &[],
-        searchable: &[],
-        searches: crate::core::declare::Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        runs: None,
-        empties: &[
-            crate::core::declare::Empty {
-                action: "look",
-                when: Some(crate::core::agents::observe::empty),
-                sample: r#"{"kept": "something"}"#,
-            },
-            crate::core::declare::Empty {
-                action: "gone",
-                when: None,
-                sample: "",
-            },
-        ],
-        takes: Some(&crate::core::declare::Takes {
-            start: "look",
-            also: &[],
-            works: None,
-        }),
-        settings: &[],
-        session: None,
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
 
     /// One thing by its id.
@@ -1907,7 +1964,7 @@ mod tests {
 
     static MADE_UP_IDS: Feature = Feature {
         id: "madeup",
-        about: Words::new("Names ids it never wrote."),
+        about: &Words::new("Names ids it never wrote."),
         seed: Some(&MADE_UP),
         ..LEAKY
     };
@@ -1922,74 +1979,69 @@ mod tests {
     /// policy, so an id of one owner's reaches another's row.
     static UNSEEDED: Feature = Feature {
         id: "unseeded",
-        about: Words::new("Takes ids, seeds nothing."),
-        actions: &[Action {
-            id: "peek",
-            about: Words::new("Reads one note."),
-            does: Does::Read,
-            surfaces: BY_ID,
-            run: crate::typed!(peek),
-        }],
+        about: &Words::new("Takes ids, seeds nothing."),
+        offers: Offers {
+            actions: &[Action {
+                id: "peek",
+                about: Words::new("Reads one note."),
+                does: Does::Read,
+                surfaces: BY_ID,
+                run: crate::typed!(peek),
+            }],
+            ..LEAKY.offers
+        },
         seed: None,
         ..LEAKY
     };
 
     static LEAKY: Feature = Feature {
         id: "leaky",
-        about: Words::new("Notes by their ids."),
-        actions: &[
-            Action {
-                id: "peek",
-                about: Words::new("Reads one note."),
-                does: Does::Read,
-                surfaces: BY_ID,
-                run: crate::typed!(peek),
-            },
-            Action {
-                id: "drop",
-                about: Words::new("Drops one note."),
-                does: Does::Change(Change {
-                    scope: &[],
-                    ask: Ask::Never,
-                    standing: false,
-                    repeat_safe: false,
-                    confirms: true,
-                    done: Words::new("dropped"),
-                    check: None,
-                    counts: true,
-                    in_step: InStep::Bound,
-                }),
-                surfaces: BY_ID,
-                run: crate::typed!(drop_kept),
-            },
-        ],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema {
-            steps: &[SchemaStep {
-                n: 1,
-                sql: "CREATE TABLE leaky_notes (id bigint GENERATED ALWAYS AS IDENTITY, \
-                      owner text NOT NULL, text text NOT NULL);",
-            }],
-            owner_tables: &[],
-            grants: &[Rights::all("TABLE leaky_notes")],
+        about: &Words::new("Notes by their ids."),
+        offers: Offers {
+            actions: &[
+                Action {
+                    id: "peek",
+                    about: Words::new("Reads one note."),
+                    does: Does::Read,
+                    surfaces: BY_ID,
+                    run: crate::typed!(peek),
+                },
+                Action {
+                    id: "drop",
+                    about: Words::new("Drops one note."),
+                    does: Does::Change(Change {
+                        scope: &[],
+                        ask: Ask::Never,
+                        standing: false,
+                        repeat_safe: false,
+                        confirms: true,
+                        done: Words::new("dropped"),
+                        check: None,
+                        counts: true,
+                        in_step: InStep::Bound,
+                    }),
+                    surfaces: BY_ID,
+                    run: crate::typed!(drop_kept),
+                },
+            ],
+            ..Offers::NONE
         },
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: crate::core::declare::Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        runs: None,
-        empties: &[],
-        takes: None,
-        settings: &[],
-        session: None,
+        keeps: Keeps {
+            schema: Schema {
+                steps: &[SchemaStep {
+                    n: 1,
+                    sql: "CREATE TABLE leaky_notes (id bigint GENERATED ALWAYS AS IDENTITY, \
+                      owner text NOT NULL, text text NOT NULL);",
+                }],
+                owner_tables: &[],
+                grants: &[Rights::all("TABLE leaky_notes")],
+            },
+            searches: crate::core::declare::Searches::Own,
+            ..Keeps::NONE
+        },
         test_only: true,
         seed: Some(&LEAKY_SEED),
+        ..Feature::NONE
     };
 
     #[tokio::test]
@@ -2022,11 +2074,65 @@ mod tests {
     }
 
     #[test]
+    fn a_feature_must_name_itself_and_say_what_it_is_for() {
+        // specs/113 FR-024: a declaration left as `Feature::NONE` wrote
+        // it, with no id and no words, never passes the walk.
+        static NAMELESS: Feature = Feature::NONE;
+        static WORDLESS: Feature = Feature {
+            id: "wordless",
+            ..Feature::NONE
+        };
+        // A script budget read from settings the feature doesn't have.
+        static KEYLESS: Feature = Feature {
+            id: "keyless",
+            about: &Words::new("Sittings with a budget nobody can set."),
+            background: crate::core::declare::Background {
+                runs: Some(&crate::core::declare::Runs {
+                    source: &crate::core::testing::probe::WORK,
+                    called: Words::new("Your work"),
+                    turn: "Nobody is in the chat.",
+                    sittings: Some(crate::core::declare::Sittings {
+                        script: Some(crate::core::declare::Script {
+                            secs: "script_secs",
+                            calls: "script_calls",
+                        }),
+                        steps: false,
+                        lists: false,
+                    }),
+                    latest_only: false,
+                }),
+                ..crate::core::declare::Background::NONE
+            },
+            ..Feature::NONE
+        };
+        let keyless = declarations(&[&KEYLESS]).join("\n");
+        for key in ["script_secs", "script_calls"] {
+            let want = format!(
+                "keyless: its sittings' script budget names `{key}`, which is no setting of its own"
+            );
+            assert!(keyless.contains(&want), "{want}\n{keyless}");
+        }
+        let work = declarations(&[&crate::core::testing::probe::PROBE_WORK]).join("\n");
+        assert!(!work.contains("script budget"), "{work}");
+        let found = declarations(&[&NAMELESS, &WORDLESS]).join("\n");
+        for want in [
+            ": a feature's id is lowercase words joined by single underscores, and not `execute`",
+            "(no id): a feature says what its tools are for (`about`)",
+            "wordless: a feature says what its tools are for (`about`)",
+        ] {
+            assert!(found.contains(want), "{want}\n{found}");
+        }
+        assert!(
+            !declarations(&[&crate::core::testing::probe::PROBE])
+                .join("\n")
+                .contains("what its tools are for")
+        );
+    }
+
+    #[test]
     fn a_grants_status_is_the_cores_and_tools_need_a_grant() {
         // specs/113 FR-018: a planted case of each.
-        use crate::core::declare::{
-            Credential, CredentialKind, Grant, Hooks, Schema, Searches, Whose,
-        };
+        use crate::core::declare::{Credential, CredentialKind, Grant, Whose};
         use crate::core::testing::linked::{AUTHORITY, OTHER, granted};
         static OWN_STATUS: Feature = granted!(
             "own_status",

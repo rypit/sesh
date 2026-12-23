@@ -282,7 +282,7 @@ impl Scheduler {
         for name in k.directory.owners() {
             let owner = Owner(name);
             for f in k.registry.iter().copied() {
-                let Some(src) = f.runs.map(|r| r.source) else {
+                let Some(src) = f.background.runs.map(|r| r.source) else {
                     continue;
                 };
                 let due = self
@@ -315,7 +315,7 @@ impl Scheduler {
             .feature
             .as_deref()
             .and_then(|id| k.registry.iter().copied().find(|x| x.id == id))?;
-        let src = f.runs?.source;
+        let src = f.background.runs?.source;
         let id = run.source.clone();
         let tools = self
             .with_source(&run.owner, f, move |cx| src.tools(cx, id))
@@ -332,7 +332,7 @@ impl Scheduler {
                 continue;
             }
             let offered = crate::core::agents::offered(&[g], agent, false);
-            for a in g.actions {
+            for a in g.offers.actions {
                 if !offered.iter().any(|o| o.actions.contains_key(a.id)) {
                     continue;
                 }
@@ -679,8 +679,12 @@ impl Scheduler {
                 .finish(run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         };
-        // The feature's own line for the turn, or the core's.
-        let kind = sesh_core::identity::Kind::Away(k.runs_of(run).and_then(|(_, r)| r.turn));
+        // The line its feature declares for its runs; the core's own for
+        // a run no feature started (a chat's follow-up).
+        let kind = sesh_core::identity::Kind::Away(
+            k.runs_of(run)
+                .map_or(sesh_core::identity::AWAY, |(_, r)| r.turn),
+        );
         let req = RunRequest {
             run: run.id,
             owner: run.owner.clone(),

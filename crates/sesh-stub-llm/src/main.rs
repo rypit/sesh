@@ -2498,7 +2498,7 @@ mod tests {
             name: "max".into(),
             ..agent
         };
-        let run = block(&named, &ana, Kind::Away(None));
+        let run = block(&named, &ana, Kind::Away(sesh_core::identity::AWAY));
         let at = sesh_core::identity::now(1_796_130_300, None);
         let r = runtime_request(json!([
             {"role": "system", "content": format!("{run}\n\nThis is a scheduled request your owner set up")},

@@ -149,7 +149,7 @@ impl Kernel {
     /// The action's feature and its listing's reader.
     fn before_of(&self, feature: &str, action: &str) -> Option<(&'static Feature, Before)> {
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
-        let a = f.actions.iter().find(|a| a.id == action)?;
+        let a = f.offers.actions.iter().find(|a| a.id == action)?;
         match &a.does {
             Does::Change(c) => match c.in_step {
                 InStep::Listed(l) => Some((f, l.before)),
@@ -182,7 +182,8 @@ impl Kernel {
             .copied()
             .find(|f| f.id == first.feature)
             .and_then(|f| {
-                f.actions
+                f.offers
+                    .actions
                     .iter()
                     .find(|a| a.id == first.action)
                     .map(|a| (f, a))

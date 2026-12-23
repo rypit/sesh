@@ -320,7 +320,8 @@ async fn the_declaration_is_what_it_should_be() {
     // FR-014, FR-068: the agent's one tool is `start`, which always asks
     // and has no standing rule; no tool reads, stops, answers or skips.
     let tool = |id: &str| {
-        JOB.actions
+        JOB.offers
+            .actions
             .iter()
             .find(|a| a.id == id)
             .unwrap()
@@ -331,13 +332,13 @@ async fn the_declaration_is_what_it_should_be() {
     for id in ["stop", "answer", "retry", "skip", "page", "list"] {
         assert_eq!(tool(id), None, "{id}");
     }
-    let s = JOB.actions.iter().find(|a| a.id == "start").unwrap();
+    let s = JOB.offers.actions.iter().find(|a| a.id == "start").unwrap();
     let Does::Change(c) = &s.does else { panic!() };
     assert!(!c.standing && c.check.is_some());
     assert!(matches!(c.ask, Ask::Always(_)));
     // The person alone answers and skips: neither is a command.
     for id in ["answer", "retry", "skip"] {
-        let a = JOB.actions.iter().find(|a| a.id == id).unwrap();
+        let a = JOB.offers.actions.iter().find(|a| a.id == id).unwrap();
         assert!(a.surfaces.command.is_none(), "{id}");
     }
     // Its words follow the tool-words contract: the core says who is
@@ -1953,7 +1954,7 @@ async fn an_agent_runs_a_recipe_by_its_name_and_the_person_is_asked_with_its_pla
     let first = started(&j, finds()).await;
     finish(&j, &first, "hike").await;
     save(&j, &first, "Saturday hike").await.unwrap();
-    let s = JOB.actions.iter().find(|a| a.id == "run").unwrap();
+    let s = JOB.offers.actions.iter().find(|a| a.id == "run").unwrap();
     let Does::Change(c) = &s.does else { panic!() };
     assert!(!c.standing && c.check.is_some());
     assert!(matches!(c.ask, Ask::Reading(..)));

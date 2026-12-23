@@ -297,7 +297,7 @@ impl Tool {
     /// The tool `feature`.`action` of `registry`, called with `args`.
     pub fn of(registry: &[&'static Feature], feature: &str, action: &str, args: &Value) -> Tool {
         let found = registry.iter().copied().find(|f| f.id == feature);
-        let act = found.and_then(|f| f.actions.iter().find(|a| a.id == action));
+        let act = found.and_then(|f| f.offers.actions.iter().find(|a| a.id == action));
         let written = canonical(args);
         let call = sha256_hex(&format!("{feature}.{action}\n{written}"));
         let args = written.chars().take(ARGS_MAX).collect();
@@ -310,7 +310,7 @@ impl Tool {
                     Does::Read => true,
                     Does::Change(c) => c.in_step == InStep::Reads,
                 },
-                takes: f.takes.is_some_and(|t| t.hands(a.id)),
+                takes: f.background.takes.is_some_and(|t| t.hands(a.id)),
                 script: false,
                 from_script: false,
                 call,
@@ -352,7 +352,7 @@ impl Tool {
     pub fn empty(&self, v: &Value) -> bool {
         let declared = self
             .found
-            .and_then(|f| f.empties.iter().find(|e| e.action == self.action));
+            .and_then(|f| f.offers.empties.iter().find(|e| e.action == self.action));
         match declared {
             Some(e) => e.when.is_some_and(|when| when(v)),
             None => self.reads && empty(v),
@@ -544,7 +544,7 @@ impl Kernel {
             .registry
             .iter()
             .filter(|f| agent.features.iter().any(|g| g == f.id))
-            .find_map(|f| f.takes.map(|t| tool_name(f.id, t.start)))
+            .find_map(|f| f.background.takes.map(|t| tool_name(f.id, t.start)))
             .filter(|_| hands_over);
         Sitting {
             calls: self.settings.calls,
@@ -575,7 +575,7 @@ impl Kernel {
             || self
                 .registry
                 .iter()
-                .any(|f| f.takes.is_some() && agent.features.iter().any(|g| g == f.id))
+                .any(|f| f.background.takes.is_some() && agent.features.iter().any(|g| g == f.id))
     }
 
     /// The gate's place for a call of `tool` in `run`.
@@ -591,7 +591,8 @@ impl Kernel {
             .registry
             .iter()
             .flat_map(|f| {
-                f.takes
+                f.background
+                    .takes
                     .into_iter()
                     .flat_map(move |t| t.all().map(move |a| tool_name(f.id, a)))
             })

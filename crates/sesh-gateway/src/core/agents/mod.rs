@@ -106,7 +106,7 @@ pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<OfferedF
         .filter(|f| agent.features.iter().any(|c| c == f.id))
         .filter_map(|f| {
             let actions: std::collections::BTreeMap<String, OfferedAction> = f
-                .actions
+                .offers.actions
                 .iter()
                 .filter(|a| match a.surfaces.tool {
                     Some(ToolIn::AnyRun) => true,
@@ -181,7 +181,8 @@ pub fn resolve(
 ) -> Option<(&'static str, &'static str)> {
     registry.iter().find_map(|f| {
         let rest = name.strip_prefix(f.id)?.strip_prefix('_')?;
-        f.actions
+        f.offers
+            .actions
             .iter()
             .find(|a| a.id == rest)
             .map(|a| (f.id, a.id))

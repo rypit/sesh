@@ -113,20 +113,20 @@ description: "Task list for the features group"
 
 ## Phase 6: User Story 4 - A declaration made of parts (Priority: P3)
 
-**Goal**: `Feature { id, about, offers, reaches, keeps, background, hooks, .. }` over `Feature::NONE`; the core's common `Surfaces` and `Change::asked`.
+**Goal**: `Feature { id, about, offers, reaches, keeps, background, hooks, .. }` over `Feature::NONE`; the core's common `Surfaces` and `asked!`.
 
 **Independent Test**: the build; the conformance walk with nothing loosened; the printed features and schema equal main's; the declarations at least 150 lines shorter.
 
 ### Tests for User Story 4 (first, seen failing)
 
-- [ ] T029 [US4] `gw/core/declare.rs` tests: the `NOTES` example written from parts; `a_declaration_names_only_the_parts_it_uses` (a feature of `id`, `about` and `offers` equals `Feature::NONE` elsewhere; data-model.md `Feature.id`, `Feature.about`); `gw/core/testing/conformance.rs`: the walk fails an empty id and empty words for agents, with a planted case (FR-024). They do not build until T030
+- [X] T029 [US4] `gw/core/declare.rs` tests: the `NOTES` example written from parts; `a_declaration_names_only_the_parts_it_uses` (a feature of `id`, `about` and `offers` equals `Feature::NONE` elsewhere; data-model.md `Feature.id`, `Feature.about`); `gw/core/testing/conformance.rs`: the walk fails an empty id and empty words for agents, with a planted case (FR-024). They do not build until T030
 
 ### Implementation for User Story 4
 
-- [ ] T030 [US4] `gw/core/declare.rs`: `Offers`, `Reaches`, `Keeps`, `Background`, each `Clone + Copy` with `NONE`; `Feature` `Clone + Copy` with `NONE`, `about: &'static Words` (data-model.md `Feature.id` a valid feature id, `Feature.about` not empty, both checked by the walk); `Surfaces::{TOOL, TOOL_AND_COMMAND, COMMAND, CARD}`; `Change::asked`, `Change::listed` (contracts/declaration.md)
-- [ ] T031 [US4] The 20 declarations in `gw/features/*/mod.rs` and the 6 in `gw/core/testing/*.rs`, `gw/core/declare.rs` and `gw/features/mod.rs` tests, rewritten into parts by a script (kept out of the repository), empty fields dropped; each feature's own copy of a common `Surfaces` and of the `asked!` macro replaced by the core's
-- [ ] T032 [US4] Every reader of a declaration's field, in `gw/core/**`, `gw/features/**` and `gw/main.rs`, reads the part
-- [ ] T033 [US4] Run: `cargo test -p sesh-gateway`; `sesh-gateway features` and `sesh-gateway schema` equal T001's files; the commands and the agent's tools equal T001's but for the status command's words and, for docs, its key; the line count against T001's (FR-023, SC-005, SC-007)
+- [X] T030 [US4] `gw/core/declare.rs`: `Offers`, `Reaches`, `Keeps`, `Background`, each `Clone + Copy` with `NONE`; `Feature` `Clone + Copy` with `NONE`, `about: &'static Words` (data-model.md `Feature.id` a valid feature id, `Feature.about` not empty, both checked by the walk); `Surfaces::{TOOL, TOOL_AND_COMMAND, COMMAND, CARD}`; the `asked!` macro (contracts/declaration.md)
+- [X] T031 [US4] The 20 declarations in `gw/features/*/mod.rs` and the 6 in `gw/core/testing/*.rs`, `gw/core/declare.rs` and `gw/features/mod.rs` tests, rewritten into parts by a script (kept out of the repository), empty fields dropped; each feature's own copy of a common `Surfaces` and of the `asked!` macro replaced by the core's
+- [X] T032 [US4] Every reader of a declaration's field, in `gw/core/**`, `gw/features/**` and `gw/main.rs`, reads the part
+- [X] T033 [US4] Run: `cargo test -p sesh-gateway`; `sesh-gateway features` and `sesh-gateway schema` equal T001's files; the commands and the agent's tools equal T001's but for the status command's words and, for docs, its key; the line count against T001's (FR-023, SC-005, SC-007)
 
 **Checkpoint**: all four stories hold.
 
@@ -134,8 +134,8 @@ description: "Task list for the features group"
 
 ## Phase 7: Polish & Cross-Cutting
 
-- [ ] T034 [P] `AGENTS.md`: the map (runs, `core/takes.rs`, a feature's declaration and where its shape is), the Google rule (a feature declares its tools; the core refuses another); `.claude/skills/create-feature/SKILL.md`: the parts, `grants::STATUS`, `Runs`; `docs/architecture/solutions-architecture.md` where it lists a run's kinds or the declaration's fields (FR-025)
-- [ ] T035 [P] Stack tests and the CLI: `crates/sesh-cli/` and `crates/sesh-stub-llm/` wherever they set or read `job_max_calls`/`job_deadline_secs` or a run's kind (`rg` over `crates/`, `deploy/`, `runtime/`)
+- [X] T034 [P] `AGENTS.md`: the map (runs, `core/takes.rs`, a feature's declaration and where its shape is), the Google rule (a feature declares its tools; the core refuses another); `.claude/skills/create-feature/SKILL.md`: the parts, `grants::STATUS`, `Runs`; `docs/architecture/solutions-architecture.md` where it lists a run's kinds or the declaration's fields (FR-025)
+- [X] T035 [P] Stack tests and the CLI: `crates/sesh-cli/` and `crates/sesh-stub-llm/` wherever they set or read `job_max_calls`/`job_deadline_secs` or a run's kind (`rg` over `crates/`, `deploy/`, `runtime/`)
 - [ ] T036 `make check`; fix what it finds
 - [ ] T037 Open the pull request against main with "Choices for the owner" (the five clarifications) and what the folder store branch redoes (research R8); wait for CI's stack groups; fix in one push if any fails
 

@@ -6,7 +6,7 @@ use super::GOOGLE_CALENDAR;
 use super::client::{self, CALENDAR, SCOPES, TOOLS};
 use crate::core::credentials::{client_key, store_key};
 use crate::core::cx::{Owner, RunId};
-use crate::core::declare::{Ask, CredentialKind, Does, Feature, ToolIn, Whose};
+use crate::core::declare::{Ask, CredentialKind, Does, Feature, Keeps, ToolIn, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Answered, Refused};
 use crate::core::testing::fakes::{Asked, FakeService};
@@ -159,7 +159,7 @@ struct Cal {
 }
 
 fn keys(owner: &str) -> (String, String) {
-    let c = &GOOGLE_CALENDAR.credentials[0];
+    let c = &GOOGLE_CALENDAR.reaches.credentials[0];
     (
         client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_calendar", c, owner, None),
@@ -258,7 +258,12 @@ impl Cal {
 }
 
 fn action(id: &str) -> &'static crate::core::declare::Action {
-    GOOGLE_CALENDAR.actions.iter().find(|a| a.id == id).unwrap()
+    GOOGLE_CALENDAR
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap()
 }
 
 #[test]
@@ -266,9 +271,13 @@ fn the_declaration_is_what_it_should_be() {
     // FR-011 to FR-017; ADR 0045 d3, d6, d8
     let f = &GOOGLE_CALENDAR;
     assert_eq!(f.id, "google_calendar");
-    assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
-    assert_eq!(f.outside.len(), 1);
-    assert_eq!(f.outside[0].component, "google-calendar");
+    assert!(
+        f.offers.cards.is_empty()
+            && f.keeps.schema.steps.is_empty()
+            && f.keeps.searchable.is_empty()
+    );
+    assert_eq!(f.reaches.outside.len(), 1);
+    assert_eq!(f.reaches.outside[0].component, "google-calendar");
     let (c, g) = f.grant().expect("a grant");
     assert!(matches!(c.kind, CredentialKind::Grant(_)) && c.whose == Whose::Person);
     assert_eq!(g.authority.component, "google-oauth");
@@ -304,7 +313,7 @@ fn the_declaration_is_what_it_should_be() {
             "{id}: no command changes a calendar"
         );
     }
-    assert_eq!(f.actions.len(), 10);
+    assert_eq!(f.offers.actions.len(), 10);
     assert_eq!(TOOLS.len(), 9);
 }
 
@@ -846,27 +855,16 @@ static HARBOUR: Harbour = Harbour;
 
 static KNOWER: Feature = Feature {
     id: "knower",
-    about: crate::core::declare::Words::new("Keeps the person's contacts."),
-    actions: &[],
-    cards: &[],
+    about: &crate::core::declare::Words::new("Keeps the person's contacts."),
+    keeps: Keeps {
+        schema: crate::core::declare::Schema::NONE,
+        searches: crate::core::declare::Searches::Own,
+        knows: Some(&HARBOUR),
+        ..Keeps::NONE
+    },
     hooks: crate::core::declare::Hooks::NONE,
-    knows: Some(&HARBOUR),
-    schema: crate::core::declare::Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: crate::core::declare::Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 static WITH_CONTACTS: &[&Feature] = &[&GOOGLE_CALENDAR, &KNOWER];

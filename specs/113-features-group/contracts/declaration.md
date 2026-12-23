@@ -83,12 +83,17 @@ of a chat's run only; a command printed as lines).
 The change that always asks:
 
 ```rust
-does: Does::Change(Change::asked(PROMPT, "added", false, crate::checked!(actions::check_add))),
+does: crate::asked!(Prompt { /* … */ }, "added", false, crate::checked!(actions::check_add)),
 // and, where it is listed in a run held to its step (specs/100):
-does: Does::Change(Change::asked(PROMPT, "added", false, CHECK).listed(&actions::ADD_LISTING)),
+does: crate::asked!(Prompt { /* … */ }, "added", false, CHECK, InStep::Listed(&actions::ADD_LISTING)),
 ```
 
-`Change::asked(prompt, done, repeat_safe, check)` is: no scope, asks
+It is a macro of the core's, beside `typed!` and `checked!`, and not a
+function: a prompt's lists are written in place, and a list of values
+with a destructor (its words) is allowed in place only in a literal of
+a `static`, never in a call's arguments.
+
+`asked!(prompt, done, repeat_safe, check)` is: no scope, asks
 every time, no standing rule, confirms, counts, `InStep::Bound`.
 
 The status of a grant: a feature that declares a grant lists

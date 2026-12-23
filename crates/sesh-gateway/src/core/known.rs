@@ -55,7 +55,7 @@ impl Kernel {
             .iter()
             .copied()
             .filter(|f| granted.features.iter().any(|g| g == f.id))
-            .find_map(|f| f.knows.map(|k| (f, k)))?;
+            .find_map(|f| f.keeps.knows.map(|k| (f, k)))?;
         let mut conn = self.pool.conn().await.ok()?;
         let tx = conn.begin(Scope::owner(owner.as_str()).ok()?).await.ok()?;
         let actor = Actor::Core {
