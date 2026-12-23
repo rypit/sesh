@@ -125,15 +125,16 @@ impl Cx<'_> {
             Background::Job => SourceKind::Job,
         };
         let (k, f) = (source_kind.as_str(), self.feature().id);
-        let n = self
-            .rows
-            .execute(
-                "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $4, \
-                 effects = '[]'::jsonb WHERE source_kind = $1 AND source = $2 AND feature = $3 \
-                 AND state IN ('queued', 'running')",
-                &[&k, &id, &f, &self.now],
-            )
-            .await?;
+        let n = super::ending::cancel_of(
+            &self.kernel().reads,
+            &self.rows,
+            source_kind,
+            id,
+            f,
+            self.now,
+        )
+        .await?
+        .len() as u64;
         let asks = crate::core::asks::waiting_of_source(&self.rows, k, id, f).await?;
         for ask in asks {
             crate::core::asks::deny(&self.rows, &ask, "what it was for was cancelled", self.now)

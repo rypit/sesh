@@ -350,7 +350,7 @@ const CLIENT_MODULES: &[&str] = &[
     "core/seams/model.rs",
     "core/seams/ntfy.rs",
     "core/seams/webui.rs",
-    "core/seams/runtime.rs",
+    "core/seams/runtime/mod.rs",
     "core/seams/executor.rs",
     // specs/106: the converter, sesh's own like the executor.
     "core/seams/converter.rs",
@@ -502,16 +502,67 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
     "Instant",
 ];
 
-/// Where `identity::block` may be called (the relay and the eval). An
-/// agent's name is free text that repeats across owners (ADR 0073), so
-/// nothing could key by it; only its id, a UUID, keys.
-const BLOCK_CALLERS: &[(&str, &[&str])] = &[
+/// Where `identity::block` may be called: the turn alone (specs/114,
+/// ADR 0109), which hands the eval what it says. An agent's name is
+/// free text that repeats across owners (ADR 0073), so nothing could
+/// key by it; only its id, a UUID, keys.
+const BLOCK_CALLERS: &[(&str, &[&str])] = &[("sesh-gateway", &["core/runs/turn/"])];
+
+/// What only a turn does (specs/114 FR-017, ADR 0109), each with the
+/// gateway's modules that may name it: the turn itself, and where the
+/// thing is defined or has another, different use. A chat, a background
+/// run and the test stack's chat differ only in what they hand the turn.
+const TURN_ONLY: &[(&str, &[&str])] = &[
+    // What the gateway says first: who is talking, the features'
+    // context, the news. (A tool's result carries its own notices: the
+    // kernel's and the agent surface's.)
+    ("identity::block(", &["core/runs/turn/"]),
+    (".before_turn(", &["core/runs/turn/", "core/hooks.rs"]),
     (
-        "sesh-gateway",
-        &["core/runs/scheduler.rs", "core/relay/mod.rs"],
+        ".notices(",
+        &[
+            "core/runs/turn/",
+            "core/kernel/mod.rs",
+            "core/agents/mcp.rs",
+        ],
     ),
-    ("sesh-cli", &["eval/"]),
+    ("notices_block(", &["core/runs/turn/", "core/effects.rs"]),
+    // Asking a runtime, and reading what it says: the seam's, called
+    // by the turn (and passed on by the test stack's hand-over).
+    (
+        ".turn(",
+        &[
+            "core/runs/turn/",
+            "core/runs/handed.rs",
+            "core/seams/runtime/",
+        ],
+    ),
+    ("reply::events(", &["core/seams/runtime/"]),
+    ("reply::whole(", &["core/seams/runtime/"]),
+    ("reduce_object(", &["core/seams/runtime/"]),
+    // The link check on a reply.
+    ("links::pages", &["core/runs/turn/", "core/links/"]),
+    ("write_pieces(", &["core/runs/turn/", "core/links/"]),
+    // The steps after a turn.
+    (".after_turn(", &["core/runs/turn/", "core/hooks.rs"]),
+    // A run's end, and what it read forgotten.
+    ("UPDATE runs SET state = 'ended'", &["core/runs/ending.rs"]),
+    ("reads.forget(", &["core/runs/ending.rs"]),
 ];
+
+/// Each of [`TURN_ONLY`] named outside its modules, in the gateway.
+fn turns_elsewhere(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (what, may) in TURN_ONLY {
+        for (file, code) in srcs {
+            if without_comments(code).contains(what) && !allowed(file, may) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+    }
+    out
+}
+
 /// Uses of `what` outside the files `map` allows, per crate.
 fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) -> Vec<String> {
     let mut out = vec![];
@@ -629,7 +680,7 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
                 "let b = sesh_core::identity::block(&a, &u, now, None, Kind::Chat);".to_string(),
             ),
             (
-                "core/relay/mod.rs".to_string(),
+                "core/runs/turn/mod.rs".to_string(),
                 "identity::block(a, u, t, z, k)".to_string(),
             ),
         ],
@@ -638,6 +689,63 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
         stray_uses(&calls, BLOCK_CALLERS, &planted),
         vec!["identity::block( in sesh-gateway/src/features/memory/actions.rs"]
     );
+}
+
+#[test]
+fn a_turn_is_put_together_in_one_place() {
+    // specs/114 FR-001, FR-017 (ADR 0109): the prompt, the runtime's
+    // reply, its links, the steps after it and the run's end each have
+    // one place, so a chat, a background run and the eval's chat can't
+    // come to differ.
+    let gateway = sources("sesh-gateway");
+    let found = turns_elsewhere(&gateway);
+    assert!(
+        found.is_empty(),
+        "a turn's steps outside the turn: {found:#?}"
+    );
+    // The turn and the ending are there to be the one place.
+    for file in ["core/runs/turn/mod.rs", "core/runs/ending.rs"] {
+        assert!(gateway.iter().any(|(f, _)| f == file), "no {file}");
+    }
+    // The eval's harness builds no opening of its own: it is handed the
+    // gateway's.
+    let cli = sources("sesh-cli");
+    for (file, code) in &cli {
+        let code = without_comments(code);
+        for what in ["identity::block(", "notices_block("] {
+            assert!(!code.contains(what), "{what} in sesh-cli/src/{file}");
+        }
+    }
+
+    // Each rule fails on a planted violation, and only outside its
+    // modules.
+    let line = |what: &str| format!("    let x = k{what}a, b).await;\n");
+    for (what, may) in TURN_ONLY {
+        let mut planted: Sources = vec![
+            ("core/relay/mod.rs".to_string(), line(what)),
+            ("core/runs/scheduler.rs".to_string(), line(what)),
+            ("core/commands.rs".to_string(), line(what)),
+            ("features/job/actions.rs".to_string(), line(what)),
+            // A comment may name what the code may not.
+            ("core/ports.rs".to_string(), format!("// {}", line(what))),
+        ];
+        planted.extend(
+            may.iter()
+                .map(|m| (format!("{}x.rs", m.trim_end_matches("x.rs")), line(what)))
+                .filter(|(f, _)| allowed(f, may)),
+        );
+        assert_eq!(
+            turns_elsewhere(&planted),
+            [
+                "core/relay/mod.rs",
+                "core/runs/scheduler.rs",
+                "core/commands.rs",
+                "features/job/actions.rs"
+            ]
+            .map(|f| format!("{what} in sesh-gateway/src/{f}")),
+            "{what}"
+        );
+    }
 }
 
 #[test]

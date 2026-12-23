@@ -4,7 +4,9 @@
 - **Date**: 2026-12-15
 - **Feature**: specs/090-reply-link-check
 - **Amended by**: ADR 0092 (decision 4: the connect card opens an
-  outside address too, a fixed one of the core's own, by a button)
+  outside address too, a fixed one of the core's own, by a button);
+  ADR 0109 (decision 1: the turn checks every reply, streamed, whole
+  or a background run's, by the streaming check alone)
 - **Supersedes / Amends**: amends ADR 0043 (the core gains `core/links/`
   and a core card, `link`); takes option B of issue #200 (specs/018 R5's
   alternatives)

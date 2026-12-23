@@ -217,10 +217,12 @@ pub(crate) fn key(raw: &str) -> Option<String> {
     Some(clean::clean(u).url.as_str().to_string())
 }
 
-/// Each run's read addresses, in memory only (FR-003).
-#[derive(Default)]
+/// Each run's read addresses, in memory only (FR-003). A clone is the
+/// same record: a run's ending holds one where it can't borrow the
+/// kernel's (`runs::ending`).
+#[derive(Clone, Default)]
 pub struct Reads {
-    inner: Mutex<ReadsIn>,
+    inner: std::sync::Arc<Mutex<ReadsIn>>,
 }
 
 #[derive(Default)]
@@ -508,6 +510,15 @@ impl Stream {
     }
 
     pub fn finish(&mut self, j: &Judge) -> Vec<Piece> {
+        self.release(j, Mode::End)
+    }
+
+    /// `chunk` as the text's last: everything held and it, released as
+    /// the end in one step. Unlike [`push`](Self::push) then
+    /// [`finish`](Self::finish), a chunk longer than [`HOLD_MAX`] is
+    /// judged whole, as [`check`] judges a whole text (specs/114).
+    pub fn end(&mut self, chunk: &str, j: &Judge) -> Vec<Piece> {
+        self.held.push_str(chunk);
         self.release(j, Mode::End)
     }
 

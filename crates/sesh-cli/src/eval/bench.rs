@@ -81,9 +81,11 @@ pub fn measured(start_ms: u64, context: Option<&str>, o: &Outcome) -> ChatMeasur
 /// with the model, its asks answered yes as the person would, then ended.
 fn chat(cx: &Ctx, message: &str, limits: &Limits) -> Result<(Outcome, ChatMeasure)> {
     let began = Instant::now();
-    let (run, context) = start_chat(cx.http, cx.admin_token, message)?;
+    let handed = start_chat(cx.http, cx.admin_token, message)?;
     let start_ms = began.elapsed().as_millis() as u64;
-    let prompt = run_loop::opened(Some(&run_loop::eval_now()), context.as_deref(), message);
+    let system = handed.chat_system(cx.instructions);
+    let told = handed.more();
+    let prompt = handed.chat_prompt();
     let yes = || cx.approver.answer(true, &[]);
     let o = run_loop::run_with(
         cx.chat,
@@ -91,8 +93,8 @@ fn chat(cx: &Ctx, message: &str, limits: &Limits) -> Result<(Outcome, ChatMeasur
         run_loop::Task {
             alias: cx.alias,
             tools: cx.tools,
-            system: cx.system,
-            history: &[],
+            system: &system,
+            history: &told,
             prompt: &prompt,
         },
         limits,
@@ -101,8 +103,13 @@ fn chat(cx: &Ctx, message: &str, limits: &Limits) -> Result<(Outcome, ChatMeasur
             ..run_loop::Hooks::default()
         },
     );
-    end_chat(cx.http, cx.admin_token, run)?;
-    let m = measured(start_ms, context.as_deref(), &o);
+    end_chat(
+        cx.http,
+        cx.admin_token,
+        handed.run,
+        o.answer.as_deref().unwrap_or(""),
+    )?;
+    let m = measured(start_ms, handed.context(), &o);
     Ok((o, m))
 }
 
@@ -112,7 +119,7 @@ fn chat(cx: &Ctx, message: &str, limits: &Limits) -> Result<(Outcome, ChatMeasur
 pub fn seed(cx: &Ctx, from: usize, to: usize) -> Result<()> {
     let lines: Vec<usize> = (from..to).collect();
     for chunk in lines.chunks(SEED_CHUNK) {
-        let (run, _) = start_chat(cx.http, cx.admin_token, "")?;
+        let run = start_chat(cx.http, cx.admin_token, "")?.run;
         let mut failed = None;
         for i in chunk {
             let (tool, arg) = SEED_TOOL;
@@ -128,7 +135,7 @@ pub fn seed(cx: &Ctx, from: usize, to: usize) -> Result<()> {
                 }
             }
         }
-        end_chat(cx.http, cx.admin_token, run)?;
+        end_chat(cx.http, cx.admin_token, run, "")?;
         if let Some(why) = failed {
             bail!("seeding memory stopped: {why}");
         }
@@ -139,7 +146,7 @@ pub fn seed(cx: &Ctx, from: usize, to: usize) -> Result<()> {
 /// Milliseconds until a library search, in a chat of the harness's,
 /// finds `word`, if one does within the looks of [`LOOKS_AT_MS`].
 fn found_after(cx: &Ctx, word: &str) -> Option<u64> {
-    let (run, _) = start_chat(cx.http, cx.admin_token, "").ok()?;
+    let run = start_chat(cx.http, cx.admin_token, "").ok()?.run;
     let began = Instant::now();
     let want = normalize(word);
     let mut found = None;
@@ -155,7 +162,7 @@ fn found_after(cx: &Ctx, word: &str) -> Option<u64> {
             break;
         }
     }
-    let _ = end_chat(cx.http, cx.admin_token, run);
+    let _ = end_chat(cx.http, cx.admin_token, run, "");
     found
 }
 

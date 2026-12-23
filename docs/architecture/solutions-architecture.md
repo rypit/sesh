@@ -123,7 +123,12 @@ is two parts:
   answer starts one; one background run at a time for each agent, never
   during a chat's: a chat makes its agent's background run make way, and
   the scheduler starts each run on its own and waits on none, ADR 0100)
-  and the scheduler; the chat relay; the agent's surface (one
+  and the scheduler; the turn (one module puts together every request
+  to an agent's runtime, for a chat, a background run and the test
+  stack's chat alike: what the gateway says first, the reply reduced
+  and its links checked, the steps after it; a run ends in one place,
+  which forgets what it read; ADR 0109); the chat relay (Open WebUI's
+  side of a chat only); the agent's surface (one
   MCP tool per action and, for an agent granted scripts, `execute` and
   the executor's `/call`; ADR 0044); effects and notices;
   the card model, its grants and routes; the index; file references;
@@ -319,9 +324,10 @@ and the audit log.
   gateway offers them, checks the answers against what it offered, and
   hands them to the call it runs on approval. No argument an agent
   passes can set one.
-- Only the gateway starts a run: a scheduler task calls the agent's
-  runtime as the relay does, with the gateway's own opening text and the
-  stored request, under the agent's scope at that moment. One run at a
+- Only the gateway starts a run: a scheduler task asks the agent's
+  runtime through the same turn a chat goes through (ADR 0109), with
+  the gateway's own opening text and the stored request, under the
+  agent's scope at that moment. One run at a
   time, and only while no chat turn is in progress. The runtime schedules
   nothing itself, and Open WebUI's automations stay pinned off.
 - A run's reply is posted into the person's chat by the gateway, acting
@@ -580,8 +586,9 @@ Household: no shared agent, account, memory, document, feed or topic.
   gateway writes an identity block for every turn (`sesh_core::identity`):
   the name, the owner, the kind of turn, the agent's features, how
   approvals work, and that what it reads is data. It is composed only
-  from the agents file and the users file, and the relay sends it first
-  in every request to a runtime (a chat, a scheduled run, a job's step),
+  from the agents file and the users file, and the turn sends it first
+  in every request to a runtime (a chat, a scheduled run, a job's step;
+  ADR 0109),
   then a line with the time, which the runtime moves into the person's
   turn so the system text reads the same all day (ADR 0100). A job's
   step names its tools to the runtime, which offers only those. It
@@ -598,8 +605,9 @@ Household: no shared agent, account, memory, document, feed or topic.
   `agent-main` to everyone, hidden: Open WebUI uses it for a chat's
   title and tags, and never offers it or makes it the default
   (specs/052). The list is a convenience; the relay is the boundary.
-- **What reaches the chat:** the relay forwards a runtime's reply as a
-  plain reply only (text, reasoning, finish reason, usage, error), and
+- **What reaches the chat:** a runtime's reply reaches the chat as a
+  plain reply only (text, reasoning, finish reason, usage, error),
+  reduced where the runtime is asked, and
   Open WebUI's tools never reach a runtime. Events, tool calls, model
   switches, images and annotations are dropped and audited by kind, so
   only the gateway can put anything but text into a chat (ADR 0025).
@@ -610,10 +618,12 @@ Household: no shared agent, account, memory, document, feed or topic.
   operator's `bad-sites.txt`, is written as a link to the gateway's own
   outside link page (`/p/core/link/…`), which shows the whole address
   and why, and opens it only on the person's press, audited without the
-  address. The relay checks a streamed reply as it goes, holding back
-  only a word that may still become an address; a background run's
-  result is checked before it is posted. No address leaves the machine
-  to be checked (specs/090, ADR 0086).
+  address. Every reply is checked by the one check, in the turn: a
+  streamed one as it goes, holding back only a word that may still
+  become an address; a whole one, and a background run's result before
+  it is posted, as one piece. What a run read is forgotten when it
+  ends, however it ends. No address leaves the machine to be checked
+  (specs/090, ADR 0086; ADR 0109).
 - **Sharing** between people, if it ever comes, is an explicit grant
   from one person to another, never a shared owner.
 
