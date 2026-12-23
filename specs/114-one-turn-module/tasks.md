@@ -150,8 +150,8 @@ them; the reply comes back checked.
 **Independent Test**: the behaviour tests around the turn, unchanged in
 what they expect.
 
-- [ ] T029 [US5] In `core/relay/tests.rs`: `a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far`, `a_failed_runtime_ends_the_run_and_only_its_message_passes`, `a_chat_waits_for_the_agents_background_run`, `a_chat_asks_its_agents_background_run_to_make_way`, `an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the_agent`, `only_the_owner_may_chat_and_a_refused_chat_reaches_nothing` and the whole-reply half of the link test pass with their expectations of the reply's bytes, order (text, the after-steps' cards, the end marker, the files) and the run's end untouched; add: a person who leaves mid reply leaves no run in progress (spec US5 scenario 4)
-- [ ] T030 [US5] In `core/runs/tests.rs`, `features/job/tests.rs`, `features/schedule/tests.rs`, `features/files/tests.rs`: every test passes with no change to what it expects (the features' test files are not edited)
+- [x] T029 [US5] In `core/relay/tests.rs`: `a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far`, `a_failed_runtime_ends_the_run_and_only_its_message_passes`, `a_chat_waits_for_the_agents_background_run`, `a_chat_asks_its_agents_background_run_to_make_way`, `an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the_agent`, `only_the_owner_may_chat_and_a_refused_chat_reaches_nothing` and the whole-reply half of the link test pass with their expectations of the reply's bytes, order (text, the after-steps' cards, the end marker, the files) and the run's end untouched; add: a person who leaves mid reply leaves no run in progress (spec US5 scenario 4)
+- [x] T030 [US5] In `core/runs/tests.rs`, `features/job/tests.rs`, `features/schedule/tests.rs`, `features/files/tests.rs`: every test passes with no change to what it expects (the features' test files are not edited)
 
 **Checkpoint**: nothing a person would notice.
 
@@ -167,12 +167,12 @@ place.
 
 ### Tests for User Story 6
 
-- [ ] T031 [US6] In `crates/sesh-cli/tests/principles.rs`: `a_turn_is_put_together_in_one_place`, over the gateway's and the CLI's sources with a planted violation for each rule of plan D11 (the identity block's callers, the before- and after-turn hooks, the notices, a runtime's `turn`, a run's row ended, reads forgotten, the reduction, the link check named outside the turn). It fails until the last of T015 to T028 is in
+- [x] T031 [US6] In `crates/sesh-cli/tests/principles.rs`: `a_turn_is_put_together_in_one_place`, over the gateway's and the CLI's sources with a planted violation for each rule of plan D11 (the identity block's callers, the before- and after-turn hooks, the notices, a runtime's `turn`, a run's row ended, reads forgotten, the reduction, the link check named outside the turn). It fails until the last of T015 to T028 is in
 
 ### Implementation for User Story 6
 
-- [ ] T032 [US6] `core/relay/tests.rs`: remove the tests that only covered the relay's own turn, each covered where the code now is: `the_request_loses_tools_files_and_cards_and_gets_the_gateways_blocks_first` keeps its cleaning half (`cleaned`) and loses the blocks half to T006; `a_reply_with_an_event_that_never_ends_is_cut_and_its_run_failed` to T004 (the cut) and T009 (audited, failed); `a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing` to T019; `a_chat_tells_its_agent_what_came_of_an_ask_once_before_what_the_chat_app_sent`, `a_chat_tells_its_agent_of_an_unknown_change_and_a_session_given_back`, `a_chat_with_nothing_to_tell_sends_what_it_sent_before` to T011 and T006; `core/seams/runtime/mod.rs`'s `a_background_run_asks_with_the_runtimes_own_key_and_keeps_the_plain_reply`, `a_background_runs_request_carries_its_notices_under_the_gateways_heading` and `the_tools_header_goes_with_a_named_list` to T004 and T006
-- [ ] T033 [US6] `BLOCK_CALLERS` and the client module path in `crates/sesh-cli/tests/principles.rs` follow the move (T031 and the existing checks pass)
+- [x] T032 [US6] `core/relay/tests.rs`: remove the tests that only covered the relay's own turn, each covered where the code now is: `the_request_loses_tools_files_and_cards_and_gets_the_gateways_blocks_first` keeps its cleaning half (`cleaned`) and loses the blocks half to T006; `a_reply_with_an_event_that_never_ends_is_cut_and_its_run_failed` to T004 (the cut) and T009 (audited, failed); `a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing` to T019; `a_chat_tells_its_agent_what_came_of_an_ask_once_before_what_the_chat_app_sent`, `a_chat_tells_its_agent_of_an_unknown_change_and_a_session_given_back`, `a_chat_with_nothing_to_tell_sends_what_it_sent_before` to T011 and T006; `core/seams/runtime/mod.rs`'s `a_background_run_asks_with_the_runtimes_own_key_and_keeps_the_plain_reply`, `a_background_runs_request_carries_its_notices_under_the_gateways_heading` and `the_tools_header_goes_with_a_named_list` to T004 and T006
+- [x] T033 [US6] `BLOCK_CALLERS` and the client module path in `crates/sesh-cli/tests/principles.rs` follow the move (T031 and the existing checks pass)
 
 **Checkpoint**: all stories done.
 

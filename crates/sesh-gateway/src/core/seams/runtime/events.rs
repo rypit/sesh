@@ -132,9 +132,10 @@ mod tests {
             assert_eq!(got.len(), 4);
         }
         let plain = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n";
-        let (out, kinds) = reply::reduce_event(plain);
-        assert!(kinds.is_empty());
-        assert_eq!(reply::delta_text(&out.unwrap()).as_deref(), Some("hi"));
+        let [reply::Event::Chunk(chunk)] = &reply::events(plain)[..] else {
+            panic!("a plain event is one chunk and nothing dropped")
+        };
+        assert_eq!(reply::answer(chunk), Some("hi"));
     }
 
     #[test]

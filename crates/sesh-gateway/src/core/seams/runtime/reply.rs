@@ -311,90 +311,52 @@ pub fn answer(chunk: &Value) -> Option<&str> {
     chunk["choices"][0]["delta"]["content"].as_str()
 }
 
-/// Rebuilds one SSE event (as split by `Events`): `data:` lines are joined
-/// and rebuilt, `[DONE]` and comment-only events pass, every other field
-/// (`event:`, `id:`, `retry:`) is dropped. Returns the event to forward,
-/// if any, ending in a blank line.
-pub fn reduce_event(ev: &[u8]) -> (Option<Vec<u8>>, Vec<Kind>) {
-    let text = String::from_utf8_lossy(ev);
-    let mut data: Vec<&str> = vec![];
-    let mut comments: Vec<&str> = vec![];
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if let Some(d) = line.strip_prefix("data:") {
-            data.push(d.strip_prefix(' ').unwrap_or(d));
-        } else if line.starts_with(':') {
-            // A bare CR ends a line for an SSE reader: a comment is cut
-            // there, so nothing after it reaches Open WebUI unreduced.
-            comments.push(line.split('\r').next().unwrap_or(""));
-        }
-    }
-    if data.is_empty() {
-        if comments.is_empty() {
-            return (None, vec![]);
-        }
-        return (
-            Some(format!("{}\n\n", comments.join("\n")).into_bytes()),
-            vec![],
-        );
-    }
-    let payload = data.join("\n");
-    if payload.trim() == "[DONE]" {
-        return (Some(b"data: [DONE]\n\n".to_vec()), vec![]);
-    }
-    let Ok(v) = serde_json::from_str::<Value>(&payload) else {
-        return (None, vec![Kind::Other]);
-    };
-    let (out, kinds) = reduce_object(&v, "delta");
-    (out.map(|o| format!("data: {o}\n\n").into_bytes()), kinds)
-}
-
-/// Rebuilds a whole (not streamed) reply. Something is always returned,
-/// so Open WebUI shows an empty answer rather than an error.
-pub fn reduce_json(body: &[u8]) -> (Value, Vec<Kind>) {
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return (
-            json!({"object": "chat.completion", "choices": []}),
-            vec![Kind::Other],
-        );
-    };
-    let (out, kinds) = reduce_object(&v, "message");
-    (
-        out.unwrap_or_else(|| json!({"object": "chat.completion", "choices": []})),
-        kinds,
-    )
-}
-
-/// A runtime's error reply, reduced to its message.
-pub fn reduce_error(body: &[u8]) -> Value {
-    let m = serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|v| v.get("error").and_then(error_message))
-        .unwrap_or_else(|| "the agent couldn't answer".into());
-    json!({ "error": { "message": m } })
-}
-
-/// Whether a reply event is the stream's end marker.
-pub fn is_end(ev: &[u8]) -> bool {
-    String::from_utf8_lossy(ev)
-        .trim()
-        .strip_prefix("data:")
-        .is_some_and(|d| d.trim() == "[DONE]")
-}
-
-/// The text a reduced reply event adds, if any.
-pub fn delta_text(ev: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(ev);
-    let payload = text.trim().strip_prefix("data:")?.trim();
-    let v: Value = serde_json::from_str(payload).ok()?;
-    v["choices"][0]["delta"]["content"]
-        .as_str()
-        .map(str::to_string)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One SSE event reduced, as bytes for the chat app, and what was
+    /// dropped: the shape these tests were written against.
+    fn reduce_event(ev: &[u8]) -> (Option<Vec<u8>>, Vec<Kind>) {
+        let mut out = None;
+        let mut kinds = vec![];
+        for e in events(ev) {
+            match e {
+                Event::Dropped(k) => kinds.push(k),
+                Event::Chunk(v) => out = Some(format!("data: {v}\n\n").into_bytes()),
+                Event::Comment(c) => out = Some(format!("{c}\n\n").into_bytes()),
+                Event::Done => out = Some(b"data: [DONE]\n\n".to_vec()),
+            }
+        }
+        (out, kinds)
+    }
+
+    /// A whole reply reduced, as the completion the chat app gets.
+    fn reduce_json(body: &[u8]) -> (Value, Vec<Kind>) {
+        let mut out = json!({"object": "chat.completion", "choices": []});
+        let mut kinds = vec![];
+        for e in whole(body) {
+            match e {
+                Event::Dropped(k) => kinds.push(k),
+                Event::Chunk(mut v) => {
+                    for c in v["choices"].as_array_mut().into_iter().flatten() {
+                        if let Some(c) = c.as_object_mut()
+                            && let Some(d) = c.remove("delta")
+                        {
+                            c.insert("message".into(), d);
+                        }
+                    }
+                    out = v;
+                }
+                _ => {}
+            }
+        }
+        (out, kinds)
+    }
+
+    fn reduce_error(body: &[u8]) -> Value {
+        json!({"error": {"message": error(body)}})
+    }
 
     fn event(v: Value) -> Vec<u8> {
         format!("data: {v}\n\n").into_bytes()

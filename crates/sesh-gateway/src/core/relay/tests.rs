@@ -587,6 +587,71 @@ async fn a_chat_whose_runtime_fails_still_has_its_after_steps_run() {
 }
 
 #[tokio::test]
+async fn a_person_who_leaves_mid_reply_leaves_no_run_in_progress() {
+    // specs/114 User Story 5 scenario 4, FR-010: the run is ended, with
+    // the steps every turn ends with, though nobody reads the reply.
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    // A runtime that never stops talking.
+    let app = Router::new().route(
+        "/{agent}/v1/chat/completions",
+        post(|| async {
+            let words = futures_util::stream::unfold(0u32, |n| async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                let v = json!({"choices": [{"index": 0, "delta": {"content": format!("w{n} ")}}]});
+                Some((
+                    Ok::<_, std::io::Error>(Bytes::from(format!("data: {v}\n\n"))),
+                    n + 1,
+                ))
+            });
+            (
+                [("content-type", "text/event-stream")],
+                Body::from_stream(words),
+            )
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rt = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let r = Relay::new(
+        w.kernel.clone(),
+        Arc::new(Runtimes::new(
+            &format!("{rt}/{{agent}}"),
+            Arc::new(Keys::fixed(&[], &[])),
+        )),
+        SECRET.into(),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let app = router(Arc::new(r));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut resp = http
+        .post(format!("{base}/agent/{A1}/v1/chat/completions"))
+        .bearer_auth("runtime-key")
+        .header(USER_HEADER, jwt("webui-ana", SECRET, START + 300, "HS256"))
+        .json(&chat_body())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let first = resp.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("w0"));
+    assert_eq!(new_runs(&w).await[0].0, "running");
+    // The person closes the chat.
+    drop(resp);
+    drop(http);
+    let mut state = new_runs(&w).await[0].0.clone();
+    for _ in 0..150 {
+        if state == "ended" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        state = new_runs(&w).await[0].0.clone();
+    }
+    assert_eq!(state, "ended", "the run is still in progress");
+}
+
+#[tokio::test]
 async fn a_chat_waits_for_the_agents_background_run() {
     // L-RUN-002 (a chat's side: an agent does one run at a time), L-AUD-035
     // (so every call is one run's)
