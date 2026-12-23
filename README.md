@@ -321,6 +321,19 @@ repositories, such as agents' skills repos; those live on the server
 Spec-driven, using [GitHub Spec Kit](https://github.github.com/spec-kit/):
 constitution → specify → clarify → plan → tasks → implement. The `/speckit-*`
 skills live in `.claude/skills/`, templates and scripts in `.specify/`.
+A spec and an ADR are written only by those skills, never by hand, and
+`make check` holds new ones to the shape they give (ADR 0106).
+
+Three of the skills in `.claude/skills/` use other people's work,
+fetched unmodified at a pinned commit and not part of sesh (ADR 0106):
+`architecture-review` uses Matt Pocock's
+[skills](https://github.com/mattpocock/skills) (`mattpocock/skills`,
+MIT); `rust-rules` uses Leonardo Maldonado's
+[rust-skills](https://github.com/leonardomso/rust-skills)
+(`leonardomso/rust-skills`, MIT); `rust-security-review` uses
+`rust-review` by Andrea Cappa (Aptos Labs) and Paweł Płatek (Trail of
+Bits), from Trail of Bits' [skills](https://github.com/trailofbits/skills)
+(`trailofbits/skills`, CC BY-SA 4.0).
 
 Three of the badges up top are measured on every merge to main by the
 [`badges`](.github/workflows/badges.yml) workflow (ADR 0090): the share

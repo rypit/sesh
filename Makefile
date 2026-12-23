@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test test-db test-db-stop deny npm-check vulnhunter-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
 
-check: fmt clippy test deny npm-check vulnhunter-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
+check: fmt clippy test deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
 
 fmt:
 	cargo fmt --all --check
@@ -49,6 +49,11 @@ npm-check:
 # (ADR 0075): findings, duplicates and the size and place of a fix.
 vulnhunter-check:
 	python3 -I scripts/vulnhunter.py selftest
+
+# The pin of each skill set sesh fetches from someone else, and the fetch's
+# refusals (ADR 0106), on fixture repositories: no network.
+pinned-skills-check:
+	python3 -I scripts/pinned-skills.py selftest
 
 diagram:
 	python3 scripts/render-architecture.py --check

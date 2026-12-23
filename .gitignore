@@ -8,3 +8,7 @@
 # Local agent worktrees: copies of this repository.
 .claude/worktrees/
 node_modules/
+
+# What Trail of Bits' rust-review writes by default (specs/110): a review's
+# findings stay out of a public repository.
+/.rust-review-results/

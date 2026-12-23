@@ -20,14 +20,14 @@ US4 to US6 stand on the fetch of Phase 2.
 
 ## Phase 1: Setup
 
-- [ ] T001 `.gitignore`: `/.rust-review-results/` (the plugin's default output folder, plan D5)
-- [ ] T002 ADR 0106 (`docs/decisions/0106-specs-and-adrs-come-from-speckit-and-other-peoples-skills-from-a-pin.md`) and its row in `docs/decisions/README.md`: the speckit rule and its check with the starting numbers; other people's skills fetched at a pin and used under a sesh skill, not copied and not installed; the three pinned and their licences (FR-033)
+- [x] T001 `.gitignore`: `/.rust-review-results/` (the plugin's default output folder, plan D5)
+- [x] T002 ADR 0106 (`docs/decisions/0106-specs-and-adrs-come-from-speckit-and-other-peoples-skills-from-a-pin.md`) and its row in `docs/decisions/README.md`: the speckit rule and its check with the starting numbers; other people's skills fetched at a pin and used under a sesh skill, not copied and not installed; the three pinned and their licences (FR-033)
 
 ## Phase 2: Foundational (the fetch; blocks US4 to US6)
 
-- [ ] T003 The self-test's cases in `scripts/pinned-skills.py selftest`, one a row of `contracts/pin.md` (the pin's refusals; fixture repositories made with git in a temp folder: only pinned paths written, a program written as a plain file, `.pin` written, an earlier folder replaced, another commit refused, a missing path refused, a link refused, a nested repository refused, nothing left after a refusal), seen failing
-- [ ] T004 `read_pin` (data-model.md `Pin.repository`, `Pin.commit`, `Pin.path`, each with its rule) and `fetch` in `scripts/pinned-skills.py` (plan D3) until T003 passes; `pinned-skills-check` in the `Makefile`, in `check` and `.PHONY` (FR-016, FR-019)
-- [ ] T005 The pins' map and its tests in `crates/sesh-cli/tests/specs.rs` (`every_pin_is_a_whole_commit_and_takes_only_its_paths`, `no_upstream_skill_is_in_the_repository`, `the_readme_credits_every_upstream`, with the planted cases of `contracts/checks.md`), failing on the repository until the pins and the credits are there (FR-019, FR-020; data-model.md "The pins' map")
+- [x] T003 The self-test's cases in `scripts/pinned-skills.py selftest`, one a row of `contracts/pin.md` (the pin's refusals; fixture repositories made with git in a temp folder: only pinned paths written, a program written as a plain file, `.pin` written, an earlier folder replaced, another commit refused, a missing path refused, a link refused, a nested repository refused, nothing left after a refusal), seen failing
+- [x] T004 `read_pin` (data-model.md `Pin.repository`, `Pin.commit`, `Pin.path`, each with its rule) and `fetch` in `scripts/pinned-skills.py` (plan D3) until T003 passes; `pinned-skills-check` in the `Makefile`, in `check` and `.PHONY` (FR-016, FR-019)
+- [x] T005 The pins' map and its tests in `crates/sesh-cli/tests/specs.rs` (`every_pin_is_a_whole_commit_and_takes_only_its_paths`, `no_upstream_skill_is_in_the_repository`, `the_readme_credits_every_upstream`, with the planted cases of `contracts/checks.md`), failing on the repository until the pins and the credits are there (FR-019, FR-020; data-model.md "The pins' map")
 
 ## Phase 3: User Story 1 - a session is told that specs and ADRs come from speckit (P1)
 
@@ -35,8 +35,8 @@ US4 to US6 stand on the fetch of Phase 2.
 
 **Independent Test**: `cargo test -p sesh-cli --test specs agents_md` passes, and steps 2 and 3 read as `contracts/agents-md.md`.
 
-- [ ] T006 [US1] `agents_md_names_the_speckit_flow_in_order` in `crates/sesh-cli/tests/specs.rs` (the seven skills in order in step 2, each a folder under `.claude/skills/`, `SPECIFY_FEATURE_DIRECTORY` named; planted: one missing, two swapped), seen failing on today's `AGENTS.md`
-- [ ] T007 [US1] `AGENTS.md` steps 2 and 3, as `contracts/agents-md.md` has them (FR-001 to FR-007)
+- [x] T006 [US1] `agents_md_names_the_speckit_flow_in_order` in `crates/sesh-cli/tests/specs.rs` (the seven skills in order in step 2, each a folder under `.claude/skills/`, `SPECIFY_FEATURE_DIRECTORY` named; planted: one missing, two swapped), seen failing on today's `AGENTS.md`
+- [x] T007 [US1] `AGENTS.md` steps 2 and 3, as `contracts/agents-md.md` has them (FR-001 to FR-007)
 
 ## Phase 4: User Story 2 - a spec or an ADR made another way fails the check (P1)
 
@@ -44,8 +44,8 @@ US4 to US6 stand on the fetch of Phase 2.
 
 **Independent Test**: `cargo test -p sesh-cli --test specs` passes on the repository and on every planted case of `contracts/checks.md`.
 
-- [ ] T008 [US2] Tests in `crates/sesh-cli/tests/specs.rs`: `the_shape_comes_from_speckits_own_files`, `a_spec_made_another_way_fails`, `an_adr_outside_a_spec_fails` (the planted cases of `contracts/checks.md`), seen failing against checks that find nothing
-- [ ] T009 [US2] `Shape::read`, `spec_breaks`, `adr_breaks` and the two walks (`every_spec_from_103_has_speckits_shape`, `every_adr_from_0100_belongs_to_a_spec`) in `crates/sesh-cli/tests/specs.rs` (plan D2; FR-009 to FR-014); the hard rule that points to them in `AGENTS.md`
+- [x] T008 [US2] Tests in `crates/sesh-cli/tests/specs.rs`: `the_shape_comes_from_speckits_own_files`, `a_spec_made_another_way_fails`, `an_adr_outside_a_spec_fails` (the planted cases of `contracts/checks.md`), seen failing against checks that find nothing
+- [x] T009 [US2] `Shape::read`, `spec_breaks`, `adr_breaks` and the two walks (`every_spec_from_103_has_speckits_shape`, `every_adr_from_0100_belongs_to_a_spec`) in `crates/sesh-cli/tests/specs.rs` (plan D2; FR-009 to FR-014); the hard rule that points to them in `AGENTS.md`
 
 ## Phase 5: User Story 3 - "done" comes with the check's result (P2)
 
@@ -53,7 +53,7 @@ US4 to US6 stand on the fetch of Phase 2.
 
 **Independent Test**: the hard rules of `AGENTS.md` hold the item of `contracts/agents-md.md`. (Words a session follows; no check can see a session's report, so there is no test.)
 
-- [ ] T010 [US3] The hard rule in `AGENTS.md`: run the check that proves it, show its result, or say it couldn't be run and name the CI job (FR-008)
+- [x] T010 [US3] The hard rule in `AGENTS.md`: run the check that proves it, show its result, or say it couldn't be run and name the CI job (FR-008)
 
 ## Phase 6: User Story 4 - the architecture review skill (P2)
 
@@ -61,7 +61,7 @@ US4 to US6 stand on the fetch of Phase 2.
 
 **Independent Test**: `python3 -I scripts/pinned-skills.py fetch architecture-review` prints its folder with the four skills and the licence; the map's test passes for its row; `git status` is clean.
 
-- [ ] T011 [US4] `.claude/skills/architecture-review/pin` (`mattpocock/skills` at 688f28b1fffc493a91d0d92f4a41ec1a8a853194, the five paths of data-model.md) and `.claude/skills/architecture-review/SKILL.md` as `contracts/skills.md` outlines it (FR-021 to FR-026, FR-017)
+- [x] T011 [US4] `.claude/skills/architecture-review/pin` (`mattpocock/skills` at 688f28b1fffc493a91d0d92f4a41ec1a8a853194, the five paths of data-model.md) and `.claude/skills/architecture-review/SKILL.md` as `contracts/skills.md` outlines it (FR-021 to FR-026, FR-017)
 
 ## Phase 7: User Story 5 - the Rust rules skill (P2)
 
@@ -69,7 +69,7 @@ US4 to US6 stand on the fetch of Phase 2.
 
 **Independent Test**: the fetch prints its folder with `SKILL.md`, `rules/` (268 files), `references/` and the licence, and no `checks/`.
 
-- [ ] T012 [US5] `.claude/skills/rust-rules/pin` (`leonardomso/rust-skills` at 0e94a9e517cb2539bfd30694f5d785f610c27374, four paths) and `.claude/skills/rust-rules/SKILL.md` (FR-027 to FR-029, FR-017)
+- [x] T012 [US5] `.claude/skills/rust-rules/pin` (`leonardomso/rust-skills` at 0e94a9e517cb2539bfd30694f5d785f610c27374, four paths) and `.claude/skills/rust-rules/SKILL.md` (FR-027 to FR-029, FR-017)
 
 ## Phase 8: User Story 6 - Trail of Bits' rust-review from a pin (P3)
 
@@ -77,12 +77,12 @@ US4 to US6 stand on the fetch of Phase 2.
 
 **Independent Test**: the fetch prints its folder with `plugins/rust-review` (86 files) and `LICENSE`, each byte the pinned commit's; the README test passes.
 
-- [ ] T013 [US6] `.claude/skills/rust-security-review/pin` (`trailofbits/skills` at c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5, two paths) and `.claude/skills/rust-security-review/SKILL.md` (FR-030 to FR-032, FR-017). Nothing of the plugin is run and `uv` is not installed by this task
-- [ ] T014 [US6] The credits in `README.md`, Development, as `contracts/agents-md.md` has them (FR-020)
+- [x] T013 [US6] `.claude/skills/rust-security-review/pin` (`trailofbits/skills` at c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5, two paths) and `.claude/skills/rust-security-review/SKILL.md` (FR-030 to FR-032, FR-017). Nothing of the plugin is run and `uv` is not installed by this task
+- [x] T014 [US6] The credits in `README.md`, Development, as `contracts/agents-md.md` has them (FR-020)
 
 ## Phase 9: Polish
 
-- [ ] T015 `AGENTS.md`: the hard rule on other people's skills, the fetch in the developer's commands, "the pinned-skills check" in `make check`'s line (FR-018)
+- [x] T015 `AGENTS.md`: the hard rule on other people's skills, the fetch in the developer's commands, "the pinned-skills check" in `make check`'s line (FR-018)
 - [ ] T016 `quickstart.md` steps 1 to 5: `cargo test -p sesh-cli --test specs`, the self-test, the three fetches with `git status` clean after (SC-005, SC-008), `make check`, the three `SKILL.md` files read against `contracts/skills.md`; and SC-004: the shape check's headings looked for in specs 108 (on `feature/folder-store`) and 109 (on its branch), read with `git show`
 - [ ] T017 `cargo fmt --all --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on `crates/sesh-cli/tests/specs.rs`
 

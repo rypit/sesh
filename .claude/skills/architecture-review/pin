@@ -1,0 +1,13 @@
+# Matt Pocock's skills (MIT), which the architecture-review skill reads as
+# a method (ADR 0106): improve-codebase-architecture and the three skills
+# it calls. By commit, never by branch or tag. To move it, read what
+# changed upstream, put the new commit here, and run
+# `python3 -I scripts/pinned-skills.py fetch architecture-review`.
+# A new path also goes in the map in crates/sesh-cli/tests/specs.rs.
+repository=mattpocock/skills
+commit=688f28b1fffc493a91d0d92f4a41ec1a8a853194
+path=LICENSE
+path=skills/engineering/improve-codebase-architecture
+path=skills/engineering/codebase-design
+path=skills/engineering/domain-modeling
+path=skills/productivity/grilling
