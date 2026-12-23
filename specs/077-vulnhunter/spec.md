@@ -23,10 +23,14 @@ scheduled runs outside GitHub can't file issues by themselves.
    `vulnhunter`, saying where, how it is reached and the proposed fix. A
    finding already open, or closed as not planned, isn't filed again; one
    that comes back after its issue was fixed is, and says so.
-2. **Small fixes come as pull requests.** For up to three new findings a
-   week whose fix is small, Claude writes the fix and a test, and a pull
-   request labelled `security`, `vulnhunter` and `security-autofix`
-   opens, with `ci` running on it.
+2. **Every finding gets a fix tried.** For each finding a run files,
+   and each it finds again whose issue is open with no fix yet (ten a
+   run at most), Claude writes the fix and a test. A fix that is small
+   and inside sesh's code opens a pull request labelled `security`,
+   `vulnhunter` and `security-autofix`, with `ci` running on it. Where
+   none opens, a comment on the issue says why, and an issue whose fix
+   is left for a person is labelled `autofix-declined` and not tried
+   again until the owner takes the label off.
 3. **Approve to merge.** When the owner approves such a pull request, it
    merges by itself once every check has passed on the commit he
    approved. Without his approval, nothing merges.
@@ -66,6 +70,13 @@ scheduled runs outside GitHub can't file issues by themselves.
 8. A fix pull request can pass main's required `ci-ok`: the run its
    workflow starts on the fix branch names its gate `ci-ok`, and no other
    manual run does.
+9. A run tries a fix for every finding it files, up to the most it
+   files, and for a finding found again only on this workflow's own
+   open issue, matched by its marker, with no fix branch and no
+   `autofix-declined` label. No issue says a fix is coming that the run
+   won't try. The job that tells an issue why no pull request opened
+   runs no model, shows model-written text only cut and made safe, and
+   its token writes issues and nothing else (ADR 0075 d14).
 
 ## Left out
 

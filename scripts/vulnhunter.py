@@ -21,10 +21,16 @@ Commands:
                            OWNER)
   file --findings F --known K --out DIR [--max-fixes N] [--dry-run]
                            open an issue for each new finding, labelled
-                           security and vulnhunter, and list the small fixes
-                           to try (needs GH_TOKEN, REPO, OWNER, SHA, RUN_URL);
-                           with --dry-run open nothing, write what would be
-                           filed into DIR and say only how many
+                           security and vulnhunter, and list the fixes to
+                           try: each finding filed, and each found again
+                           whose issue has had none (needs GH_TOKEN, REPO,
+                           OWNER, SHA, RUN_URL); with --dry-run open nothing,
+                           write what would be filed into DIR and say only
+                           how many
+  tell --fixes JSON --dir D
+                           say on each listed issue why its fix opened no
+                           pull request, from the fix jobs' artifacts in D
+                           (needs GH_TOKEN, REPO, RUN_URL)
   check-patch --patch P    refuse a fix that is too big or reaches past
                            sesh's code (exits 1 with the reasons)
   pr --issue N --dir D     write a fix's commit message, pull request title
@@ -55,6 +61,12 @@ BOT = "github-actions[bot]"
 SEVERITIES = ("High+", "High", "Medium", "Low", "Informational")
 LABELS = ("security", "vulnhunter")
 MAX_NEW_ISSUES = 10
+# The most fixes a run tries: a run's own findings, all of them.
+MAX_FIXES = MAX_NEW_ISSUES
+# On an issue whose fix the workflow tried and couldn't push: left for a
+# person, and not tried again while the label is on.
+DECLINED = "autofix-declined"
+FIX_BRANCH = "vulnhunter/fix-"
 
 # A fix the workflow may push: small, inside sesh's own code, no
 # dependency, workflow, script or skill, and no test weakened.
@@ -262,7 +274,24 @@ def decide(finding, known, umbrella):
     return "file", returned
 
 
-def issue_body(f, fp, umbrella, returned, sha, run_url, commit):
+def carried(finding, known):
+    """The open issue that already holds `finding` and may still have
+    its fix tried, or None: this workflow's own (never the owner's, which
+    may wait on his decision), matched by the workflow's marker (never by
+    the model's word alone), and not left for a person."""
+    fp = fingerprint(finding)
+    for k in known:
+        if (
+            k["state"] == "open"
+            and fp in k["fps"]
+            and k.get("by_workflow")
+            and DECLINED not in k.get("labels", ())
+        ):
+            return k["number"]
+    return None
+
+
+def issue_body(f, fp, umbrella, returned, sha, run_url, commit, tried=True, most=MAX_FIXES):
     where = f"`{f['file']}:{f['line']}`" + (f" (`{f['symbol']}`)" if f["symbol"] else "")
     lines = [
         f"**Severity:** {f['severity']} · **Weakness:** {f['cwe']} · **Where:** {where}",
@@ -287,11 +316,21 @@ def issue_body(f, fp, umbrella, returned, sha, run_url, commit):
         f["fix"] or "(the scan proposed none)",
         "",
     ]
-    if f["small_fix"]:
+    size = "small" if f["small_fix"] else "larger than the workflow may push"
+    if tried:
         lines += [
-            "The scan judged the fix small, so the workflow tries it and opens a "
-            "pull request labelled `security-autofix`. It merges only once the "
-            "repository's owner approves it and every check passes.",
+            f"The scan judged the fix {size}. This run tries a fix: one that is "
+            "small and inside sesh's code (ADR 0075 d5) opens a pull request "
+            "labelled `security-autofix`, which merges only once the "
+            "repository's owner approves it and every check passes. If none "
+            "opens, a comment here says why.",
+            "",
+        ]
+    else:
+        lines += [
+            f"The scan judged the fix {size}. This run tries {most} fixes at "
+            "most, and this finding is past them: the next run that finds it "
+            "again tries its fix.",
             "",
         ]
     lines.append(f"<!-- vulnhunter:fp={fp} -->")
@@ -334,6 +373,8 @@ def known_issues(repo, owner, umbrella):
             "state_reason": i.get("state_reason"),
             "title": i["title"],
             "fps": sorted(set(MARKER.findall(i.get("body") or ""))),
+            "by_workflow": i["user"]["login"] == BOT,
+            "labels": sorted(l["name"] for l in i.get("labels") or []),
             "body": (i.get("body") or "")[:8000],
         }
         for i in sorted(seen.values(), key=lambda i: i["number"])
@@ -352,6 +393,18 @@ def known_markdown(known):
         state = k["state"] + (f", {k['state_reason']}" if k["state_reason"] else "")
         out += [f"## #{k['number']} ({state}): {k['title']}", "", k["body"], ""]
     return "\n".join(out)
+
+
+def fix_branches(repo):
+    """The issues a fix was already pushed for: their numbers, from the
+    branches the workflow names after them."""
+    refs = gh(f"repos/{repo}/git/matching-refs/heads/{FIX_BRANCH}?per_page=100") or []
+    found = set()
+    for r in refs:
+        n = r.get("ref", "").rsplit(FIX_BRANCH, 1)[-1]
+        if n.isdigit():
+            found.add(int(n))
+    return found
 
 
 def summary(lines):
@@ -380,7 +433,11 @@ def cmd_file(args):
     out.mkdir(parents=True, exist_ok=True)
     notes = ["### VulnHunter findings", ""]
     notes += [f"- dropped {d}" for d in dropped]
-    fixes, filed, known_count, this_run = [], 0, 0, set()
+    filed, known_count, this_run = 0, 0, set()
+    # What each finding is, before anything is opened: one already open
+    # may still have its fix to try, and those go before the new ones.
+    new, earlier = [], {}
+    pushed = None
     for f in findings:
         fp = fingerprint(f)
         if fp in this_run:
@@ -388,15 +445,26 @@ def cmd_file(args):
             continue
         this_run.add(fp)
         verdict, detail = decide(f, known, umbrella)
-        if verdict == "skip":
-            notes.append(f"- {f['title']}: {detail}")
-            known_count += 1
+        if verdict == "file":
+            new.append((f, fp, detail))
             continue
+        known_count += 1
+        number = None if args.dry_run else carried(f, known)
+        if number is not None:
+            pushed = fix_branches(repo) if pushed is None else pushed
+            if number not in pushed and number not in earlier:
+                earlier[number] = (f, fp)
+        notes.append(f"- {f['title']}: {detail}")
+    most = max(args.max_fixes, 0)
+    fixes = {n: earlier[n] for n in sorted(earlier)[:most]}
+    notes += [f"- #{n}: found again with no fix yet; its fix is tried now" for n in fixes]
+    for f, fp, returned in new:
         if filed >= MAX_NEW_ISSUES and not args.dry_run:
             notes.append(f"- {f['title']}: over this run's {MAX_NEW_ISSUES} new issues")
             continue
         title = f"VulnHunter: {f['title']}"
-        body = issue_body(f, fp, umbrella, detail, sha, run_url, p["commit"])
+        tried = len(fixes) < most
+        body = issue_body(f, fp, umbrella, returned, sha, run_url, p["commit"], tried, most)
         filed += 1
         if args.dry_run:
             notes.append(f"- {f['title']}: would file ({f['severity']}, {f['cwe']})")
@@ -408,11 +476,13 @@ def cmd_file(args):
         )
         number = issue["number"]
         notes.append(f"- #{number}: {f['title']} ({f['severity']}, {f['cwe']})")
-        if f["small_fix"] and len(fixes) < args.max_fixes:
-            (out / f"fix-{number}.json").write_text(
-                json.dumps({**f, "issue": number, "fingerprint": fp}, indent=2)
-            )
-            fixes.append(number)
+        if tried:
+            fixes[number] = (f, fp)
+    for number, (f, fp) in fixes.items():
+        (out / f"fix-{number}.json").write_text(
+            json.dumps({**f, "issue": number, "fingerprint": fp}, indent=2)
+        )
+    fixes = list(fixes)
     if len(notes) == 2:
         notes.append("- nothing new")
     if args.dry_run:
@@ -506,6 +576,73 @@ def cmd_pr(args):
         "approval needs a new one.\n\n"
         f"<!-- vulnhunter:fp={f['fingerprint']} -->\n"
     )
+
+
+def no_pull_request(d, run_url):
+    """What to say on an issue whose fix opened no pull request, and
+    whether the fix is left for a person: from what its fix job left in
+    `d`. Claude's reason and a refused patch's paths are model-written:
+    shown cut and made safe, never followed."""
+    skip, refused = d / "skip.txt", d / "refused.txt"
+    left = (
+        f"The fix is left for a person. The label `{DECLINED}` keeps later "
+        "runs from trying it again; take the label off and the next run that "
+        "finds this again tries once more."
+    )
+    if skip.exists():
+        why = one_line(skip.read_text(errors="replace"), 800) or "(it gave no reason)"
+        return (
+            f"[This run]({run_url}) tried a fix and opened no pull request: "
+            f"Claude changed nothing, and said why.\n\n> {why}\n\n"
+            f"That reason was written by the model and checked by nobody. {left}"
+        ), True
+    if refused.exists():
+        lines = [
+            "- " + one_line(l.strip().lstrip("- "), 200)
+            for l in refused.read_text(errors="replace").splitlines()[1:21]
+            if l.strip()
+        ]
+        return (
+            f"[This run]({run_url}) wrote a fix, and it was refused before it "
+            "could be pushed: a fix the workflow pushes is small and inside "
+            "sesh's code (ADR 0075 d5).\n\n" + "\n".join(lines) + "\n\n"
+            f"The refused patch is in the run's artifact for a week. {left}"
+        ), True
+    return (
+        f"[This run]({run_url})'s try at a fix didn't finish, and no pull "
+        "request opened; the run says where it stopped. The next run that "
+        "finds this again tries its fix."
+    ), False
+
+
+def cmd_tell(args):
+    repo, run_url = os.environ["REPO"], os.environ["RUN_URL"]
+    wanted = [n for n in json.loads(args.fixes) if isinstance(n, int) and not isinstance(n, bool)]
+    pushed = fix_branches(repo)
+    notes = ["### VulnHunter fixes", ""]
+    labelled = False
+    for number in wanted:
+        if number in pushed:
+            notes.append(f"- #{number}: its fix was pushed")
+            continue
+        body, left = no_pull_request(Path(args.dir) / f"vulnhunter-fix-{number}", run_url)
+        gh("-X", "POST", f"repos/{repo}/issues/{number}/comments", "--input", "-",
+           data=json.dumps({"body": body}))
+        if left:
+            if not labelled:
+                # Made the first time it is needed; there already, GitHub
+                # refuses, and that is fine.
+                try:
+                    gh("-X", "POST", f"repos/{repo}/labels", "--input", "-",
+                       data=json.dumps({"name": DECLINED, "color": "d4c5f9", "description":
+                                        "VulnHunter tried a fix and couldn't push one: left for a person"}))
+                except subprocess.CalledProcessError:
+                    pass
+                labelled = True
+            gh("-X", "POST", f"repos/{repo}/issues/{number}/labels", "--input", "-",
+               data=json.dumps({"labels": [DECLINED]}))
+        notes.append(f"- #{number}: no pull request; " + ("left for a person" if left else "tried again next run"))
+    summary(notes)
 
 
 # ---------------------------------------------------------------- tests
@@ -744,6 +881,138 @@ class Tests(unittest.TestCase):
             self.assertIn("### What", (d / "report/would-file-1.md").read_text())
             self.assertIn("fixes=[]", (d / "out").read_text())
 
+    def _file(self, findings, known, branches=(), max_fixes=10):
+        """Runs `file` with GitHub faked: the issues opened, the notes
+        and the fixes it listed."""
+        opened = []
+
+        def fake_gh(*args, data=None):
+            if "matching-refs" in args[0]:
+                return [{"ref": f"refs/heads/vulnhunter/fix-{n}"} for n in branches]
+            opened.append(json.loads(data))
+            return {"number": 300 + len(opened)}
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "findings.json").write_text(json.dumps({"findings": findings}))
+            (d / "known.json").write_text(json.dumps(known))
+            env = {"REPO": "o/r", "OWNER": "o", "SHA": "a" * 40, "RUN_URL": "u",
+                   "GITHUB_STEP_SUMMARY": str(d / "summary.md"), "GITHUB_OUTPUT": str(d / "out")}
+            args = argparse.Namespace(findings=str(d / "findings.json"), known=str(d / "known.json"),
+                                      out=str(d / "filed"), max_fixes=max_fixes, dry_run=False)
+            old = dict(os.environ)
+            os.environ.update(env)
+            try:
+                with unittest.mock.patch("sys.stdout", new_callable=io.StringIO), \
+                        unittest.mock.patch(f"{__name__}.gh", fake_gh):
+                    cmd_file(args)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            fixes = json.loads((d / "out").read_text().split("fixes=", 1)[1])
+            files = {int(f.stem.split("-")[1]): json.loads(f.read_text())
+                     for f in (d / "filed").glob("fix-*.json")}
+            return opened, (d / "summary.md").read_text(), fixes, files
+
+    def test_every_finding_filed_gets_its_fix_tried_small_or_not(self):
+        # Three a run were tried and the rest never (#251 to #256 waited
+        # for a person): each finding a run files is tried, whatever the
+        # scan judged its fix's size, and its issue says so.
+        findings = [dict(self.FINDING, symbol=f"f{n}", small_fix=n % 2 == 0) for n in range(9)]
+        opened, _, fixes, files = self._file(findings, [])
+        self.assertEqual(len(opened), 9)
+        self.assertEqual(fixes, list(range(301, 310)))
+        self.assertEqual(sorted(files), fixes)
+        self.assertEqual(files[301]["issue"], 301)
+        for issue in opened:
+            self.assertIn("This run tries a fix", issue["body"])
+            self.assertNotIn("is past them", issue["body"])
+        self.assertIn("judged the fix small", opened[0]["body"])
+        self.assertIn("judged the fix larger", opened[1]["body"])
+        # Past a run's most, an issue says the next run tries it: none
+        # says a fix is coming that isn't.
+        opened, _, fixes, _ = self._file(findings, [], max_fixes=2)
+        self.assertEqual(fixes, [301, 302])
+        self.assertIn("This run tries a fix", opened[1]["body"])
+        self.assertNotIn("This run tries a fix", opened[2]["body"])
+        self.assertIn("tries 2 fixes at most, and this finding is past them", opened[2]["body"])
+
+    def test_a_finding_found_again_with_no_fix_yet_is_tried_before_the_new(self):
+        f = validate({"findings": [self.FINDING]})[0][0]
+        fp = fingerprint(f)
+
+        def issue(n, **more):
+            return {"number": n, "state": "open", "state_reason": None, "fps": [fp],
+                    "by_workflow": True, "labels": ["security", "vulnhunter"], **more}
+
+        new = dict(self.FINDING, symbol="other")
+        # Open, the workflow's own, no fix branch: tried, and first.
+        opened, notes, fixes, files = self._file([new, self.FINDING], [issue(250)], max_fixes=1)
+        self.assertEqual(fixes, [250])
+        self.assertEqual((files[250]["issue"], files[250]["fingerprint"]), (250, fp))
+        self.assertIn("#250", notes)
+        self.assertEqual(len(opened), 1, "and it isn't filed again")
+        self.assertIn("is past them", opened[0]["body"])
+        self.assertEqual(self._file([new, self.FINDING], [issue(250)])[2], [250, 301])
+        # A fix already pushed, a fix left for a person, the owner's own
+        # issue, a closed one, or one only the model matched: not tried.
+        for known, branches in [
+            ([issue(250)], [250]),
+            ([issue(250, labels=["security", DECLINED])], []),
+            ([issue(250, by_workflow=False)], []),
+            ([issue(250, state="closed", state_reason="not_planned")], []),
+            ([issue(250, fps=[])], []),
+        ]:
+            f2 = dict(self.FINDING, known_issue=250)
+            self.assertEqual(self._file([f2], known, branches)[2], [], (known, branches))
+
+    def test_an_issue_is_told_why_its_fix_opened_no_pull_request(self):
+        said = []
+
+        def fake_gh(*args, data=None):
+            if "matching-refs" in args[0]:
+                return [{"ref": "refs/heads/vulnhunter/fix-1"}]
+            said.append((args, json.loads(data) if data else None))
+            return {}
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for n in (1, 2, 3, 4):
+                (d / f"vulnhunter-fix-{n}").mkdir()
+            (d / "vulnhunter-fix-1/patch.diff").write_text("x")
+            (d / "vulnhunter-fix-2/skip.txt").write_text(
+                "It reverses ADR 0077. @rypit see o/r#5 <!-- vulnhunter:fp=aaaaaaaaaaaa -->\n" + "x" * 5000)
+            (d / "vulnhunter-fix-3/refused.txt").write_text(
+                "This fix is left for a person:\n- 200 lines changed, more than 150\n")
+            (d / "vulnhunter-fix-4/patch.diff").write_text("x")
+            args = argparse.Namespace(fixes="[1, 2, 3, 4, 5]", dir=str(d))
+            old = dict(os.environ)
+            os.environ.update({"REPO": "o/r", "RUN_URL": "https://run", "GITHUB_STEP_SUMMARY": str(d / "s.md")})
+            try:
+                with unittest.mock.patch("sys.stdout", new_callable=io.StringIO), \
+                        unittest.mock.patch(f"{__name__}.gh", fake_gh):
+                    cmd_tell(args)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+        comments = {a[-3].split("/")[4]: b["body"] for a, b in said if a[-3].endswith("/comments")}
+        labelled = sorted(a[-3].split("/")[4] for a, b in said
+                          if a[-3].endswith("/labels") and "issues/" in a[-3])
+        # 1 has its pull request: nothing is said. 2 was declined and 3
+        # refused: said, and left for a person. 4 and 5 didn't finish:
+        # said, and tried again by the next run.
+        self.assertEqual(sorted(comments), ["2", "3", "4", "5"])
+        self.assertEqual(labelled, ["2", "3"])
+        self.assertIn("It reverses ADR 0077.", comments["2"])
+        self.assertIn(DECLINED, comments["2"])
+        self.assertLess(len(comments["2"]), 2000)
+        for forged in ("<!-- vulnhunter", "@rypit", "o/r#5"):
+            self.assertNotIn(forged, comments["2"])
+        self.assertIn("200 lines changed, more than 150", comments["3"])
+        self.assertIn("didn't finish", comments["4"])
+        self.assertIn("https://run", comments["5"])
+        self.assertNotIn(DECLINED, comments["4"])
+
     def test_a_fix_is_small_and_inside_seshs_code(self):
         ok = "3\t1\tcrates/sesh-gateway/src/core/outside.rs\n12\t0\tcrates/sesh-gateway/tests/outside.rs\n"
         self.assertEqual(patch_problems(ok, " create mode 100644 crates/sesh-gateway/tests/outside.rs\n"), [])
@@ -794,8 +1063,11 @@ def main():
     p.add_argument("--findings", required=True)
     p.add_argument("--known", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--max-fixes", type=int, default=3)
+    p.add_argument("--max-fixes", type=int, default=MAX_FIXES)
     p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("tell")
+    p.add_argument("--fixes", required=True)
+    p.add_argument("--dir", required=True)
     p = sub.add_parser("check-patch")
     p.add_argument("--patch", required=True)
     p = sub.add_parser("pr")
@@ -825,6 +1097,8 @@ def main():
         print(f"{len(known)} issue(s) to match findings against")
     elif args.cmd == "file":
         cmd_file(args)
+    elif args.cmd == "tell":
+        cmd_tell(args)
     elif args.cmd == "check-patch":
         cmd_check_patch(args)
     elif args.cmd == "pr":

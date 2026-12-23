@@ -1384,6 +1384,49 @@ fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
     if !workflow.contains("actions/workflows/ci.yml/dispatches") {
         found.push("leaves a fix's ci unrun".to_string());
     }
+    // Every finding a run files has its fix tried (ADR 0075 d14): the
+    // most a run tries is the most it files, by the script's own number.
+    let most = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/vulnhunter.py"),
+    )
+    .ok()
+    .and_then(|s| {
+        s.lines().find_map(|l| {
+            l.strip_prefix("MAX_NEW_ISSUES = ")?
+                .trim()
+                .parse::<u32>()
+                .ok()
+        })
+    });
+    let tries_all = most.is_some_and(|n| {
+        workflow.contains(&format!("MAX_FIXES: ${{{{ inputs.max_fixes || {n} }}}}"))
+    });
+    if !tries_all {
+        found.push("tries fewer fixes than a run files".to_string());
+    }
+    // Where a fix opened no pull request its issue is told why, by a job
+    // that runs after the push, runs no model (checked above, as every
+    // job's is) and whose token writes issues and nothing else.
+    let tells = jobs(workflow).into_iter().find(|(name, _)| name == "tell");
+    match tells {
+        Some((_, body)) => {
+            let writes: Vec<&str> = body
+                .lines()
+                .filter_map(|l| l.split(" #").next())
+                .map(str::trim)
+                .filter(|l| l.ends_with(": write"))
+                .collect();
+            if writes != ["issues: write"] {
+                found.push("tell's token writes more than issues".to_string());
+            }
+            if !body.contains("needs: [file, fix, pr]")
+                || !body.contains("scripts/vulnhunter.py tell ")
+            {
+                found.push("tell doesn't say why a fix opened no pull request".to_string());
+            }
+        }
+        None => found.push("tells no issue why its fix opened no pull request".to_string()),
+    }
     // Claude has no shell, so the job that pushes a fix formats it, after
     // the patch is checked and applied, and checks it again before the
     // push.
@@ -1509,6 +1552,32 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
     assert_eq!(
         vulnhunter_workflow_breaks(&planted),
         vec!["pushes a fix it didn't format and check again"]
+    );
+    // Every finding filed has its fix tried, and an issue whose fix
+    // opened no pull request is told why by a job that only writes
+    // issues (ADR 0075 d14).
+    let planted = workflow.replace("inputs.max_fixes || 10", "inputs.max_fixes || 3");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["tries fewer fixes than a run files"]
+    );
+    let planted = workflow.replace(
+        "      contents: read # the script, and which fix branches exist\n",
+        "      contents: write\n",
+    );
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["tell's token writes more than issues"]
+    );
+    let planted = workflow.replace("scripts/vulnhunter.py tell ", "true ");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["tell doesn't say why a fix opened no pull request"]
+    );
+    let planted = workflow.replace("\n  tell:\n", "\n  told:\n");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["tells no issue why its fix opened no pull request"]
     );
     let planted = workflow.replacen(
         "      - name: Say how Claude's run went\n        if: always() && steps.claude.outcome != 'skipped'\n        env:\n          EXECUTION_FILE",

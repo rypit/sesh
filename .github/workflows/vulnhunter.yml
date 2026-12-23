@@ -4,9 +4,11 @@ name: vulnhunter
 # Claude. ADR 0075, specs/077.
 #
 # Each run files each new finding as a public issue labelled `security`
-# and `vulnhunter` and tries the small fixes, each as a pull request
-# labelled `security-autofix` that merges only on the owner's approval
-# (security-fix-merge.yml).
+# and `vulnhunter` and tries a fix for each, and for each finding found
+# again whose issue has had none: a fix that is small and inside sesh's
+# code becomes a pull request labelled `security-autofix` that merges
+# only on the owner's approval (security-fix-merge.yml), and where none
+# opens the issue is told why (ADR 0075 d14).
 #
 # When the owner sets the repository variable VULNHUNTER_PUBLISH to
 # `false` (while a private report is open, say), every run is a dry run:
@@ -42,9 +44,9 @@ on:
   workflow_dispatch:
     inputs:
       max_fixes:
-        description: Small fixes to try at most
+        description: Fixes to try at most
         type: number
-        default: 3
+        default: 10
 
 permissions: {}
 
@@ -255,7 +257,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          MAX_FIXES: ${{ inputs.max_fixes || 3 }}
+          MAX_FIXES: ${{ inputs.max_fixes || 10 }}
         run: |
           set -euo pipefail
           python3 -I scripts/vulnhunter.py file --max-fixes "$MAX_FIXES" \
@@ -275,6 +277,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # Every finding is tried, a few at a time: each is a Claude session
+      # on the owner's plan or workspace.
+      max-parallel: 3
       matrix:
         issue: ${{ fromJSON(needs.file.outputs.fixes) }}
     permissions:
@@ -421,3 +426,34 @@ jobs:
             -f 'labels[]=security' -f 'labels[]=vulnhunter' -f 'labels[]=security-autofix' >/dev/null
           gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f ref="$branch"
           echo "#$ISSUE: pull request #$number" >> "$GITHUB_STEP_SUMMARY"
+
+  # Says on each finding's issue why its fix opened no pull request, and
+  # labels one whose fix is left for a person so that it isn't tried
+  # again (ADR 0075 d14). No model runs here, only scripts/vulnhunter.py
+  # from main: what Claude or a refused patch said is shown cut and made
+  # safe, as a finding's text is. Its token writes issues and nothing
+  # else.
+  tell:
+    needs: [file, fix, pr]
+    if: ${{ !cancelled() && vars.VULNHUNTER_PUBLISH != 'false' && needs.file.outputs.fixes != '' && needs.file.outputs.fixes != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # the script, and which fix branches exist
+      issues: write # the comment and the label
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: vulnhunter-fix-*
+          path: ${{ runner.temp }}/fixes
+      - name: Say why a fix opened no pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FIXES: ${{ needs.file.outputs.fixes }}
+        run: python3 -I scripts/vulnhunter.py tell --fixes "$FIXES" --dir "$RUNNER_TEMP/fixes"
