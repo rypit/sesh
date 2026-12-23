@@ -1669,10 +1669,34 @@ fn vulnhunter_keeps_its_findings_private_when_publishing_is_off() {
 /// Dependabot merge (ADR 0074) it runs no code from a pull request and
 /// merges only the commit CI tested, then starts main's `ci`; and it
 /// merges only a VulnHunter fix, labelled for it, that the repository's
-/// owner approved at that very commit.
+/// owner approved at that very commit. Its token may write issues, and
+/// nothing past what the merge needs: GitHub closes the issue a fix names
+/// (`Fixes #N`) only when whoever merges it may close an issue, and says
+/// nothing when it may not (#249 stayed open after #258 merged).
 fn security_merge_breaks(workflow: &str) -> Vec<&'static str> {
     let has = |s: &str| workflow.contains(s);
     let mut found = vec![];
+    let merge = jobs(workflow)
+        .into_iter()
+        .find(|(name, _)| name == "merge")
+        .map(|(_, job)| job)
+        .unwrap_or_default();
+    if !granted(&merge).contains(&"issues: write") {
+        found.push("can't close the issue a fix names");
+    }
+    if !has("\npermissions: {}\n")
+        || granted(&merge)
+            != [
+                "actions: write",
+                "checks: read",
+                "contents: write",
+                "issues: write",
+                "pull-requests: write",
+                "statuses: read",
+            ]
+    {
+        found.push("gives its token something else than the merge needs");
+    }
     if has("actions/checkout") || has("git clone") || has("git fetch") {
         found.push("checks code out");
     }
@@ -1721,6 +1745,19 @@ fn a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested() {
     assert_eq!(
         security_merge_breaks(&planted),
         vec!["merges without naming the tested commit"]
+    );
+    let planted = workflow.replace("      issues: write # close the issue a fix names\n", "");
+    assert_eq!(
+        security_merge_breaks(&planted),
+        vec![
+            "can't close the issue a fix names",
+            "gives its token something else than the merge needs"
+        ]
+    );
+    let planted = workflow.replace("      checks: read\n", "      checks: write\n");
+    assert_eq!(
+        security_merge_breaks(&planted),
+        vec!["gives its token something else than the merge needs"]
     );
 
     // The review signal only says a review happened: it holds no token,
