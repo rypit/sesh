@@ -331,6 +331,7 @@ async fn main() -> anyhow::Result<()> {
             )),
             blobs: Arc::new(sesh_gateway::core::blobs::Blobs::mounted(&folders_dir)),
             folders: Arc::new(sesh_gateway::core::folders::Folders::mounted(&folders_dir)),
+            names: webui.clone(),
         }),
     );
     let runtimes = Arc::new(Runtimes::new(&s.browser.chat_upstream, keys.clone()));

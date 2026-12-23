@@ -446,6 +446,7 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
                     path: &file::path(&p.slug),
                     from: None,
                     text: &p.text,
+                    topic: None,
                 }],
             )
             .await?;
@@ -568,6 +569,7 @@ pub fn edit<'a>(cx: &'a mut Cx<'_>, a: Edit) -> Run<'a> {
                     path: &e.path,
                     from: Some(&e.schedule.version),
                     text: &e.text,
+                    topic: None,
                 }],
             )
             .await?;

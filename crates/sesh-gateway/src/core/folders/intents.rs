@@ -116,7 +116,7 @@ pub async fn recover_owner(
                 .await?;
             for r in &items {
                 let rel: String = data::col(r, "ref")?;
-                if super::paths::digest(&format!("{top}/{rel}")) == digest {
+                if super::paths::digest(&super::paths::path_of(&top, &rel)) == digest {
                     let _ = super::super::index::Index::new(
                         k,
                         f,
@@ -137,7 +137,7 @@ pub async fn recover_owner(
                 &[&owner, &digest, v, &now],
             )
             .await?;
-            if let Some(rel) = path.strip_prefix(&format!("{top}/")) {
+            if let Some(rel) = super::paths::reference_of(&top, path) {
                 let text = match k.seams.folders.volume(&owner) {
                     Ok(vol) => {
                         let v = (*v).clone();
@@ -156,7 +156,7 @@ pub async fn recover_owner(
                         now,
                         Arc::new(AtomicBool::new(false)),
                         &top,
-                        rel,
+                        &rel,
                         &String::from_utf8_lossy(&t),
                     )
                     .await;

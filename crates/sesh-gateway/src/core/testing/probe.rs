@@ -622,10 +622,19 @@ pub(crate) static PROBE: Feature = Feature {
     searches: Searches::Own,
     files: Some(&FILES),
     shelf: false,
-    folders: &[crate::core::declare::FolderDecl {
-        top: "notes",
-        kind: Some("note"),
-    }],
+    folders: &[
+        crate::core::declare::FolderDecl {
+            top: "notes",
+            kind: Some("note"),
+            topics: true,
+        },
+        // A top folder that is in no topic.
+        crate::core::declare::FolderDecl {
+            top: "drafts",
+            kind: None,
+            topics: false,
+        },
+    ],
     deferred: &[Deferred {
         kind: "mark",
         at_most: 2,
@@ -1081,6 +1090,15 @@ pub(crate) struct FileArgs {
     body: String,
     #[serde(default)]
     fail: bool,
+    /// The topic whose folder it is in; none is the person's own.
+    #[schemars(length(min = 1, max = 64))]
+    topic: Option<String>,
+    /// The top folder, `notes` unless said.
+    #[schemars(length(min = 1, max = 64))]
+    top: Option<String>,
+    /// A second new file of the person's own, written in the same change.
+    #[schemars(length(min = 1, max = 200))]
+    also: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1088,6 +1106,9 @@ pub(crate) struct FileArgs {
 pub(crate) struct FilePath {
     #[schemars(length(min = 1, max = 200))]
     path: String,
+    /// The topic whose folder it is in; none is the person's own.
+    #[schemars(length(min = 1, max = 64))]
+    topic: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1103,18 +1124,24 @@ pub(crate) struct ForgetArgs {
 
 fn file<'a>(cx: &'a mut Cx<'_>, args: FileArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let v = cx
-            .folder()
-            .write(
-                "edit",
-                &[crate::core::folders::Write {
-                    top: "notes",
-                    path: &args.path,
-                    from: args.from.as_deref(),
-                    text: &args.body,
-                }],
-            )
-            .await?;
+        let top = args.top.as_deref().unwrap_or("notes");
+        let mut writes = vec![crate::core::folders::Write {
+            top,
+            path: &args.path,
+            from: args.from.as_deref(),
+            text: &args.body,
+            topic: args.topic.as_deref(),
+        }];
+        if let Some(also) = &args.also {
+            writes.push(crate::core::folders::Write {
+                top,
+                path: also,
+                from: None,
+                text: &args.body,
+                topic: None,
+            });
+        }
+        let v = cx.folder().write("edit", &writes).await?;
         if args.fail {
             return Err(Refusal::Invalid(Words::new("Refused after the write.")));
         }
@@ -1124,11 +1151,15 @@ fn file<'a>(cx: &'a mut Cx<'_>, args: FileArgs) -> BoxFuture<'a, Result<Outcome,
 
 fn read_file<'a>(cx: &'a mut Cx<'_>, args: FilePath) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let fo = cx.folder();
+        let fo = match &args.topic {
+            Some(t) => cx.folder().within(t)?,
+            None => cx.folder(),
+        };
         let t = fo.read("notes", &args.path).await?;
         let list = fo.list("notes").await?;
         let versions = fo.versions("notes", &args.path).await?;
         Ok(Outcome::result(json!({
+            "topics": cx.folder().topics().await?,
             "text": t.as_ref().map(|t| t.text.clone()),
             "version": t.map(|t| t.version),
             "files": list.iter().map(|l| json!([l.path, l.at])).collect::<Vec<_>>(),

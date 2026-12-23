@@ -501,3 +501,140 @@ async fn a_kept_version_is_read_only_by_the_feature_that_wrote_it_under_that_fol
         .to_string();
     assert_eq!(kept("ana", m).await, Value::Null);
 }
+
+// -- Topics (specs/108 US8, plan D15) -------------------------------------------
+
+#[tokio::test]
+async fn a_topics_file_is_under_its_folder_with_its_own_versions() {
+    let w = w().await;
+    // The same path, in the person's own folder and in two topics: three
+    // files, each with its own text, version, record and index entry.
+    for (topic, body) in [
+        (None, "The person's own.\n"),
+        (Some("rentals"), "Elm Street.\n"),
+        (Some("boats"), "The skiff.\n"),
+    ] {
+        let mut args = json!({"path": "list.md", "body": body});
+        if let Some(t) = topic {
+            args["topic"] = json!(t);
+        }
+        act(&w, "ana", "file", args).await.unwrap();
+    }
+    assert_eq!(
+        w.in_folder("ana", "notes/list.md").as_deref(),
+        Some("The person's own.\n")
+    );
+    assert_eq!(
+        w.in_folder("ana", "topics/rentals/notes/list.md")
+            .as_deref(),
+        Some("Elm Street.\n")
+    );
+    let r = act(
+        &w,
+        "ana",
+        "read_file",
+        json!({"path": "list.md", "topic": "boats"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["text"], "The skiff.\n");
+    assert_eq!(r["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(r["files"].as_array().unwrap().len(), 1);
+    assert_eq!(r["topics"], json!(["boats", "rentals"]));
+    // The person's own listing holds no topic's file.
+    let own = act(&w, "ana", "read_file", json!({"path": "list.md"}))
+        .await
+        .unwrap();
+    assert_eq!(own["text"], "The person's own.\n");
+    assert_eq!(own["files"].as_array().unwrap().len(), 1);
+    let refs: Vec<String> =
+        w.db.admin_rows(
+            "SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note' ORDER BY ref",
+        )
+        .await
+        .iter()
+        .map(|r| r.get("ref"))
+        .collect();
+    assert_eq!(
+        refs,
+        vec!["list.md", "topics/boats/list.md", "topics/rentals/list.md"]
+    );
+    // Another person has no such topic.
+    let ben = act(
+        &w,
+        "ben",
+        "read_file",
+        json!({"path": "list.md", "topic": "boats"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ben["text"], Value::Null);
+    assert_eq!(ben["topics"], json!([]));
+}
+
+#[tokio::test]
+async fn a_topics_slug_and_folder_are_checked_before_the_disk() {
+    let w = w().await;
+    for topic in ["Rentals", "a/b", "..", "", "x y", &"a".repeat(41)] {
+        let r = act(
+            &w,
+            "ana",
+            "file",
+            json!({"path": "a.md", "body": "x\n", "topic": topic}),
+        )
+        .await;
+        assert!(r.is_err(), "{topic:?} named a topic");
+    }
+    // A top folder that isn't declared for topics has none.
+    let r = act(
+        &w,
+        "ana",
+        "file",
+        json!({"path": "a.md", "body": "x\n", "topic": "rentals", "top": "drafts"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(r.message, "That folder isn't one a topic has.");
+    act(
+        &w,
+        "ana",
+        "file",
+        json!({"path": "a.md", "body": "x\n", "top": "drafts"}),
+    )
+    .await
+    .unwrap();
+    // `topics` is no folder of a top folder's own: its files would read
+    // as a topic's where a reference is all there is.
+    let r = act(
+        &w,
+        "ana",
+        "file",
+        json!({"path": "topics/rentals/a.md", "body": "x\n"}),
+    )
+    .await;
+    assert!(r.is_err());
+    assert_eq!(changes(&w).await.len(), 1, "only the draft was written");
+}
+
+#[tokio::test]
+async fn one_change_can_write_the_persons_file_and_a_topics() {
+    let w = w().await;
+    act(
+        &w,
+        "ana",
+        "file",
+        json!({"path": "deals.md", "body": "Elm Street.\n", "topic": "rentals", "also": "moved.md"}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        w.in_folder("ana", "topics/rentals/notes/deals.md")
+            .is_some()
+    );
+    assert!(w.in_folder("ana", "notes/moved.md").is_some());
+    // One commit, two records.
+    let one = w.commit_of("ana", "notes/moved.md");
+    assert!(one.is_some());
+    assert_eq!(one, w.commit_of("ana", "topics/rentals/notes/deals.md"));
+    assert_eq!(changes(&w).await.len(), 2);
+}

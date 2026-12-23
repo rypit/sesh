@@ -596,6 +596,11 @@ async fn chat(
         run: started.run,
         done: false,
     };
+    // The chat's name is its topic (specs/108 US8): set before any hook
+    // reads the run.
+    if let Some(chat) = chat.as_deref() {
+        k.topic_of_chat(&started.owner, chat).await;
+    }
     // The addresses the person wrote pass (specs/090 FR-003).
     links::note_person(&k, started.run, &body);
     let identity = sesh_core::identity::block(&record, &user, sesh_core::identity::Kind::Chat);

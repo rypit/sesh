@@ -23,6 +23,7 @@
 
 mod actions;
 mod cards;
+mod place;
 #[cfg(test)]
 mod tests;
 
@@ -368,6 +369,7 @@ forget a line. Returns what the card shows.",
     folders: &[FolderDecl {
         top: TOP,
         kind: Some(KIND),
+        topics: true,
     }],
     deferred: &[],
     runs: None,

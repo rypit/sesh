@@ -403,7 +403,7 @@ pub struct Cx<'a> {
     pub owner: &'a Owner,
     pub actor: &'a Actor,
     pub now: i64,                // the kernel's clock when it began
-    pub run: Option<RunOf>,      // an agent's call's or a hook's run: id and kind
+    pub run: Option<RunOf>,      // an agent's call's or a hook's run: id and kind; its chat and that chat's topic (specs/108 US8)
     pub agent: Option<AgentOf>,  // the calling agent, a hook's run's, or the one a card was put up for: id, display name
     pub rows: Rows<'a>,          // the transaction, bound to the owner (§5)
     pub settings: Section<'a>,   // its own declared settings only

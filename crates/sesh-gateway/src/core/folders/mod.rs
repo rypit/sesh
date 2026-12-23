@@ -49,6 +49,9 @@ const STALE: Words = Words::new(
 const EXISTS: Words = Words::new("There is a file of that name already; nothing was changed.");
 const UNDECLARED: Words = Words::new("That folder isn't one this can reach.");
 const NOT_THERE: Words = Words::new("The file doesn't say that; nothing was forgotten.");
+const NO_TOPICS: Words = Words::new("That folder isn't one a topic has.");
+const BAD_TOPIC: Words =
+    Words::new("A topic's name is lower-case letters, digits and '-', at most 40.");
 
 /// `text` taken out of `t`: a whole line with its line end first, then
 /// anywhere else it stands.
@@ -178,6 +181,11 @@ pub struct Write<'b> {
     pub path: &'b str,
     pub from: Option<&'b str>,
     pub text: &'b str,
+    /// The topic whose folder it is in (`topics/<slug>/<top>/…`); `None`
+    /// is the handle's own place: the person's top folder, or the topic
+    /// of [`Folder::within`]. So one change can write the person's file
+    /// and a topic's.
+    pub topic: Option<&'b str>,
 }
 
 /// The core's handle on a person's folder, for one feature's action.
@@ -190,6 +198,8 @@ pub struct Folder<'a> {
     rows: Rows<'a>,
     now: i64,
     added: Arc<AtomicBool>,
+    /// The topic this handle is in (`topics/<slug>/`), if it is in one.
+    topic: Option<String>,
 }
 
 /// Who and where a change is made, as a version and a commit say it.
@@ -238,20 +248,68 @@ impl<'a> Folder<'a> {
             rows,
             now,
             added,
+            topic: None,
+        }
+    }
+
+    /// This handle in topic `slug`: the same top folders, under
+    /// `topics/<slug>/` (specs/108 FR-072). Only a top folder declared
+    /// for topics is reached there.
+    pub fn within(mut self, slug: &str) -> Result<Self, Refusal> {
+        if !paths::topic_ok(slug) {
+            return Err(Refusal::Invalid(BAD_TOPIC));
+        }
+        self.topic = Some(slug.to_string());
+        Ok(self)
+    }
+
+    /// The topics that hold a file of this feature's, by name.
+    pub async fn topics(&self) -> Result<Vec<String>, Refusal> {
+        let files = on_repo(self.volume()?, |r| r.files())
+            .await
+            .map_err(git_refusal)?;
+        let mut out: Vec<String> = files
+            .keys()
+            .filter_map(|p| {
+                let (slug, rest) = paths::split_topic(p)?;
+                let top = rest.split_once('/')?.0;
+                self.f
+                    .folders
+                    .iter()
+                    .any(|d| d.topics && d.top == top)
+                    .then(|| slug.to_string())
+            })
+            .collect();
+        out.dedup();
+        Ok(out)
+    }
+
+    fn decl_in(&self, topic: Option<&str>, top: &str) -> Result<&'static FolderDecl, Refusal> {
+        let d = self
+            .f
+            .folders
+            .iter()
+            .find(|d| d.top == top)
+            .ok_or(Refusal::Invalid(UNDECLARED))?;
+        match topic {
+            Some(_) if !d.topics => Err(Refusal::Invalid(NO_TOPICS)),
+            Some(s) if !paths::topic_ok(s) => Err(Refusal::Invalid(BAD_TOPIC)),
+            _ => Ok(d),
         }
     }
 
     fn decl(&self, top: &str) -> Result<&'static FolderDecl, Refusal> {
-        self.f
-            .folders
-            .iter()
-            .find(|d| d.top == top)
-            .ok_or(Refusal::Invalid(UNDECLARED))
+        self.decl_in(self.topic.as_deref(), top)
+    }
+
+    fn path_in(&self, topic: Option<&str>, top: &str, rel: &str) -> Result<String, Refusal> {
+        self.decl_in(topic, top)?;
+        let p = paths::check(top, rel).map_err(|e| Refusal::Invalid(Words::new(e.words())))?;
+        Ok(paths::placed(topic, &p))
     }
 
     fn path(&self, top: &str, rel: &str) -> Result<String, Refusal> {
-        self.decl(top)?;
-        paths::check(top, rel).map_err(|e| Refusal::Invalid(Words::new(e.words())))
+        self.path_in(self.topic.as_deref(), top, rel)
     }
 
     fn volume(&self) -> Result<PathBuf, Refusal> {
@@ -273,7 +331,7 @@ impl<'a> Folder<'a> {
     /// Every file under `top`, newest change first.
     pub async fn list(&self, top: &str) -> Result<Vec<Listed>, Refusal> {
         self.decl(top)?;
-        let prefix = format!("{top}/");
+        let prefix = paths::placed(self.topic.as_deref(), &format!("{top}/"));
         let files = on_repo(self.volume()?, |r| r.files())
             .await
             .map_err(git_refusal)?;
@@ -368,7 +426,8 @@ impl<'a> Folder<'a> {
     pub async fn write(&self, action: &str, writes: &[Write<'_>]) -> Result<Vec<String>, Refusal> {
         let mut paths_ = vec![];
         for w in writes {
-            paths_.push((self.path(w.top, w.path)?, w));
+            let topic = w.topic.or(self.topic.as_deref());
+            paths_.push((self.path_in(topic, w.top, w.path)?, w));
         }
         let volume = self.volume()?;
         let lock = self.k.seams.folders.lock(self.owner.as_str());
@@ -434,7 +493,9 @@ impl<'a> Folder<'a> {
         let mut versions = vec![];
         for ((p, w), (_, v)) in paths_.iter().zip(&written) {
             self.noted(p, v).await?;
-            self.indexed(w.top, w.path, w.text).await?;
+            let topic = w.topic.or(self.topic.as_deref());
+            self.indexed(w.top, &paths::reference(topic, w.path), w.text)
+                .await?;
             versions.push(v.clone());
         }
         Ok(versions)
@@ -498,7 +559,7 @@ impl<'a> Folder<'a> {
                 self.added.clone(),
                 None,
             )
-            .remove(kind, rel)
+            .remove(kind, &paths::reference(self.topic.as_deref(), rel))
             .await?;
         }
         Ok(true)
@@ -553,7 +614,8 @@ impl<'a> Folder<'a> {
         Ok(())
     }
 
-    /// Puts `rel` in the index under its folder's kind, if it has one.
+    /// Puts the file with reference `rel` ([`paths::reference`]) in the
+    /// index under its folder's kind, if it has one.
     async fn indexed(&self, top: &str, rel: &str, text: &str) -> Result<(), Refusal> {
         put_index(
             self.k,
@@ -598,6 +660,7 @@ impl<'a> Folder<'a> {
                     path: rel,
                     from: Some(version),
                     text: &after,
+                    topic: None,
                 }],
             )
             .await?;
@@ -615,6 +678,8 @@ async fn put_index(
     now: i64,
     added: Arc<AtomicBool>,
     top: &str,
+    // The file's reference: its path under the top folder, its topic
+    // first if it is in one.
     rel: &str,
     text: &str,
 ) -> Result<(), Refusal> {
@@ -635,6 +700,128 @@ async fn put_index(
             ttl: None,
         })
         .await
+}
+
+/// Renames topic `old`'s folder to `new` in `owner`'s folder as one
+/// change (specs/108 FR-076, research R14): every file of a top folder
+/// declared for topics at its new path, with the same version, and
+/// nothing left at the old. Recorded before the disk, a file leaving and
+/// a file arriving; then settled, each file's versions and its index
+/// reference following. `false`, with nothing changed, when the old
+/// folder holds no file or the new one holds any.
+pub(in crate::core) async fn rename_topic(
+    k: &Kernel,
+    owner: &Owner,
+    old: &str,
+    new: &str,
+) -> Result<bool, Refusal> {
+    if !paths::topic_ok(old) || !paths::topic_ok(new) || old == new {
+        return Ok(false);
+    }
+    let volume = k.seams.folders.volume(owner.as_str())?;
+    let lock = k.seams.folders.lock(owner.as_str());
+    let _held = lock.lock().await;
+    let (tip, files) = on_repo(volume.clone(), |r| Ok((r.tip()?, r.files()?)))
+        .await
+        .map_err(git_refusal)?;
+    let (from, to) = (paths::topic_root(old), paths::topic_root(new));
+    if files.keys().any(|p| p.starts_with(&to)) {
+        return Ok(false);
+    }
+    // Each file of a top folder some feature declares for topics.
+    let declared = |top: &str| {
+        k.registry
+            .iter()
+            .find(|f| f.folders.iter().any(|d| d.topics && d.top == top))
+            .map(|f| f.id)
+    };
+    let mut moves: Vec<(String, String)> = vec![];
+    let mut planned = vec![];
+    for (p, v) in &files {
+        let Some(rest) = p.strip_prefix(&from) else {
+            continue;
+        };
+        let Some((top, feature)) = rest
+            .split_once('/')
+            .and_then(|(top, _)| declared(top).map(|f| (top, f)))
+        else {
+            continue;
+        };
+        let n = format!("{to}{rest}");
+        for (path, was, is) in [(p, Some(v), None), (&n, None, Some(v))] {
+            planned.push(intents::Planned {
+                feature: feature.to_string(),
+                top: top.to_string(),
+                digest: paths::digest(path),
+                from: was.cloned(),
+                to: is.cloned(),
+                action: "rename".to_string(),
+            });
+        }
+        moves.push((p.clone(), n));
+    }
+    if moves.is_empty() {
+        return Ok(false);
+    }
+    let now = k.now();
+    let ids = k
+        .in_tx(owner, |rows| {
+            Box::pin(async move { intents::start(&rows, &planned, now).await })
+        })
+        .await
+        .map_err(Refusal::Data)?;
+    let pairs = moves.clone();
+    let done = on_repo(volume, move |r| {
+        r.rename(tip.as_deref(), &pairs, "rename by sesh in core", now)
+    })
+    .await;
+    if let Err(e) = done {
+        let ids2 = ids.clone();
+        let _ = k
+            .in_tx(owner, |rows| {
+                Box::pin(async move { intents::fail(&rows, &ids2, now).await })
+            })
+            .await;
+        return Err(git_refusal(e));
+    }
+    let kinds: Vec<&'static str> = k
+        .registry
+        .iter()
+        .flat_map(|f| f.folders.iter())
+        .filter(|d| d.topics)
+        .filter_map(|d| d.kind)
+        .collect();
+    k.in_tx(owner, |rows| {
+        Box::pin(async move {
+            intents::settle(&rows, &ids, now).await?;
+            for (p, n) in &moves {
+                rows.execute(
+                    "UPDATE folder_versions SET path_digest = $2 WHERE path_digest = $1",
+                    &[&paths::digest(p), &paths::digest(n)],
+                )
+                .await?;
+            }
+            for kind in &kinds {
+                // Nothing is at the new folder, so nothing of it is
+                // rightly in the index; then each item follows its file.
+                rows.execute(
+                    "DELETE FROM index_items WHERE kind = $1 AND starts_with(ref, $2)",
+                    &[kind, &to],
+                )
+                .await?;
+                rows.execute(
+                    "UPDATE index_items SET ref = $3 || substr(ref, char_length($2) + 1) \
+                     WHERE kind = $1 AND starts_with(ref, $2)",
+                    &[kind, &from, &to],
+                )
+                .await?;
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(Refusal::Data)?;
+    Ok(true)
 }
 
 /// At start: each change still started is finished, if the folder holds

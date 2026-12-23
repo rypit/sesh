@@ -138,6 +138,9 @@ pub struct Run {
     pub feature: Option<String>,
     /// Where its result goes, or the chat it is in.
     pub chat: Option<String>,
+    /// That chat's topic, as last kept (specs/108 FR-071): read beside
+    /// the row, never stored on it.
+    pub topic: Option<String>,
     pub follows: Option<RunId>,
     pub state: RunState,
     pub why: Option<Why>,
@@ -161,7 +164,8 @@ impl Run {
 
 pub(in crate::core) const RUN_COLS: &str = "id, owner, agent, started_by, source_kind, source, \
      feature, chat, ask, follows, state, end_state, waiting_on, why, queued_at, started_at, \
-     ended_at, post, posted_at";
+     ended_at, post, posted_at, \
+     (SELECT t.slug FROM chat_topics t WHERE t.owner = runs.owner AND t.chat = runs.chat) AS topic";
 
 impl FromRow for Run {
     fn from_row(r: &Row) -> Result<Self, Error> {
@@ -189,6 +193,7 @@ impl FromRow for Run {
             source,
             feature: data::col(r, "feature")?,
             chat,
+            topic: data::col(r, "topic")?,
             follows: data::col::<Option<i64>>(r, "follows")?.map(RunId),
             state: match (state.as_str(), end_state.as_deref()) {
                 ("queued", _) => RunState::Queued,

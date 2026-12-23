@@ -46,8 +46,10 @@ looked up through one function the gateway's login may call
 action then runs in a transaction for the folder's owner, as every
 transaction is for one owner (core/data.rs), with the actor recorded.
 
-## In the picker
+## In the grantee's chats
 
-A shared topic appears in the grantee's agent's model list as
-`<agent alias>.shared.<owner digest>.<slug>`, named "<topic> (<owner's
-name>)". The relay checks the grant on every turn.
+To settle with pull request 4. Was: a shared topic as an entry in the
+grantee's agent's model list. Topics are a chat's name since pull
+request 3b (contracts/topics.md), so no topic is a picker entry; a
+grantee's chat of the same name is one way, a card another. Whichever
+it is, the relay checks the grant on every turn.

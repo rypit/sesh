@@ -149,7 +149,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and keeps `agent-main`, which has no tools, usable by everyone for Open WebUI's own tasks but hidden from every model list and default (specs/052); the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; the admin account is named by `sesh init` (`WEBUI_ADMIN_NAME`, specs/052) and is no one's: nobody can be linked to it, and `sesh doctor`'s `webui-admin` fails while a person's account is an admin (ADR 0067); its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
+| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and keeps `agent-main`, which has no tools, usable by everyone for Open WebUI's own tasks but hidden from every model list and default (specs/052); the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; the admin account is named by `sesh init` (`WEBUI_ADMIN_NAME`, specs/052) and is no one's: nobody can be linked to it, and `sesh doctor`'s `webui-admin` fails while a person's account is an admin (ADR 0067); its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029), and read a chat's name with that key: a chat's name is its topic (ADR 0104 d12) |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
 | Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in a workerd executor for each agent granted scripts | Container | Token per agent; MCP over Streamable HTTP, one tool per action; a granted agent's scripts run in its own untrusted workerd executor container, with no network or secrets (ADR 0044); see The gateway: a core and features (**build**) |
@@ -667,12 +667,27 @@ Each store has one job:
   search's hits for the message and the names of the memory files
   (newest change first), in that order, cut from the end within
   4,000 characters. Nothing outside `memory/` is loaded as memory.
+- **A chat's name is its topic** (ADR 0104 d12 to d14; the owner,
+  2026-12-22). At the start of each turn of a stored chat the relay
+  asks `core/topics.rs` which topic the chat is in. It reads the
+  chat's name from Open WebUI with the person's own key
+  (`core/seams/webui.rs`), makes it a lower-case slug and keeps only
+  that (`chat_topics`); the topic's notes are `topics/<slug>/memory/`
+  in the person's folder. In a memory path `topic/` is the chat's
+  topic and `topics/<slug>/` a topic by name. Before a turn the chat's
+  topic loads beside the person's own memory, never another topic's;
+  a search finds every topic's file under its full path. When the
+  person renames a chat, its folder is renamed with it as one change
+  (the same versions, the index following), as long as no other chat
+  still has the old name. A chat Open WebUI hasn't named yet has no
+  topic. Skills, schedules and uploads are the person's own in every
+  chat.
 - **Every change is shown**: the relay adds a note to a reply in which
   memory changed (counts and the agent's display name, no text); its
   button opens the person's memory card in its place (ADR 0040).
 - **The person's card and page** (`features/memory/cards.rs`): every
-  memory file, with who changed it last and its versions; they correct
-  or forget a line. Each change is audited first, never with a path or
+  memory file, the topics' after the person's own, with who changed it
+  last and its versions; they correct or forget a line. Each change is audited first, never with a path or
   text.
 - `sesh memory <action> <owner>` lists, reads and re-indexes an
   owner's memory files and prints a link to their page.

@@ -137,6 +137,35 @@ impl State_ {
         c.current = Some(id);
     }
 
+    /// Makes a chat of `user`'s that Open WebUI has named `title`: one
+    /// message of theirs and its reply.
+    pub fn named_chat(&mut self, user: &str, id: &str, title: &str) {
+        let mut messages = Map::new();
+        messages.insert(
+            "m0".into(),
+            json!({"id": "m0", "parentId": null, "childrenIds": ["m1"], "role": "user", "content": "hello"}),
+        );
+        messages.insert(
+            "m1".into(),
+            json!({"id": "m1", "parentId": "m0", "childrenIds": [], "role": "assistant", "content": "Hello."}),
+        );
+        self.chats.insert(
+            id.into(),
+            Chat {
+                user: user.into(),
+                title: title.into(),
+                pinned: false,
+                current: Some("m1".into()),
+                messages,
+            },
+        );
+    }
+
+    /// The person renames chat `id`.
+    pub fn rename(&mut self, id: &str, title: &str) {
+        self.chats.get_mut(id).expect("a chat").title = title.into();
+    }
+
     /// Makes a chat of `user`'s with one message of theirs.
     pub fn new_chat(&mut self, user: &str, id: &str) {
         let mut messages = Map::new();
@@ -371,7 +400,8 @@ pub async fn serve(st: St) -> String {
                 let s = st.lock().unwrap();
                 let Some(user) = who(&s, &h) else { return no() };
                 match s.chats.get(&id) {
-                    Some(c) if c.user == user => Json(json!({"id": id, "chat": {"history": {
+                    Some(c) if c.user == user => Json(json!({"id": id, "title": c.title,
+                        "chat": {"title": c.title, "history": {
                         "currentId": c.current, "messages": c.messages}}}))
                     .into_response(),
                     _ => no(),

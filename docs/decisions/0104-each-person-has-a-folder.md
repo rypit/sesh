@@ -8,8 +8,10 @@
   ADR 0102 (a file's bytes are kept in the person's folder, under
   `files/`, outside its history), ADR 0029 (what a schedule does and
   when is a file the person approved, its times a systemd calendar
-  line; an agent may change it with the person's yes) and ADR 0089 (a
-  saved plan is a skill, a file in the person's folder)
+  line; an agent may change it with the person's yes), ADR 0089 (a
+  saved plan is a skill, a file in the person's folder) and, with
+  decision 12, what ADR 0029 lets the gateway read from Open WebUI (a
+  chat's name, beside ids and `pinned`)
 
 ## Context
 
@@ -123,6 +125,44 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
     operator's shortest interval (`min_minutes`) is the shortest gap
     between a line's next times, checked when it is written.
 
+12. **A chat's name in Open WebUI is its topic.** The owner,
+    2026-12-22: "We use openwebuis chat names. If a user renames the
+    chat, the directory we maintain is also renamed to match. Directory
+    names are lower case slug versions of the chat title". A topic is a
+    folder `topics/<slug>/` in the person's folder, the slug made by
+    the core from the chat's name. At the start of each turn of a
+    stored chat the relay asks `core/topics.rs` which topic the chat is
+    in; it asks Open WebUI for the name through `core/seams/webui.rs`
+    (still the one module that reaches Open WebUI), with the person's
+    own key, so the chat id the relay was given, which is only a hint,
+    can name nothing of anyone else's. This is one thing more the
+    gateway reads from Open WebUI: a chat's `title`, and whether the
+    chat has a reply yet (Open WebUI names a chat after its first one).
+    Of the name only the slug is kept (`chat_topics`: owner, chat,
+    slug): the name is a model's or a person's words, so it is never
+    stored, shown on a card, logged, audited or read as an instruction
+    (constitution VI). Nothing is made, asked or picked to have a
+    topic; there is no topic feature and no tool. Was proposed, and not
+    chosen: an entry in the model picker for each topic.
+13. **A topic holds memory, reached by the path.** A top folder is
+    declared to live in topics too (`FolderDecl::topics`; memory's
+    is), and `cx.folder().within(slug)` is the folder handle there. In
+    a memory path `topic/` is the chat's topic, `topics/<slug>/` a
+    topic by name, and a plain path the person's own: no argument and
+    no tool was added. Before a turn only the person's own memory and
+    the chat's topic load; an agent changes only those two; a search
+    finds every topic's file under its full path, where any chat may
+    read it. Skills, schedules and uploads stay the person's own in
+    every chat.
+14. **A rename is one change, made only while one chat has the name.**
+    When a chat's name makes another slug, the chat moves. Its folder
+    is renamed with it (every file at its new path in one commit, the
+    same versions, their records and index references following,
+    recorded before the disk and recovered at start like any change)
+    only if no other chat still has the old name, asked of Open WebUI
+    then, and the new folder holds no file. A folder outlives its
+    chats; nothing removes a topic yet.
+
 ## Consequences
 
 - Adding a person recreates the gateway (`sesh up`), seconds of
@@ -143,6 +183,13 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
   hand pauses it: the card says to put it back or set it up again.
 - `oncalendar` is one more crate in the trusted plane (pure Rust, over
   `jiff`, which the gateway already used).
+- Every chat's turn now starts with one more read of the chat from
+  Open WebUI, bounded at 3 seconds; when it fails, the chat keeps the
+  topic it had. The read is proven against the real Open WebUI only by
+  the household stack's step.
+- With every chat a topic, chats of one name share notes, and a chat
+  Open WebUI named by itself has a folder nobody chose the name of. A
+  topic is cheap: a folder that exists once a file is in it.
 - Two more tools are listed (`job_skill`, `job_edit`) and one more for
   schedules (`schedule_edit`); their words and the ones beside them
   were shortened so the whole list still fits its bound.

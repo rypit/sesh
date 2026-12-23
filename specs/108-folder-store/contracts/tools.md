@@ -1,7 +1,11 @@
 # Contract: memory's actions
 
 Written by `specs/047-shorter-tool-list/contracts/tool-words.md`.
-Every path is relative to `memory/` (contracts/folder.md).
+Every path is relative to `memory/` (contracts/folder.md), or names a
+topic's memory: `topic/<path>` for the chat's topic,
+`topics/<slug>/<path>` for a topic by name (contracts/topics.md). An
+agent changes only the person's own memory and its chat's topic, and
+there is no `profile.md` in a topic.
 
 | Action | Surfaces | Does | Asks |
 | --- | --- | --- | --- |
@@ -37,6 +41,19 @@ people/dad.md, people/mom.md, rentals.md, ...
 
 The file names are made by the core from the folder, most recently
 changed first; nobody keeps them.
+
+In a chat with a topic (contracts/topics.md), recall covers the topic's
+memory and the person's own, a topic's hit under `topic/`, and the
+topic comes before the person's file names:
+
+```text
+## This chat's topic: rentals
+What is only about this topic is saved under topic/ (topic/<name>.md); anything about the person stays in their own files.
+topic/deals.md, topic/offers.md
+```
+
+It is there, with "No files yet." for the names, when the topic has no
+file, and when the person has no memory at all.
 
 # Contract: job's and schedule's actions over the folder (pull request 3)
 

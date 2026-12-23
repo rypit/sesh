@@ -104,6 +104,7 @@ pub(crate) fn household_work_stack() {
     let h = household("household-work-stack");
     a_file_through_open_webui(&h);
     a_document_kept(&h);
+    a_chats_name_is_its_topic(&h);
     a_background_run_posts_to_its_owner(&h);
     a_job_from_its_plan_to_final_review(&h);
     a_login_through_the_secret_store(&h);
@@ -984,6 +985,91 @@ fn a_document_kept(h: &H) {
     assert!(
         !theirs.contains("Marigold"),
         "L-IDX-023: ben's agent found sam's file: {theirs}"
+    );
+}
+
+/// sam's memory files, by path, as the operator lists them.
+fn memory_paths(s: &Stack) -> Vec<String> {
+    let out = s.sesh_ok(&["memory", "list", "sam"]);
+    serde_json::from_str::<Value>(&out)
+        .unwrap_or_else(|e| panic!("sesh memory list: {e}: {out}"))
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["path"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn a_chats_name_is_its_topic(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/108 FR-071, FR-076",
+        "a chat's name in Open WebUI is its topic, and renaming the chat renames the topic's folder",
+    );
+    // A chat of sam's as the interface leaves one after its first turn:
+    // the person's message, the reply, and the name it was given.
+    let (st, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/v1/chats/new"),
+        Some(&h.sam),
+        Some(json!({"chat": {"title": "Harbour trip", "models": [SAM],
+            "history": {"currentId": "m1", "messages": {
+                "m0": {"id": "m0", "parentId": null, "childrenIds": ["m1"], "role": "user",
+                    "content": "hello"},
+                "m1": {"id": "m1", "parentId": "m0", "childrenIds": [], "role": "assistant",
+                    "content": "Hello."}}},
+            "messages": [
+                {"id": "m0", "parentId": null, "childrenIds": ["m1"], "role": "user",
+                    "content": "hello"},
+                {"id": "m1", "parentId": "m0", "childrenIds": [], "role": "assistant",
+                    "content": "Hello."}]}})),
+    );
+    assert_eq!(st, 200, "{body}");
+    let chat = body["id"].as_str().unwrap().to_string();
+    let turn = |text: &str| {
+        let (st, body) = s.relay_in(
+            SAM,
+            &s.webui_id("sam"),
+            Some(&chat),
+            json!({"model": SAM, "stream": false,
+                "messages": [{"role": "user", "content": text}]}),
+        );
+        assert_eq!(st, 200, "FR-071: the turn failed: {body}");
+    };
+    turn("[agent:remember-topic] keep the ferry's time with this trip");
+    let paths = memory_paths(s);
+    assert!(
+        paths.contains(&"topics/harbour-trip/trip.md".to_string()),
+        "FR-071: the chat's name, read from Open WebUI, is its topic: {paths:?}"
+    );
+    // The person renames the chat, as the interface does it.
+    let (st, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/v1/chats/{chat}"),
+        Some(&h.sam),
+        Some(json!({"chat": {"title": "🏝 Island trip!"}})),
+    );
+    assert_eq!(st, 200, "{body}");
+    turn("thanks");
+    let paths = memory_paths(s);
+    assert!(
+        paths.contains(&"topics/island-trip/trip.md".to_string())
+            && !paths.iter().any(|p| p.starts_with("topics/harbour-trip/")),
+        "FR-076: the folder is renamed with the chat: {paths:?}"
+    );
+    // Ben's chat of that id names nothing: the name is read with the
+    // person's own key.
+    let _ = s.relay_in(
+        BEN,
+        &s.webui_id("ben"),
+        Some(&chat),
+        json!({"model": BEN, "stream": false,
+            "messages": [{"role": "user", "content": "[agent:remember-topic] mine too"}]}),
+    );
+    let out = s.sesh_ok(&["memory", "list", "ben"]);
+    assert!(
+        !out.contains("topics/"),
+        "FR-071: ben got a topic from sam's chat: {out}"
     );
 }
 

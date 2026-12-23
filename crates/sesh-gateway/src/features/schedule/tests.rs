@@ -55,6 +55,7 @@ impl crate::core::declare::Seed for ScheduleSeed {
                         path: &file::path(&slug),
                         from: None,
                         text: &text,
+                        topic: None,
                     }],
                 )
                 .await?;

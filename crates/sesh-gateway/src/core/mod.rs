@@ -53,3 +53,4 @@ pub mod takes;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod text;
+pub mod topics;

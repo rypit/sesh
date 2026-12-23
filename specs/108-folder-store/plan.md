@@ -14,9 +14,9 @@ main alone, so main can be measured. Then each person gets a volume with a
 git-versioned folder; memory becomes Markdown files in it, found by the
 library before every turn; a forget is a plain edit (owner: no history rewrite); files'
 bytes move into the folder with a secrets check before indexing;
-skills and schedules become files; topics are smaller copies of the
-folder, each its own entry in Open WebUI's picker. Open WebUI stays the
-chat.
+skills and schedules become files; a chat's name in Open WebUI is its
+topic, a folder of the same name with memory of its own. Open WebUI
+stays the chat.
 
 ## Technical Context
 
@@ -71,6 +71,19 @@ each.
 - **X. Executable**: each guarantee's check is named in tasks.md.
 - **XI. sesh knows what it did**: local disk, not outside; R4's intent
   record follows the same pattern. PASS.
+- **Topics (pull request 3b)**, against the same principles. II: no new
+  way for an agent; memory's own actions take a topic in the path. IV:
+  the chat's name is read with the person's own key, and a chat id
+  that isn't theirs answers as gone, so a topic is only ever the
+  owner's; `chat_topics` is an owner table under forced row-level
+  security; negative tests for another person's chat and another
+  topic's memory. V: a rename changes no file's text and reaches
+  nobody; it is the core's own change, recorded like any change, and
+  asks nothing. VI: a title is written by a model or typed by a person,
+  so only its slug (`[a-z0-9-]`) is kept and shown, and nothing reads
+  it as an instruction. VIII: Open WebUI is still reached by
+  `core/seams/webui.rs` alone. XI: a rename is recorded before the
+  disk and finished or failed at start. PASS.
 - **Repository boundaries (ADR 0003)**: the per-person repositories are
   on the server's volumes, never in this repository. The CLI creates the
   volume; the gateway makes the repository in it. PASS.
@@ -122,6 +135,39 @@ each.
   version this feature wrote under this top folder, found through
   `folder_changes`, so one feature can't read another's by a version).
 
+- **D13 A topic is a chat's name** (pull request 3b; research R10,
+  owner 2026-12-22): `topics/<slug>/`, the slug `paths::slug` of the
+  name Open WebUI holds for the chat. `core/topics.rs` keeps which
+  topic each chat is in (`chat_topics`) and asks Open WebUI for the
+  name through a seam of its own (`ChatNames`), which
+  `core/seams/webui.rs` answers with the person's key, at the start of
+  each of that chat's turns, from the relay. No feature, no action, no
+  card: the core does it, and names no feature in doing it.
+- **D14 The run carries its topic**: a run's row is read with its
+  chat's topic beside it, so a handler's `cx.run.topic` says it for a
+  chat's run and for a background run that posts to a chat, with no
+  call to Open WebUI.
+- **D15 The folder handle reaches a topic**: a top folder is declared
+  to live in topics too (`FolderDecl::topics`); `cx.folder().within(
+  slug)` is the same handle under `topics/<slug>/`, with the same path
+  rule beneath it, and a write may name a topic for each of its files,
+  so one change can take text from the person's file to a topic's. A
+  topic file's index reference is `topics/<slug>/<path>`.
+- **D16 A rename is one change** (research R14): every file under the
+  old folder written at its new path and removed from the old in one
+  commit, each recorded before the disk as a file leaving and a file
+  arriving, then its versions' records and index references moved in
+  one transaction, and the chat after. `recover` finishes or fails it
+  like any other change.
+- **D17 Memory says the place in the path**: `topic/<path>` (this
+  chat's topic), `topics/<slug>/<path>` (a topic by name) or a plain
+  path (the person's own), read by `features/memory/place.rs` alone.
+  No new argument and no new tool, so the tool list keeps its size.
+- **D18 Recall's reach**: the index's search takes where to look
+  (`Options::place`): everywhere, the person's top level alone, or the
+  top level and one topic. Memory's pre-turn search uses the last two;
+  `library.search` stays everywhere.
+
 ## Delivery
 
 The owner, 2026-12-22: "Use a feature branch".
@@ -133,7 +179,8 @@ The owner, 2026-12-22: "Use a feature branch".
    `feature/folder-store`.
 3. **Skills and schedules** (Phases 8 and 9, US6 and US7), into
    `feature/folder-store`. Topics (Phase 10, US8) were planned with
-   them and follow as their own pull request, 3b (proposed, below).
+   them and follow as their own pull request, 3b: a chat's name is its
+   topic (the owner, 2026-12-22), with memory in it.
 4. **Roles and sharing** (Phase 11, US9), with the constitution's
    amendment (principle IV) and its ADR, into `feature/folder-store`, as
    a draft, since it changes a principle.
@@ -150,9 +197,11 @@ pull request. Main never holds a half-moved store.
 Settled 2026-12-22:
 
 - The benchmark has no bars; it only measures and compares.
-- Topics are in (US8). Which topic a chat is in: each topic is its own
-  entry in Open WebUI's model picker (research R10; proposed, not yet
-  questioned).
+- Topics are in (US8). Which topic a chat is in: the one its Open
+  WebUI name makes (owner, 2026-12-22: "We use openwebuis chat names.
+  If a user renames the chat, the directory we maintain is also renamed
+  to match. Directory names are lower case slug versions of the chat
+  title"). Was proposed: an entry in the model picker for each topic.
 - An agent's forget asks only for the profile; other memory is the
   agent's own to manage.
 - One volume per person, with roles and sharing (US9, research R11); a
@@ -210,6 +259,45 @@ working; the spec's clarifications of that session say why):
     new tools. The next new tool needs words cut elsewhere, or the
     bound raised.
 
+Open, from pull request 3b (topics; each built as proposed, the
+spec's session on topics says why):
+
+1. **Chats of one name share a folder.** Other way: a folder each
+   (`rentals`, `rentals-2`), so a topic is one chat.
+2. **A chat has no topic until Open WebUI has named it**: not on its
+   first turn, and not while it is called "New Chat". Other way: a
+   `new-chat` folder every new chat passes through.
+3. **A folder is renamed only while one chat has it.** If another chat
+   still has the old name, the folder stays with it and the renamed
+   chat goes to the folder of its new name. Other way: the folder
+   always follows the renamed chat, and the other chat loses it.
+4. **A rename onto a name whose folder holds files joins that folder**,
+   and the old folder stays as it is. Other way: merge the two.
+5. **A deleted chat's folder stays**, found by search and picked up by
+   a chat given that name. Nothing removes a topic yet. Other way: an
+   operator's command or a card that removes one.
+6. **A topic holds memory only.** Uploads, skills and schedules stay
+   the person's own in every chat, since with every chat a topic a
+   skill or schedule kept in one chat's folder would be out of reach in
+   every other. Other way: each lands in its chat's topic, as first
+   planned.
+7. **A fact goes to the topic only when the agent says so**
+   (`topic/<file>`); the default is the person's own memory. Other
+   way: the topic by default, which would leave little in the memory
+   every chat shares.
+8. **A search covers everything of the person's from any chat.** Other
+   way: the chat's topic and the person's own memory unless the search
+   names other topics, which needs a new argument on a tool list with 8
+   bytes to spare.
+9. **An agent changes only its chat's topic** (and the person's own
+   memory); it reads any topic's file. Other way: it changes any.
+10. **Open WebUI is asked for the chat's name at each turn's start**,
+    within 3 seconds, or the chat keeps the topic it had. Each turn is
+    one more read of the chat, beside the one the files feature makes.
+11. **No bench case for topics yet**: the eval's chats have no stored
+    chat in Open WebUI, so no name. Other way: give the eval a named
+    chat, with pull request 4's stack step.
+
 ## Project Structure
 
 ### Documentation (this feature)
@@ -232,8 +320,10 @@ crates/sesh-gateway/src/features/job/     # skills/ (recipes go); plans stay in 
 crates/sesh-gateway/src/features/schedule/ # definitions from schedules/: file.rs (the format), when.rs (oncalendar, the one module)
 crates/sesh-gateway/src/core/folders/     # remove, kept; paths::slug
 crates/sesh-gateway/src/features/files/   # withheld state and its card
-crates/sesh-gateway/src/features/topic/   # new: topics, their table and cards
-crates/sesh-gateway/src/core/relay/       # a topic's picker entry, the topic on each turn
+crates/sesh-gateway/src/core/topics.rs    # new: a chat's name is its topic; chat_topics; the rename
+crates/sesh-gateway/src/core/seams/webui.rs # answers ChatNames: a chat's title, with the person's key
+crates/sesh-gateway/src/core/relay/       # asks for the chat's topic before the hooks
+crates/sesh-gateway/src/features/memory/place.rs # topic/ and topics/<slug>/ in a memory path
 crates/sesh-gateway/src/core/folders/access.rs  # roles, grants, agent settings
 crates/sesh-cli/src/eval/                 # bench cases, measures, compare's table
 crates/sesh-cli/src/user.rs, render.rs    # a volume per person

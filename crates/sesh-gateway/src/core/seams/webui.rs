@@ -15,7 +15,9 @@
 //!   (addresses with their secret in the fragment): never an address in
 //!   the text.
 //! - Every reply is read under a limit, and nothing Open WebUI returns is
-//!   read but ids and `pinned`. A failure names no address, key or content.
+//!   read but ids, `pinned` and, for a chat's topic, its `title` and
+//!   whether it holds a reply ([`ChatNames`], specs/108 US8, ADR 0104
+//!   d12). A failure names no address, key or content.
 //! - A person's own files ([`Shelf`], specs/028, ADR 0036) are reached the
 //!   same way, as their owner with their own key: listed by the route that
 //!   lists only the asker's own, their bytes read once to be copied into
@@ -30,6 +32,7 @@ use super::keys::Keys;
 use crate::core::outside;
 use crate::core::refs::{Shelf, ShelfError, Stored, is_stored_id};
 use crate::core::runs::post::{Chats, Post, PostFailed, Posted};
+use crate::core::topics::{ChatNames, NameError, Named};
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -90,7 +93,12 @@ fn message(id: &str, parent: Option<&str>, p: &Post, at: i64) -> Value {
 struct Tree {
     current: Option<String>,
     messages: Map<String, Value>,
+    /// The chat's name, as Open WebUI or the person gave it.
+    title: String,
 }
+
+/// The most characters of a chat's name that are read.
+const TITLE_MAX: usize = 300;
 
 impl Tree {
     fn children_of(&self, parent: Option<&str>) -> Vec<String> {
@@ -214,9 +222,14 @@ impl Webui {
             _ => return Err(Error::Down),
         }
         let h = &v["chat"]["history"];
+        let title = v["title"]
+            .as_str()
+            .or_else(|| v["chat"]["title"].as_str())
+            .unwrap_or_default();
         Ok(Tree {
             current: h["currentId"].as_str().map(str::to_string),
             messages: h["messages"].as_object().cloned().unwrap_or_default(),
+            title: title.chars().take(TITLE_MAX).collect(),
         })
     }
 
@@ -657,6 +670,32 @@ impl Shelf for Webui {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>> {
         Box::pin(self.shelf_bytes(owner, id, limit))
+    }
+}
+
+impl ChatNames for Webui {
+    fn named<'a>(
+        &'a self,
+        owner: &'a str,
+        chat: &'a str,
+    ) -> BoxFuture<'a, Result<Named, NameError>> {
+        Box::pin(async move {
+            let key = self.keys.chat(owner).ok_or(NameError::Unreadable)?;
+            match self.read(&key, chat).await {
+                Ok(t) => Ok(Named {
+                    // A reply: a message that isn't the person's, with
+                    // words in it (Open WebUI keeps an empty one while
+                    // the first answer is on its way).
+                    replied: t.messages.values().any(|m| {
+                        m["role"] != "user"
+                            && m["content"].as_str().is_some_and(|c| !c.trim().is_empty())
+                    }),
+                    title: t.title,
+                }),
+                Err(Error::Gone) => Err(NameError::Gone),
+                Err(_) => Err(NameError::Unreadable),
+            }
+        })
     }
 }
 

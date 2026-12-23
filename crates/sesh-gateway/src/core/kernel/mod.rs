@@ -274,6 +274,9 @@ pub struct Seams {
     pub blobs: Arc<super::blobs::Blobs>,
     /// The people's folders (specs/108, ADR 0104).
     pub folders: Arc<super::folders::Folders>,
+    /// The chat app's names for a person's stored chats (Open WebUI):
+    /// a chat's name is its topic (specs/108 US8).
+    pub names: Arc<dyn super::topics::ChatNames>,
 }
 
 impl Default for Seams {
@@ -287,6 +290,7 @@ impl Default for Seams {
             converter: Arc::new(super::seams::converter::NoConverter),
             blobs: Arc::new(super::blobs::Blobs::none()),
             folders: Arc::new(super::folders::Folders::none()),
+            names: Arc::new(super::topics::NoNames),
         }
     }
 }

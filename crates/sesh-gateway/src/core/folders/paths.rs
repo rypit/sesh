@@ -60,6 +60,11 @@ pub fn check(top: &str, rel: &str) -> Result<String, PathError> {
     if segs.iter().any(|s| !segment_ok(s)) {
         return Err(PathError::Shape);
     }
+    // `topics` under a top folder would read as a topic's file where a
+    // reference is all there is (the index).
+    if segs.len() > 1 && segs[0] == TOPICS {
+        return Err(PathError::Shape);
+    }
     // A folder's name has no dot; only the file's has one, before "md".
     let (last, dirs) = segs.split_last().expect("not empty");
     if dirs.iter().any(|d| d.contains('.')) {
@@ -75,6 +80,72 @@ pub fn check(top: &str, rel: &str) -> Result<String, PathError> {
         return Err(PathError::Shape);
     }
     Ok(format!("{top}/{rel}"))
+}
+
+/// The folder the topics are in (specs/108 US8): `topics/<slug>/<top>/…`.
+pub const TOPICS: &str = "topics";
+
+/// Whether `slug` names a topic's folder: what [`slug`] makes.
+pub fn topic_ok(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= MAX_SLUG
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A topic's folder, with its closing `/`.
+pub fn topic_root(slug: &str) -> String {
+    format!("{TOPICS}/{slug}/")
+}
+
+/// The full path of `path` (a checked `top/rel`) in topic `slug`, or in
+/// the person's own top folder for `None`.
+pub fn placed(topic: Option<&str>, path: &str) -> String {
+    match topic {
+        Some(s) => format!("{}{path}", topic_root(s)),
+        None => path.to_string(),
+    }
+}
+
+/// A file's reference in the index, under its top folder's kind: its
+/// path relative to the top folder, with its topic first if it is in
+/// one (`topics/<slug>/<rel>`).
+pub fn reference(topic: Option<&str>, rel: &str) -> String {
+    placed(topic, rel)
+}
+
+/// The topic and the rest of a reference or a path that begins
+/// `topics/<slug>/`.
+pub fn split_topic(s: &str) -> Option<(&str, &str)> {
+    let rest = s.strip_prefix(TOPICS)?.strip_prefix('/')?;
+    let (slug, rest) = rest.split_once('/')?;
+    (topic_ok(slug) && !rest.is_empty()).then_some((slug, rest))
+}
+
+/// The full path a reference under top folder `top` names.
+pub fn path_of(top: &str, reference: &str) -> String {
+    match split_topic(reference) {
+        Some((slug, rel)) => format!("{}{top}/{rel}", topic_root(slug)),
+        None => format!("{top}/{reference}"),
+    }
+}
+
+/// The reference of full path `path` under top folder `top`, if it is
+/// under it (in the person's own folder or in a topic).
+pub fn reference_of(top: &str, path: &str) -> Option<String> {
+    let (topic, rest) = match split_topic(path) {
+        Some((slug, rest)) => (Some(slug), rest),
+        None => (None, path),
+    };
+    let rel = rest.strip_prefix(top)?.strip_prefix('/')?;
+    (!rel.is_empty()).then(|| reference(topic, rel))
+}
+
+/// The top folder a full path is under, whether in a topic or not.
+pub fn top_of(path: &str) -> Option<&str> {
+    let rest = split_topic(path).map_or(path, |(_, rest)| rest);
+    rest.split_once('/').map(|(top, _)| top)
 }
 
 /// The most characters of a file name made from a name ([`slug`]).
@@ -123,6 +194,63 @@ pub fn digest(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_topics_paths_and_references_map_both_ways() {
+        // specs/108 plan D15.
+        assert!(topic_ok("rentals-2") && topic_ok(&"a".repeat(40)));
+        for bad in ["", "Rentals", "a b", "a/b", "a.b", "..", &"a".repeat(41)] {
+            assert!(!topic_ok(bad), "{bad:?}");
+        }
+        assert_eq!(placed(None, "memory/a.md"), "memory/a.md");
+        assert_eq!(
+            placed(Some("rentals"), "memory/a.md"),
+            "topics/rentals/memory/a.md"
+        );
+        assert_eq!(
+            reference(Some("rentals"), "people/dad.md"),
+            "topics/rentals/people/dad.md"
+        );
+        assert_eq!(
+            split_topic("topics/rentals/a.md"),
+            Some(("rentals", "a.md"))
+        );
+        for none in [
+            "a.md",
+            "topics/a.md",
+            "topics/Rentals/a.md",
+            "topics/rentals/",
+            "topic/a.md",
+        ] {
+            assert_eq!(split_topic(none), None, "{none}");
+        }
+        for (top, r, path) in [
+            ("memory", "a.md", "memory/a.md"),
+            ("memory", "people/dad.md", "memory/people/dad.md"),
+            (
+                "memory",
+                "topics/rentals/a.md",
+                "topics/rentals/memory/a.md",
+            ),
+            (
+                "notes",
+                "topics/rentals/x/a.md",
+                "topics/rentals/notes/x/a.md",
+            ),
+        ] {
+            assert_eq!(path_of(top, r), path);
+            assert_eq!(reference_of(top, path).as_deref(), Some(r));
+            assert_eq!(top_of(path), Some(top));
+        }
+        assert_eq!(reference_of("memory", "skills/a.md"), None);
+        assert_eq!(reference_of("memory", "topics/rentals/skills/a.md"), None);
+        // `topics` is no folder under a top folder.
+        assert_eq!(
+            check("memory", "topics/rentals/a.md"),
+            Err(PathError::Shape)
+        );
+        assert!(check("memory", "topics.md").is_ok());
+    }
 
     #[test]
     fn a_path_outside_the_shape_is_refused_before_the_disk() {

@@ -30,7 +30,9 @@ embeds?: [<card or frame address>]}`.
   and the post, read and post once more.
 - Replies are read through `crate::limits`.
 - Nothing from Open WebUI is treated as instructions; the gateway reads
-  only ids and `pinned`.
+  only ids, `pinned`, and, for a chat's topic (specs/108
+  contracts/topics.md, ADR 0104 d12), the chat's `title` and whether it
+  has a reply. Of the title only a slug is kept.
 
 **Open WebUI's settings** (`webui::PINS`, `webui/switches.txt`,
 `deploy/compose.yaml`): `ENABLE_API_KEYS=True`,

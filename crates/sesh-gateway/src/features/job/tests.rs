@@ -76,6 +76,7 @@ impl crate::core::declare::Seed for JobSeed {
                         path: &super::skill::path(&id),
                         from: None,
                         text: &text,
+                        topic: None,
                     }],
                 )
                 .await?;

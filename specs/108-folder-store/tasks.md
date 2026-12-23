@@ -87,12 +87,22 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 
 **Checkpoint**: pull request 3 green, a draft: its choices for the owner are in plan.md.
 
-## Phase 10: User Story 8 - Topics have their own folder and chats (P2) — pull request 3b
+## Phase 10: User Story 8 - A chat's name is its topic (P2) — pull request 3b
 
-- [ ] T090 [US8] `core/relay/tests.rs`, failing first: `a_topic_is_an_entry_in_the_agents_model_list`, `a_chat_on_a_topic_carries_it_on_every_turn`, `a_model_naming_no_topic_of_the_persons_is_refused` (scenarios 2, 6; FR-071; research R10).
-- [ ] T091 [US8] `features/topic/` (new feature: `topic.add`, `rename`, `remove`, `list`; the `topics` table, owner, forced RLS). Tests, failing first: `making_a_topic_asks_and_makes_its_folder`, `removing_a_topic_takes_its_folder_history_index_and_schedules` (scenarios 1, 7; FR-070, FR-076). The conformance walk covers it.
-- [ ] T092 [US8] Tests, failing first: `a_topic_chat_loads_profile_recall_then_both_file_lists` (scenario 3; FR-073), `a_topic_search_covers_the_topic_and_the_top_folder` (scenario 4; FR-074), `another_topics_memory_and_skills_never_load` (scenario 5; FR-075), `a_topic_chats_upload_lands_in_the_topic` (FR-072). Then `where` on memory's actions, `topics` on library's search, and topic paths through `cx.folder`.
-- [ ] T093 [US8] Bench case `bench-topic` (a topic fact asked in that topic's chat; a person fact asked in a topic chat), chat messages only.
+The owner, 2026-12-22: topics come from the chat's name in Open WebUI;
+a rename renames the folder; the folder's name is the lower-case slug.
+Was planned (T090 to T093 as first written): a `topic` feature, entries
+in the model picker, `where` and `topics` arguments.
+
+- [x] T090 [US8] `core/seams/webui/tests.rs`, failing first: `a_chats_name_is_read_with_the_persons_own_key` (another person's chat reads as gone; a chat with no reply says so). Then `ChatNames` (`core/topics.rs`), its answer in `core/seams/webui.rs` (`title`, whether a reply is there), the fake's `title`, `Seams::names`, `main.rs` (FR-071; research R10).
+- [x] T091 [US8] `core/topics.rs` tests, failing first: `a_chats_name_is_its_topic`, `a_chat_open_webui_hasnt_named_has_no_topic`, `chats_of_one_name_share_a_topic`, `a_chat_keeps_its_topic_when_open_webui_cant_be_read`, `a_chat_that_isnt_the_persons_names_nothing`, `a_run_has_its_chats_topic` (scenarios 1, 2, 5, 9, 10; FR-070, FR-071, FR-073). Then `chat_topics` (owner table, forced RLS), the resolver, `RunOf::topic` read with the run's row, and the relay's call before the hooks (`core/relay/tests.rs`: `a_chats_turn_sets_its_topic_before_the_hooks`).
+- [x] T092 [US8] `core/folders/tests.rs`, failing first: `a_topics_file_is_under_its_folder_with_its_own_versions`, `a_topics_slug_and_folder_are_checked_before_the_disk`, `one_change_can_write_the_persons_file_and_a_topics`; `paths.rs`: `a_topics_paths_and_references_map_both_ways`. Then `FolderDecl::topics`, `Folder::within`, `Write::topic`, `Folder::topics`, the index reference of a topic file, and recovery's mapping between a reference and a path (plan D15).
+- [x] T093 [US8] `core/topics.rs` tests, failing first: `renaming_a_chat_renames_its_folder` (files, versions, index, nothing left behind), `a_rename_leaves_the_folder_to_another_chat_of_the_old_name`, `a_deleted_or_renamed_chat_holds_no_folder_back`, `a_rename_onto_a_folder_with_files_joins_it_and_moves_nothing`, `a_rename_cut_short_is_set_right_at_start_and_at_the_next_turn` (scenarios 7, 8; FR-076; research R14). Then the move.
+- [x] T094 [US8] `features/memory/tests.rs`, failing first: `another_topics_memory_never_loads_and_is_read_by_its_full_path` (a chat of another name, and a chat of none, recall nothing of the topic). Then `Options::place` in `core/index` (plan D18).
+- [x] T095 [US8] `features/memory/tests.rs`, failing first: `a_topic_fact_is_saved_under_the_chats_topic`, `topic_paths_are_refused_where_the_chat_has_no_topic`, `a_chat_with_a_topic_loads_profile_recall_topic_then_own_file_names`, `the_topic_is_named_before_a_turn_even_with_no_memory`, `another_topics_memory_never_loads_and_is_read_by_its_full_path`, `an_agent_changes_only_its_chats_topic`, `there_is_no_profile_in_a_topic`, `text_moves_from_the_persons_file_to_the_topics_in_one_change`, `the_card_lists_a_topics_files_and_corrects_one`, `reindex_keeps_the_topics_files`; `features/library/tests.rs`: `a_search_finds_another_topics_file_under_its_full_path` (scenarios 3, 4, 6; FR-072 to FR-075, FR-078). Then `features/memory/place.rs`, the actions, the hook, the card (fixture and `make screenshots`).
+- [x] T096 [US8] Stack step in `household_work_stack` (`a_chats_name_is_its_topic`), against the real Open WebUI: a stored chat with a name and a reply, as the interface leaves one; a turn through the relay in that chat that saves under `topic/`; `sesh memory list` shows it under the name's slug; the chat renamed; the next turn; the file under the new slug (FR-071, FR-076; research R10's "not checked here"). The stub's script for it.
+- [x] T097 ADR 0104 gains its decisions on topics (d12 to d14) and amends specs/022's "reads only ids and `pinned`"; `AGENTS.md`'s hard rule and map lines; `docs/architecture/solutions-architecture.md`; the README's line on memory; `specs/037` contracts where they list `RunOf`, `FolderDecl` and the folder handle.
+- Not in this pull request (plan, "Open, from pull request 3b"): a bench case for topics (the eval's chats aren't stored chats, so they have no name); removing a topic; uploads, skills and schedules in a topic.
 
 ## Phase 11: User Story 9 - Folders have roles, and can be shared (P2) — pull request 4
 
@@ -102,7 +112,7 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 - [ ] T103 [US9] The folder card: files, versions, an editor's edit with its diff, the grants and the agent setting for the owner (FR-083). Fixtures; screenshots. `sesh share` and `sesh folder agents` commands.
 - [ ] T103a [US9] Tests, failing first: `an_ask_grantees_change_waits_for_the_owners_yes`, `the_ask_goes_to_the_owner_never_the_grantee`, `no_standing_rule_covers_a_grantees_ask`, `a_profile_or_skill_change_under_ask_asks_once` (scenario 3a; FR-088). Then the ask through `core/asks.rs` to the owner, its card, fixtures and screenshots.
 - [ ] T104 [US9] Tests, failing first: `no_agent_action_touches_a_grant` (scenario 5; FR-085), `shared_memory_is_labeled_as_the_owners_and_never_loaded_as_the_grantees`, `a_grantees_change_to_the_owners_profile_asks_the_owner_even_with_write` (a grantee person and a grantee's agent, under `write`, `editor` and `ask`; FR-086), `removing_a_person_removes_their_grants` (FR-087).
-- [ ] T105 [US9] `core/relay/tests.rs`, failing first: `a_shared_topic_is_in_the_grantees_picker_and_leaves_on_revoke`, `a_shared_topic_chat_loads_the_grantees_profile_not_the_owners` (scenario 6). Then the code.
+- [ ] T105 [US9] How a shared topic reaches the grantee's chats, settled first (topics are a chat's name since pull request 3b, not picker entries). Then tests, failing first: `a_shared_topic_chat_loads_the_grantees_profile_not_the_owners` (scenario 6). Then the code.
 - [ ] T106 [US9] Stack step in `household_stack`: two people, a shared topic, a reader, an editor, a revoke.
 
 ## Phase 12: Polish
@@ -114,6 +124,6 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 ## Dependencies
 
 - Phase 2 needs nothing and merges first. Phase 3 blocks Phases 4 to 9.
-- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill). Phase 10 needs Phases 4, 5, 7 and 8. Phase 11 needs Phase 10.
+- Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill). Phase 10 needs Phases 3, 4 and 5. Phase 11 needs Phase 10.
 - T059 blocks T062 and T071. T061 blocks T062; T070 and T070b block T071; T062 blocks T072's skill test.
 - [P] within a phase: T012 and T015; T050 and T051; T060, T061 and T070b.

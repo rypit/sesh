@@ -3,17 +3,19 @@
 //! change first and opened the owner's transaction; the folder records a
 //! change before the disk and settles it in that transaction.
 //!
-//! Every path is relative to `memory/` and checked by the core before the
+//! Every path is relative to `memory/`, the person's own or a topic's
+//! ([`place`], specs/108 FR-072), and checked by the core before the
 //! disk. What a file says is the agents' writing: data, never an
 //! instruction.
 
 use super::cards;
+use super::place::{self, Place};
 use super::{KIND, Limits, PROFILE, TOP, limits};
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::Words;
 use crate::core::folders::{Text, Write};
-use crate::core::index::Options;
+use crate::core::index::{Options, Place as Where};
 use crate::core::input::NoArgs;
 use crate::core::runs::SourceKind;
 use futures_util::future::BoxFuture;
@@ -153,15 +155,18 @@ pub fn word_count(t: &str) -> usize {
     t.split_whitespace().count()
 }
 
-/// Whether `text`, as file `path`, is within the limits.
-fn within(l: &Limits, path: &str, text: &str) -> Result<(), Refusal> {
-    if path != PROFILE && (path.ends_with("/profile.md")) {
+/// Whether `text`, as the file at `p`, is within the limits. The
+/// profile is the person's own top-level `profile.md` and no other: no
+/// topic has one.
+fn within(l: &Limits, p: &Place, text: &str) -> Result<(), Refusal> {
+    let profile = p.topic.is_none() && p.rel == PROFILE;
+    if !profile && (p.rel == PROFILE || p.rel.ends_with("/profile.md")) {
         return Err(Refusal::Invalid(PROFILE_BELOW));
     }
     if text.chars().count() > l.file_chars {
         return Err(too_long(l));
     }
-    if path == PROFILE && word_count(text) > l.profile_words {
+    if profile && word_count(text) > l.profile_words {
         return Err(over_profile(l, word_count(text)));
     }
     Ok(())
@@ -195,8 +200,11 @@ fn replace_once(text: &str, find: &str, by: &str) -> Result<String, Refusal> {
     }
 }
 
-async fn read_file(cx: &Cx<'_>, path: &str) -> Result<Text, Refusal> {
-    cx.folder().read(TOP, path).await?.ok_or(Refusal::NotFound)
+async fn read_at(cx: &Cx<'_>, p: &Place) -> Result<Text, Refusal> {
+    p.folder(cx)?
+        .read(TOP, &p.rel)
+        .await?
+        .ok_or(Refusal::NotFound)
 }
 
 // -- Asks --------------------------------------------------------------------------
@@ -221,7 +229,8 @@ pub fn asks_forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> BoxFuture<'a, Result<bo
 
 pub fn read<'a>(cx: &'a mut Cx<'_>, a: ByPath) -> Run<'a> {
     Box::pin(async move {
-        let t = read_file(cx, &a.path).await?;
+        let p = place::parse(cx, &a.path)?;
+        let t = read_at(cx, &p).await?;
         Ok(Outcome::result(
             json!({"path": a.path, "text": t.text, "version": t.version}),
         ))
@@ -231,17 +240,20 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: ByPath) -> Run<'a> {
 pub fn add<'a>(cx: &'a mut Cx<'_>, a: Add) -> Run<'a> {
     Box::pin(async move {
         profile_guard(cx, &[&a.path])?;
+        let p = place::parse(cx, &a.path)?;
+        place::may_change(cx, &p)?;
         let l = limits(cx);
-        within(&l, &a.path, &a.text)?;
+        within(&l, &p, &a.text)?;
         let v = cx
             .folder()
             .write(
                 "add",
                 &[Write {
                     top: TOP,
-                    path: &a.path,
+                    path: &p.rel,
                     from: None,
                     text: &a.text,
+                    topic: p.topic.as_deref(),
                 }],
             )
             .await?;
@@ -249,17 +261,17 @@ pub fn add<'a>(cx: &'a mut Cx<'_>, a: Add) -> Run<'a> {
     })
 }
 
-/// Replaces `find` in `path`, read at `version`: the edit both the agent
-/// and the card make.
+/// Replaces `find` in the file at `p`, read at `version`: the edit both
+/// the agent and the card make.
 async fn replace_in(
     cx: &Cx<'_>,
     action: &str,
-    path: &str,
+    p: &Place,
     version: &str,
     find: &str,
     replace: &str,
 ) -> Result<String, Refusal> {
-    let t = read_file(cx, path).await?;
+    let t = read_at(cx, p).await?;
     if t.version != version {
         // The folder refuses it too; said here before any work.
         return Err(Refusal::Conflict(Words::new(
@@ -267,16 +279,17 @@ async fn replace_in(
         )));
     }
     let new = replace_once(&t.text, find, replace)?;
-    within(&limits(cx), path, &new)?;
+    within(&limits(cx), p, &new)?;
     let v = cx
         .folder()
         .write(
             action,
             &[Write {
                 top: TOP,
-                path,
+                path: &p.rel,
                 from: Some(version),
                 text: &new,
+                topic: p.topic.as_deref(),
             }],
         )
         .await?;
@@ -286,7 +299,9 @@ async fn replace_in(
 pub fn edit<'a>(cx: &'a mut Cx<'_>, a: Edit) -> Run<'a> {
     Box::pin(async move {
         profile_guard(cx, &[&a.path])?;
-        let v = replace_in(cx, "edit", &a.path, &a.version, &a.find, &a.replace).await?;
+        let p = place::parse(cx, &a.path)?;
+        place::may_change(cx, &p)?;
+        let v = replace_in(cx, "edit", &p, &a.version, &a.find, &a.replace).await?;
         Ok(Outcome::result(json!({"path": a.path, "version": v})))
     })
 }
@@ -294,21 +309,24 @@ pub fn edit<'a>(cx: &'a mut Cx<'_>, a: Edit) -> Run<'a> {
 pub fn move_text<'a>(cx: &'a mut Cx<'_>, a: Move) -> Run<'a> {
     Box::pin(async move {
         profile_guard(cx, &[&a.path, &a.to])?;
-        if a.to == a.path {
+        let (p, to) = (place::parse(cx, &a.path)?, place::parse(cx, &a.to)?);
+        place::may_change(cx, &p)?;
+        place::may_change(cx, &to)?;
+        if to == p {
             return Err(Refusal::Invalid(SAME_FILE));
         }
         if a.pointer.contains('\n') {
             return Err(Refusal::Invalid(ONE_LINE));
         }
         let l = limits(cx);
-        let from = read_file(cx, &a.path).await?;
+        let from = read_at(cx, &p).await?;
         if from.version != a.version {
             return Err(Refusal::Conflict(Words::new(
                 "The file changed since you read it, so nothing was changed. Read it again and make the change on what it says now.",
             )));
         }
         let left = replace_once(&from.text, &a.find, &a.pointer)?;
-        let there = cx.folder().read(TOP, &a.to).await?;
+        let there = to.folder(cx)?.read(TOP, &to.rel).await?;
         let moved = a.find.trim_end_matches('\n');
         let to_text = match &there {
             Some(t) if t.text.is_empty() || t.text.ends_with('\n') => {
@@ -317,8 +335,8 @@ pub fn move_text<'a>(cx: &'a mut Cx<'_>, a: Move) -> Run<'a> {
             Some(t) => format!("{}\n{moved}\n", t.text),
             None => format!("{moved}\n"),
         };
-        within(&l, &a.path, &left)?;
-        within(&l, &a.to, &to_text)?;
+        within(&l, &p, &left)?;
+        within(&l, &to, &to_text)?;
         let v = cx
             .folder()
             .write(
@@ -326,15 +344,17 @@ pub fn move_text<'a>(cx: &'a mut Cx<'_>, a: Move) -> Run<'a> {
                 &[
                     Write {
                         top: TOP,
-                        path: &a.path,
+                        path: &p.rel,
                         from: Some(&a.version),
                         text: &left,
+                        topic: p.topic.as_deref(),
                     },
                     Write {
                         top: TOP,
-                        path: &a.to,
+                        path: &to.rel,
                         from: there.as_ref().map(|t| t.version.as_str()),
                         text: &to_text,
+                        topic: to.topic.as_deref(),
                     },
                 ],
             )
@@ -348,6 +368,9 @@ pub fn move_text<'a>(cx: &'a mut Cx<'_>, a: Move) -> Run<'a> {
 pub fn forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> Run<'a> {
     Box::pin(async move {
         profile_guard(cx, &[&a.path])?;
+        let p = place::parse(cx, &a.path)?;
+        place::may_change(cx, &p)?;
+        let mine = p.reference();
         // Other files that still say it, by path, so the agent can forget
         // it there too (edge case 7). A search: made before any write.
         let found = cx
@@ -365,14 +388,14 @@ pub fn forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> Run<'a> {
             .unwrap_or_default();
         let mut also: Vec<String> = found
             .into_iter()
-            .filter(|h| h.r#ref != a.path && h.passage.as_data().contains(a.text.as_str()))
-            .map(|h| h.r#ref)
+            .filter(|h| h.r#ref != mine && h.passage.as_data().contains(a.text.as_str()))
+            .map(|h| place::shown(cx, &h.r#ref))
             .collect();
         also.sort();
         also.dedup();
-        let v = cx
-            .folder()
-            .forget(TOP, &a.path, &a.version, &a.text)
+        let v = p
+            .folder(cx)?
+            .forget(TOP, &p.rel, &a.version, &a.text)
             .await?;
         Ok(Outcome::result(json!({
             "path": a.path, "version": v, "forgotten": true, "also_in": also,
@@ -382,43 +405,68 @@ pub fn forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> Run<'a> {
 }
 
 /// A card row's id: the file's version and its path's digest, never the
-/// path (an id is kept in the audit log as it is).
-pub fn row_id(path: &str, version: &str) -> String {
-    format!(
-        "{version}:{}",
-        crate::core::folders::paths::digest(&format!("{TOP}/{path}"))
-    )
+/// path (an id is kept in the audit log as it is). `reference` is the
+/// file's path as the card shows it: a topic's begins `topics/<slug>/`.
+pub fn row_id(reference: &str, version: &str) -> String {
+    format!("{version}:{}", Place::of_reference(reference).digest())
 }
 
-/// The version and path a card row's id names: one of this owner's
-/// memory files, or none.
-async fn of_row(cx: &Cx<'_>, id: &str) -> Result<(String, String), Refusal> {
+/// Every memory file of the person's, their own first and then each
+/// topic's, each with its reference.
+pub async fn every_file(
+    cx: &Cx<'_>,
+) -> Result<Vec<(String, crate::core::folders::Listed)>, Refusal> {
+    let fo = cx.folder();
+    let mut out: Vec<_> = fo
+        .list(TOP)
+        .await?
+        .into_iter()
+        .map(|l| (l.path.clone(), l))
+        .collect();
+    for slug in fo.topics().await? {
+        for l in cx.folder().within(&slug)?.list(TOP).await? {
+            out.push((
+                crate::core::folders::paths::reference(Some(&slug), &l.path),
+                l,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The version and file a card row's id names: one of this owner's
+/// memory files, their own or a topic's, or none.
+async fn of_row(cx: &Cx<'_>, id: &str) -> Result<(String, Place), Refusal> {
     let (v, d) = id.split_once(':').ok_or(Refusal::Invalid(BAD_ROW))?;
     if v.len() != 40 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Refusal::Invalid(BAD_ROW));
     }
-    let files = cx.folder().list(TOP).await?;
-    let f = files
+    every_file(cx)
+        .await?
         .into_iter()
-        .find(|f| row_id(&f.path, v).ends_with(&format!(":{d}")))
-        .ok_or(Refusal::NotFound)?;
-    Ok((v.to_string(), f.path))
+        .map(|(r, _)| Place::of_reference(&r))
+        .find(|p| p.digest() == d)
+        .map(|p| (v.to_string(), p))
+        .ok_or(Refusal::NotFound)
 }
 
 pub fn correct<'a>(cx: &'a mut Cx<'_>, a: Correct) -> Run<'a> {
     Box::pin(async move {
-        let (v, path) = of_row(cx, &a.id).await?;
-        let new = replace_in(cx, "correct", &path, &v, &a.find, &a.replace).await?;
-        Ok(Outcome::result(json!({"path": path, "version": new})).saying(Words::new("Saved.")))
+        let (v, p) = of_row(cx, &a.id).await?;
+        let new = replace_in(cx, "correct", &p, &v, &a.find, &a.replace).await?;
+        Ok(
+            Outcome::result(json!({"path": p.reference(), "version": new}))
+                .saying(Words::new("Saved.")),
+        )
     })
 }
 
 pub fn strike<'a>(cx: &'a mut Cx<'_>, a: Strike) -> Run<'a> {
     Box::pin(async move {
-        let (v, path) = of_row(cx, &a.id).await?;
-        let new = cx.folder().forget(TOP, &path, &v, &a.text).await?;
+        let (v, p) = of_row(cx, &a.id).await?;
+        let new = p.folder(cx)?.forget(TOP, &p.rel, &v, &a.text).await?;
         Ok(
-            Outcome::result(json!({"path": path, "version": new, "forgotten": true}))
+            Outcome::result(json!({"path": p.reference(), "version": new, "forgotten": true}))
                 .saying(Words::new("Forgotten.")),
         )
     })
@@ -429,19 +477,39 @@ const SHOWN_CHARS: usize = 600;
 
 pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let fo = cx.folder();
-        let files = fo.list(TOP).await?;
-        let mut rows = vec![];
-        for f in &files {
-            let text = fo
-                .read(TOP, &f.path)
-                .await?
-                .map(|t| t.text.chars().take(SHOWN_CHARS).collect::<String>())
-                .unwrap_or_default();
-            rows.push(json!({"path": f.path, "version": f.version, "text": text}));
+        // The person's own files and this chat's topic's: what loads
+        // here. The card itself lists every topic's.
+        let mut places: Vec<Place> = cx
+            .folder()
+            .list(TOP)
+            .await?
+            .into_iter()
+            .map(|l| Place {
+                topic: None,
+                rel: l.path,
+            })
+            .collect();
+        if let Some(t) = place::here(cx) {
+            for l in cx.folder().within(&t)?.list(TOP).await? {
+                places.push(Place {
+                    topic: Some(t.clone()),
+                    rel: l.path,
+                });
+            }
         }
+        let mut rows = vec![];
+        for p in &places {
+            let Some(t) = p.folder(cx)?.read(TOP, &p.rel).await? else {
+                continue;
+            };
+            let text: String = t.text.chars().take(SHOWN_CHARS).collect();
+            rows.push(json!({
+                "path": place::shown(cx, &p.reference()), "version": t.version, "text": text,
+            }));
+        }
+        let count = rows.len();
         Ok(Outcome::with(
-            crate::core::shown::summary(vec![("memories", rows)], &[("count", json!(files.len()))]),
+            crate::core::shown::summary(vec![("memories", rows)], &[("count", json!(count))]),
             vec![Effect::Show(CardRef::of(super::LIST))],
         ))
     })
@@ -449,11 +517,11 @@ pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 
 pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let files = cx.folder().list(TOP).await?;
+        let files = every_file(cx).await?;
         Ok(Outcome::result(json!(
             files
                 .iter()
-                .map(|f| json!({"path": f.path, "version": f.version, "changed": f.at}))
+                .map(|(r, f)| json!({"path": r, "version": f.version, "changed": f.at}))
                 .collect::<Vec<_>>()
         )))
     })
@@ -461,7 +529,8 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 
 pub fn versions<'a>(cx: &'a mut Cx<'_>, a: ByPath) -> Run<'a> {
     Box::pin(async move {
-        let v = cx.folder().versions(TOP, &a.path).await?;
+        let p = place::parse(cx, &a.path)?;
+        let v = p.folder(cx)?.versions(TOP, &p.rel).await?;
         Ok(Outcome::result(json!(
             v.iter()
                 .map(|w| json!({"version": w.version, "at": w.at, "place": w.place}))
@@ -472,17 +541,17 @@ pub fn versions<'a>(cx: &'a mut Cx<'_>, a: ByPath) -> Run<'a> {
 
 pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let fo = cx.folder();
-        let files = fo.list(TOP).await?;
+        let files = every_file(cx).await?;
         let held = cx.index.held(KIND).await?;
         let mut changed = 0;
-        for f in &files {
-            if let Some(t) = fo.read(TOP, &f.path).await? {
+        for (r, _) in &files {
+            let p = Place::of_reference(r);
+            if let Some(t) = p.folder(cx)?.read(TOP, &p.rel).await? {
                 cx.index
                     .put(crate::core::index::Put {
                         kind: KIND,
-                        r#ref: &f.path,
-                        title: &f.path,
+                        r#ref: r,
+                        title: r,
                         fields: json!({}),
                         body: &t.text,
                         ttl: None,
@@ -492,7 +561,7 @@ pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
             }
         }
         for (r, _) in &held {
-            if !files.iter().any(|f| f.path == *r) {
+            if !files.iter().any(|(f, _)| f == r) {
                 cx.index.remove(KIND, r).await?;
                 changed += 1;
             }
@@ -532,10 +601,17 @@ fn words_only(q: &str) -> String {
     q.replace(['"', '“', '”', '„', '«', '»'], " ")
 }
 
+/// What the agent is told of the chat's topic before a turn: the one
+/// place it learns that `topic/` is this chat's own folder.
+const TOPIC_GUIDE: &str = "What is only about this topic is saved under topic/ (topic/<name>.md); anything about the person stays in their own files.";
+
 /// Before a turn: the profile, then what the library finds in memory for
-/// the person's message (each passage with its file), then the memory
-/// files' names, newest change first. The core cuts it from the end to
-/// the hook's bound and puts it under its untrusted header.
+/// the person's message (each passage with its file), then the chat's
+/// topic and its files' names, then the person's own files' names,
+/// newest change first. Recall and the names cover the person's own
+/// memory and the chat's topic, never another topic (FR-073, FR-075).
+/// The core cuts it from the end to the hook's bound and puts it under
+/// its untrusted header.
 pub fn before_turn<'a>(
     cx: &'a mut Cx<'_>,
     t: crate::core::declare::Turn,
@@ -548,7 +624,12 @@ pub fn before_turn<'a>(
             Err(Refusal::Unavailable(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
-        if files.is_empty() {
+        let topic = place::here(cx);
+        let in_topic = match &topic {
+            Some(s) => cx.folder().within(s)?.list(TOP).await?,
+            None => vec![],
+        };
+        if files.is_empty() && topic.is_none() {
             return Ok(None);
         }
         let mut out = String::from(
@@ -561,7 +642,7 @@ pub fn before_turn<'a>(
             out.push_str(p.text.trim_end());
             out.push('\n');
         }
-        if !trivial(&t.message) {
+        if !trivial(&t.message) && !(files.is_empty() && in_topic.is_empty()) {
             let found = cx
                 .index
                 .search(
@@ -569,6 +650,10 @@ pub fn before_turn<'a>(
                     &Options {
                         kind: Some(KIND),
                         limit: RECALLED,
+                        place: match &topic {
+                            Some(s) => Where::Topic(s),
+                            None => Where::Own,
+                        },
                         ..Options::default()
                     },
                 )
@@ -583,8 +668,21 @@ pub fn before_turn<'a>(
                         .split_whitespace()
                         .collect::<Vec<_>>()
                         .join(" ");
-                    out.push_str(&format!("- {}: {text}\n", h.r#ref));
+                    out.push_str(&format!("- {}: {text}\n", place::shown(cx, &h.r#ref)));
                 }
+            }
+        }
+        if let Some(s) = &topic {
+            out.push_str(&format!("## This chat's topic: {s}\n{TOPIC_GUIDE}\n"));
+            if in_topic.is_empty() {
+                out.push_str("No files yet.\n");
+            } else {
+                let names: Vec<String> = in_topic
+                    .iter()
+                    .map(|f| format!("{}/{}", place::HERE, f.path))
+                    .collect();
+                out.push_str(&names.join(", "));
+                out.push('\n');
             }
         }
         let names: Vec<&str> = files
