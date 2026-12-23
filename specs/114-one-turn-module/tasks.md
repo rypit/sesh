@@ -66,17 +66,17 @@ tests pass with what the runtime gets unchanged.
 
 ### Tests for User Story 2
 
-- [ ] T011 [US2] In `core/runs/turn/tests.rs`: for the same agent and waiting news (a declined ask, a change a restart left unknown, a session given back), a chat's and a background run's request open with the same gateway lines in the same order, each told once, to whichever came first, and nothing of another owner's agent (spec US2 scenarios 1 to 3; specs/111's three relay tests' assertions, moved here from `core/relay/tests.rs`)
-- [ ] T012 [US2] In `core/runs/tests.rs`: a background run whose runtime is unreachable still has its after-steps run once and ends failed with `Why::Runtime`; one past its limit and one that made way have them run once (asserted through the probe's after-turn hook); these pass today and must after
-- [ ] T013 [US2] In `core/relay/tests.rs`: a chat whose runtime refuses, and one whose runtime is unreachable, has its after-steps run (the probe's hook saw the run) before it ends failed. Fails today for a chat
+- [x] T011 [US2] In `core/runs/turn/tests.rs`: for the same agent and waiting news (a declined ask, a change a restart left unknown, a session given back), a chat's and a background run's request open with the same gateway lines in the same order, each told once, to whichever came first, and nothing of another owner's agent (spec US2 scenarios 1 to 3; specs/111's three relay tests' assertions, moved here from `core/relay/tests.rs`)
+- [x] T012 [US2] In `core/runs/tests.rs`: a background run whose runtime is unreachable still has its after-steps run once and ends failed with `Why::Runtime`; one past its limit and one that made way have them run once (asserted through the probe's after-turn hook); these pass today and must after
+- [x] T013 [US2] In `core/relay/tests.rs`: a chat whose runtime refuses, and one whose runtime is unreachable, has its after-steps run (the probe's hook saw the run) before it ends failed. Fails today for a chat
 
 ### Implementation for User Story 2
 
-- [ ] T014 [US2] `core/runs/mod.rs`: `Kernel::start_chat` no longer takes the notices; `Started` loses `notices`; its users (`core/commands.rs`, `core/testing/`) follow
-- [ ] T015 [US2] `core/relay/mod.rs`: `chat` cleans the chat app's request (`cleaned`: tool fields, attachments, answers), begins a chat's turn, asks, and passes pieces on from a task that owns the `Turn` (research R7): `Said` as a `data:` event, `Quiet` as it is, `Turned` then the cards' refresh, `Done` then the files event, the ending last; a refusal answers the runtime's status and reduced message, no connection 502; a whole reply is built from the pieces; `EndGuard`, `audit_dropped`, the blocks and the relay's own reading of the runtime's reply go; `Relay` holds a `Turns` (T013 passes)
-- [ ] T016 [US2] `core/runs/scheduler.rs`: `go` begins a background run's turn, reads `text` under the limit and the make-way signal, closes, decides the end from the record and finishes; it no longer builds the identity, time, context or notices, asks the seam, or runs the hooks; `Scheduler::new` keeps its arguments and makes its `Turns`; `core/seams/runtime/mod.rs` loses `Runtime::run`, `Runtimes::chat` and `run_messages` (`core/commands.rs`'s `test_run` hands `body()`'s messages in its place); `core/runs/handed.rs` implements `Runtime::turn` for an attached agent's background runs (T012 still passes)
-- [ ] T017 [US2] `src/main.rs`, `core/ports.rs`: one runtime (`Handed` over `Runtimes` on a test stack) for the relay's and the scheduler's `Turns`
-- [ ] T018 [US2] Run `cargo test -p sesh-gateway --lib relay`, `--lib runs`, `--lib seams::runtime`, `--lib features::job`, `--lib features::schedule`, `--lib features::files`: every test that passed in T001 passes with what it expects of the runtime's request and the person's reply unchanged; a test changed only names the new way (list each in the pull request)
+- [x] T014 [US2] `core/runs/mod.rs`: `Kernel::start_chat` no longer takes the notices; `Started` loses `notices`; its users (`core/commands.rs`, `core/testing/`) follow
+- [x] T015 [US2] `core/relay/mod.rs`: `chat` cleans the chat app's request (`cleaned`: tool fields, attachments, answers), begins a chat's turn, asks, and passes pieces on from a task that owns the `Turn` (research R7): `Said` as a `data:` event, `Quiet` as it is, `Turned` then the cards' refresh, `Done` then the files event, the ending last; a refusal answers the runtime's status and reduced message, no connection 502; a whole reply is built from the pieces; `EndGuard`, `audit_dropped`, the blocks and the relay's own reading of the runtime's reply go; `Relay` holds a `Turns` (T013 passes)
+- [x] T016 [US2] `core/runs/scheduler.rs`: `go` begins a background run's turn, reads `text` under the limit and the make-way signal, closes, decides the end from the record and finishes; it no longer builds the identity, time, context or notices, asks the seam, or runs the hooks; `Scheduler::new` keeps its arguments and makes its `Turns`; `core/seams/runtime/mod.rs` loses `Runtime::run`, `Runtimes::chat` and `run_messages` (`core/commands.rs`'s `test_run` hands `body()`'s messages in its place); `core/runs/handed.rs` implements `Runtime::turn` for an attached agent's background runs (T012 still passes)
+- [x] T017 [US2] `src/main.rs`, `core/ports.rs`: one runtime (`Handed` over `Runtimes` on a test stack) for the relay's and the scheduler's `Turns`
+- [x] T018 [US2] Run `cargo test -p sesh-gateway --lib relay`, `--lib runs`, `--lib seams::runtime`, `--lib features::job`, `--lib features::schedule`, `--lib features::files`: every test that passed in T001 passes with what it expects of the runtime's request and the person's reply unchanged; a test changed only names the new way (list each in the pull request)
 
 **Checkpoint**: a chat and a background run are one turn. MVP.
 
@@ -90,12 +90,12 @@ tests pass with what the runtime gets unchanged.
 
 ### Tests for User Story 3
 
-- [ ] T019 [US3] In `core/runs/turn/tests.rs`: a reply naming an address the run read (with a tracker), one the person wrote and one neither, taken streamed in pieces split mid address, whole as one chunk, and by `text`: the three texts are the same and are what `links::check` gives; the same for a whole reply longer than `HOLD_MAX` ending in a read address (research R4); more than eight choices say nothing past the eighth (the relay's `a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing`, moved)
-- [ ] T020 [US3] In `core/runs/tests.rs`: a background run's posted result has an unread address replaced by its page and a read one kept (exists today as the scheduler's link test; must pass unchanged)
+- [x] T019 [US3] In `core/runs/turn/tests.rs`: a reply naming an address the run read (with a tracker), one the person wrote and one neither, taken streamed in pieces split mid address, whole as one chunk, and by `text`: the three texts are the same and are what `links::check` gives; the same for a whole reply longer than `HOLD_MAX` ending in a read address (research R4); more than eight choices say nothing past the eighth (the relay's `a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing`, moved)
+- [x] T020 [US3] In `core/runs/tests.rs`: a background run's posted result has an unread address replaced by its page and a read one kept (exists today as the scheduler's link test; must pass unchanged)
 
 ### Implementation for User Story 3
 
-- [ ] T021 [US3] Delete `core/relay/links.rs` and `Kernel::checked_reply` (`core/links/pages.rs`); the relay's and the scheduler's last uses went in T015 and T016; `links::note_person` is the turn's (T019, T020 pass; the relay's `a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_page` passes unchanged, streamed and whole)
+- [x] T021 [US3] Delete `core/relay/links.rs` and `Kernel::checked_reply` (`core/links/pages.rs`); the relay's and the scheduler's last uses went in T015 and T016; `links::note_person` is the turn's (T019, T020 pass; the relay's `a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_page` passes unchanged, streamed and whole)
 
 **Checkpoint**: one check.
 

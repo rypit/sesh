@@ -718,3 +718,159 @@ async fn a_chat_and_a_background_run_are_told_the_same_news_the_same_way_once() 
         assert_eq!(untold.len(), if chat_first { 4 } else { 3 });
     }
 }
+
+/// A checked text with each page's own address made one word, so two
+/// checks of one text compare.
+fn paged(text: &str) -> String {
+    let mark = format!("{CARDS}/p/core/link/");
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(&mark) {
+        out.push_str(&rest[..at]);
+        out.push_str("PAGE");
+        let after = &rest[at..];
+        rest = &after[after.find(')').unwrap_or(after.len())..];
+    }
+    out + rest
+}
+
+#[tokio::test]
+async fn a_reply_is_checked_one_way_streamed_whole_or_kept() {
+    // User Story 3; FR-005, SC-004: the same text, taken three ways,
+    // reads the same, and as the whole-text check reads it.
+    use crate::core::links::HOLD_MAX;
+    use crate::core::links::pages::Pages;
+    let t = t().await;
+    let k = t.w.kernel.clone();
+    let parts = [
+        "Read [it](https://rea",
+        "d.example/a?utm_source=reply) and https://evil.exa",
+        "mple/?d=c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIzNDU2 now. ",
+        "You said https://person.example/p",
+    ];
+    // A reply longer than the check holds, ending in an address it read.
+    let long = format!(
+        "{}see https://read.example/a",
+        "word ".repeat(HOLD_MAX / 5 + 10)
+    );
+    for (text, parts) in [
+        (parts.concat(), parts.to_vec()),
+        (long.clone(), vec![long.as_str()]),
+    ] {
+        // A piece longer than the check holds can't wait for its end
+        // while somebody watches: that one is taken whole and kept.
+        let watched = parts.len() > 1;
+        let reads = "{\"result\": \"see https://read.example/a?utm_source=feed\"}";
+        let person = "what about https://person.example/p ?";
+        // What the whole-text check makes of it.
+        let run = chat_run(&t).await;
+        k.reads.note(run.id.0, reads);
+        k.reads.note(run.id.0, person);
+        let checked = k.with_judge(run.id, |j| crate::core::links::check(&text, j));
+        let mut pages = Pages::new(run.owner.clone(), Some(run.agent.clone()));
+        let want = paged(&k.write_pieces(&mut pages, checked).await);
+        // Streamed, split where it came split.
+        let mut events: Vec<_> = parts.iter().map(|p| self::text(p)).collect();
+        events.extend([finish(), Ok(Event::Done)]);
+        t.rt.hears_events(A1, events);
+        let mut turn = t.turns.begin(&run, said(person)).await.unwrap();
+        let streamed = answer(&pieces(&mut turn).await);
+        assert_eq!(turn.end().await, End::Finished);
+        if watched {
+            assert_eq!(paged(&streamed), want);
+        }
+        // Whole, as one chunk that carries its finish.
+        let run = chat_run(&t).await;
+        k.reads.note(run.id.0, reads);
+        let whole = text.clone();
+        t.rt.hears(A1, move |_| {
+            Box::pin(async move {
+                Ok(Heard::of(
+                    false,
+                    vec![Ok(Event::Chunk(json!({"choices": [{"index": 0,
+                        "finish_reason": "stop", "delta": {"content": whole}}]})))],
+                ))
+            })
+        });
+        let mut turn = t.turns.begin(&run, said(person)).await.unwrap();
+        let got = answer(&pieces(&mut turn).await);
+        assert_eq!(turn.end().await, End::Finished);
+        assert_eq!(paged(&got), want);
+        // Kept: a background run's, read to its end.
+        let run = background(&t, SourceKind::Schedule).await;
+        k.reads.note(run.id.0, reads);
+        k.reads.note(run.id.0, person);
+        let mut events: Vec<_> = parts.iter().map(|p| self::text(p)).collect();
+        events.extend([finish(), Ok(Event::Done)]);
+        t.rt.hears_events(A1, events);
+        let mut turn = t.turns.begin(&run, work()).await.unwrap();
+        let kept = turn.text().await.unwrap();
+        turn.close().await;
+        assert_eq!(paged(&kept), want);
+        t.w.db
+            .admin(&format!(
+                "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 \
+                 WHERE id = {}",
+                run.id.0
+            ))
+            .await;
+        // And it says what it should: the read address opens without
+        // its tracker, the person's as written, the other by its page.
+        assert!(
+            !want.contains("evil.example/") && !want.contains("utm_source"),
+            "{want}"
+        );
+        assert!(want.contains("https://read.example/a"), "{want}");
+    }
+    // The long one's address was read: it stays, though it ends the
+    // text and the text is longer than the check holds.
+    let run = chat_run(&t).await;
+    k.reads.note(run.id.0, "see https://read.example/a");
+    let whole = long.clone();
+    t.rt.hears(A1, move |_| {
+        Box::pin(async move {
+            Ok(Heard::of(
+                false,
+                vec![Ok(Event::Chunk(json!({"choices": [{"index": 0,
+                    "finish_reason": "stop", "delta": {"content": whole}}]})))],
+            ))
+        })
+    });
+    let mut turn = t.turns.begin(&run, said("hello")).await.unwrap();
+    let got = answer(&pieces(&mut turn).await);
+    assert_eq!(got, long);
+}
+
+#[tokio::test]
+async fn a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing() {
+    // #251: each choice's held text is kept until the reply ends, so a
+    // runtime that names a new one in every event is kept nothing for
+    // past the most a reply is checked for; what isn't checked never
+    // goes.
+    use crate::core::links::pages::CHOICES_MAX;
+    let t = t().await;
+    let run = chat_run(&t).await;
+    let mut events: Vec<_> = (0..40)
+        .map(|i| {
+            Ok(Event::Chunk(json!({"id": "c1", "choices": [{"index": i,
+                "delta": {"content": format!("<{i}>"), "reasoning_content": format!("({i})")}}]})))
+        })
+        .collect();
+    events.push(Ok(Event::Done));
+    t.rt.hears_events(A1, events);
+    let mut turn = t.turns.begin(&run, said("hello")).await.unwrap();
+    let got = pieces(&mut turn).await;
+    let body: String = got
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Said(c) => Some(c.to_string()),
+            _ => None,
+        })
+        .collect();
+    for i in 0..40 {
+        let said = body.contains(&format!("<{i}>")) && body.contains(&format!("({i})"));
+        let unsaid = !body.contains(&format!("<{i}>")) && !body.contains(&format!("({i})"));
+        assert!(if i < CHOICES_MAX { said } else { unsaid }, "{i}: {body}");
+    }
+    assert_eq!(got.last(), Some(&Piece::Done));
+}

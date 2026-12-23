@@ -329,29 +329,26 @@ impl Turn {
 
     /// The whole reply, for a caller that keeps it: asks, reads to the
     /// end and gives the answer (choice 0's `content`), every address
-    /// in it judged. The model's thinking is dropped before the check.
-    /// `Err` if the ask failed, the reply broke or was cut, or the
-    /// answer passed [`RUN_TEXT_MAX`]; the turn is then failed. Its
-    /// caller may drop it part way (a time limit, making way), and
-    /// closes the turn either way.
+    /// in it judged by the one check, as a text's end. The model's
+    /// thinking is dropped before the check. `Err` if the ask failed,
+    /// the reply broke or was cut, or the answer passed
+    /// [`RUN_TEXT_MAX`]; the turn is then failed. Its caller may drop
+    /// it part way (a time limit, making way), and closes the turn
+    /// either way.
     pub async fn text(&mut self) -> Result<String, Failed> {
         self.ask().await?;
-        let mut out = String::new();
-        let mut read = 0usize;
+        let mut said = String::new();
         loop {
             let Some(heard) = self.heard.as_mut() else {
                 break;
             };
             match heard.next().await {
                 Some(Ok(Event::Chunk(v))) => {
-                    let v = answer_only(&v);
-                    read += reply::answer(&v).map_or(0, str::len);
-                    if read > RUN_TEXT_MAX {
+                    said.push_str(reply::answer(&v).unwrap_or(""));
+                    if said.len() > RUN_TEXT_MAX {
                         self.cut_by(Cut::TooLong);
                         break;
                     }
-                    let v = self.linked.chunk(v).await;
-                    out.push_str(reply::answer(&v).unwrap_or(""));
                 }
                 Some(Ok(Event::Dropped(kind))) => self.lost(&kind),
                 Some(Ok(Event::Comment(_))) => {}
@@ -367,10 +364,12 @@ impl Turn {
         if self.failed {
             return Err(Failed::Cut);
         }
-        if let Some(held) = self.linked.flush().await {
-            out.push_str(reply::answer(&held).unwrap_or(""));
-        }
-        Ok(out)
+        // Nobody watched it come, so nothing went before its end: the
+        // whole answer is checked as one piece that carries its finish.
+        let whole = json!({"choices": [{"index": 0, "delta": {"content": said},
+            "finish_reason": "stop"}]});
+        let checked = self.linked.chunk(whole).await;
+        Ok(reply::answer(&checked).unwrap_or("").to_string())
     }
 
     /// Closes the turn, once: the runtime is read no further (its
@@ -442,20 +441,6 @@ impl Drop for Turn {
             });
         }
     }
-}
-
-/// A chunk with only what a kept reply keeps: choice 0's answer and
-/// its finish.
-fn answer_only(chunk: &Value) -> Value {
-    let c = &chunk["choices"][0];
-    let mut choice = json!({"index": 0, "delta": {}});
-    if let Some(t) = c["delta"]["content"].as_str() {
-        choice["delta"]["content"] = json!(t);
-    }
-    if c.get("finish_reason").is_some_and(|r| !r.is_null()) {
-        choice["finish_reason"] = c["finish_reason"].clone();
-    }
-    json!({"choices": [choice]})
 }
 
 #[cfg(test)]

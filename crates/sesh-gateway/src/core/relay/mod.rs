@@ -43,8 +43,6 @@ use super::cx::{AgentId, Owner, RunId};
 use super::effects::Delivery;
 use super::kernel::Kernel;
 use super::runs::turn::{self, Asked, Piece, Turns};
-#[cfg(test)]
-use super::seams::runtime::events::EVENT_MAX;
 use super::seams::runtime::{Failed, Runtimes};
 use axum::Router;
 use axum::body::{Body, Bytes};

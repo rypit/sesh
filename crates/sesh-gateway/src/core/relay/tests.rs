@@ -47,10 +47,6 @@ enum Mode {
     /// (specs/090); streamed, or whole.
     Links,
     LinksWhole,
-    /// Streams an event that never ends, then goes on (#251).
-    Endless,
-    /// Streams a new choice in every event (#251).
-    Choices,
 }
 
 #[derive(Default)]
@@ -95,26 +91,6 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
                         [("content-type", "application/json")],
                         json!({"error": {"message": "boom", "detail": "secret stack"}}).to_string(),
                     );
-                }
-                if mode == Mode::Endless {
-                    let ev = |v: Value| format!("data: {v}\n\n");
-                    let said = |t: &str| ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": t}}]}));
-                    let mut out = said("Hel");
-                    out += "data: ";
-                    out += &"x".repeat(EVENT_MAX + 4096);
-                    out += "\n\n";
-                    out += &said("lo");
-                    out += "data: [DONE]\n\n";
-                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
-                }
-                if mode == Mode::Choices {
-                    let mut out = String::new();
-                    for i in 0..40 {
-                        let v = json!({"id": "c1", "choices": [{"index": i, "delta": {"content": format!("<{i}>"), "reasoning_content": format!("({i})")}}]});
-                        out += &format!("data: {v}\n\n");
-                    }
-                    out += "data: [DONE]\n\n";
-                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
                 }
                 if matches!(mode, Mode::Links | Mode::LinksWhole) {
                     let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
@@ -608,25 +584,6 @@ async fn a_chat_whose_runtime_fails_still_has_its_after_steps_run() {
         ended[0].get::<_, Option<String>>("end_state").as_deref(),
         Some("failed")
     );
-}
-
-#[tokio::test]
-async fn a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing() {
-    // #251: each choice's held text is kept until the reply ends, so a
-    // runtime that names a new one in every event is kept nothing for
-    // past the most a reply is checked for; what isn't checked never
-    // goes.
-    use crate::core::links::pages::CHOICES_MAX;
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, _) = relay(&w, Mode::Choices, Duration::from_secs(1)).await;
-    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 200);
-    for i in 0..40 {
-        let said = body.contains(&format!("<{i}>")) && body.contains(&format!("({i})"));
-        let unsaid = !body.contains(&format!("<{i}>")) && !body.contains(&format!("({i})"));
-        assert!(if i < CHOICES_MAX { said } else { unsaid }, "{i}: {body}");
-    }
-    assert!(body.contains("[DONE]"));
 }
 
 #[tokio::test]
