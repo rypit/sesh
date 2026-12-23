@@ -17,11 +17,16 @@ Places::chat(kernel, agent, chat: Option<&str>, wait: Option<Duration>)
 - While it waits it is counted as a waiting chat of the agent: every
   background run of the agent in progress gives way, and no background
   run of the agent is given a place.
-- It starts (the chat's run inserted `running`, `Started` returned)
-  only when the agent has no run in progress, read under the agent's
-  lock in the same transaction as the insert.
-- `wait: None`: one read; busy is `409` with `runs::BUSY` at once, and
-  the chat was never counted as waiting (nothing gives way).
+- With a wait (a person's chat, from the relay) it starts (the chat's
+  run inserted `running`, `Started` returned) only when the agent has
+  no run in progress, a chat's or a background one, read under the
+  agent's lock in the same transaction as the insert.
+- `wait: None` (the test stack's chat route, and a test's own chat):
+  one read; a background run in progress is `409` with `runs::BUSY` at
+  once, and the chat was never counted as waiting (nothing gives way).
+  Another chat's run is not in its way, as before this feature: the
+  test kit's world keeps several chat runs of an agent in progress to
+  make calls in, and the route's harness holds one chat at a time.
 - `wait: Some(d)`: behind another chat of the agent it waits without a
   limit; once only background runs are in the way it waits at most `d`,
   then `409` with `runs::BUSY`.
@@ -36,20 +41,23 @@ Places::chat(kernel, agent, chat: Option<&str>, wait: Option<Duration>)
 ## A background run
 
 ```text
-Places::background(rows, agent, work: Work<'_>) -> Result<bool, Error>
-    Work { feature: Option<&str>, source: &str }
+Places::start(rows, new: &NewRun<'_>) -> Result<Option<RunId>, Error>
+Places::start_queued(rows, run: &Run, now) -> Result<bool, Error>
 ```
 
-Called inside the transaction that will write the run's row. It takes
-the agent's lock and answers `true` only when:
+Called inside the scheduler's transaction: the first inserts a source's
+run `running`, the second moves a queued run to `running`; each only
+when the agent has a place for it (`None`, `false`: nothing written).
+Both take the agent's lock and give the place only when:
 
 1. no chat of the agent is waiting;
 2. the agent has no chat in progress;
 3. the agent has fewer background runs in progress than the limit;
 4. no run of the same `feature` and `source` is in progress.
 
-The lock is held until that transaction ends, so the row the caller
-then writes is counted by the next claim.
+The lock is held until that transaction ends, so the row just
+written is counted by the next claim. The piece of work is the run's
+`feature` and `source`.
 
 ```text
 Places::gives_way(agent) -> impl Future<Output = ()>

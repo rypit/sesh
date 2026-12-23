@@ -120,9 +120,16 @@ impl Cx<'_> {
             self.not_an_agent()?;
         }
         let f = self.feature().id;
-        let n = super::ending::cancel_of(&self.kernel().reads, &self.rows, id, f, self.now)
-            .await?
-            .len() as u64;
+        let n = super::ending::cancel_of(
+            &self.kernel().reads,
+            &self.kernel().places,
+            &self.rows,
+            id,
+            f,
+            self.now,
+        )
+        .await?
+        .len() as u64;
         let asks = crate::core::asks::waiting_of_source(&self.rows, id, f).await?;
         for ask in asks {
             crate::core::asks::deny(&self.rows, &ask, "what it was for was cancelled", self.now)

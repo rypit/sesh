@@ -719,7 +719,7 @@ impl Scheduler {
     /// effects) or its effects dropped.
     async fn finish(&self, run: &Run, end: End, why: Option<Why>, reply: &str) {
         let k = &self.kernel;
-        let (reads, now) = (k.reads.clone(), k.now());
+        let (reads, places, now) = (k.reads.clone(), k.places.clone(), k.now());
         let (id, e) = (run.id, end.clone());
         // The status of work done in sittings covers every sitting of
         // it; any other run's, its own.
@@ -727,7 +727,8 @@ impl Scheduler {
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
-                    let moved = super::ending::end(&reads, &rows, id, &e, why, now).await?;
+                    let moved =
+                        super::ending::end(&reads, &places, &rows, id, &e, why, now).await?;
                     let record = match work {
                         Some((feature, of)) => entries_of(&rows, feature, &of, None).await?,
                         None => entries(&rows, id).await?,

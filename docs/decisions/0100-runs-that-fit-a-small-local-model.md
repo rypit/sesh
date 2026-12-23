@@ -1,6 +1,6 @@
 # 0100. A chat makes its agent's background run make way; a job's run names its tools; the time leaves the system prompt
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0111
 - **Date**: 2026-12-21
 - **Feature**: specs/104-small-model-runs
 - **Supersedes / Amends**: amends ADR 0029 and ADR 0089 (a background run

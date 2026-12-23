@@ -106,7 +106,9 @@ progress, insert the chat's run; otherwise wait for the wake-up or
 and asks nobody to make way. With a wait, the clock runs only while
 background runs are what is in the way, and its end is today's `409`
 with `runs::BUSY`. `Kernel::start_chat(agent, chat)` stays, as the
-claim with no wait (what the test stack's route and the tests call);
+claim with no wait (what the test stack's route and the tests call),
+refused only by a background run in progress, as before: the test
+kit's world keeps several chat runs of an agent in progress;
 `Kernel::chat(agent, chat, wait)` is the relay's. The relay's `locks`
 and `turn_lock` go: the chat's run in progress is what keeps the next
 chat out, from its start until `Turn::end`, which is as long as the
@@ -138,8 +140,8 @@ timer becomes `LOOK_AGAIN`. Research R5.
 
 ### D6. A background run's claim, and the limit (FR-007 to FR-011)
 
-`Places::background(rows, agent, work)` inside the scheduler's
-transaction: lock; no chat waiting; no chat in progress; fewer
+`Places::start(rows, new)` and `Places::start_queued(rows, run, now)`
+inside the scheduler's transaction: lock; no chat waiting; no chat in progress; fewer
 background runs in progress than `Settings::runs_at_once`; none for the
 same `(feature, source)`. `[gateway.schedules] runs_at_once` (1 to 8,
 default 3) in `sesh-core`, validated with the section, carried by

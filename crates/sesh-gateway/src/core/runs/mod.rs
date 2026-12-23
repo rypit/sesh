@@ -22,6 +22,7 @@ pub mod handed;
 pub mod handle;
 pub mod post;
 pub mod scheduler;
+pub mod slot;
 pub mod source;
 pub mod status;
 #[cfg(test)]
@@ -479,72 +480,29 @@ impl Kernel {
         agent: &AgentId,
         chat: Option<&str>,
     ) -> Result<Started, Refused> {
-        let refused = |m: &str| Refused {
-            status: 403,
-            message: m.to_string(),
-        };
-        let a = self
-            .directory
-            .agent(&agent.0)
-            .ok_or_else(|| refused("agent no longer exists"))?;
-        let u = self
-            .directory
-            .user(&a.owner)
-            .ok_or_else(|| refused("this agent's owner was removed"))?;
-        let owner = Owner(u.name);
-        let now = self.now();
-        let (o, ag, c) = (owner.0.clone(), agent.0.clone(), chat.map(str::to_string));
-        let row = self
-            .in_tx(&owner, |rows| {
-                Box::pin(async move {
-                    // One run of an agent at a time: a chat waits for a
-                    // background run to end (the relay asks again).
-                    lock_agent(&rows, &ag).await?;
-                    if busy_background(&rows, &ag).await? {
-                        return Ok(None);
-                    }
-                    let id = insert(
-                        &rows,
-                        &NewRun {
-                            owner: &o,
-                            agent: &ag,
-                            started_by: BY_CHAT,
-                            source: c.as_deref().unwrap_or(""),
-                            feature: None,
-                            chat: c.as_deref(),
-                            ask: None,
-                            follows: None,
-                            state: "running",
-                            now,
-                        },
-                    )
-                    .await?;
-                    get(&rows, id).await
-                })
-            })
-            .await
-            .map_err(|_| Refused {
-                status: 503,
-                message: "the database is unavailable; nothing was done".into(),
-            })?
-            .ok_or_else(|| Refused {
-                status: 409,
-                message: BUSY.into(),
-            })?;
-        // What the agent is told first is taken where its turn begins
-        // (`turn::Turns::begin`), not here (specs/114).
-        Ok(Started {
-            run: row.id,
-            owner,
-            row,
-        })
+        // The places decide (`slot.rs`): with no wait, a background run
+        // in progress refuses it at once.
+        self.places.chat(self, agent, chat, None).await
+    }
+
+    /// Starts a person's chat with `agent`: it has the agent to itself.
+    /// The agent's background runs give way, and it starts when no run
+    /// of the agent is in progress, waiting for background runs at most
+    /// `wait` (specs/117 FR-003 to FR-006).
+    pub async fn chat(
+        &self,
+        agent: &AgentId,
+        chat: Option<&str>,
+        wait: std::time::Duration,
+    ) -> Result<Started, Refused> {
+        self.places.chat(self, agent, chat, Some(wait)).await
     }
 
     /// Ends a chat's run when its reply has ended: waiting if one of its
     /// asks is still unanswered, failed if the reply failed. Its
     /// deliveries stay for the relay; nothing is posted.
     pub async fn end_chat(&self, owner: &Owner, run: RunId, failed: bool) -> Result<End, Error> {
-        let (reads, now) = (self.reads.clone(), self.now());
+        let (reads, places, now) = (self.reads.clone(), self.places.clone(), self.now());
         self.in_tx(owner, |rows| {
             Box::pin(async move {
                 let end = match (failed, pending_ask(&rows, run).await?) {
@@ -553,7 +511,7 @@ impl Kernel {
                     (false, None) => End::Finished,
                 };
                 // What the run read goes with it (specs/090 FR-003).
-                ending::end(&reads, &rows, run, &end, None, now).await?;
+                ending::end(&reads, &places, &rows, run, &end, None, now).await?;
                 Ok(end)
             })
         })
@@ -565,11 +523,12 @@ impl Kernel {
     /// asks are withdrawn, and no run follows it. False if there was
     /// nothing to cancel.
     pub async fn cancel_run(&self, owner: &Owner, run: RunId) -> Result<bool, Error> {
-        let (reads, now) = (self.reads.clone(), self.now());
+        let (reads, places, now) = (self.reads.clone(), self.places.clone(), self.now());
         let moved = self
             .in_tx(owner, |rows| {
                 Box::pin(async move {
-                    if !ending::end(&reads, &rows, run, &End::Cancelled, None, now).await? {
+                    if !ending::end(&reads, &places, &rows, run, &End::Cancelled, None, now).await?
+                    {
                         return Ok(false);
                     }
                     for id in super::asks::waiting_of_run(&rows, run.0).await? {
