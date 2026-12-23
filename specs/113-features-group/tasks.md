@@ -136,7 +136,7 @@ description: "Task list for the features group"
 
 - [X] T034 [P] `AGENTS.md`: the map (runs, `core/takes.rs`, a feature's declaration and where its shape is), the Google rule (a feature declares its tools; the core refuses another); `.claude/skills/create-feature/SKILL.md`: the parts, `grants::STATUS`, `Runs`; `docs/architecture/solutions-architecture.md` where it lists a run's kinds or the declaration's fields (FR-025)
 - [X] T035 [P] Stack tests and the CLI: `crates/sesh-cli/` and `crates/sesh-stub-llm/` wherever they set or read `job_max_calls`/`job_deadline_secs` or a run's kind (`rg` over `crates/`, `deploy/`, `runtime/`)
-- [ ] T036 `make check`; fix what it finds
+- [X] T036 `make check`; fix what it finds
 - [ ] T037 Open the pull request against main with "Choices for the owner" (the five clarifications) and what the folder store branch redoes (research R8); wait for CI's stack groups; fix in one push if any fails
 
 ---
