@@ -1,0 +1,217 @@
+# TEMPORARY: a probe for the on-and-off household_stack failure
+# (photo-of-page). It reads the photo fixture with the converter's own
+# picture code and Debian trixie's Tesseract on many runners, and prints
+# each runner's processor beside what was read. Removed before this
+# branch's pull request.
+name: ocr-probe
+on:
+  push:
+    branches: [claude/project-thread-op2a92]
+    paths: [.github/workflows/ocr-probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: The processor
+        run: |
+          echo "PROBE cpu: $(lscpu | sed -n 's/^Model name: *//p')"
+          echo "PROBE flags: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -x -E 'avx|avx2|fma|avx512f|avx512bw|avx512_vnni|avx_vnni' | tr '\n' ' ')"
+          echo "PROBE kernel: $(uname -r)"
+      - name: The pictures as the converter hands them to Tesseract
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          mkdir -p target/probe/src /tmp/w
+          cat > target/probe/Cargo.toml <<'TOML'
+          [package]
+          name = "probe"
+          version = "0.0.0"
+          edition = "2024"
+          [dependencies]
+          sesh-converter = { path = "../../crates/sesh-converter" }
+          [workspace]
+          TOML
+          cat > target/probe/src/main.rs <<'RS'
+          use sesh_converter::{picture, sniff, tools::Scratch};
+          fn main() {
+              let a: Vec<String> = std::env::args().collect();
+              let bytes = std::fs::read(&a[1]).unwrap();
+              let sniff::Is::Picture(p) = sniff::sniff(&bytes, &a[2]).unwrap() else {
+                  panic!("not a picture")
+              };
+              let s = Scratch::new(std::path::Path::new("/tmp")).unwrap();
+              let r = picture::ready(&bytes, p, &s).unwrap();
+              std::fs::write(&a[3], &r.png).unwrap();
+          }
+          RS
+          cp Cargo.lock target/probe/
+          (cd target/probe && cargo build --release --quiet)
+          base64 -d > /tmp/w/margin.jpg <<'B64'
+          /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxO
+          UlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09P
+          T09PT09PT0//wAARCAImAakDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF
+          BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW
+          V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi
+          4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAEC
+          AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm
+          Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq
+          8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDDor0X/hDtG/55z/8Af01KvhTRVUA2hbHcyNk/rUWKuea0V6dH4a0WMECwjbP94lv5mpo9
+          C0mNtyadb5xjlM/zosFzyqjI9RXrS6XpyMGSwtQw6ERLx+lS/Zbb/n2h/wC/YosHMeQ4PofyqRba4ZQy28rA9CEJBr1/A9B+VLkj
+          pRYOY8lj02/lXdHY3LDOMiJv8Klj0TVZSQmnXPHrGR/OvVc0UWC55enhzWXYKNPlGe7YA/PNSjwrrZP/AB54/wC2i/416XRRYVzz
+          r/hDtZ/uQf8Af0VMvgnVCoJmtQT23nj9K7+inYLnCp4GvSuZLy3VvQBjUsfgWU583UEHptjJ/ma7WiiwXZx6eBU3fvNRYr/sxYP8
+          6lHga0zzfTkf7i11dFFguzmf+EJ0z/nvdf8AfS/4VMvg3RwoBWcn183rXQUUWC5iJ4T0VFwbVn92lbP6GpY/DWix5xYI2f7zM38z
+          WtRQK5nR6FpEbbk063z7rn+dSrpWnKwZbC1BByCIl4/SrlFAEX2W2/594f8Av2KlAwMDgUUUAFFFFABRRRQAUUUUAFFFFABRRRQA
+          UUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFcD49BGsQEg4MAwfX5jXfVw/wAQP+P6z/65N/OhjW5ydFFFSUeyUUUVRAUUUUAF
+          FFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFA
+          BRRRQAUUUUAFFFFABRRRQAVxvxBAzYHHPz/+y12Vcl8QEX7JZPj5hIwz7YH+FDGtziKKKKko9koooqiAooooAKKKKACiiigAoooo
+          AKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKK
+          KACiiigArl/H0YbSraTPKT4x9VP+FdRXOeOkLaErDGEnUn8iP60Ma3PPqKKKko9koooqiAooooAKKKxv+Eq0P7QYRfbiG2blidkz
+          0xuAx+tAGzRUAuc37WnkTcRCTzdv7s8425/vd8elT0AFFUINWt5L6/tZMQ/YnRGeRwA5ZdwxVuaeGCBp5po44VGTIzAKB65oAkoq
+          hdanF/Yt3f6dLDdeTC7p5bh1JCkgcUxNYs4dOs7nULqGA3MIkBY4UnaGbBoA0qKxm8V6EIRKNQR1ZioCIzNx/sgZx79K1be4hurd
+          Li2lSWGQZR0OQwoAkorl5NcvrbxpLZ3LIumKI0Hy4Ks4+VifQsCv1NNi1m/l8dC080Jpu6S3WPaPmlRFYnPX+I/lTA6qisO68QSW
+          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
+          FABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQB5j4rQR+JLwDP
+          LBufdQaya3PGUZTxJOSc71Rvp8oH9Kw6ktHslFFFUQFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQ
+          AUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAHnnjhGXxAWI4aFCPfqK56um8e
+          g/2zCccfZx/6Ea5mpZaPZKKKKogKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiii
+          gAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAOH+IH/H9Z/8AXJv51yddj8QQN1g2BnDjP/fNcdSZ
+          a2PZKKKKZAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFA
+          BRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAcj8QUH2ayk5yHZfzAP9K4mu78fRltMtpM8JNjH1U/4VwlJlLY9kooopkh
+          RRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQ
+          AUUUUAFFFFABRRRQAUUUUAFFFFABRRRQBzfjtGbQ42A4WdSfbgivP69F8bAnw6+B0lT+dedUmUj2SiiimSFFFFABRRRQAUUUUAFF
+          FFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAB
+          RRRQAUUUUAFFFFAGN4u/5Fq7/wCAf+hCvNK9Q8SgN4dvsgHEWefqK8vpMpHslFFFMkKKKKACiiigAooooAKKKKACiiigAooooAKK
+          KKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAK
+          OuIsmh3yt08hj+QzXlGa9c1KPzdMu4843QuM+nBryHd7UmUj2eiiimSFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUU
+          UUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAEdwpe2mRerIw
+          H4ivHvJf2/OvZD0P0ryn7Lc/8+8v/fBpMpHq9FFFMkKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiig
+          AooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAAdRXI59666meVH/zzT/vkUAPo
+          pqOJI1dfusAR9DTqACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACii
+          igAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAhs2DWNuykEGJcEd+BU1U9G/5Atj/ANcE/wDQRVygAooo
+          oAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKK
+          KKACiiigAooooAKKKKACiiigAooooAKKKKAM3w2SfDthk5/dCtKsjwm7P4bsyxzgMB9AxrXoAKKKKACiiigAooooAKKKKACiiigA
+          ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoooo
+          AKKKKACiiigDC8GSF/DkIIxsd1+vOf61u1zvgZw2gbRnKTMD+h/rXRUDYUUUUCCiiigAooooAKKKKACiiigAooooAKKKKACiiigA
+          ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDmPAT
+          KdHnUH5hOSR6ZUV09cn8P/8AjxvP+uq/yrrKEN7hRRRQIKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACi
+          iigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAON+H3/AC//APbP/wBmrsq4
+          j4fs32u9TPymNTj3zXb0Ib3CiiigQUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFF
+          FFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAcH4BcjVbiMYw0GT+DD/Gu8rz7wLIF11kx9+BgP
+          bBB/pXoNCG9wooooEFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFF
+          FABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAHnPgplXxHGGON0bge5xXo1eaeEf+RltP8Agf8A6Ca9LpIbCiii
+          mIKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKK
+          KKACiiigAooooAKKKKACiiigAooooAKKKKAPLvDf/IxWH/XUfyNeo15RojMmt2JU4PnoM/jXq9JDYUUUUxBRRRQAUUUUAFFFFABR
+          RRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQA
+          UUUUAFFFFABRRRQB5Hp0hi1K1kXGVmQjP1FeuHqa8egcR3EUhGQjhsfQ17DnPPrSRUgooopkhRRRQAUUUUAFFFFABRRRQAUUUUAF
+          FFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFA
+          BRRRQB42DggmvYo2Dxo6nKsoIPtXjh6GvX7Mg2VuQcjyl/kKSKkTUUUUyQooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKA
+          CiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA8br1jRv8A
+          kC2P/Xun/oIryevUvDhLeHrEsST5Q5NJFM0qKKKZIUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAB
+          RRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAeN16b4Udn8N2ZbsrKPoGIrzKvS
+          PBsm/wAOQDGNjuv15z/WkimblFFFMkKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAC
+          iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPG69D8DureH9o6pM4P6H+teeV33gIg6NOARkT
+          nI9PlFJFM6aiiimSFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFF
+          ABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAHjddx8P/wDjxvP+uq/yrh67P4fE7b9cnGUOP++qSLex2NFFFMgK
+          KKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKA
+          CiiigAooooAKKKKACiiigAooooAKKKKAPG6674fO32q9j/hKK345P+NcjXU+AZMapcx4+/DnPphh/jUot7Hd0UUVRAUUUUAFFFFA
+          BRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRR
+          QAUUUUAFFFFABRRRQAUUUUAeN10fgR1XXHU9XgYD8wf6Vzlb3gogeIo8kDMTge/FSi2ejUUUVRAUUUUAFFFFABRRRQAUUUUAFFFF
+          ABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUuD6GkyB1IoAKKjeeGM4kmjQ+jOB
+          UUl/ZRAGW8t0B6ZlX/GgCzRVF9Z0tFLNqFtgekgP8qiPiHRgM/2jB+ZoA06Kxv8AhKtE/wCf3/yG3+FQt4w0YMR5sxx3ERwaAsb9
+          Fc2/jXSlbCx3Lj1CAfzNRSeOLBceXaXL+udq4/U0XHZnU0VyT+OrfafLsJS3bdIAKiPjvjjTef8Art/9ai4WZ2VFcP8A8J1df8+E
+          H/fbUf8ACdXX/PhB/wB9tRcLM5Otnwj/AMjLaf8AA/8A0E0UVJTPS6KKKogKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiii
+          gAooooAKKKKACiiigAooooAz21i2VipSXIOPuj/GqFz4ssLedomhuSV7hV/xoooGVZvHFjGQEtLhs+pUf1NQv48gx+6sJC3+1IAP
+          5UUUrjsRN47badmnAN2zLkfyqP8A4Tq6/wCfCD/vtqKKLjsiD/hNtT/54Wv/AHy3+NRN4y1gsSpt1B7CLp+tFFK4WI5PFutOQRco
+          mP7sS8/nUMnibWpFwb51/wB1VB/QUUUBYibX9YdSrajcYPo2Ki/tbU/+ghdf9/W/xoooAg+13P8Az8zf9/DUbO7MWZ2YnqSck0UU
+          AIeevNJgelFFAC0UUUAFFFFABRRRQAUUUUAFFFFAH//Z
+          B64
+          p=target/probe/target/release/probe
+          $p fixtures/files/photo-of-page.jpg image/jpeg /tmp/w/current.png
+          $p /tmp/w/margin.jpg image/jpeg /tmp/w/margin.png
+          $p fixtures/files/photo.png image/png /tmp/w/photo-png.png
+          $p fixtures/files/photo-gps.jpg image/jpeg /tmp/w/photo-gps.png
+          $p fixtures/files/photo-no-zone.jpg image/jpeg /tmp/w/photo-no-zone.png
+          $p fixtures/files/photo.webp image/webp /tmp/w/photo-webp.png
+          $p fixtures/files/photo.gif image/gif /tmp/w/photo-gif.png
+          (cd /tmp/w && sha256sum *.png | sed 's/^/PROBE png: /')
+      - name: What Tesseract reads
+        run: |
+          cat > /tmp/w/read.sh <<'SH'
+          set -e
+          apt-get update -qq >/dev/null
+          apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd >/dev/null 2>&1
+          echo "PROBE tesseract: $(dpkg-query -W -f '${Package} ${Version}; ' tesseract-ocr libtesseract5 tesseract-ocr-eng tesseract-ocr-osd libleptonica6)"
+          echo "PROBE found: $(tesseract --version 2>&1 | grep Found | grep -v -E 'OpenMP|libarchive|libcurl' | tr -s ' \n' ' ')"
+          export OMP_THREAD_LIMIT=1
+          cd /w
+          for f in current margin photo-png photo-gps photo-no-zone photo-webp photo-gif; do
+            for run in 1 2 3; do
+              osd=$(tesseract $f.png stdout --psm 0 -l osd 2>/dev/null | grep -E 'Rotate|Orientation confidence' | tr '\n' ' ' || true)
+              text=$(tesseract $f.png stdout -l eng --psm 3 2>/dev/null | tr '\n' '|')
+              echo "PROBE read $f run $run: [$osd] $text"
+            done
+          done
+          echo "PROBE read current generic: $(tesseract current.png stdout -l eng --psm 3 -c dotproduct=generic 2>/dev/null | tr '\n' '|')"
+          SH
+          docker run --rm -v /tmp/w:/w debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 sh /w/read.sh
