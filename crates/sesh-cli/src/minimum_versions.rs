@@ -57,7 +57,7 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
     },
     Minimum {
         component: "Infisical",
-        minimum: "0.167.28",
+        minimum: "0.167.29",
         why: "is the secret store, holding every credential sesh keeps",
         image: Some(("infisical", "")),
         read: Read::Tag,
