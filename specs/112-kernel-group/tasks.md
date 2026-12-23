@@ -152,7 +152,7 @@ description: "Task list for the kernel group"
 
 - [X] T034 [P] Delete `Cx::record_status` from `core/runs/handle.rs` (FR-022) and anything left unused by it.
 - [X] T035 [P] `AGENTS.md` (the map's kernel paragraph: `Kernel::with_cx`, `Kernel::stored`, where a state lives; a hard rule for `Audit::step` and `Audit::note`) and `docs/architecture/solutions-architecture.md` (the same, in its text on the kernel and the audit log; the diagram unchanged).
-- [ ] T036 Run `make check` and quote its result in the pull request; `cargo fmt` and `cargo clippy` clean.
+- [X] T036 Run `make check` and quote its result in the pull request; `cargo fmt` and `cargo clippy` clean.
 - [ ] T037 Open the pull request into main with what changed, the tests updated (T009, T017) and "Choices for the owner" (the spec's Clarifications and Assumptions, and what was left as found); watch CI's checks and the stack groups to green.
 - [ ] T038 Merge once the owner says yes.
 
