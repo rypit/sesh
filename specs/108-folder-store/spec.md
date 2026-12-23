@@ -27,8 +27,8 @@ In: the person's folder and how it is versioned; memory as files in it
 forget; files' bytes in the folder (moved from the gateway's files
 volume of specs/106); the check for secrets in a file before it is
 indexed; skills as files (replacing the recipes table); one
-schedule file each; topics, each a smaller copy of the folder with its
-own chats; and a benchmark that compares the folder store with main,
+schedule file each; topics, each a folder of its own named for an Open
+WebUI chat; and a benchmark that compares the folder store with main,
 landed on main first so main can be measured.
 
 In too, since the owner asked (2026-12-22): roles on folders, so a
@@ -61,14 +61,9 @@ plan.
 
 - Q: Topics in this spec? → A: Yes (owner, 2026-12-22: "Include
   them").
-- Q: How does an Open WebUI chat belong to a topic? → Proposed: each
-  topic is its own entry in Open WebUI's model picker, under the agent
-  ("Rentals"); a chat started on that entry is the topic's chat, and
-  Open WebUI keeps it there. The relay already serves each agent's model
-  list and reads the model a chat names, so nothing new reaches Open
-  WebUI. Alternatives: read Open WebUI's chat folders (a new reach into
-  Open WebUI's data), or pick the topic on a card in each chat (one more
-  step per chat).
+- Q: How does an Open WebUI chat belong to a topic? → A: by its name
+  (owner, 2026-12-22, the session on topics below). Was proposed: each
+  topic its own entry in Open WebUI's model picker, under the agent.
 - Q: Benchmark pass bar? → A: None for now (owner, 2026-12-22: "I
   don't need checks for now, just the ability to measure for
   comparisons sake"). The benchmark measures and compares only.
@@ -185,6 +180,80 @@ has read them.
   skills and schedules; topics (Phase 10) follow as their own pull
   request into the feature branch, since how a chat belongs to a topic
   (research R10) is still a proposal the owner hasn't read.
+
+### Session 2026-12-22, pull request 3b (topics)
+
+The owner's answers, in his words:
+
+- Q: How is a topic made? → A: from the chat's name in Open WebUI
+  (owner: "I want to continue on topics. For now, let's create topics
+  based on the openwebui chat name.").
+- Q: Which chat names are topics, and what is the folder called? → A:
+  all of them, as they are (owner: "We use openwebuis chat names. If a
+  user renames the chat, the directory we maintain is also renamed to
+  match. Directory names are lower case slug versions of the chat
+  title"). So there is no topic to make, no card that asks, and no
+  entry in the model picker: a chat's topic is `topics/<slug of its
+  name>/`.
+- Q: What if a chat is renamed? → A: its folder is renamed to match
+  (the same words).
+
+What follows is this spec's proposal on what his words leave open, each
+built as proposed and listed again under "Choices for the owner" in the
+plan. The pull request is a draft until he has read them.
+
+- Q: Two chats with the same name? → Proposed: they share one folder;
+  the name is the topic, and a second chat of that name is how a person
+  goes on with it. Other way: a folder each (`rentals`, `rentals-2`),
+  which makes a topic one chat and no more.
+- Q: A chat Open WebUI hasn't named yet? → Proposed: it has no topic.
+  Open WebUI names a chat after its first reply, so a chat's first turn
+  has none, and neither does a chat still called "New Chat"; what is
+  saved then goes to the person's own memory. Other way: a `new-chat`
+  folder every new chat passes through.
+- Q: A renamed chat whose folder another chat of the old name still
+  uses? → Proposed: the folder stays with the other chat, and the
+  renamed chat goes to the folder of its new name. A folder is renamed
+  only while one chat has it. Whether another chat still has the name
+  is asked of Open WebUI at the rename, so a deleted chat holds nothing
+  back.
+- Q: A chat renamed to a name whose folder already holds files? →
+  Proposed: the chat joins that folder, and its old folder stays where
+  it is, with nothing merged and nothing removed. Other way: merge the
+  two folders, which needs a rule for two files of one name.
+- Q: A chat deleted in Open WebUI? → Proposed: its folder stays. It is
+  found by search, and a chat given that name later goes on with it.
+  Removing a whole topic is not in this pull request.
+- Q: What does a topic hold? → Proposed: its memory
+  (`topics/<slug>/memory/`), for now. Uploads, skills and schedules
+  stay the person's own, in every chat: with every chat a topic, a
+  skill or a schedule kept in one chat's folder would be out of reach
+  in every other chat, and an upload is already tied to its chat by
+  Open WebUI's own record of it. Other way: each lands in the chat's
+  topic, as the first plan had it for topics a person made on purpose.
+- Q: How does an agent say a fact is the topic's? → Proposed: by the
+  path, with no new argument: `topic/deals.md` is the chat's topic's
+  file, `deals.md` the person's own. Before each turn the agent is
+  told the chat's topic and its files. Nothing is saved to the topic
+  unless the agent names it so; a fact about the person stays the
+  person's.
+- Q: May an agent reach another topic's memory? → Proposed: it reads
+  any topic's file by its full path (`topics/<slug>/deals.md`, as a
+  search shows it) and changes only the person's own memory and its
+  chat's topic. Only the chat's topic and the person's own memory load
+  before a turn.
+- Q: What does `library.search` cover? → Proposed: everything of the
+  person's, from any chat; a hit in a topic names the topic in its
+  path. No new argument. Was: the chat's topic and the top folder,
+  with other topics by name, which with every chat a topic would hide
+  most of what a person has from most chats.
+- Q: How does sesh learn a chat's name? → Proposed: the gateway reads
+  the chat with the person's own Open WebUI key, the way it already
+  reads a chat's files, through the one module that reaches Open WebUI,
+  at the start of each of that chat's turns. If Open WebUI doesn't
+  answer, the chat keeps the topic it had. The name is a name: it is
+  made into a slug and nothing else of it is kept, shown, logged or
+  followed (constitution VI).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -457,49 +526,62 @@ waits for a yes.
 
 ---
 
-### User Story 8 - Topics have their own folder and chats (Priority: P2)
+### User Story 8 - A chat's name is its topic (Priority: P2)
 
-The person keeps a topic, such as Rentals. It is a smaller copy of their
-folder (`topics/rentals/` with `memory/`, `files/`, `skills/`,
-`schedules/`), and it shows in Open WebUI's model picker under their
-agent. A chat started there is a Rentals chat: a fact about the deals
-goes to the topic's memory, a fact about the person to their own; an
-upload lands in the topic's files; the topic's skills and the person's
-top-level ones both work. The rest of the person's files are reached
-only by searching, and only when asked.
+The person's chats in Open WebUI have names: the ones Open WebUI gives
+them, or the ones the person types. Each name is a topic, and each
+topic has a folder of its own in the person's folder, named for it:
+a chat called "Rentals" keeps its notes in `topics/rentals/memory/`.
+In that chat a fact about the deals goes to the topic's memory and a
+fact about the person to their own; before each turn the agent has the
+person's profile, what recall finds in the topic's and the person's
+memory, and the names of both sets of files. Another chat of the same
+name goes on with the same notes. When the person renames the chat,
+its folder is renamed with it. Nothing is made, asked or picked: the
+name is enough.
 
 **Why this priority**: the owner asked for topics in this spec
-(2026-12-22); they need memory, files and skills as files first.
+(2026-12-22) and said how they are made ("based on the openwebui chat
+name"); they need memory as files first.
 
-**Independent Test**: make a topic, start a chat on its picker entry,
-save a topic fact and upload a file; both land under `topics/rentals/`;
-a chat on the plain agent doesn't load the topic's memory; the topic chat
-does load the person's profile.
+**Independent Test**: in a chat Open WebUI has named "Rentals", save a
+topic fact; it is at `topics/rentals/memory/`; a chat of another name
+doesn't load it, and the Rentals chat does load the person's profile;
+rename the chat to "Ohio rentals" and the file is at
+`topics/ohio-rentals/memory/`, with its versions, and recall finds it
+there.
 
 **Acceptance Scenarios**:
 
-1. **Given** the person asks for a topic, **When** the agent proposes
-   one, **Then** a card shows its name and makes it only on the
-   person's yes; the operator can also make one (`sesh topic add`).
-2. **Given** a topic, **When** Open WebUI lists models, **Then** the
-   topic is an entry under the agent, and a chat on it carries the topic
-   on every turn.
-3. **Given** a topic chat's turn, **When** it starts, **Then** the
-   person's `profile.md`, recall over the topic's and the person's
-   memory, and the names of the topic's and the person's memory files
-   come, in that order, within the same 4,000 characters.
-4. **Given** a library search in a topic chat, **When** it doesn't say
-   where, **Then** it searches the topic and the person's top folder;
-   other topics only when it names them.
-5. **Given** a topic chat, **When** it reads memory or a skill, **Then**
-   only the topic's and the person's top-level ones load; another
-   topic's never do.
-6. **Given** a model name that names no topic of the chat's person,
-   **When** a chat uses it, **Then** it is refused as an unknown model;
-   the topic comes only from the person's own list.
-7. **Given** the person removes a topic, **When** they confirm on its
-   card, **Then** its folder and history go for good, as a forget does,
-   and its schedules end.
+1. **Given** a chat Open WebUI has named, **When** its turn starts,
+   **Then** its topic is the folder named by the lower-case slug of
+   that name, with no ask and nothing made beforehand.
+2. **Given** a chat on its first turn, or one still called "New Chat",
+   **When** its turn starts, **Then** it has no topic, and a path under
+   `topic/` is refused with words that say so.
+3. **Given** a chat with a topic, **When** its turn starts, **Then**
+   the person's `profile.md`, recall over the topic's and the person's
+   memory, the topic's file names and the person's file names come, in
+   that order, within the same 4,000 characters.
+4. **Given** a chat with a topic, **When** the agent saves to
+   `topic/<file>.md`, **Then** the file is in that topic's `memory/`;
+   a path without `topic/` is the person's own, as before.
+5. **Given** two chats of one name, **When** either saves a topic
+   fact, **Then** the other's next turn loads it.
+6. **Given** a chat of another name, **When** its turn starts,
+   **Then** nothing of the first topic loads; a search still finds it,
+   under a path that names its topic, and the agent can read it there.
+7. **Given** the person renames a chat that alone has its topic,
+   **When** the chat's next turn starts, **Then** the folder has the
+   new name, every file with its versions, and nothing is left under
+   the old one.
+8. **Given** a renamed chat whose old name another chat still has,
+   **When** its next turn starts, **Then** the folder stays for the
+   other chat and the renamed chat is in the folder of its new name.
+9. **Given** Open WebUI doesn't answer, **When** a chat's turn starts,
+   **Then** the turn goes on with the topic the chat had.
+10. **Given** a chat id that isn't the person's own, **When** a turn
+    names it, **Then** no name is read and no topic follows.
 
 ---
 
@@ -511,8 +593,9 @@ another person as a
 reader or an editor, and say whether that person's agents may read it,
 write it, or neither. They can make any of their folders read-only to
 agents, so agents read it but only people with rights change it, on the
-folder's card. A shared topic shows in the other person's model picker
-too.
+folder's card. How a shared topic reaches the other person's chats is
+settled with pull request 4: topics are no longer entries in a model
+picker (the session on topics, 2026-12-22).
 
 **Why this priority**: the owner asked for it (2026-12-22). It needs
 folders, topics and the folder card first.
@@ -547,13 +630,11 @@ refused while his own edit on the card works.
    person with rights edits it on its card.
 5. **Given** any agent, **When** it tries to make, read or change a
    grant or a folder's agent setting, **Then** there is no such action.
-6. **Given** a shared topic, **When** the grantee opens Open WebUI,
-   **Then** the topic is in their picker under their agent, named with
-   the owner's name; their chats in it see its memory and their own
-   profile, never the owner's.
+6. **Given** a shared topic, **When** the grantee's chat reaches it (how
+   is pull request 4's to settle), **Then** that chat sees its memory
+   and the grantee's own profile, never the owner's.
 7. **Given** a revoked grant, **When** the grantee or their agent next
-   reaches the folder, **Then** it answers as unknown, and the topic
-   leaves their picker.
+   reaches the folder, **Then** it answers as unknown.
 8. **Given** a third person with no grant, **When** they or their agent
    name the folder in any way, **Then** it answers as it would for a
    folder that never was.
@@ -576,10 +657,28 @@ refused while his own edit on the card works.
   system's words.
 - A forget whose text appears in two files: the forget names one file;
   its answer names the other files that still hold it.
-- A topic is removed while one of its chats is open: that chat's next
-  turn is refused as an unknown model, and the person is told.
-- Two topics with the same name: the second is refused; slugs are
-  unique per person.
+- Two chats whose names differ only in case, spacing or punctuation
+  ("Rentals", "rentals!"): one slug, so one topic.
+- A chat whose name has no letter or digit a folder name can keep (an
+  emoji alone, a name in another script): its folder is named from a
+  digest of the name, the same one each time.
+- A name longer than a folder name: cut to 40 characters; two long
+  names that agree that far are one topic.
+- A chat is renamed twice between two of its turns: only the name at
+  the next turn counts.
+- Two chats of one name are both renamed before either speaks: the
+  first to speak finds the other no longer has the old name and takes
+  the folder with it; the other starts in the folder of its own new
+  name.
+- The gateway stops in the middle of a rename: at start the change is
+  finished or failed by what the folder holds, as any change is, and
+  the chat's next turn sets its topic right.
+- A chat is deleted in Open WebUI: its folder stays, and no longer
+  holds a rename back.
+- A file an agent saved under `topic/` in a chat that then changes
+  topic: it stays in the folder it was written to.
+- A person's own memory folder named `topic` or `topics`: refused; the
+  two names mean the chat's topic and the topics.
 - A cap is reached and the agent can't shorten: the edit stays refused
   and the person sees why on the card.
 - Two skills, or two schedules, whose names make the same file name
@@ -602,7 +701,7 @@ refused while his own edit on the card works.
 
 - **FR-001**: Each person has one folder, on a volume of its own, with
   `memory/`, `files/`, `skills/`, `schedules/` and
-  `topics/`, whose folders have the same shape one level down (no topic
+  `topics/`, whose folders hold a `memory/` of their own (no topic
   within a topic). Only the core names a path in it; a
   feature reaches it through a narrowed handle bound to the
   transaction's owner, never an argument's (as `cx.files` does today).
@@ -788,28 +887,48 @@ it sets no pass bar and fails nothing.
 **Topics**
 
 - **FR-070**: A topic is a folder `topics/<slug>/` of the person's,
-  with a row (owner, slug, name) in Postgres; ownership sits on the
-  topic, so a second member can be added later. Making one asks the
-  person; renaming changes the name, never the slug.
-- **FR-071**: Each topic is an entry in the agent's model list
-  (contracts/topics.md); the relay reads the topic from the chat's
-  model, and only from the person's own topics.
-- **FR-072**: In a topic chat, memory's actions take `where: topic`
-  (the default) or `where: me`; uploads and made files land in the
-  topic's `files/`; a skill saved there in
-  its `skills/`; a schedule made there in its `schedules/`, posting to
-  the chat it was made in.
-- **FR-073**: A topic chat's pre-turn text is the person's profile,
-  recall over the topic's and person's memory, then the topic's and the
-  person's memory file names, cut from the end within 4,000 characters.
-- **FR-074**: `library.search` in a topic chat searches the topic and the
-  person's top folder unless it names other topics; in the main chat,
-  everything of the person's.
-- **FR-075**: Memory and skills load only from the chat's topic and the
-  person's top level, never from another topic.
-- **FR-076**: Removing a topic asks the person on its card, then
-  removes its folder and history, its index items and its schedules, as
-  one change; the audit row names no topic.
+  where `<slug>` is the core's slug of an Open WebUI chat's name
+  (lower-case letters and digits, every other run one `-`, at most 40
+  characters; a name that leaves nothing is named by its digest).
+  Nothing makes a topic but a chat having the name, and no action,
+  card or ask does.
+- **FR-071**: At the start of each turn of a stored chat, the gateway
+  reads that chat's name from Open WebUI with the person's own key,
+  through the one module that reaches Open WebUI, and keeps which topic
+  the chat is in (owner, chat, slug) in Postgres. A chat that has no
+  reply yet, or whose name is empty or Open WebUI's "New Chat", has no
+  topic. If the name can't be read, the chat keeps the topic it had.
+  Of the name only its slug is kept: the name is never stored, shown on
+  a card, logged, audited or read as an instruction.
+- **FR-072**: A topic holds `memory/`. In a chat with a topic, memory's
+  actions take `topic/<path>` for the chat's topic and a plain path for
+  the person's own memory; `topic/` in a chat with no topic is refused.
+  There is no `profile.md` in a topic. Uploads, skills and schedules
+  are the person's own in every chat (proposed, the session on topics).
+- **FR-073**: The pre-turn text of a chat with a topic is the person's
+  profile, recall over the topic's and the person's memory, the topic's
+  name and file names, then the person's file names, cut from the end
+  within 4,000 characters. A background run that posts to a chat has
+  that chat's topic.
+- **FR-074**: `library.search` searches everything of the person's from
+  any chat; a hit in a topic has `topics/<slug>/<path>` as its path,
+  and `memory.read` reads it there.
+- **FR-075**: Before a turn, memory loads only from the chat's topic
+  and the person's top level, never from another topic. An agent
+  changes memory only in the person's top level and its chat's topic;
+  the person on the card and the operator change any.
+- **FR-076**: When a chat's name no longer makes the slug the chat is
+  kept under, the chat moves to the topic of its new name. If no other
+  chat still has the old name (asked of Open WebUI then) and the new
+  name's folder holds no file, the old folder is renamed to the new
+  name as one change: every file at its new path with its versions,
+  the index following, recorded before the disk like any change. If
+  either is not so, no folder moves.
+- **FR-077**: A topic's folder outlives its chats. Removing a topic is
+  not part of this pull request.
+- **FR-078**: The memory card lists the topics' files after the
+  person's own, each under its full path, with the same correction and
+  forget.
 
 **Roles and sharing**
 
@@ -877,7 +996,8 @@ it sets no pass bar and fails nothing.
 - **Schedule file**: front matter (name, when, tz, and optionally watch
   and run) and body; its row keeps the approved version and the firing
   state.
-- **Topic**: a slug and a name, its folder, its picker entry.
+- **Topic**: a folder named by the slug of a chat's name; which chats
+  are in it.
 - **Grant**: folder, owner, grantee, role, agents setting.
 - **Agent setting**: a folder's `write` or `read`, for agents.
 - **Bench run**: an eval run with its measures, commit and benchmark

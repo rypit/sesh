@@ -135,20 +135,67 @@
 
 ## R10. Which topic a chat is in
 
-- **Decision**: a topic is an entry in Open WebUI's model picker, under
-  the agent (contracts/topics.md). Open WebUI keeps a chat on the model
-  it was started on, so every turn names its topic; the relay already
-  serves each agent's model list and reads the request's model.
-- **Why**: nothing new reaches Open WebUI, and the topic is chosen by
-  the person in Open WebUI's own interface. When sesh has its own chat,
-  "pick a topic" is the same choice in a new place.
-- **Not chosen**: reading Open WebUI's chat folders (a new reach into
-  its database, through one module, for a name the person types there
-  and can change at any time); a card in each new chat asking which
-  topic (a step every chat).
-- **To check** (T090): the chat id header is only a hint, but the model
-  is in the request body Open WebUI signs the user for; a person can
-  only name their own topics, so a wrong model reaches nothing more.
+- **Decision** (owner, 2026-12-22): the one its Open WebUI name makes.
+  "We use openwebuis chat names. If a user renames the chat, the
+  directory we maintain is also renamed to match. Directory names are
+  lower case slug versions of the chat title".
+- **Where the name comes from**: `GET /api/v1/chats/<id>` with the
+  person's own key (`title`, or `chat.title` when that is absent), the
+  call `core/seams/webui.rs` already makes to read a chat's files and
+  to post a result. The chat id is the relay's header, which is only a
+  hint: a chat that isn't the key's person's answers as gone, so the
+  hint can name nothing of anyone else's, and the name it reaches is
+  one of the person's own chats'.
+- **When**: at the start of each turn of a stored chat, before the
+  hooks, bounded at 3 seconds. Open WebUI names a chat after its first
+  reply, with the plain model (`TASK_MODEL_EXTERNAL`,
+  `crates/sesh-cli/src/webui.rs`), or with the first message's words
+  when the person has turned titles off; so a first turn has no name
+  yet, and the placeholder it carries ("New Chat", in the interface's
+  language) is not taken for one: a chat with no reply has no topic,
+  and neither has one called "New Chat".
+- **What is kept**: owner, chat id, slug. Not the name. The slug is
+  `paths::slug`'s (lower-case letters, digits and `-`), so what a model
+  or a person typed as a title reaches the agent only as a folder name.
+- **Was** (not chosen now): an entry in Open WebUI's model picker for
+  each topic, made on an ask. It reached nothing new in Open WebUI, but
+  it made a topic something to set up; the owner wants the chat's name
+  to be enough.
+- **Not chosen**: Open WebUI's chat folders (a second thing to name);
+  a tag on the chat; a card in each chat.
+- **Not checked here**: the shape of Open WebUI's answer for a chat is
+  from its source as pinned, and the fake's; no live Open WebUI was
+  asked for a title in a unit test. The stack's step (T096) is what
+  proves it.
+
+## R14. Renaming a topic's folder
+
+- **Decision**: one commit that writes each file of `topics/<old>/` at
+  `topics/<new>/` and removes it from the old path (the same blobs, so
+  every version id stays), with two records per file before the disk
+  (it leaves the old path; it arrives at the new), then, in one
+  transaction: the records settled, `folder_versions` moved to the new
+  path's digest (so the file keeps its history and its times),
+  `index_items` references rewritten (the passages and their vectors
+  stay: nothing is embedded again), and the chat's row moved.
+- **Why records per file**: `recover` already finishes or fails a
+  change by whether the folder holds the version at the path; a move is
+  then two changes it knows. A restart between the commit and the
+  transaction leaves the files at the new path, the index entries
+  re-put by recovery, and the chat's row at the old slug; the chat's
+  next turn finds its old folder empty and only moves its row.
+- **When a folder moves**: only if no other chat has the old name and
+  the new folder holds no file. The other chats kept under the old slug
+  (at most five are asked; more count as holding it) are read from Open
+  WebUI then: one that is gone, or whose name no longer makes that
+  slug, is forgotten, and takes its topic afresh at its own next turn.
+- **Not chosen**: a stable id for the folder with the name only in a
+  table (the owner asked for the directory itself to carry the name);
+  merging two folders (two files of one name need a rule nobody has
+  asked for); following git renames in history (versions are read from
+  `folder_versions`, by digest).
+- **Nothing else is keyed by these paths**: skills and schedules, whose
+  rows hold a path digest, don't live in topics.
 
 ## R11. Sharing under one owner per transaction
 

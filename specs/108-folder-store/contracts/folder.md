@@ -12,7 +12,8 @@
   files/             specs/106's bytes, one file per file id; outside git
   skills/<name>.md   a saved plan
   schedules/<name>.md
-  topics/<slug>/     the same shape, one level (contracts/topics.md)
+  topics/<slug>/     one a chat name (contracts/topics.md)
+    memory/          the topic's notes; no profile.md
 ```
 
 `<digest>` is `core/blobs.rs`'s `owner_folder` (the first 32 hex digits

@@ -175,3 +175,57 @@ end (T071, through `kept`).
 ### Left for the owner
 
 The ten choices of plan.md, "Open, from pull request 3".
+
+## Pull request 3b: topics (speckit-analyze, 2026-12-23)
+
+A third read-only pass, over what Phase 10 touches after the owner's
+answers of 2026-12-22 ("We use openwebuis chat names. If a user renames
+the chat, the directory we maintain is also renamed to match. Directory
+names are lower case slug versions of the chat title"): US8, FR-070 to
+FR-078, plan D13 to D18, research R10 and R14, contracts/topics.md,
+contracts/tools.md, tasks T090 to T097, against the constitution and
+the code as merged in pull request 3. The fixes it called for are in
+the same commit.
+
+### Coverage
+
+| Requirement | Tasks |
+| --- | --- |
+| FR-070 a topic is the slug of a chat's name | T091 |
+| FR-071 the name read with the person's key; no topic before a name; the name never kept | T090, T091, T096 |
+| FR-072 `topic/` in a memory path; no profile in a topic | T092, T095 |
+| FR-073 the pre-turn order; a background run's topic | T091, T095 |
+| FR-074 a search covers everything, a topic's hit under its full path | T095 |
+| FR-075 only the chat's topic loads; an agent changes only its own | T094, T095 |
+| FR-076 a rename moves the chat, and the folder when it alone has it | T093, T096 |
+| FR-077 a folder outlives its chats | T093 (`a_deleted_chat_holds_no_folder_back`) |
+| FR-078 the card lists topics' files | T095 |
+
+US8's ten scenarios each name a test in T091, T093 or T095.
+
+### Findings, fixed
+
+| # | Kind | Finding | Fix |
+| --- | --- | --- | --- |
+| T1 | Conflict | The first session proposed a model-picker entry for each topic; the owner's answer replaces it, but the spec, plan summary, research R10, contracts/topics.md, the data model's `topics` table and the plan's source tree still said the picker. | Each rewritten; the old proposal kept once, as "was", where it explains a choice. |
+| T2 | Conflict | US9 scenario 6 and 7, contracts/access.md and T105 put a shared topic in the grantee's picker. | Marked as pull request 4's to settle; the picker is gone from all three. |
+| T3 | Gap | "Every chat's name is a topic" with FR-072 as first written would have put each chat's skills and schedules in a folder no other chat reads, and FR-074 would have hidden most of a person's memory from a search. | FR-072 keeps uploads, skills and schedules the person's own; FR-074 searches everything. Both are choices 6 and 8 for the owner. |
+| T4 | Gap | Nothing said when a new chat gets its name: Open WebUI names it after the first reply, and its placeholder is in the interface's language. | FR-071: no topic before a reply, nor for "New Chat"; research R10. |
+| T5 | Gap | Two chats of one name, then one renamed: "the directory is renamed" would take the folder from the other chat. | FR-076 and choice 3: the folder moves only while one chat has it, and a deleted chat is found out then. |
+| T6 | Gap | A rename changes every path under the folder; `folder_versions` and the index are keyed by path. | Plan D16, research R14: both moved in the rename's own transaction; nothing else is keyed by a topic's path (skills and schedules aren't in topics). |
+| T7 | Risk | `specs/022`'s contract and the seam's own words say the gateway reads only ids and `pinned` from Open WebUI. | Both amended (T097); ADR 0104 d12 records it. |
+| T8 | Risk | The tool list has 8 bytes to spare, and the first plan added a `where` and a `topics` argument. | Plan D17: the place is in the path; no argument and no tool is added. A test holds the bound. |
+| T9 | Gap | T093 as first written was a bench case, but the eval's chats have no stored chat, so no name. | Dropped from this pull request and listed as choice 11. |
+| T10 | Risk | A title is a model's or a person's words reaching the agent's pre-turn text. | Only its slug does, as a folder name under the memory label; FR-071 and the constitution check. |
+| T11 | Gap | Removing a topic (FR-076 as first written) had a card and a feature that no longer exist. | FR-077: not in this pull request; choice 5. |
+
+### Constitution
+
+Plan's check, "Topics (pull request 3b)". No principle is amended. The
+one boundary that moves is what the gateway reads from Open WebUI (a
+chat's title), which ADR 0104 d12 records.
+
+### Left for the owner
+
+The eleven choices under "Open, from pull request 3b" in plan.md.
+
