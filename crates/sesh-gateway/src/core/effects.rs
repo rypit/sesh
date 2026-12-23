@@ -316,6 +316,7 @@ impl Sessions {
 // ---------------------------------------------------------------------------
 // Delivery, in the kernel
 
+use super::asks::Said;
 use super::cx::{Effect, Outcome};
 use super::data::Scope;
 use super::kernel::Kernel;
@@ -501,13 +502,13 @@ impl Kernel {
             .filter_map(|s| {
                 let f = self.registry.iter().find(|f| f.id == s.feature)?;
                 let a = f.actions.iter().find(|a| a.id == s.action)?;
-                let template = match (s.state.as_str(), s.outcome.as_deref()) {
-                    ("done", Some("done")) => words::DONE,
-                    ("done", Some("unknown")) => words::UNKNOWN,
-                    ("done", Some("waiting")) => words::WAITING,
-                    ("done", _) => words::NOT_DONE,
-                    ("denied", _) => words::DENIED,
-                    _ => words::EXPIRED,
+                let template = match s.said {
+                    Said::Done => words::DONE,
+                    Said::Unknown => words::UNKNOWN,
+                    Said::Waiting => words::WAITING,
+                    Said::NotDone => words::NOT_DONE,
+                    Said::Denied => words::DENIED,
+                    Said::Expired => words::EXPIRED,
                 };
                 Some(Words::fill(
                     template,

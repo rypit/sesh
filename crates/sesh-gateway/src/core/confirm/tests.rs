@@ -308,6 +308,202 @@ async fn not_allowed_sends_nothing_and_only_an_agents_first_try_is_kept() {
     }));
 }
 
+/// The audit rows under stored call `call`: (outcome, reason).
+async fn rows_of_call(l: &Linked, call: &str) -> Vec<(String, String)> {
+    l.w.db
+        .audit_rows()
+        .await
+        .iter()
+        .filter(|r| r["call"] == call)
+        .map(|r| {
+            (
+                r["outcome"].as_str().unwrap_or("").to_string(),
+                r["reason"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The outcomes of `poke`'s entries in run 1, in order.
+async fn poke_entries(l: &Linked) -> Vec<String> {
+    l.w.db
+        .admin_rows("SELECT outcome FROM run_entries WHERE run = 1 AND action = 'poke' ORDER BY id")
+        .await
+        .iter()
+        .map(|r| r.get("outcome"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_confirmed_step_whose_check_now_fails_is_not_run() {
+    // specs/112 FR-008 (ADR 0107 d2): a confirmed step runs through the
+    // one stored-call path, so its change's own check is made again
+    // before it runs (it was not, before).
+    let l = asking(Asks::Pokes).await;
+    let until = l.w.clock.now() + 10;
+    let r =
+        l.w.kernel
+            .act(
+                &l.w.agent("a1", 1),
+                "linked_thing",
+                "poke",
+                json!({"q": format!("until:{until}")}),
+            )
+            .await
+            .unwrap()
+            .result;
+    assert_eq!(r["confirming"], true);
+    let (c, id) = card(&l, 1).await;
+    assert_eq!(l.calls("poke_tool").len(), 1);
+    // The person allows it after the check would refuse it.
+    l.w.clock.set(until + 1);
+    assert_eq!(
+        said(l.w.press(&c, "allow", json!({})).await.unwrap()),
+        "Allowed, but it could not be done."
+    );
+    assert_eq!(l.calls("poke_tool").len(), 1, "the step was not repeated");
+    assert_eq!(
+        row(&l, &id).await,
+        ("allowed".into(), None, Some("refused".into()))
+    );
+    let rows = rows_of_call(&l, &id).await;
+    let refused: Vec<&(String, String)> = rows.iter().filter(|(o, _)| o == "refused").collect();
+    assert_eq!(refused.len(), 1, "{rows:?}");
+    assert!(
+        refused[0]
+            .1
+            .starts_with(&format!("confirmed {id}, not run: ")),
+        "{rows:?}"
+    );
+    // The answer has its own attempt row; the step it let run has none.
+    assert!(
+        !rows
+            .iter()
+            .any(|(o, r)| o == "attempted" && r.starts_with("confirmed")),
+        "{rows:?}"
+    );
+    // The run's record: the call asked, and its confirmed step refused.
+    assert_eq!(poke_entries(&l).await, ["asked", "refused"]);
+}
+
+#[tokio::test]
+async fn a_confirmed_step_is_refused_as_any_stored_call_is() {
+    // specs/112 FR-008 to FR-011: the confirmation's half of
+    // `a_stored_call_is_refused_the_same_way_whatever_approved_it`.
+    type Break = fn(&Linked);
+    let cases: [(&str, Break, &str); 3] = [
+        (
+            "the agent is gone",
+            |l| l.w.dir.change(|a, _| a.agents.retain(|x| x.id != A1)),
+            "",
+        ),
+        (
+            "its owner changed",
+            |l| {
+                l.w.dir.change(|a, _| {
+                    a.agents.iter_mut().find(|x| x.id == A1).unwrap().owner = "ben".into()
+                })
+            },
+            "the agent's owner changed",
+        ),
+        (
+            "its feature was withdrawn",
+            |l| {
+                l.w.dir.change(|a, _| {
+                    a.agents.iter_mut().find(|x| x.id == A1).unwrap().features = vec![]
+                })
+            },
+            "feature not granted to this agent",
+        ),
+    ];
+    for (name, breaks, why) in cases {
+        let l = asking(Asks::Pokes).await;
+        call(&l, "poke", 1).await;
+        let (_, id) = card(&l, 1).await;
+        breaks(&l);
+        l.w.kernel
+            .confirm_answer(&Owner("ana".into()), &id, true)
+            .await
+            .unwrap();
+        assert_eq!(l.calls("poke_tool").len(), 1, "{name}: not run");
+        assert_eq!(
+            row(&l, &id).await,
+            ("allowed".into(), None, Some("refused".into())),
+            "{name}"
+        );
+        let rows = rows_of_call(&l, &id).await;
+        let refused: Vec<&(String, String)> = rows.iter().filter(|(o, _)| o == "refused").collect();
+        assert_eq!(refused.len(), 1, "{name}: {rows:?}");
+        assert!(
+            refused[0]
+                .1
+                .starts_with(&format!("confirmed {id}, not run: ")),
+            "{name}: {rows:?}"
+        );
+        assert!(refused[0].1.ends_with(why), "{name}: {rows:?}");
+        assert!(
+            !rows
+                .iter()
+                .any(|(o, r)| o == "attempted" && r.starts_with("confirmed")),
+            "{name}"
+        );
+        assert_eq!(poke_entries(&l).await, ["asked", "refused"], "{name}");
+    }
+}
+
+#[tokio::test]
+async fn where_a_confirmation_stands_is_worked_out_once_for_its_card_and_its_answer() {
+    // specs/112 FR-005, FR-006 (ADR 0107 d1): the confirmation module
+    // says where one stands, expired included, and its card and its
+    // answer ask it.
+    use crate::core::cards::{CONFIRM, CORE};
+    use crate::core::confirm::{Stands, Status, WAIT_SECS};
+    let l = asking(Asks::Pokes).await;
+    call(&l, "poke", 1).await;
+    let (_, id) = card(&l, 1).await;
+    let ana = Owner("ana".into());
+    let c = l.w.kernel.confirmation(&ana, &id).await.unwrap().unwrap();
+    assert_eq!(c.status, Status::Pending);
+    assert_eq!(c.stands(c.expires_at - 1), Stands::Waiting);
+    assert_eq!(c.stands(c.expires_at), Stands::Expired);
+    // Late and not marked yet, on a card whose grant outlasts it.
+    let link =
+        l.w.kernel
+            .grant_card(&ana, CORE, CONFIRM, Some(&id), None, 2 * WAIT_SECS, false)
+            .await
+            .unwrap();
+    let late = TestCard::of(&link).unwrap();
+    l.w.clock.set(c.expires_at + 1);
+    assert_eq!(row(&l, &id).await.0, "pending", "no sweep ran");
+    let html = l.w.draw(&late).await.unwrap();
+    assert!(html.contains("This expired unanswered."), "{html}");
+    assert!(!html.contains("Allow once"), "no button: {html}");
+    for verb in ["allow", "deny"] {
+        assert_eq!(
+            l.w.press(&late, verb, json!({})).await.unwrap_err().status,
+            410,
+            "{verb}"
+        );
+    }
+    assert_eq!(l.calls("poke_tool").len(), 1, "never repeated");
+    // Marked or not, it stands the same.
+    l.w.kernel.sweep().await.unwrap();
+    let c = l.w.kernel.confirmation(&ana, &id).await.unwrap().unwrap();
+    assert_eq!(
+        (c.status, c.stands(l.w.clock.now())),
+        (Status::Expired, Stands::Expired)
+    );
+    // A stored word outside the set fails the read.
+    l.w.db
+        .admin(
+            "ALTER TABLE confirmations DROP CONSTRAINT confirmations_status_check; \
+             ALTER TABLE confirmations DROP CONSTRAINT confirmations_check; \
+             UPDATE confirmations SET status = 'paused'",
+        )
+        .await;
+    assert!(l.w.kernel.confirmation(&ana, &id).await.is_err());
+}
+
 #[tokio::test]
 async fn a_lapsed_one_is_refused_and_a_repeat_asked_again_is_not_done() {
     let l = asking(Asks::PokesForever).await;

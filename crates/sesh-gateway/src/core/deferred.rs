@@ -17,7 +17,7 @@
 //!   ([`Supervisor::report`]), which an admin route will serve to
 //!   `sesh doctor`.
 
-use super::cx::{Actor, Cx, Owner, Refusal};
+use super::cx::{Actor, Lost, Open, Owner, Refusal};
 use super::data::{self, Error, Rows, Scope};
 use super::declare::{Deferred as Kind, Feature, Words};
 use super::kernel::Kernel;
@@ -217,58 +217,55 @@ impl Kernel {
             if self.directory.user(&c.owner).is_none() {
                 return Ok::<bool, Error>(false);
             }
-            let mut conn = self.pool.conn().await?;
-            let tx = conn.begin(Scope::owner(&c.owner)?).await?;
             let actor = Actor::Core {
                 owner: owner.clone(),
             };
-            let added = Arc::new(AtomicBool::new(false));
-            let r = {
-                let mut cx = Cx::new(
-                    self,
-                    f,
-                    &owner,
-                    &actor,
-                    tx.rows(),
-                    self.now(),
-                    added.clone(),
-                );
-                // No longer than its lease: past it, the item is due
-                // again, and it would run twice (FR-005).
-                let lease = Duration::from_secs(self.settings.deferred_lease_secs.max(1) as u64);
-                tokio::time::timeout(lease, (k.handler)(&mut cx, c.item.clone()))
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(Refusal::Unavailable(Words::new(
-                            "The deferred work ran past its lease.",
-                        )))
+            // No longer than its lease: past it, the item is due again,
+            // and it would run twice (FR-005).
+            let lease = Duration::from_secs(self.settings.deferred_lease_secs.max(1) as u64);
+            let (item, id, tries) = (c.item.clone(), c.id, c.tries);
+            let ran = self
+                .with_cx(Open::kept(f, &owner, &actor), move |cx| {
+                    Box::pin(async move {
+                        tokio::time::timeout(lease, (k.handler)(cx, item))
+                            .await
+                            .unwrap_or_else(|_| {
+                                Err(Refusal::Unavailable(Words::new(
+                                    "The deferred work ran past its lease.",
+                                )))
+                            })?;
+                        // Gone with the work, unless it was added again
+                        // meanwhile.
+                        let gone = cx
+                            .rows
+                            .execute(
+                                "DELETE FROM deferred WHERE id = $1 AND tries = $2",
+                                &[&id, &tries],
+                            )
+                            .await?;
+                        if gone == 0 {
+                            cx.rows
+                                .execute(
+                                    "UPDATE deferred SET state = 'waiting' WHERE id = $1",
+                                    &[&id],
+                                )
+                                .await?;
+                        }
+                        Ok(gone)
                     })
-            };
-            if r.is_err() {
-                tx.rollback().await?;
-                return Ok(false);
+                })
+                .await;
+            match ran {
+                Ok(gone) => {
+                    // Added again while it ran: due at once.
+                    if gone == 0 {
+                        self.deferred_added.notify_one();
+                    }
+                    Ok(true)
+                }
+                Err(Lost::Code(_)) => Ok(false),
+                Err(Lost::Open(e) | Lost::Commit(e)) => Err(e),
             }
-            // Gone with the work, unless it was added again meanwhile.
-            let gone = tx
-                .rows()
-                .execute(
-                    "DELETE FROM deferred WHERE id = $1 AND tries = $2",
-                    &[&c.id, &c.tries],
-                )
-                .await?;
-            if gone == 0 {
-                tx.rows()
-                    .execute(
-                        "UPDATE deferred SET state = 'waiting' WHERE id = $1",
-                        &[&c.id],
-                    )
-                    .await?;
-            }
-            tx.commit().await?;
-            if added.load(Ordering::SeqCst) || gone == 0 {
-                self.deferred_added.notify_one();
-            }
-            Ok(true)
         }
         .await
         .unwrap_or(false);
@@ -366,37 +363,13 @@ impl Kernel {
         let mut failed = 0;
         for name in self.directory.owners() {
             let owner = Owner(name);
-            let ok = async {
-                let mut conn = self.pool.conn().await?;
-                let tx = conn.begin(Scope::owner(owner.as_str())?).await?;
-                let actor = Actor::Core {
-                    owner: owner.clone(),
-                };
-                let added = Arc::new(AtomicBool::new(false));
-                let r = {
-                    let mut cx = Cx::new(
-                        self,
-                        f,
-                        &owner,
-                        &actor,
-                        tx.rows(),
-                        self.now(),
-                        added.clone(),
-                    );
-                    (h.run)(&mut cx).await
-                };
-                if r.is_err() {
-                    tx.rollback().await?;
-                    return Ok::<bool, Error>(false);
-                }
-                tx.commit().await?;
-                if added.load(Ordering::SeqCst) {
-                    self.deferred_added.notify_one();
-                }
-                Ok(true)
-            }
-            .await
-            .unwrap_or(false);
+            let actor = Actor::Core {
+                owner: owner.clone(),
+            };
+            let ok = self
+                .with_cx(Open::kept(f, &owner, &actor), move |cx| (h.run)(cx))
+                .await
+                .is_ok();
             if !ok {
                 failed += 1;
             }
@@ -608,18 +581,29 @@ impl Default for Periods {
 
 impl Kernel {
     /// The audit log's retention: deletes rows older than `keep_days`
-    /// through `audit_prune()`, and audits each prune that deleted rows.
+    /// through `audit_prune()`, between its attempt row and its outcome
+    /// row. It can't know beforehand whether a row is old enough, so both
+    /// are written each time it runs; without the first it doesn't run
+    /// (ADR 0107 d4).
     pub async fn retention(&self, keep_days: i32) -> Result<i64, Error> {
-        let n = self.audit.prune(keep_days).await?;
-        if n > 0 {
-            let mut row =
-                super::audit::Entry::new(super::audit::Who::Core, super::audit::Outcome::Allowed);
-            row.feature = Some("audit".into());
-            row.action = Some("prune".into());
-            row.reason = Some(format!("pruned {n} rows older than {keep_days} days"));
-            let _ = self.audit.write(&row).await;
-        }
-        Ok(n)
+        let mut row =
+            super::audit::Entry::new(super::audit::Who::Core, super::audit::Outcome::Attempted);
+        row.feature = Some("audit".into());
+        row.action = Some("prune".into());
+        row.reason = Some(format!("prune rows older than {keep_days} days"));
+        self.audit
+            .step(row, self.audit.prune(keep_days), |pruned| match pruned {
+                Ok(n) => (
+                    super::audit::Outcome::Allowed,
+                    Some(format!("pruned {n} rows older than {keep_days} days")),
+                ),
+                Err(_) => (
+                    super::audit::Outcome::Failed,
+                    Some(format!("not pruned: rows older than {keep_days} days")),
+                ),
+            })
+            .await
+            .map_err(|_| Error::unreached())?
     }
 }
 
@@ -1078,17 +1062,63 @@ mod tests {
              INSERT INTO audit (actor, outcome) VALUES ('core', 'allowed');",
         )
         .await;
+        // Each run is audited before it prunes and after (specs/112
+        // FR-019, ADR 0107 d4): it can't know beforehand whether a row is
+        // old enough.
+        let told = |rows: &[serde_json::Value]| -> Vec<(String, String)> {
+            rows.iter()
+                .filter(|r| r["action"] == "prune")
+                .map(|r| {
+                    (
+                        r["outcome"].as_str().unwrap_or("").to_string(),
+                        r["reason"].as_str().unwrap_or("").to_string(),
+                    )
+                })
+                .collect()
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert!(w.kernel.retention(10).await.is_err(), "never under 30 days");
+        assert_eq!(
+            told(&w.db.audit_rows().await),
+            [
+                pair("attempted", "prune rows older than 10 days"),
+                pair("failed", "not pruned: rows older than 10 days"),
+            ]
+        );
         assert_eq!(w.kernel.retention(365).await.unwrap(), 3);
         let rows = w.db.audit_rows().await;
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1]["action"], "prune");
-        assert_eq!(rows[1]["reason"], "pruned 3 rows older than 365 days");
+        assert_eq!(rows.len(), 5, "the three old rows are gone");
+        assert_eq!(
+            told(&rows)[2..],
+            [
+                pair("attempted", "prune rows older than 365 days"),
+                pair("allowed", "pruned 3 rows older than 365 days"),
+            ]
+        );
         assert_eq!(w.kernel.retention(365).await.unwrap(), 0);
         assert_eq!(
-            w.db.audit_rows().await.len(),
-            2,
-            "a prune that deleted nothing adds no row"
+            told(&w.db.audit_rows().await).last().unwrap(),
+            &pair("allowed", "pruned 0 rows older than 365 days")
+        );
+        // Without its first row it doesn't run.
+        w.db.admin(
+            "INSERT INTO audit (at, actor, outcome) VALUES (now() - interval '400 days', 'core', 'allowed')",
+        )
+        .await;
+        w.db.admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+        assert!(w.kernel.retention(365).await.is_err());
+        assert_eq!(
+            w.db.admin_rows(
+                "SELECT count(*) AS n FROM audit WHERE at < now() - interval '365 days'"
+            )
+            .await[0]
+                .get::<_, i64>("n"),
+            1,
+            "nothing was pruned without its audit row"
         );
     }
 

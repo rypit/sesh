@@ -415,14 +415,7 @@ pub(in crate::core) async fn reserve(
         None => None,
     };
     // A plan put to the person in this run that still waits for them.
-    let with = rows
-        .query_opt(
-            "SELECT 1 FROM asks WHERE run = $1 AND state = 'pending' \
-             AND feature || '_' || action = ANY($2)",
-            &[&run.id.0, &taking],
-        )
-        .await?
-        .is_some();
+    let with = crate::core::asks::pending_in_run_for(rows, run.id.0, &taking).await?;
     let stop = if taken.is_some() {
         Some(Shut::Taken)
     } else if with {

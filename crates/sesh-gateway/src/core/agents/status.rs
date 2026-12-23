@@ -11,7 +11,7 @@
 //! unknown id, is 404, the same answer; after a restart old addresses
 //! are 404 too.
 
-use crate::core::asks;
+use crate::core::asks::{self, Stands};
 use crate::core::data::Scope;
 use crate::core::kernel::Kernel;
 use axum::extract::{Path, State};
@@ -138,11 +138,11 @@ pub async fn status(
         Some(ag) => ag.name,
         None => format!("Agent {}", a.agent),
     };
-    let state = match a.state.as_str() {
-        "pending" if a.expires_at > k.now() => "still waiting; decide on the card in your chat",
-        "pending" | "expired" => "expired",
-        "denied" => "declined",
-        _ => "approved",
+    let state = match a.stands(k.now()) {
+        Stands::Waiting => "still waiting; decide on the card in your chat",
+        Stands::Expired => "expired",
+        Stands::Denied => "declined",
+        Stands::Running | Stands::Ended(_) => "approved",
     };
     page(
         StatusCode::OK,

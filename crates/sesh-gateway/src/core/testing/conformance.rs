@@ -1184,34 +1184,21 @@ fn with_ids(mut args: Value, ids: &Ids) -> Value {
 /// `owner`'s data seeded by `f`'s seed, as the core, in that owner's
 /// transaction, committed: the ids it names.
 async fn seed(w: &World, f: &'static Feature, owner: &str, mark: &str) -> Result<Ids, String> {
-    use crate::core::cx::{Actor, Cx};
-    use crate::core::data::Scope;
+    use crate::core::cx::{Actor, Open};
     let Some(s) = f.seed else {
         return Err("no seed".into());
     };
-    let k = &w.kernel;
     let owner = Owner(owner.into());
-    let mut conn = k.pool.conn().await.map_err(|e| e.to_string())?;
-    let scope = Scope::owner(owner.as_str()).map_err(|e| e.to_string())?;
-    let tx = conn.begin(scope).await.map_err(|e| e.to_string())?;
     let actor = Actor::Core {
         owner: owner.clone(),
     };
-    let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let r = {
-        let mut cx = Cx::new(k, f, &owner, &actor, tx.rows(), k.now(), added);
-        s.seed(&mut cx, mark).await
-    };
-    match r {
-        Ok(ids) => {
-            tx.commit().await.map_err(|e| e.to_string())?;
-            Ok(ids)
-        }
-        Err(e) => {
-            let _ = tx.rollback().await;
-            Err(format!("{e:?}"))
-        }
-    }
+    let mark = mark.to_string();
+    w.kernel
+        .with_cx(Open::kept(f, &owner, &actor), move |cx| {
+            Box::pin(async move { s.seed(cx, &mark).await })
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))
 }
 
 /// `owner`'s rows of `f`'s tables.

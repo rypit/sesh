@@ -395,6 +395,9 @@ impl Default for Live {
 /// What the audit log says of a hello the live view refused.
 pub const HELLO_REFUSED: &str = "live view: expired or wrong secret";
 
+/// What the window says when a takeover's row could not be written.
+const TAKEOVER_UNAUDITED: &str = "The audit log is unavailable; you have not taken over.";
+
 /// What the count of a minute's other refused hellos names as its source.
 const HELLOS: &str = "the live view";
 
@@ -698,6 +701,25 @@ impl Kernel {
         Ok(draw(s, Some(&shown)))
     }
 
+    /// A row of the live view's: the person's, by the feature's name.
+    fn live_row(
+        owner: Option<&Owner>,
+        feature: &str,
+        action: &str,
+        reason: &str,
+        args: Value,
+    ) -> Entry {
+        let mut e = Entry::new(Who::Person, Logged::Allowed);
+        e.owner = owner.map(|o| o.0.clone());
+        e.feature = Some(feature.into());
+        e.action = Some(action.into());
+        e.args = args;
+        e.reason = Some(reason.into());
+        e
+    }
+
+    /// Records what already happened in a live view (it was opened, what
+    /// the person put in, it was handed back): never a reason to stop.
     async fn live_audit(
         &self,
         owner: Option<&Owner>,
@@ -706,13 +728,9 @@ impl Kernel {
         reason: &str,
         args: Value,
     ) {
-        let mut e = Entry::new(Who::Person, Logged::Allowed);
-        e.owner = owner.map(|o| o.0.clone());
-        e.feature = Some(feature.into());
-        e.action = Some(action.into());
-        e.args = args;
-        e.reason = Some(reason.into());
-        let _ = self.audit.write(&e).await;
+        self.audit
+            .note(&Self::live_row(owner, feature, action, reason, args))
+            .await;
     }
 }
 
@@ -996,7 +1014,7 @@ impl Kernel {
         for (source, n) in counts {
             let mut e = failed_row(&source, Some(n), "");
             e.action = Some("live.view".into());
-            let _ = self.audit.write(&e).await;
+            self.audit.note(&e).await;
         }
     }
 
@@ -1040,7 +1058,7 @@ impl Kernel {
                 let mut e = Entry::new(Who::Person, Logged::Refused);
                 e.action = Some("live.view".into());
                 e.reason = Some(HELLO_REFUSED.into());
-                let _ = self.audit.write(&e).await;
+                self.audit.note(&e).await;
             }
             return;
         };
@@ -1116,8 +1134,15 @@ impl Kernel {
                     let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
                     match v["type"].as_str() {
                         Some("take") => {
-                            self.live_audit(Some(&owner), f.id, "live.take_over", "the person took over", json!({})).await;
-                            self.live.take(f.id, &agent, &gid, o.opened_by.as_deref());
+                            // A takeover changes who drives: its row
+                            // first, and not taken without it (ADR 0107
+                            // d4).
+                            let row = Self::live_row(Some(&owner), f.id, "live.take_over", "the person took over", json!({}));
+                            if self.audit.write(&row).await.is_ok() {
+                                self.live.take(f.id, &agent, &gid, o.opened_by.as_deref());
+                            } else {
+                                let _ = send(&mut socket, json!({"type": "error", "error": TAKEOVER_UNAUDITED})).await;
+                            }
                         }
                         Some("give") => {
                             self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "handed back").await;
