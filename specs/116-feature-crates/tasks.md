@@ -85,7 +85,7 @@ move that makes them pass. Every story needs both.
 
 - [X] T014 [US2] Compare `sesh-gateway features`, `sesh-gateway schema` and the schema with the test features against T001's files: 0 bytes differ (FR-017, SC-002)
 - [ ] T015 [US2] Give the image's build every member's manifest: a manifests stage and placeholders beside every `Cargo.toml` in `deploy/sesh.Dockerfile` (research R9), the cargo command unchanged so `scripts/ci-binaries.sh` still reads it; `make images IMAGES="gateway stub"` builds and `docker run --rm sesh-gateway:dev features` prints T001's `features.main.json`
-- [ ] T016 [US2] Check the move was a move where the runs group works: `git diff -M main -- crates/sesh-gateway-core/src/runs crates/sesh-gateway-core/src/relay crates/sesh-gateway-core/src/agents` shows only renamed files whose changed lines are rewritten paths, reformatted imports and (from story 3) tests taken out (FR-020); record the summary for the pull request
+- [x] T016 [US2] Check the move was a move where the runs group works: `git diff -M main -- crates/sesh-gateway-core/src/runs crates/sesh-gateway-core/src/relay crates/sesh-gateway-core/src/agents` shows only renamed files whose changed lines are rewritten paths, reformatted imports and (from story 3) tests taken out (FR-020); record the summary for the pull request
 
 **Checkpoint**: a gateway built from the branch is main's gateway
 
@@ -134,7 +134,7 @@ move that makes them pass. Every story needs both.
 - [x] T032 [US4] Write ADR 0110, `docs/decisions/0110-the-gateways-core-each-feature-and-the-list-are-crates.md`, naming specs/116, amending ADR 0043 d1; add it to `docs/decisions/README.md` and an "Amended by" line to `docs/decisions/0043-features-and-a-core.md` (FR-026)
 - [x] T033 [US4] `AGENTS.md`: the map's rows for the core, the features and the list's crate, with the short names said once; "Features" and the hard rules where they say how a feature is listed, added and removed and where the conformance walk and the test kit are; the commands (`cargo test -p …`, the screenshots); `README.md`'s link to the features (FR-023, FR-025)
 - [x] T034 [P] [US4] `.claude/skills/create-feature/SKILL.md` says where a feature's crate goes and its four lines (contracts/feature-crate.md); `.claude/skills/architecture-review/SKILL.md`'s example path; `docs/architecture/solutions-architecture.md` where it names the core's and the features' place (the diagram does not change: research R7)
-- [ ] T035 [US4] Search for what still names the old place (quickstart.md, story 4) and fix what a build, a check, a script or a reader follows, comments in moved code that give a full path included; past specs, ADRs before 0110 and `docs/research/` stay (SC-007)
+- [x] T035 [US4] Search for what still names the old place (quickstart.md, story 4) and fix what a build, a check, a script or a reader follows, comments in moved code that give a full path included; past specs, ADRs before 0110 and `docs/research/` stay (SC-007)
 
 **Checkpoint**: nothing current points at `crates/sesh-gateway/src/core` or `…/features`
 
@@ -153,9 +153,9 @@ move that makes them pass. Every story needs both.
 ## Phase 8: Polish & Cross-Cutting Concerns
 
 - [x] T037 Compare every test's name by crate with T001's list (research R8): none dropped, none newly ignored; write the counts by crate, before and after, for the pull request (FR-016, SC-004)
-- [ ] T038 List every item of the core whose visibility or `cfg` condition differs from main (`git diff -M main -- crates/sesh-gateway-core | grep -E '^[-+].*(pub|cfg\()'`), each with the test in another crate that uses it; none is public in an ordinary build that was not public on main (FR-011, contracts/test-kit.md); the list goes in the pull request
-- [ ] T039 `make check` passes here (fmt, clippy with `-D warnings`, every test, npm, vulnhunter, pinned skills, diagram, compose, the guards; cargo-deny in CI if it is not installed here)
-- [ ] T040 `make screenshots-check`: no picture differs (FR-019, SC-003)
+- [x] T038 List every item of the core whose visibility or `cfg` condition differs from main (`git diff -M main -- crates/sesh-gateway-core | grep -E '^[-+].*(pub|cfg\()'`), each with the test in another crate that uses it; none is public in an ordinary build that was not public on main (FR-011, contracts/test-kit.md); the list goes in the pull request
+- [x] T039 `make check` passes here (fmt, clippy with `-D warnings`, every test, npm, vulnhunter, pinned skills, diagram, compose, the guards; cargo-deny in CI if it is not installed here)
+- [x] T040 `make screenshots-check`: no picture differs (FR-019, SC-003)
 - [ ] T041 Hand the script and a note on merging to the runs group's thread (research R10); open the draft pull request with "Choices for the owner" (the five clarifications, the seed's switch, the image's manifests stage, each with its alternatives), the evidence of T012, T014, T016, T036, T037 and T038, and what the folder store's branch, PR 226 and PR 266 do when they are next brought up to main
 - [ ] T042 Every check on the pull request's last commit passes in CI, each stack group and the card pictures included; a failure's cause is found, not only re-run (SC-008)
 
