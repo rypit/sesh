@@ -32,6 +32,12 @@
 //!   addresses pass, on any port: the stub's fake sites
 //!   (`TEST_RELAXATIONS`).
 //!
+//! - What runs in the container is untrusted, and the gateway is every
+//!   owner's, so what one listener holds for it is bounded (#254): it
+//!   relays [`MAX_CONNECTIONS`] connections at once and closes any more,
+//!   and a tunnel that has carried nothing either way for [`IDLE`] is
+//!   closed.
+//!
 //! It names no feature: what runs in the container is the feature's.
 
 use super::outside::{Unpinned, pinned};
@@ -42,7 +48,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 /// What a refused request is answered with: the container's browser
 /// shows it, and the feature says it in its own words.
@@ -286,12 +292,27 @@ impl Proxy {
 
     /// Serves `listener` until the task is dropped.
     pub async fn serve(self, listener: TcpListener) {
+        self.serve_at_most(listener, MAX_CONNECTIONS).await
+    }
+
+    /// Serves `listener`, `most` connections at once: one more is closed
+    /// as it comes, as the standalone proxy and forwarder close theirs.
+    /// A failed accept (no descriptor left, say) waits a moment, so the
+    /// loop never spins on it.
+    async fn serve_at_most(self, listener: TcpListener, most: usize) {
+        let slots = Arc::new(Semaphore::new(most));
         loop {
             let Ok((client, _)) = listener.accept().await else {
+                tokio::time::sleep(ACCEPT_WAIT).await;
+                continue;
+            };
+            let Ok(slot) = slots.clone().try_acquire_owned() else {
+                drop(client);
                 continue;
             };
             let p = self.clone();
             tokio::spawn(async move {
+                let _slot = slot;
                 let _ = p.handle(client).await;
             });
         }
@@ -381,7 +402,7 @@ impl Proxy {
         if buf.len() > head_end {
             upstream.write_all(&buf[head_end..]).await?;
         }
-        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        tunnel(&mut client, &mut upstream, IDLE).await;
         Ok(())
     }
 
@@ -460,10 +481,63 @@ impl Proxy {
         }
         // Until either end closes, or the window it opened under does.
         tokio::select! {
-            _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+            () = tunnel(&mut client, &mut upstream, IDLE) => {}
             _ = until.closed() => {}
         }
         Ok(())
+    }
+}
+
+/// The most connections one agent's listener relays at once: what the
+/// standalone proxy and forwarder cap theirs at.
+pub const MAX_CONNECTIONS: usize = 256;
+
+/// How long a tunnel may carry nothing either way before it is closed: a
+/// page's quiet connection is opened again by the page; one held open to
+/// keep its place is not kept.
+pub const IDLE: Duration = Duration::from_secs(600);
+
+/// How long the listener waits after an accept that failed.
+const ACCEPT_WAIT: Duration = Duration::from_millis(100);
+
+/// Relays bytes both ways between `a` and `b` until both have ended,
+/// either fails, or nothing has passed either way for `idle`. When one
+/// ends, the other is told and may go on sending until it ends too.
+async fn tunnel(a: &mut TcpStream, b: &mut TcpStream, idle: Duration) {
+    let (mut from_a, mut to_a) = a.split();
+    let (mut from_b, mut to_b) = b.split();
+    let (mut a_buf, mut b_buf) = (vec![0u8; 8192], vec![0u8; 8192]);
+    let (mut a_open, mut b_open) = (true, true);
+    while a_open || b_open {
+        tokio::select! {
+            n = from_a.read(&mut a_buf), if a_open => match n {
+                Ok(0) => {
+                    a_open = false;
+                    let _ = to_b.shutdown().await;
+                }
+                Ok(n) => {
+                    let sent = tokio::time::timeout(idle, to_b.write_all(&a_buf[..n])).await;
+                    if !matches!(sent, Ok(Ok(()))) {
+                        return;
+                    }
+                }
+                Err(_) => return,
+            },
+            n = from_b.read(&mut b_buf), if b_open => match n {
+                Ok(0) => {
+                    b_open = false;
+                    let _ = to_a.shutdown().await;
+                }
+                Ok(n) => {
+                    let sent = tokio::time::timeout(idle, to_a.write_all(&b_buf[..n])).await;
+                    if !matches!(sent, Ok(Ok(()))) {
+                        return;
+                    }
+                }
+                Err(_) => return,
+            },
+            () = tokio::time::sleep(idle) => return,
+        }
     }
 }
 
@@ -836,6 +910,112 @@ mod tests {
         // No gate: no socket.
         let ungated = proxy(vec!["localhost".into()], Refusals::default(), None).await;
         assert_eq!(socks(ungated, "localhost", port).await.0, 2);
+    }
+
+    #[tokio::test]
+    async fn a_listener_relays_so_many_connections_at_once_and_closes_any_more() {
+        // #254 (CWE-770): what runs in an agent's container can't hold
+        // connections until the gateway has no descriptor left for any
+        // owner. A connection past the most is closed as it comes, and
+        // one is taken again when a place is free.
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let p = Proxy {
+            agent: "a1".into(),
+            allow: vec![],
+            refusals: Refusals::default(),
+            gate: None,
+        };
+        tokio::spawn(p.serve_at_most(l, 2));
+        // Whether a connection is served: a request with no host is
+        // answered; one past the most is closed with nothing said.
+        async fn served(addr: SocketAddr) -> bool {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            let _ = s.write_all(b"GET / HTTP/1.1\r\n\r\n").await;
+            let mut out = String::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_string(&mut out))
+                .await
+                .expect("answered or closed");
+            out.starts_with("HTTP/1.1 400")
+        }
+        assert!(served(addr).await, "a place is free");
+        // Two held open, saying nothing.
+        let first = TcpStream::connect(addr).await.unwrap();
+        let _second = TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for _ in 0..3 {
+            assert!(!served(addr).await, "one more is closed");
+        }
+        drop(first);
+        let mut free = false;
+        for _ in 0..50 {
+            free = served(addr).await;
+            if free {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(free, "a place freed is taken again");
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_that_carries_nothing_is_closed() {
+        // #254: a tunnel stays open while bytes pass either way, tells one
+        // end when the other is done, and is closed once nothing has
+        // passed for the time it may be idle.
+        async fn pair() -> (TcpStream, TcpStream) {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let far = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+            (l.accept().await.unwrap().0, far)
+        }
+        let idle = Duration::from_millis(400);
+        let (mut a, mut client) = pair().await;
+        let (mut b, mut site) = pair().await;
+        let ended = tokio::spawn(async move {
+            let began = tokio::time::Instant::now();
+            tunnel(&mut a, &mut b, idle).await;
+            began.elapsed()
+        });
+        // Bytes pass both ways for longer than it may be idle.
+        let mut got = [0u8; 4];
+        for _ in 0..6 {
+            client.write_all(b"ping").await.unwrap();
+            site.read_exact(&mut got).await.unwrap();
+            assert_eq!(&got, b"ping");
+            site.write_all(b"pong").await.unwrap();
+            client.read_exact(&mut got).await.unwrap();
+            assert_eq!(&got, b"pong");
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        assert!(!ended.is_finished(), "open while it carries something");
+        // Then nothing: both ends are closed, though neither closed it.
+        let took = tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("closed once idle")
+            .unwrap();
+        assert!(took >= Duration::from_millis(900), "{took:?}");
+        let mut end = [0u8; 1];
+        assert_eq!(client.read(&mut end).await.unwrap_or(0), 0);
+        assert_eq!(site.read(&mut end).await.unwrap_or(0), 0);
+
+        // One end done sending: the other is told, and still answers.
+        let (mut a, mut client) = pair().await;
+        let (mut b, mut site) = pair().await;
+        let ended = tokio::spawn(async move { tunnel(&mut a, &mut b, idle).await });
+        client.write_all(b"ask").await.unwrap();
+        client.shutdown().await.unwrap();
+        let mut asked = String::new();
+        site.read_to_string(&mut asked).await.unwrap();
+        assert_eq!(asked, "ask");
+        site.write_all(b"answer").await.unwrap();
+        drop(site);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).await.unwrap();
+        assert_eq!(answer, "answer");
+        tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("ended with both ends")
+            .unwrap();
     }
 
     #[tokio::test]
