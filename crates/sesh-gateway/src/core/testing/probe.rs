@@ -521,6 +521,8 @@ pub(crate) static PROBE: Feature = Feature {
             reply_max: 4096,
             secs: 5,
             gap_ms: 0,
+            tools: &[],
+            services: &[],
         },
         Service {
             component: "probe-web",
@@ -528,6 +530,8 @@ pub(crate) static PROBE: Feature = Feature {
             reply_max: 4096,
             secs: 5,
             gap_ms: 0,
+            tools: &[],
+            services: &[],
         },
     ],
     credentials: &[

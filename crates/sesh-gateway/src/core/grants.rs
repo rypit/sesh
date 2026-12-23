@@ -32,8 +32,8 @@
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::credentials::{STORE_DOWN, client_key, store_key};
-use super::cx::{Owner, Refusal};
-use super::declare::{Credential, Feature, Grant, Words};
+use super::cx::{Cx, Outcome, Owner, Refusal};
+use super::declare::{Action, Credential, Does, Feature, Grant, Outside, Print, Surfaces, Words};
 use super::kernel::Kernel;
 use super::seams::oauth::{self, Client, Failed};
 use super::seams::secrets::SecretValue;
@@ -658,6 +658,68 @@ impl GrantOf<'_> {
     pub async fn status(&self) -> Result<Status, Refusal> {
         self.k.grant_status(self.f, self.owner).await
     }
+}
+
+/// `status`, the one action that says where a feature's grant stands
+/// (specs/113, ADR 0108): a feature that declares a grant lists it among
+/// its actions, and the operator runs it as `sesh <feature> status
+/// <owner>`. It answers whether the person's client is stored and
+/// whether they connected this feature; and, where the feature declares
+/// tools (`Outside::tools`), `server` (every declared tool server could
+/// be asked for its list, which needs no grant) and `missing` (the
+/// declared tools no list had, in declared order; empty when a server
+/// couldn't be asked).
+pub const STATUS: Action = Action {
+    id: "status",
+    about: Words::new(
+        "Whether the person's client is stored, whether they connected this feature, and \
+which of the tools it declares its servers lack.",
+    ),
+    does: Does::Read,
+    surfaces: Surfaces {
+        tool: None,
+        command: Some(Print::Json),
+    },
+    run: crate::typed!(status),
+};
+
+fn status<'a>(
+    cx: &'a mut Cx<'_>,
+    _: super::input::NoArgs,
+) -> futures_util::future::BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let s = cx.grant().status().await?;
+        let mut said = serde_json::json!({"client": s.client, "connected": s.connected});
+        let servers: Vec<&Outside> = cx
+            .feature()
+            .outside
+            .iter()
+            .filter(|o| !o.tools.is_empty())
+            .collect();
+        if !servers.is_empty() {
+            // A server lists its tools to anyone; when one can't be
+            // asked, the rest is still said.
+            let (mut listed, mut missing) = (true, vec![]);
+            for o in servers {
+                match cx.mcp_tools(o.component).await {
+                    Ok(has) => missing.extend(
+                        o.tools
+                            .iter()
+                            .copied()
+                            .filter(|t| !has.iter().any(|l| l == t)),
+                    ),
+                    Err(_) => {
+                        listed = false;
+                        missing.clear();
+                        break;
+                    }
+                }
+            }
+            said["server"] = serde_json::json!(listed);
+            said["missing"] = serde_json::json!(missing);
+        }
+        Ok(Outcome::result(said))
+    })
 }
 
 #[cfg(test)]

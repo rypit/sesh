@@ -492,24 +492,6 @@ pub fn free<'a>(cx: &'a mut Cx<'_>, a: Free) -> BoxFuture<'a, Result<Outcome, Re
     })
 }
 
-pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
-    Box::pin(async move {
-        let s = cx.grant().status().await?;
-        // The server lists its tools to anyone; when it can't be asked,
-        // the rest is still said.
-        let (listed, missing) = match client::missing(cx).await {
-            Ok(m) => (true, m),
-            Err(_) => (false, vec![]),
-        };
-        Ok(Outcome::result(json!({
-            "client": s.client,
-            "connected": s.connected,
-            "server": listed,
-            "missing": missing,
-        })))
-    })
-}
-
 /// An add's arguments, checked: what `create_event` is sent.
 fn adding(a: &Add) -> Result<Value, Refusal> {
     span(Some(&a.start), Some(&a.end))?;

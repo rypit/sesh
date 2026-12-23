@@ -23,6 +23,8 @@ pub const UPSTREAM: Outside = Outside {
     reply_max: 4096,
     secs: 15,
     gap_ms: 0,
+    tools: &[],
+    services: &[],
 };
 
 const NOT_SET: Words = Words::new("The test credential TOKEN is not set.");

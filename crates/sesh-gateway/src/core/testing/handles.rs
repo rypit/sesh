@@ -114,6 +114,8 @@ static KIT: Feature = Feature {
         reply_max: 64,
         secs: 5,
         gap_ms: 0,
+        tools: &[],
+        services: &[],
     }],
     credentials: &[],
     purposes: &[&LATER],

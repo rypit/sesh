@@ -39,10 +39,6 @@ const READ: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: Some(Print::Json),
 };
-const COMMAND: Surfaces = Surfaces {
-    tool: None,
-    command: Some(Print::Json),
-};
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: None,
@@ -159,16 +155,7 @@ free too (those whose calendars can't be seen are named in unchecked).",
             surfaces: READ,
             run: crate::typed!(actions::free),
         },
-        Action {
-            id: "status",
-            about: Words::new(
-                "Whether the person's client is stored, whether they connected, and which of the \
-tools it uses the calendar service lacks.",
-            ),
-            does: Does::Read,
-            surfaces: COMMAND,
-            run: crate::typed!(actions::status),
-        },
+        crate::core::grants::STATUS,
         Action {
             id: "add",
             about: Words::new("Puts a new event on the person's calendar."),
@@ -441,7 +428,6 @@ a few words if wanted. Google tells the organizer.",
             authority: &GOOGLE,
             scopes: client::SCOPES,
             service: Words::new("Google Calendar"),
-            services: client::SERVICES,
         }),
         rotate: None,
     }],

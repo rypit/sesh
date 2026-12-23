@@ -78,7 +78,12 @@ fn sheets(mode: &Mutex<Mode>, a: &Asked) -> (u16, Vec<u8>) {
             .iter()
             .filter(|t| Some(**t) != m.lacks)
             .map(|t| json!({"name": t, "description": HOSTILE}))
-            .chain([json!({"name": "copy_sheet_to_another_spreadsheet"})])
+            // Drive's list is this fake's too: the one tool sheets asks
+            // Drive for, and one sesh never maps.
+            .chain([
+                json!({"name": "copy_sheet_to_another_spreadsheet"}),
+                json!({"name": "get_file_metadata"}),
+            ])
             .collect();
         return ok(json!({"tools": tools}));
     }

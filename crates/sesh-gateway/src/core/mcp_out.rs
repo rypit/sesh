@@ -6,6 +6,9 @@
 //! - A feature names the tool and builds its arguments: a pinned
 //!   mapping in its own seam. Nothing here lists a server's tools to a
 //!   model, and nothing a server says of its tools configures anything.
+//! - A feature declares every tool it calls on a server
+//!   (`Outside::tools`); a call of any other is refused before the
+//!   grant is read or anything is sent (specs/113, ADR 0108).
 //! - Each request stands alone: the protocol version in a header and in
 //!   `_meta`, with the client's name and the one capability sesh has
 //!   (form elicitation). Its headers repeat its body's method and, for
@@ -43,6 +46,9 @@ const BROKEN: &str = "{} sent a reply that could not be read.";
 const DENIED: Words =
     Words::new("The person didn't allow this at the service. Don't retry it or try another way.");
 const BLOCKED: Words = Words::new("The account's administrator blocks this for agents.");
+const UNDECLARED: Words = Words::new(
+    "The gateway did not make that call: its feature declares no such tool. Nothing was sent.",
+);
 
 /// What a service's confirmation may be answered with, of the choices
 /// sesh knows. Any other the service offers is never shown or sent.
@@ -304,6 +310,22 @@ impl Cx<'_> {
         tool: &'static str,
         arguments: Value,
     ) -> Result<Value, Refusal> {
+        // Only a tool the feature declares for this server: a fault of
+        // the gateway's own otherwise, refused before the grant is read.
+        let declared = self
+            .feature()
+            .outside
+            .iter()
+            .find(|o| o.component == component);
+        if declared.is_some_and(|o| !o.tools.contains(&tool)) {
+            tracing::warn!(
+                feature = self.feature().id,
+                component,
+                tool,
+                "a tool its feature does not declare was not called"
+            );
+            return Err(Refusal::Unavailable(UNDECLARED));
+        }
         let token = self.grant().token().await?;
         let mut params = json!({"name": tool, "arguments": arguments, "_meta": meta()});
         // The person's answer goes with the one tool call it was asked
@@ -345,9 +367,13 @@ impl Cx<'_> {
     }
 
     /// The names of the tools `component`'s MCP server lists (it needs no
-    /// grant): for a feature's own check that the tools it maps are
-    /// there. Names only; nothing else of the list is read.
-    pub async fn mcp_tools(&self, component: &'static str) -> Result<Vec<String>, Refusal> {
+    /// grant): for the core's check that the tools a feature declares
+    /// are there (`grants::STATUS`). Names only; nothing else of the
+    /// list is read.
+    pub(in crate::core) async fn mcp_tools(
+        &self,
+        component: &'static str,
+    ) -> Result<Vec<String>, Refusal> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": LIST,
             "params": {"_meta": meta()}});
         let r = self

@@ -428,7 +428,7 @@ impl Kernel {
                 fits: redirect
                     .as_deref()
                     .is_some_and(|r| oauth::takes_redirect(g.authority, &self.settings.outside, r)),
-                turn_on: oauth::turn_on_address(g.authority, g.services).is_some(),
+                turn_on: oauth::turn_on_address(g.authority, &f.services()).is_some(),
                 open: false,
             },
             status.into(),
@@ -450,7 +450,7 @@ impl Kernel {
         let page = g.authority.setup.and_then(|s| match verb {
             "make" => Some(s.make.to_string()),
             "clients" => Some(s.clients.to_string()),
-            "turn_on" => oauth::turn_on_address(g.authority, g.services),
+            "turn_on" => oauth::turn_on_address(g.authority, &f.services()),
             _ => None,
         });
         // Each button belongs to one state of the card: the store says

@@ -187,6 +187,90 @@ mod tests {
     /// production registry, so a strict stack neither lists nor runs one,
     /// even granted by hand), L-OPS-035 (the gateway's half)
     #[test]
+    fn each_google_feature_asks_for_the_services_it_did() {
+        // specs/113 FR-015: the lists a grant named before the services
+        // were declared with each server, in the same order.
+        let asked = |id: &str| {
+            REGISTRY
+                .iter()
+                .find(|f| f.id == id)
+                .unwrap_or_else(|| panic!("no feature {id}"))
+                .services()
+        };
+        for (id, services) in [
+            (
+                "google_calendar",
+                &["calendarmcp.googleapis.com", "calendar-json.googleapis.com"][..],
+            ),
+            (
+                "google_mail",
+                &["gmailmcp.googleapis.com", "gmail.googleapis.com"],
+            ),
+            ("google_contacts", &["people.googleapis.com"]),
+            (
+                "google_docs",
+                &[
+                    "drivemcp.googleapis.com",
+                    "drive.googleapis.com",
+                    "docsmcp.googleapis.com",
+                    "docs.googleapis.com",
+                ],
+            ),
+            (
+                "google_sheets",
+                &[
+                    "sheetsmcp.googleapis.com",
+                    "sheets.googleapis.com",
+                    "drivemcp.googleapis.com",
+                    "drive.googleapis.com",
+                ],
+            ),
+            (
+                "google_slides",
+                &[
+                    "slidesmcp.googleapis.com",
+                    "slides.googleapis.com",
+                    "drivemcp.googleapis.com",
+                    "drive.googleapis.com",
+                ],
+            ),
+        ] {
+            assert_eq!(asked(id), services, "{id}");
+        }
+    }
+
+    #[test]
+    fn sheets_and_slides_may_ask_drive_only_who_owns_a_file() {
+        // specs/113 FR-016, US3 scenario 2 (ADR 0083): of Drive's tools
+        // each declares the one that names a file's owner, and docs the
+        // five it maps; no feature declares a tool where it has no grant.
+        let drive = |id: &str| {
+            let f = REGISTRY.iter().find(|f| f.id == id).unwrap();
+            f.outside
+                .iter()
+                .find(|o| o.component == "google-drive")
+                .unwrap_or_else(|| panic!("{id} declares no Drive"))
+                .tools
+        };
+        assert_eq!(drive("google_sheets"), ["get_file_metadata"]);
+        assert_eq!(drive("google_slides"), ["get_file_metadata"]);
+        assert_eq!(
+            drive("google_docs"),
+            [
+                "search_files",
+                "list_recent_files",
+                "read_file_content",
+                "get_file_metadata",
+                "create_file"
+            ]
+        );
+        for f in REGISTRY {
+            let tools = f.outside.iter().any(|o| !o.tools.is_empty());
+            assert!(!tools || f.grant().is_some(), "{} declares tools", f.id);
+        }
+    }
+
+    #[test]
     fn every_feature_with_a_grant_names_what_its_authority_can_turn_on() {
         // specs/096 FR-002: a feature whose grant is at an authority
         // that says how a client is set up names what must be turned on
@@ -202,15 +286,12 @@ mod tests {
                 continue;
             }
             granted += 1;
-            assert!(!g.services.is_empty(), "{} names nothing to turn on", f.id);
-            let page = oauth::turn_on_address(g.authority, g.services)
-                .unwrap_or_else(|| panic!("{}: an id that isn't plain: {:?}", f.id, g.services));
+            let services = f.services();
+            assert!(!services.is_empty(), "{} names nothing to turn on", f.id);
+            let page = oauth::turn_on_address(g.authority, &services)
+                .unwrap_or_else(|| panic!("{}: an id that isn't plain: {services:?}", f.id));
             let ids = page.split_once('=').map(|(_, ids)| ids).unwrap_or("");
-            assert_eq!(ids.split(',').count(), g.services.len(), "{}: {page}", f.id);
-            let mut seen = g.services.to_vec();
-            seen.sort_unstable();
-            seen.dedup();
-            assert_eq!(seen.len(), g.services.len(), "{} names one twice", f.id);
+            assert_eq!(ids.split(',').count(), services.len(), "{}: {page}", f.id);
         }
         assert_eq!(granted, 6, "the six Google features");
     }

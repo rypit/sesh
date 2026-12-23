@@ -9,7 +9,6 @@
 use super::client::{self, Layout};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
-use crate::core::input::NoArgs;
 use crate::core::seams::google_drive;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -172,24 +171,6 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: OnSlide) -> BoxFuture<'a, Result<Outcome,
         slide(&a.slide)?;
         let page = client::page(cx, &a.id, &a.slide).await?;
         Ok(Outcome::result(page.mapped(&a.id, &a.slide)))
-    })
-}
-
-pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
-    Box::pin(async move {
-        let s = cx.grant().status().await?;
-        // The server lists its tools to anyone; when it can't be asked,
-        // the rest is still said.
-        let (listed, missing) = match client::missing(cx).await {
-            Ok(m) => (true, m),
-            Err(_) => (false, vec![]),
-        };
-        Ok(Outcome::result(json!({
-            "client": s.client,
-            "connected": s.connected,
-            "server": listed,
-            "missing": missing,
-        })))
     })
 }
 

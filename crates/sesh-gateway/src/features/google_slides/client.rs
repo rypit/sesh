@@ -29,18 +29,9 @@ pub const SLIDES: Outside = Outside {
     reply_max: 4 << 20,
     secs: 30,
     gap_ms: 0,
+    tools: TOOLS,
+    services: &["slidesmcp.googleapis.com", "slides.googleapis.com"],
 };
-
-/// What the project of the person's client must have turned on for this
-/// feature, by Google's ids: its MCP service and its API, and Drive's,
-/// which it asks who owns a file (specs/096 FR-002). The connect card
-/// offers Google's page that turns them on.
-pub const SERVICES: &[&str] = &[
-    "slidesmcp.googleapis.com",
-    "slides.googleapis.com",
-    google_drive::MCP_SERVICE,
-    google_drive::API_SERVICE,
-];
 
 /// The scopes the mapped tools need: the person's presentations, and of
 /// the rest of their Drive only a file's name and owner, so a change card
@@ -88,16 +79,6 @@ pub const WITH_CHARS: usize = 1000;
 /// One tool call with the person's grant: the result's content.
 pub async fn call(cx: &Cx<'_>, tool: &'static str, arguments: Value) -> Result<Value, Refusal> {
     Ok(content(&cx.mcp(SLIDES.component, tool, arguments).await?))
-}
-
-/// The mapped tools the server doesn't list.
-pub async fn missing(cx: &Cx<'_>) -> Result<Vec<&'static str>, Refusal> {
-    let listed = cx.mcp_tools(SLIDES.component).await?;
-    Ok(TOOLS
-        .iter()
-        .copied()
-        .filter(|t| !listed.iter().any(|l| l == t))
-        .collect())
 }
 
 /// Whether `s` is shaped like a presentation's id.

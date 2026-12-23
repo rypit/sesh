@@ -39,10 +39,6 @@ const READ: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: Some(Print::Json),
 };
-const COMMAND: Surfaces = Surfaces {
-    tool: None,
-    command: Some(Print::Json),
-};
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: None,
@@ -126,16 +122,7 @@ the speaker notes with their box's id.",
             surfaces: READ,
             run: crate::typed!(actions::read),
         },
-        Action {
-            id: "status",
-            about: Words::new(
-                "Whether the person's client is stored, whether they connected, and which of \
-the tools it uses Google Slides lacks.",
-            ),
-            does: Does::Read,
-            surfaces: COMMAND,
-            run: crate::typed!(actions::status),
-        },
+        crate::core::grants::STATUS,
         Action {
             id: "add_slide",
             about: Words::new(
@@ -331,7 +318,7 @@ shared with sees the change.",
     hooks: Hooks::NONE,
     knows: None,
     schema: Schema::NONE,
-    outside: &[client::SLIDES, crate::core::seams::google_drive::DRIVE],
+    outside: &[client::SLIDES, crate::core::seams::google_drive::OWNERS],
     credentials: &[Credential {
         name: ACCOUNT,
         whose: Whose::Person,
@@ -339,7 +326,6 @@ shared with sees the change.",
             authority: &GOOGLE,
             scopes: client::SCOPES,
             service: Words::new("Google Slides"),
-            services: client::SERVICES,
         }),
         rotate: None,
     }],

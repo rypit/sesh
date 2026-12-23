@@ -27,12 +27,9 @@ pub const CONTACTS: Outside = Outside {
     reply_max: 4 << 20,
     secs: 30,
     gap_ms: 0,
+    tools: &[],
+    services: &["people.googleapis.com"],
 };
-
-/// What the project of the person's client must have turned on for this
-/// feature, by Google's ids: the People API (specs/096
-/// FR-002). The connect card offers Google's page that turns them on.
-pub const SERVICES: &[&str] = &["people.googleapis.com"];
 
 /// The one scope: the person's own contacts, read and written. Not
 /// "Other contacts", not a directory.

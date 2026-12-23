@@ -626,6 +626,8 @@ mod tests {
             reply_max: 1,
             secs: 1,
             gap_ms: 1000,
+            tools: &[],
+            services: &[],
         };
         const UNPACED: Declared = Declared {
             component: "free",
@@ -633,6 +635,8 @@ mod tests {
             reply_max: 1,
             secs: 1,
             gap_ms: 0,
+            tools: &[],
+            services: &[],
         };
         let none = BTreeMap::new();
         assert!(paced(&NOMINATIM_LIKE, &none));

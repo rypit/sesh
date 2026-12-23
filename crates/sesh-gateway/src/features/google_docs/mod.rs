@@ -39,10 +39,6 @@ const READ: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: Some(Print::Json),
 };
-const COMMAND: Surfaces = Surfaces {
-    tool: None,
-    command: Some(Print::Json),
-};
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: None,
@@ -133,16 +129,7 @@ a PDF or an office file. Long text comes in parts: next, when there, is where to
             surfaces: READ,
             run: crate::typed!(actions::read),
         },
-        Action {
-            id: "status",
-            about: Words::new(
-                "Whether the person's client is stored, whether they connected, and which of \
-the tools it uses Google Drive and Google Docs lack.",
-            ),
-            does: Does::Read,
-            surfaces: COMMAND,
-            run: crate::typed!(actions::status),
-        },
+        crate::core::grants::STATUS,
         Action {
             id: "create",
             about: Words::new(
@@ -312,7 +299,6 @@ shared with sees the change.",
             authority: &GOOGLE,
             scopes: client::SCOPES,
             service: Words::new("Google Drive and Docs"),
-            services: client::SERVICES,
         }),
         rotate: None,
     }],

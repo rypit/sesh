@@ -401,6 +401,33 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 problems.push(format!("{name}: two actions have this tool name"));
             }
         }
+        // Where a grant stands is said by the core's one action, and a
+        // tool is declared only where a grant can carry its call
+        // (specs/113, ADR 0108).
+        let tools = f.outside.iter().any(|o| !o.tools.is_empty());
+        match f.grant() {
+            Some(_) => {
+                let core = &crate::core::grants::STATUS;
+                let listed = f.actions.iter().any(|a| {
+                    a.id == core.id
+                        && a.about.text() == core.about.text()
+                        && matches!(a.does, Does::Read)
+                        && a.surfaces.tool.is_none()
+                        && a.surfaces.command.is_some()
+                });
+                if !listed {
+                    problems.push(format!(
+                        "{}: declares a grant, and its `status` is not the core's (`grants::STATUS`)",
+                        f.id
+                    ));
+                }
+            }
+            None if tools => problems.push(format!(
+                "{}: declares tools at a server and no grant to call them with",
+                f.id
+            )),
+            None => {}
+        }
         let mut cards = std::collections::BTreeSet::new();
         for c in f.cards {
             if !cards.insert(c.id) || c.id.is_empty() || c.id.contains('/') {
@@ -1746,6 +1773,9 @@ mod tests {
                 reply_max: 1024,
                 secs: 5,
                 gap_ms: 0,
+                // A tool, and no grant to call it with.
+                tools: &["stray_tool"],
+                services: &[],
             },
             crate::core::declare::Outside {
                 component: "twice",
@@ -1753,6 +1783,8 @@ mod tests {
                 reply_max: 0,
                 secs: 5,
                 gap_ms: 0,
+                tools: &[],
+                services: &[],
             },
             crate::core::declare::Outside {
                 component: "nominatim",
@@ -1760,6 +1792,8 @@ mod tests {
                 reply_max: 1024,
                 secs: 5,
                 gap_ms: 0,
+                tools: &[],
+                services: &[],
             },
         ],
         credentials: &[crate::core::declare::Credential {
@@ -1988,6 +2022,47 @@ mod tests {
     }
 
     #[test]
+    fn a_grants_status_is_the_cores_and_tools_need_a_grant() {
+        // specs/113 FR-018: a planted case of each.
+        use crate::core::declare::{
+            Credential, CredentialKind, Grant, Hooks, Schema, Searches, Whose,
+        };
+        use crate::core::testing::linked::{AUTHORITY, OTHER, granted};
+        static OWN_STATUS: Feature = granted!(
+            "own_status",
+            "Own Status",
+            &AUTHORITY,
+            &["s.read"],
+            &[Action {
+                id: "status",
+                about: Words::new("Says it its own way."),
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: None,
+                    command: Some(crate::core::declare::Print::Json),
+                },
+                run: crate::typed!(look),
+            }]
+        );
+        let found = |f: &'static Feature| declarations(&[f]).join("\n");
+        assert!(
+            found(&OWN_STATUS).contains(
+                "own_status: declares a grant, and its `status` is not the core's (`grants::STATUS`)"
+            ),
+            "{}",
+            found(&OWN_STATUS)
+        );
+        assert!(!found(&OTHER).contains("status"), "{}", found(&OTHER));
+        // BROKEN declares a tool at a server and no grant.
+        assert!(
+            found(&BROKEN)
+                .contains("broken: declares tools at a server and no grant to call them with"),
+            "{}",
+            found(&BROKEN)
+        );
+    }
+
+    #[test]
     fn a_card_that_draws_a_forecast_undeclared_fails() {
         // specs/097 FR-006: its shell would lack the forecast's rules.
         use crate::core::cards::model::words::Line;
@@ -2121,6 +2196,7 @@ mod tests {
             "broken: card bad has no fixtures",
             "broken: card bad drawn with hostile text: draws `wipe`, which can't be undone, without the two-tap confirm",
             "broken: credential LOGIN is the install's but a site login, which a card sets",
+            "broken: declares tools at a server and no grant to call them with",
             "broken: outside service twice is badly named or another feature's",
             "broken: outside service twice's address is not one",
             "broken: outside service twice has no reply limit or no time",

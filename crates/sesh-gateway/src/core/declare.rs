@@ -709,6 +709,15 @@ pub struct Outside {
     /// OSRM's one a second; ADR 0094). Kept only at its declared
     /// default address; `0` for none.
     pub gap_ms: u64,
+    /// Every tool the feature calls on it, where it is a tool server
+    /// (`cx.mcp`): a call of any other is refused before anything is
+    /// sent (specs/113, ADR 0108). Empty for any other service.
+    pub tools: &'static [&'static str],
+    /// What the project of the person's client must have turned on to
+    /// reach it, by the authority's own ids for them. The connect card
+    /// offers the authority's page that turns them on (specs/096
+    /// FR-002). Empty: nothing.
+    pub services: &'static [&'static str],
 }
 
 /// Which hosts an outside service is.
@@ -769,18 +778,14 @@ pub enum CredentialKind {
 }
 
 /// What a feature asks a person to grant it at an authority: the least
-/// scopes its actions need, the service's name as the core's cards say
-/// it, and what must be turned on for it at the authority.
+/// scopes its actions need and the service's name as the core's cards
+/// say it. What must be turned on for it at the authority is declared
+/// with each service it reaches ([`Outside::services`]).
 #[derive(Debug)]
 pub struct Grant {
     pub authority: &'static Authority,
     pub scopes: &'static [&'static str],
     pub service: Words,
-    /// What the project the person's client belongs to must have turned
-    /// on for this feature, by the authority's own ids for them. The
-    /// connect card offers the authority's page that turns them on
-    /// (specs/096 FR-002). Empty: nothing.
-    pub services: &'static [&'static str],
 }
 
 impl PartialEq for Grant {
@@ -873,6 +878,19 @@ impl Feature {
             CredentialKind::Grant(g) => Some((c, g)),
             _ => None,
         })
+    }
+
+    /// What the project of the person's client must have turned on for
+    /// this feature at its authority: the services its outside list
+    /// declares, in that order, each once.
+    pub fn services(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = vec![];
+        for id in self.outside.iter().flat_map(|o| o.services) {
+            if !out.contains(id) {
+                out.push(id);
+            }
+        }
+        out
     }
 }
 

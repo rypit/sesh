@@ -562,11 +562,11 @@ async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
     };
     assert_eq!(
         status("ana").await,
-        json!({"client": true, "connected": true, "servers": true, "missing": []})
+        json!({"client": true, "connected": true, "server": true, "missing": []})
     );
     assert_eq!(
         status("ben").await,
-        json!({"client": false, "connected": false, "servers": true, "missing": []})
+        json!({"client": false, "connected": false, "server": true, "missing": []})
     );
     // A mapped tool a server lacks is named; one it has that sesh
     // doesn't map is nothing.

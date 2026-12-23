@@ -24,6 +24,8 @@ pub const OPEN_METEO: Outside = Outside {
     reply_max: 2 << 20,
     secs: 15,
     gap_ms: 0,
+    tools: &[],
+    services: &[],
 };
 
 const NO_PLACE: Words = Words::new(

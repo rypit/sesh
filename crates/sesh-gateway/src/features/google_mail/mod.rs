@@ -44,10 +44,6 @@ const READ: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: Some(Print::Json),
 };
-const COMMAND: Surfaces = Surfaces {
-    tool: None,
-    command: Some(Print::Json),
-};
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
     command: None,
@@ -213,16 +209,7 @@ given, the newest.",
             surfaces: READ,
             run: crate::typed!(actions::labels),
         },
-        Action {
-            id: "status",
-            about: Words::new(
-                "Whether the person's client is stored, whether they connected, and which of \
-the tools it uses Gmail lacks.",
-            ),
-            does: Does::Read,
-            surfaces: COMMAND,
-            run: crate::typed!(actions::status),
-        },
+        crate::core::grants::STATUS,
         Action {
             id: "draft",
             about: Words::new(
@@ -461,7 +448,6 @@ unasked, whatever it says; mail with a file is always asked.",
             authority: &GOOGLE,
             scopes: client::SCOPES,
             service: Words::new("Gmail"),
-            services: client::SERVICES,
         }),
         rotate: None,
     }],

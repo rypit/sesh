@@ -95,17 +95,17 @@ description: "Task list for the features group"
 
 ### Tests for User Story 3 (first, seen failing where new)
 
-- [ ] T021 [US3] `gw/features/mod.rs` tests: `each_google_feature_asks_for_the_services_it_did`, pinning the six lists, in order, as on main (passes before and after; FR-015); and `sheets_and_slides_may_ask_drive_only_who_owns_a_file` (each declares the one Drive tool; fails until T026; FR-016, US3 scenario 2)
-- [ ] T022 [P] [US3] `gw/core/grants/tests.rs` (the linked test feature of `gw/core/testing/linked.rs`): `a_tool_the_feature_did_not_declare_is_refused_and_nothing_is_sent` (the fake server sees no request; the token is not read), `the_cores_status_says_client_connected_and_which_declared_tools_are_missing`, `status_of_a_feature_with_no_tools_says_client_and_connected_alone` (contracts/outside-tools.md)
-- [ ] T023 [P] [US3] `gw/core/testing/conformance.rs`: the walk fails a feature with a grant whose `status` is not `grants::STATUS`, and an `Outside` with tools on a feature with no grant; a planted case of each (FR-018)
+- [X] T021 [US3] `gw/features/mod.rs` tests: `each_google_feature_asks_for_the_services_it_did`, pinning the six lists, in order, as on main (passes before and after; FR-015); and `sheets_and_slides_may_ask_drive_only_who_owns_a_file` (each declares the one Drive tool; fails until T026; FR-016, US3 scenario 2)
+- [X] T022 [P] [US3] `gw/core/grants/tests.rs` (the linked test feature of `gw/core/testing/linked.rs`): `a_tool_the_feature_did_not_declare_is_refused_and_nothing_is_sent` (the fake server sees no request; the token is not read), `the_cores_status_says_client_connected_and_which_declared_tools_are_missing`, `status_of_a_feature_with_no_tools_says_client_and_connected_alone` (contracts/outside-tools.md)
+- [X] T023 [P] [US3] `gw/core/testing/conformance.rs`: the walk fails a feature with a grant whose `status` is not `grants::STATUS`, and an `Outside` with tools on a feature with no grant; a planted case of each (FR-018)
 
 ### Implementation for User Story 3
 
-- [ ] T024 [US3] `gw/core/declare.rs`: `Outside::{tools, services}` (data-model.md `Outside.tools`, `Outside.services`), `Feature::services()`; `Grant::services` goes; `gw/core/cards/connect.rs` reads `Feature::services()`; every `Outside` in `gw/features/*` and `gw/core/` gains the two fields
-- [ ] T025 [US3] `gw/core/mcp_out.rs`: the declared-tool rule before the token is read; `mcp_tools` the core's own; `gw/core/grants.rs`: `STATUS` and its handler (plan D5, D6)
-- [ ] T026 [US3] `gw/core/seams/google_drive.rs`: `DRIVE` with its services, `OWNERS`; `gw/features/google_{docs,sheets,slides}/{client,mod}.rs`: declare their Drive tools; `SERVICES` constants go
-- [ ] T027 [P] [US3] `gw/features/google_{calendar,mail,contacts}/{client,mod,actions}.rs` and the three of T026: tools and services on each `Outside`; `actions::status` and `client::missing` go; each lists `grants::STATUS`; their tests of `status` keep their expected values (docs: `servers` becomes `server`)
-- [ ] T028 [US3] Run: `cargo test -p sesh-gateway`, `cargo test -p sesh-cli --test principles` (the component map, no row changed; FR-019)
+- [X] T024 [US3] `gw/core/declare.rs`: `Outside::{tools, services}` (data-model.md `Outside.tools`, `Outside.services`), `Feature::services()`; `Grant::services` goes; `gw/core/cards/connect.rs` reads `Feature::services()`; every `Outside` in `gw/features/*` and `gw/core/` gains the two fields
+- [X] T025 [US3] `gw/core/mcp_out.rs`: the declared-tool rule before the token is read; `mcp_tools` the core's own; `gw/core/grants.rs`: `STATUS` and its handler (plan D5, D6)
+- [X] T026 [US3] `gw/core/seams/google_drive.rs`: `DRIVE` with its services, `OWNERS`; `gw/features/google_{docs,sheets,slides}/{client,mod}.rs`: declare their Drive tools; `SERVICES` constants go
+- [X] T027 [P] [US3] `gw/features/google_{calendar,mail,contacts}/{client,mod,actions}.rs` and the three of T026: tools and services on each `Outside`; `actions::status` and `client::missing` go; each lists `grants::STATUS`; their tests of `status` keep their expected values (docs: `servers` becomes `server`)
+- [X] T028 [US3] Run: `cargo test -p sesh-gateway`, `cargo test -p sesh-cli --test principles` (the component map, no row changed; FR-019)
 
 **Checkpoint**: stories 1 to 3 hold.
 

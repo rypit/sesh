@@ -30,6 +30,8 @@ pub const MINIFLUX: Outside = Outside {
     reply_max: 2 << 20,
     secs: 35,
     gap_ms: 0,
+    tools: &[],
+    services: &[],
 };
 
 /// The install's credential: the password of Miniflux's admin account.
