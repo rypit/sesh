@@ -206,10 +206,10 @@ pub async fn serve(g: Gateway, l: Listeners, periods: Periods) -> Served {
             commands::router(Admin {
                 kernel: g.kernel.clone(),
                 supervisor: Some(supervisor.clone()),
-                hand: g.handed.clone().map(|handed| Hand {
-                    scheduler: g.scheduler.clone(),
-                    handed,
-                }),
+                hand: g
+                    .handed
+                    .clone()
+                    .map(|handed| Hand::new(g.kernel.clone(), g.scheduler.clone(), handed)),
             }),
         ),
     ];

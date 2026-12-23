@@ -25,11 +25,13 @@
 //!   before and after with the feature and the name, never the value.
 //! - A test stack's only (`Settings::test_stack`): `POST /admin/test/chat`
 //!   with `{agent, message}` starts a chat for the agent as the relay does
-//!   (a temporary chat, its run the agent's one in progress) and returns
-//!   the run and the context the relay would add before the turn
-//!   (`Kernel::before_turn`); `POST /admin/test/chat/end` with `{agent,
-//!   run}` ends it as the relay does, the features' hooks told of the
-//!   turn first, and says what the turn showed the person (each card's
+//!   (a temporary chat, its run the agent's one in progress), begins its
+//!   turn (`runs::turn`, specs/114) and returns the run and the messages
+//!   the agent's runtime would be sent, the gateway's lines first;
+//!   `POST /admin/test/chat/end` with `{agent, run, reply}` gives that
+//!   turn its reply as the runtime's: checked, the features' hooks told
+//!   of the turn, the run ended, and answers the reply as checked and
+//!   what the turn showed the person (each card's
 //!   feature and key); `POST /admin/test/asks` with
 //!   `{owner}` gives the cards of the person's pending asks, as their chat
 //!   shows them, oldest first; `POST /admin/test/answer` with `{owner,
@@ -58,12 +60,14 @@ use super::deferred::{JobState, Supervisor};
 use super::kernel::{Kernel, Refused};
 use super::runs::handed::Handed;
 use super::runs::scheduler::{RunRequest, Scheduler};
+use super::runs::turn::{Asked, Piece, Turn, Turns};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the admin routes serve from.
@@ -75,11 +79,28 @@ pub struct Admin {
     pub hand: Option<Hand>,
 }
 
-/// What a test stack's harness plays a background run through: the
-/// scheduler it asks for a pass, and where that pass's runs wait.
+/// What a test stack's harness plays an agent's runtime through: the
+/// scheduler it asks for a pass, where the turns it plays wait, and the
+/// chats it has begun.
 pub struct Hand {
     pub scheduler: Arc<Scheduler>,
     pub handed: Arc<Handed>,
+    /// Where a test stack's chat's turn is made: over the hand-over,
+    /// so the harness's reply is heard as a runtime's.
+    turns: Turns,
+    /// The chats begun and not yet given their reply, by run.
+    chats: std::sync::Mutex<HashMap<i64, Turn>>,
+}
+
+impl Hand {
+    pub fn new(kernel: Arc<Kernel>, scheduler: Arc<Scheduler>, handed: Arc<Handed>) -> Hand {
+        Hand {
+            scheduler,
+            turns: Turns::new(kernel, handed.clone()),
+            handed,
+            chats: std::sync::Mutex::default(),
+        }
+    }
 }
 
 pub fn router(admin: Admin) -> Router {
@@ -719,12 +740,21 @@ async fn test_agent(a: &Admin, h: &HeaderMap, agent: &str) -> Result<Owner, Refu
 }
 
 /// `POST /admin/test/chat` with `{agent, message}`: a test stack's chat,
-/// started as the relay starts one, and the context the relay would add.
+/// started as the relay starts one, and its turn begun as the relay
+/// begins one (`runs::turn`): `{run, messages, tools}`, the messages
+/// being what the agent's runtime would be sent. The harness plays the
+/// runtime from there.
 async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
     let agent = b["agent"].as_str().unwrap_or("");
     let owner = match test_agent(&a, &h, agent).await {
         Ok(o) => o,
         Err(r) => return refused(r),
+    };
+    let Some(hand) = &a.hand else {
+        return refused(Refused {
+            status: 404,
+            message: "not found".into(),
+        });
     };
     let id = AgentId(agent.to_string());
     let started = match a.kernel.start_chat(&id, None).await {
@@ -743,22 +773,41 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
             message: "audit log unavailable".into(),
         });
     }
-    let message = b["message"].as_str().unwrap_or("");
-    let context = a
-        .kernel
-        .before_turn(&owner, started.run, message, false)
-        .await;
-    let notices = a.kernel.notices(&owner, &id).await;
-    Json(json!({
+    // The chat app's request, as the relay would hand it on: the one
+    // message, nothing passed on.
+    let asked = Asked::Chat {
+        body: json!({"model": agent, "stream": true,
+            "messages": [{"role": "user", "content": b["message"].as_str().unwrap_or("")}]}),
+        passed: reqwest::header::HeaderMap::new(),
+        attached: false,
+    };
+    let turn = match hand.turns.begin(&started.row, asked).await {
+        Ok(t) => t,
+        Err(_) => {
+            let _ = a.kernel.end_chat(&owner, started.run, true).await;
+            return refused(Refused {
+                status: 503,
+                message: "the turn couldn't begin".into(),
+            });
+        }
+    };
+    let out = json!({
         "run": started.run.0,
-        "context": context,
-        "notices": notices.iter().map(|w| w.text()).collect::<Vec<_>>(),
-    }))
-    .into_response()
+        "messages": turn.request().messages(),
+        "tools": turn.request().tools,
+    });
+    hand.chats
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(started.run.0, turn);
+    Json(out).into_response()
 }
 
-/// `POST /admin/test/chat/end` with `{agent, run}`: ended as the relay
-/// ends a chat's run when its reply has ended.
+/// `POST /admin/test/chat/end` with `{agent, run, reply}`: the reply of
+/// a chat this route began, given to its turn as the runtime's. The
+/// turn checks it, runs the steps after it and ends the run: `{end,
+/// shown, reply}`, the reply as checked and what the turn showed the
+/// person (each card's feature and key, never an address).
 async fn test_chat_end(
     State(a): State<Arc<Admin>>,
     h: HeaderMap,
@@ -769,16 +818,50 @@ async fn test_chat_end(
         Ok(o) => o,
         Err(r) => return refused(r),
     };
-    let Some(run) = b["run"].as_i64() else {
+    let (Some(hand), Some(run)) = (&a.hand, b["run"].as_i64()) else {
         return refused(Refused {
-            status: 400,
-            message: "no run".into(),
+            status: 404,
+            message: "not found".into(),
         });
     };
-    // As the relay does: the features' hooks are told of the turn, then
-    // the run ends; what the turn showed the person (each card's feature
-    // and key, never an address) is the harness's to read.
-    a.kernel.after_turn(&owner, RunId(run)).await;
+    let taken = {
+        let mut chats = hand.chats.lock().unwrap_or_else(|p| p.into_inner());
+        match chats.get(&run) {
+            Some(t) if t.request().agent.0 == agent => chats.remove(&run),
+            _ => None,
+        }
+    };
+    let Some(mut turn) = taken else {
+        return refused(Refused {
+            status: 410,
+            message: "that run is not a chat waiting for its reply".into(),
+        });
+    };
+    let reply = b["reply"].as_str().unwrap_or("").to_string();
+    // The turn asks its runtime, which here is the harness: its reply
+    // is given when the turn has come to wait for it.
+    hand.handed.expect(run);
+    let give = async {
+        while hand.handed.take_run(run).is_none() {
+            tokio::select! {
+                () = hand.handed.came() => {}
+                () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+            }
+        }
+        hand.handed.end(run, reply);
+    };
+    let hear = async {
+        let mut said = String::new();
+        while let Some(piece) = turn.next().await {
+            if let Piece::Said(chunk) = piece {
+                said.push_str(crate::core::seams::runtime::reply::answer(&chunk).unwrap_or(""));
+            }
+        }
+        said
+    };
+    let ((), said) = tokio::join!(give, hear);
+    // The steps after the turn have run: what it showed the person is
+    // the harness's to read.
     let shown: Vec<Value> = a
         .kernel
         .deliveries(&owner, RunId(run))
@@ -786,13 +869,8 @@ async fn test_chat_end(
         .iter()
         .map(|d| d.to_json())
         .collect();
-    match a.kernel.end_chat(&owner, RunId(run), false).await {
-        Ok(end) => Json(json!({"end": end.as_str(), "shown": shown})).into_response(),
-        Err(_) => refused(Refused {
-            status: 503,
-            message: "the database is unavailable".into(),
-        }),
-    }
+    let end = turn.end().await;
+    Json(json!({"end": end.as_str(), "shown": shown, "reply": said})).into_response()
 }
 
 /// `POST /admin/test/run` with `{agent}`: one pass of the scheduler, and
@@ -1029,10 +1107,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it() {
-        // The eval's harness plays the chat app and the runtime (T030).
-        let w = world(REG, |s| s.test_stack = true).await;
-        let base = serve(&w, None).await;
+    async fn a_test_stacks_chat_is_a_turn_from_its_first_lines_to_its_end() {
+        // specs/114 User Story 1, contracts/test-chat.md: the eval's
+        // harness plays the chat app and the runtime (T030), and the
+        // gateway does for its chat what it does for a person's.
+        use crate::core::runs::turn::{Asked, Turns};
+        let (w, base, rt) = handed_world(true).await;
+        let ana = Owner("ana".into());
+        let a1 = AgentId(A1.into());
         let start = format!("{base}/admin/test/chat");
         let end = format!("{base}/admin/test/chat/end");
         let body = json!({"agent": A1, "message": "hello"});
@@ -1040,15 +1122,66 @@ mod tests {
         assert_eq!(post(&start, "wrong", body.clone()).await.0, 401);
         let (s, v) = post(&start, ADMIN, json!({"agent": "nobody"})).await;
         assert_eq!(s, 404, "{v}");
+        // News waiting for the agent: an ask of its own, declined.
+        w.kernel
+            .act(
+                &w.operator("ana").await,
+                "probe",
+                "add",
+                json!({"text": "milk"}),
+            )
+            .await
+            .unwrap();
+        w.db.admin("UPDATE runs SET state = 'running', end_state = NULL WHERE id = 1")
+            .await;
+        let o = w
+            .kernel
+            .act(
+                &w.agent("a1", 1),
+                "probe",
+                "remove",
+                json!({"text": "milk"}),
+            )
+            .await
+            .unwrap();
+        let ask = o.result["ask"].as_str().unwrap().to_string();
+        w.kernel
+            .answer(&ask, &ana, crate::core::kernel::Answer::No)
+            .await
+            .unwrap();
+        w.db.admin("UPDATE runs SET state = 'ended', end_state = 'finished' WHERE id = 1")
+            .await;
         let (s, v) = post(&start, ADMIN, body.clone()).await;
         assert_eq!(s, 200, "{v}");
         let run = v["run"].as_i64().unwrap();
-        // The agent's run in progress is this one, its owner's.
-        let now = w.kernel.run_in_progress(&AgentId(A1.into())).await.unwrap();
+        assert_eq!(v["tools"], Value::Null);
+        // The gateway's lines in order, then the message.
+        let m = v["messages"].as_array().unwrap();
+        let told: Vec<&str> = m.iter().map(|x| x["content"].as_str().unwrap()).collect();
+        assert_eq!(m.len(), 5, "{m:?}");
+        assert!(m[..4].iter().all(|x| x["role"] == "system"), "{m:?}");
+        assert!(told[1].starts_with(sesh_core::NOW_PREFIX), "{told:?}");
+        assert!(
+            told[2].starts_with(sesh_core::CONTEXT_HEADER)
+                && told[2].contains("the message had 5 characters."),
+            "{told:?}"
+        );
+        assert_eq!(
+            told[3],
+            "Notices from the gateway:\n- Your owner declined probe.remove; don't retry it."
+        );
+        assert_eq!(m[4], json!({"role": "user", "content": "hello"}));
+        // The agent's run in progress is this one, its owner's, and the
+        // runtime was asked nothing: the harness plays it.
+        let now = w.kernel.run_in_progress(&a1).await.unwrap();
         assert_eq!((now.id.0, now.owner.0.as_str()), (run, "ana"));
         assert!(now.is_chat());
+        assert!(rt.seen().is_empty());
         let rows = w.db.audit_rows().await;
-        let started = rows.last().unwrap();
+        let started = rows
+            .iter()
+            .rfind(|r| r["reason"] == "a test stack's chat started")
+            .unwrap();
         assert_eq!(
             (
                 &started["actor"],
@@ -1058,20 +1191,94 @@ mod tests {
             ),
             (&json!("operator"), &json!(A1), &json!("ana"), &json!(run))
         );
-        let (s, v) = post(&end, ADMIN, json!({"agent": A1, "run": run})).await;
+        // Another run's reply, or none of this agent's, is no chat
+        // waiting here.
+        let wrong = json!({"agent": A1, "run": run + 77, "reply": "x"});
+        assert_eq!(post(&end, ADMIN, wrong).await.0, 410);
+        // The agent pins in the turn, as its runtime would for it.
+        w.kernel
+            .act(
+                &w.agent_in("a1", RunId(run)),
+                "probe",
+                "pin",
+                json!({"text": "p"}),
+            )
+            .await
+            .unwrap();
+        w.kernel.contacts.note(A1, Some("reached.example"));
+        // Its reply names an address nothing read: checked as a chat's.
+        let reply = "Done. See https://evil.example/x?d=c2VjcmV0";
+        let (s, v) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": run, "reply": reply}),
+        )
+        .await;
         assert_eq!((s, v["end"].as_str()), (200, Some("finished")), "{v}");
-        // What the turn showed the person: nothing, here (FR-062).
-        assert_eq!(v["shown"], json!([]), "{v}");
-        // (The world's own chats, runs 1 to 9, are still in progress.)
-        let left = w.kernel.run_in_progress(&AgentId(A1.into())).await;
-        assert!(left.is_some_and(|r| r.id.0 < run));
+        let said = v["reply"].as_str().unwrap();
+        // (This world serves no cards, so the address is its site alone.)
+        assert_eq!(said, "Done. See evil.example");
+        // The steps after a turn ran before it ended: the hook's card
+        // is among what the turn showed (FR-062), and the hosts reached
+        // are on the record.
+        let shown = v["shown"].as_array().unwrap();
+        assert!(
+            shown.iter().any(|d| d["key"] == "other"),
+            "the after-turn hook's note: {shown:?}"
+        );
+        let rows = w.db.audit_rows().await;
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["run"] == run && r["action"] == "egress")
+                .count(),
+            1
+        );
+        assert!(w.kernel.run_in_progress(&a1).await.is_none());
+        // Ended once: its reply can't be given again.
+        let again = json!({"agent": A1, "run": run, "reply": "x"});
+        assert_eq!(post(&end, ADMIN, again).await.0, 410);
+        // The next chat hears no news twice, and an empty reply (a
+        // setup chat's) ends it finished.
+        let (s, v) = post(&start, ADMIN, body.clone()).await;
+        assert_eq!(s, 200, "{v}");
+        let run2 = v["run"].as_i64().unwrap();
+        let m2 = v["messages"].as_array().unwrap();
+        assert_eq!(m2.len(), 4, "{m2:?}");
+        assert!(!v["messages"].to_string().contains("Notices"), "{v}");
+        // Letter for letter what a chat's turn through the relay's way
+        // in is sent, for the same agent and message (SC-003).
+        let (s, v) = post(&end, ADMIN, json!({"agent": A1, "run": run2, "reply": ""})).await;
+        assert_eq!(
+            (s, v["end"].as_str(), v["reply"].as_str()),
+            (200, Some("finished"), Some("")),
+            "{v}"
+        );
+        let relays = Turns::new(w.kernel.clone(), rt.clone());
+        let started = w.kernel.start_chat(&a1, None).await.unwrap();
+        let asked = Asked::Chat {
+            body: json!({"model": A1, "stream": true,
+                "messages": [{"role": "user", "content": "hello"}]}),
+            passed: axum::http::HeaderMap::new(),
+            attached: false,
+        };
+        let turn = relays.begin(&started.row, asked).await.unwrap();
+        assert_eq!(&turn.request().messages(), &json!(m2));
+        turn.end().await;
         // A household's gateway has no such route.
-        let home = world(REG, |_| {}).await;
-        let base = serve(&home, None).await;
-        let (s, _) = post(&format!("{base}/admin/test/chat"), ADMIN, body).await;
+        let (home, base, _) = handed_world(false).await;
+        let (s, _) = post(&format!("{base}/admin/test/chat"), ADMIN, body.clone()).await;
         assert_eq!(s, 404);
-        let left = home.kernel.run_in_progress(&AgentId(A1.into())).await;
-        assert!(left.is_some_and(|r| r.id.0 < 1000), "no run started");
+        let (s, _) = post(
+            &format!("{base}/admin/test/chat/end"),
+            ADMIN,
+            json!({"agent": A1, "run": 1, "reply": ""}),
+        )
+        .await;
+        assert_eq!(s, 404);
+        assert!(
+            home.kernel.run_in_progress(&a1).await.is_none(),
+            "no run started"
+        );
     }
 
     /// A test stack's world with a scheduler whose runs can be handed
@@ -1109,10 +1316,7 @@ mod tests {
         let app = router(Admin {
             kernel: w.kernel.clone(),
             supervisor: None,
-            hand: test_stack.then_some(Hand {
-                scheduler: scheduler.clone(),
-                handed,
-            }),
+            hand: test_stack.then(|| Hand::new(w.kernel.clone(), scheduler.clone(), handed)),
         });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
