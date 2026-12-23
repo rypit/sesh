@@ -72,8 +72,11 @@ impl Linked {
             let Some(Value::String(chunk)) = delta.get(field) else {
                 continue;
             };
-            let pieces = self.streams.push(&k, self.run, index, field, chunk);
-            let written = k.write_pieces(&mut self.pages, pieces).await;
+            // A choice past the most that are checked says nothing.
+            let written = match self.streams.push(&k, self.run, index, field, chunk) {
+                Some(pieces) => k.write_pieces(&mut self.pages, pieces).await,
+                None => String::new(),
+            };
             delta.insert(field.into(), json!(written));
         }
         if finished {

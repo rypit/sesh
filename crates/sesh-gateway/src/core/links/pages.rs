@@ -102,8 +102,15 @@ pub(in crate::core) struct Streams {
 /// The fields of a reply that are checked.
 pub(in crate::core) const FIELDS: [&str; 2] = ["content", "reasoning_content"];
 
+/// The most choices one streamed reply is checked for: a chat has one,
+/// and each one's held text is kept until the reply ends, so a runtime
+/// that names a new choice in every event is kept nothing for past this.
+pub(in crate::core) const CHOICES_MAX: usize = 8;
+
 impl Streams {
-    /// `chunk` of `field` of choice `index`: what can go now.
+    /// `chunk` of `field` of choice `index`: what can go now. None for
+    /// a choice past [`CHOICES_MAX`]: its text is checked by nothing, so
+    /// none of it may go.
     pub(in crate::core) fn push(
         &mut self,
         k: &Kernel,
@@ -111,9 +118,13 @@ impl Streams {
         index: i64,
         field: &'static str,
         chunk: &str,
-    ) -> Vec<Piece> {
+    ) -> Option<Vec<Piece>> {
+        let known = self.each.contains_key(&(index, field));
+        if !known && self.each.len() >= CHOICES_MAX * FIELDS.len() {
+            return None;
+        }
         let s = self.each.entry((index, field)).or_default();
-        k.with_judge(run, |j| s.push(chunk, j))
+        Some(k.with_judge(run, |j| s.push(chunk, j)))
     }
 
     /// Everything held for choice `index` (all choices: `None`), as the

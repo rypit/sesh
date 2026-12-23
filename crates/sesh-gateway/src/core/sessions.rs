@@ -39,6 +39,7 @@
 //!   giving back, and the person's input as counts by kind, never what
 //!   they typed, where they pointed or where they went.
 
+use super::agents::auth::{LoginLimiter, failed_row};
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::model::icon::Icon;
 use super::cards::model::words::{Line, Outside, Words};
@@ -374,11 +375,28 @@ enum Control {
 
 /// The live sessions' control, by feature and agent: in memory (a
 /// restart ends every session, and hands every one back).
-#[derive(Default)]
 pub struct Live {
     control: Mutex<HashMap<(String, String), Control>>,
     back: Notify,
+    /// The live view's refused hellos, counted by the minute (#256).
+    refused: LoginLimiter,
 }
+
+impl Default for Live {
+    fn default() -> Live {
+        Live {
+            control: Mutex::default(),
+            back: Notify::default(),
+            refused: LoginLimiter::new(u32::MAX, Duration::from_secs(60)),
+        }
+    }
+}
+
+/// What the audit log says of a hello the live view refused.
+pub const HELLO_REFUSED: &str = "live view: expired or wrong secret";
+
+/// What the count of a minute's other refused hellos names as its source.
+const HELLOS: &str = "the live view";
 
 impl Live {
     fn now(&self, f: &str, agent: &str) -> Option<Control> {
@@ -973,6 +991,21 @@ impl Inputs {
 }
 
 impl Kernel {
+    /// Writes the count of each finished minute's other refused hellos.
+    async fn live_refused(&self, counts: Vec<(String, u32)>) {
+        for (source, n) in counts {
+            let mut e = failed_row(&source, Some(n), "");
+            e.action = Some("live.view".into());
+            let _ = self.audit.write(&e).await;
+        }
+    }
+
+    /// The count of a minute's refused hellos that has ended by `now`:
+    /// the supervisor runs it, with the agent port's.
+    pub(in crate::core) async fn live_sweep(&self, now: Instant) {
+        self.live_refused(self.live.refused.sweep(now)).await;
+    }
+
     /// Serves one live window on `socket`: the first message carries the
     /// grant's secret (from the window's own fragment). The larger window
     /// is the one opened with a control grant, once; nothing the window
@@ -996,10 +1029,19 @@ impl Kernel {
                 json!({"type": "error", "error": "This live view has expired"}),
             )
             .await;
-            let mut e = Entry::new(Who::Person, Logged::Refused);
-            e.action = Some("live.view".into());
-            e.reason = Some("live view: expired or wrong secret".into());
-            let _ = self.audit.write(&e).await;
+            // A refused hello needs no grant, so anyone who reaches the
+            // people's port can send one after another: a minute's first
+            // is audited on its own and the rest as one count, as the
+            // agent port's failed logins are (#256). Which grant it named
+            // is the sender's to choose, so they are counted as one.
+            let f = self.live.refused.failed(HELLOS, Instant::now());
+            self.live_refused(f.counts).await;
+            if f.audit_this {
+                let mut e = Entry::new(Who::Person, Logged::Refused);
+                e.action = Some("live.view".into());
+                e.reason = Some(HELLO_REFUSED.into());
+                let _ = self.audit.write(&e).await;
+            }
             return;
         };
         let control = o.control;

@@ -156,6 +156,11 @@ impl Runtime for Runtimes {
             let mut events = Events::default();
             let mut text = String::new();
             let mut all = events.push(&raw);
+            // Whole events of any length under the reply's limit; an
+            // unended one past an event's own limit fails the run.
+            if events.over() {
+                return Err(RuntimeFailed);
+            }
             all.push(events.rest());
             for ev in all {
                 if let (Some(ev), _) = reply::reduce_event(&ev)

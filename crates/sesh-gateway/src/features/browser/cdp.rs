@@ -35,6 +35,8 @@
 //!   frames or its workers send leaves (specs/079).
 //! - A request whose address is longer than [`REQUEST_URL_MAX`] is failed
 //!   unless the page may send there now (specs/079, threat model F2).
+//! - At most [`HELD_MAX`] sends are held for a page at once: one more
+//!   fails, a WebSocket is refused (#255).
 //! - Downloads never land in the container: a document response that is
 //!   a download is taken here (its body read in pieces, refused past the
 //!   limit) and the request failed, so the page never gets it.
@@ -344,7 +346,21 @@ enum Under {
     Released,
 }
 
+/// The most sends held for one page at once: a person answers a few,
+/// and a page that makes more is failed the rest (#255).
+pub const HELD_MAX: usize = 256;
+
 impl Sends {
+    /// Holds a send until the person says; false when [`HELD_MAX`] are
+    /// held already, and this one must fail.
+    fn hold(&mut self, h: Held) -> bool {
+        if self.held.len() >= HELD_MAX {
+            return false;
+        }
+        self.held.push(h);
+        true
+    }
+
     /// A WebSocket opens under `under`: until when it stays open.
     fn live(&mut self, under: Under) -> Until {
         self.live.retain(|(_, tx)| !tx.is_closed());
@@ -1388,25 +1404,39 @@ impl Page {
                 .await;
             return;
         }
-        let go = !sends(&p["request"]) || {
+        // Goes on, is held, or (too many held already) fails.
+        let go = if sends(&p["request"]) {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
-            let open = s.open_to(&to);
-            if !open {
-                s.held.push(Held {
+            if s.open_to(&to) {
+                Some(true)
+            } else {
+                let held = s.hold(Held {
                     id: id.clone(),
                     session: session.to_string(),
                     method: method.to_ascii_uppercase(),
                     to,
                     reported: false,
                 });
+                (!held).then_some(false)
             }
-            open
+        } else {
+            Some(true)
         };
-        if go {
-            let _ = self
-                .call_on(session, "Fetch.continueRequest", json!({"requestId": id}))
-                .await;
-        }
+        let _ = match go {
+            Some(true) => {
+                self.call_on(session, "Fetch.continueRequest", json!({"requestId": id}))
+                    .await
+            }
+            Some(false) => {
+                self.call_on(
+                    session,
+                    "Fetch.failRequest",
+                    json!({"requestId": id, "errorReason": "BlockedByClient"}),
+                )
+                .await
+            }
+            None => return,
+        };
     }
 
     /// The page's address as the browser process has it (threat model
@@ -1424,7 +1454,8 @@ impl Page {
     /// the egress port hands here (threat model F1, ADR 0070 d1): it opens
     /// as a send does, at once while the page may send there, and is
     /// otherwise held with the sends until the person says. Open, it stays
-    /// open until what let it closes (specs/079 FR-004).
+    /// open until what let it closes (specs/079 FR-004). With
+    /// [`HELD_MAX`] sends held already it is refused.
     pub async fn hold_socket(&self, host: &str) -> Option<Until> {
         let to = host.trim_end_matches('.').to_ascii_lowercase();
         let rx = {
@@ -1437,16 +1468,19 @@ impl Page {
                 return Some(s.live(under));
             }
             let n = s.next_socket;
-            s.next_socket += 1;
-            let (tx, rx) = oneshot::channel();
-            s.sockets.insert(n, tx);
-            s.held.push(Held {
+            // Too many held already: this one is refused.
+            if !s.hold(Held {
                 id: json!({"socket": n}),
                 session: String::new(),
                 method: WEBSOCKET.into(),
                 to,
                 reported: false,
-            });
+            }) {
+                return None;
+            }
+            s.next_socket += 1;
+            let (tx, rx) = oneshot::channel();
+            s.sockets.insert(n, tx);
             rx
         };
         rx.await.ok().flatten()
@@ -2345,6 +2379,30 @@ mod tests {
             }
         });
         format!("ws://{addr}/devtools/browser/x")
+    }
+
+    #[test]
+    fn so_many_sends_are_held_for_a_page_and_one_more_is_not() {
+        // #255 (CWE-770): a page can make requests without end; each one
+        // held was kept, and a held WebSocket kept its connection at the
+        // egress port.
+        let held = |n: usize| Held {
+            id: json!(n),
+            session: "s".into(),
+            method: "POST".into(),
+            to: "a.example".into(),
+            reported: false,
+        };
+        let mut s = Sends::default();
+        for n in 0..HELD_MAX {
+            assert!(s.hold(held(n)), "{n}");
+        }
+        assert!(!s.hold(held(HELD_MAX)), "one more is not held");
+        assert_eq!(s.held.len(), HELD_MAX);
+        // One answered makes room for one.
+        s.held.pop();
+        assert!(s.hold(held(HELD_MAX)));
+        assert!(!s.hold(held(HELD_MAX + 1)));
     }
 
     #[tokio::test]

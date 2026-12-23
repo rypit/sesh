@@ -296,37 +296,97 @@ pub fn latest_message(body: &[u8]) -> String {
         .unwrap_or_default()
 }
 
+/// The most one event of a streamed reply may hold before it ends: a
+/// delta is a few hundred bytes, and a whole reply that isn't streamed
+/// is read under two of these.
+pub const EVENT_MAX: usize = 1 << 20;
+
+/// The most a streamed reply may hold in all: hours of a model's words,
+/// and an end to what a runtime that never stops can make the gateway
+/// keep for it.
+pub const STREAM_MAX: usize = 64 << 20;
+
+/// What the relay's audit row says of a streamed reply it cut.
+pub const TOO_LONG: &str = "the runtime's reply was too long; cut";
+
 /// Splits an SSE byte stream into whole events, so an added event never
-/// lands inside another.
+/// lands inside another. The runtime is untrusted, so what is kept for it
+/// is bounded: an event longer than [`EVENT_MAX`] or a stream longer than
+/// [`STREAM_MAX`] is over, and nothing more is taken.
 #[derive(Default)]
 pub struct Events {
     buf: Vec<u8>,
+    /// How much of `buf` has been searched for an event's end.
+    searched: usize,
+    /// Every byte taken so far.
+    total: usize,
+    over: bool,
 }
 
 impl Events {
-    /// Adds bytes; the complete events now available.
+    /// Adds bytes; the complete events now available. Each byte is
+    /// searched once: a search starts where the last one ended, less the
+    /// three bytes an end may have had there already.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<Vec<u8>> {
+        if self.over {
+            return vec![];
+        }
+        self.total = self.total.saturating_add(chunk.len());
+        if self.total > STREAM_MAX {
+            self.stop();
+            return vec![];
+        }
         self.buf.extend_from_slice(chunk);
         let mut out = vec![];
-        while let Some((end, len)) = boundary(&self.buf) {
-            out.push(self.buf.drain(..end + len).collect());
+        let mut start = 0;
+        let mut from = self.searched.saturating_sub(3);
+        while let Some((end, len)) = boundary(&self.buf, from) {
+            if end + len - start > EVENT_MAX {
+                self.stop();
+                return out;
+            }
+            out.push(self.buf[start..end + len].to_vec());
+            start = end + len;
+            from = start;
+        }
+        self.buf.drain(..start);
+        self.searched = self.buf.len();
+        if self.buf.len() > EVENT_MAX {
+            self.stop();
         }
         out
     }
 
+    /// Whether the stream was cut for its length: its run has failed.
+    pub fn over(&self) -> bool {
+        self.over
+    }
+
+    fn stop(&mut self) {
+        self.over = true;
+        self.buf = Vec::new();
+        self.searched = 0;
+    }
+
     /// Whatever is left when the stream ends.
     pub fn rest(&mut self) -> Vec<u8> {
+        self.searched = 0;
         std::mem::take(&mut self.buf)
     }
 }
 
-fn boundary(b: &[u8]) -> Option<(usize, usize)> {
-    let lf = b.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2));
-    let crlf = b.windows(4).position(|w| w == b"\r\n\r\n").map(|i| (i, 4));
-    match (lf, crlf) {
-        (Some(a), Some(c)) => Some(if a.0 <= c.0 { a } else { c }),
-        (a, c) => a.or(c),
-    }
+/// The first event end in `b` at or after `from`: where it starts and
+/// how long it is (a blank line, by either line ending).
+fn boundary(b: &[u8], from: usize) -> Option<(usize, usize)> {
+    (from..b.len().saturating_sub(1)).find_map(|i| {
+        if b[i] == b'\n' && b[i + 1] == b'\n' {
+            Some((i, 2))
+        } else if b[i..].starts_with(b"\r\n\r\n") {
+            Some((i, 4))
+        } else {
+            None
+        }
+    })
 }
 
 /// The cards on one streamed reply. Open WebUI shows only the list of a
@@ -731,6 +791,13 @@ async fn chat(
                         {
                             break 'stream;
                         }
+                    }
+                    // An event or a stream too long: nothing more is
+                    // read, and the run has failed (#251).
+                    if events.over() {
+                        failed = true;
+                        k.audit_relay(&id.0, Some(owner.as_str()), TOO_LONG, json!({})).await;
+                        break 'stream;
                     }
                 }
             }
