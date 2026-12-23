@@ -40,9 +40,9 @@ mod tests;
 use crate::core::cards::Opens;
 use crate::core::cx::Cx;
 use crate::core::declare::{
-    Action, AfterTurnFn, Ask, Button, CardDecl, Change, Does, Feature, Hooks, Icon, InJob,
-    KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleAbout, Schema, SchemaStep, Searches,
-    Setting, Shows, Surfaces, Takes, ToolIn, Words,
+    Action, AfterTurnFn, Ask, Button, CardDecl, Change, Does, Feature, Hooks, Icon, InStep,
+    KeyField, Lifetime, Print, Prompt, Rights, Runs, Sample, SampleAbout, Schema, SchemaStep,
+    Script, Searches, Setting, Shows, Sittings, Surfaces, Takes, ToolIn, Words,
 };
 use serde_json::json;
 
@@ -77,7 +77,7 @@ const fn theirs(done: &'static str) -> Does {
         done: Words::new(done),
         check: None,
         counts: true,
-        in_job: InJob::Bound,
+        in_step: InStep::Bound,
     })
 }
 
@@ -163,7 +163,7 @@ Final Review",
                 done: Words::new("started"),
                 check: Some(crate::checked!(actions::check_start)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
@@ -229,7 +229,7 @@ Final Review",
                 done: Words::new("started"),
                 check: Some(crate::checked!(actions::check_run)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
@@ -453,7 +453,23 @@ wait_run, wake_at, began_at)",
     files: None,
     shelf: false,
     deferred: &[],
-    runs: Some(&source::SOURCE),
+    runs: Some(&Runs {
+        source: &source::SOURCE,
+        called: Words::new("Your job"),
+        turn: Some("This is a run of a job your owner started. Nobody is in the chat."),
+        // A job is done in sittings: each is held to its step's tools,
+        // lists what it would change, and its step may do its whole
+        // work in one script with a budget of its own (specs/100 FR-008).
+        sittings: Some(Sittings {
+            script: Some(Script {
+                secs: "script_secs",
+                calls: "script_calls",
+            }),
+            steps: true,
+            lists: true,
+        }),
+        latest_only: false,
+    }),
     empties: &[],
     takes: Some(&Takes {
         start: "start",
@@ -461,6 +477,21 @@ wait_run, wake_at, began_at)",
         works: Some(&source::SOURCE),
     }),
     settings: &[
+        Setting {
+            key: "script_secs",
+            // Under the runtime's 300 s tool timeout, with the hold added.
+            about: Words::new("A script's deadline in a job's run, in seconds."),
+            default: 180.0,
+            min: 1.0,
+            max: 240.0,
+        },
+        Setting {
+            key: "script_calls",
+            about: Words::new("The calls one script may make in a job's run."),
+            default: 500.0,
+            min: 1.0,
+            max: 2000.0,
+        },
         Setting {
             key: "steps",
             about: Words::new("The most steps a plan may have, before Final Review."),

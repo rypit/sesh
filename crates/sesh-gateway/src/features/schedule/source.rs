@@ -29,7 +29,7 @@ use super::{LIST, limits};
 use crate::core::cards::model::words::{Slot, Time, TimeStyle};
 use crate::core::cx::{AgentId, CardRef, Cx, Refusal};
 use crate::core::declare::Words;
-use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource, Tell, Why};
+use crate::core::runs::{Due, End, Ended, Posting, RunSource, Tell, Why};
 use crate::core::takes::Begin;
 use futures_util::future::BoxFuture;
 
@@ -51,7 +51,6 @@ pub static SOURCE: Schedules = Schedules;
 
 fn due_of(s: &Schedule) -> Due {
     Due {
-        kind: Background::Schedule,
         id: s.id.clone(),
         agent: AgentId(s.agent.clone()),
         words: RUN_WORDS,
@@ -339,7 +338,6 @@ impl RunSource for Schedules {
     fn resume<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>> {
         Box::pin(async move {
@@ -353,7 +351,6 @@ impl RunSource for Schedules {
     fn named<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
         Box::pin(async move { Ok(store::get(&cx.rows, &id).await?.map(|x| x.name)) })

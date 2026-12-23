@@ -6,16 +6,16 @@
 use super::mcp::{Courtesy, Plain};
 use super::*;
 use crate::core::cx::{AgentId, Owner, RunId};
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::seams::executor::{Ran, Script};
-use crate::core::testing::probe::PROBE;
+use crate::core::testing::probe::{PROBE, PROBE_WORK};
 use crate::core::testing::world::{A1, A2};
 use crate::core::testing::world::{World, world};
 use futures_util::future::BoxFuture;
 use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock, Weak};
 
-static REG: &[&Feature] = &[&PROBE];
+static REG: &[&Feature] = &[&PROBE, &PROBE_WORK];
 
 /// An executor that runs a script given as a JSON list of calls, each
 /// sent back through `/call` with the execution's capability from
@@ -550,7 +550,7 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
     w.db.admin(
-        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = '00000000-0000-4000-8000-0000000000a1'",
+        "UPDATE runs SET started_by = 'source', feature = 'probe' WHERE agent = '00000000-0000-4000-8000-0000000000a1'",
     )
     .await;
     let a1 = AgentId(A1.into());
@@ -1171,7 +1171,7 @@ static TAKER: Feature = Feature {
             done: crate::core::declare::Words::new("started"),
             check: None,
             counts: true,
-            in_job: InJob::Bound,
+            in_step: InStep::Bound,
         }),
         surfaces: crate::core::declare::Surfaces {
             tool: Some(crate::core::declare::ToolIn::AnyRun),
@@ -1204,7 +1204,7 @@ static TAKER: Feature = Feature {
     seed: None,
 };
 
-static TAKING: &[&Feature] = &[&PROBE, &TAKER];
+static TAKING: &[&Feature] = &[&PROBE, &PROBE_WORK, &TAKER];
 
 const PLAIN_CLOSED: &str = "No more calls this sitting. Reply with what you have.";
 const PLAIN_HAND_OVER: &str = "This is taking more than one sitting. Reply with what you have.";
@@ -1457,8 +1457,8 @@ async fn the_tool_that_takes_long_work_is_named_not_counted_and_never_closed() {
     // A schedule's run may hand over too; a job's own run is told of no
     // tool and gets no hand-over line.
     w.db.admin(
-        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE id = 1;
-         UPDATE runs SET started_by = 'job', source_kind = 'job' WHERE id = 2;",
+        "UPDATE runs SET started_by = 'source', feature = 'probe' WHERE id = 1;
+         UPDATE runs SET started_by = 'source', feature = 'probe_work' WHERE id = 2;",
     )
     .await;
     add(&s, Some(1), "one").await;
@@ -1541,7 +1541,7 @@ async fn in_a_jobs_run_a_scripts_calls_take_no_place_in_the_sitting() {
     .await;
     grant(&w, A1);
     w.db.admin(
-        "UPDATE runs SET started_by = 'job', source_kind = 'job', source = 'job-1' WHERE id = 9",
+        "UPDATE runs SET started_by = 'source', feature = 'probe_work', source = 'job-1' WHERE id = 9",
     )
     .await;
     let s = surface(&w, Duration::ZERO);
@@ -1584,7 +1584,7 @@ async fn the_first_part_of_a_result_is_kept_where_the_work_may_be_handed_on() {
     // may hand the work over; never a refusal's words.
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
-    w.db.admin("UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE id = 1")
+    w.db.admin("UPDATE runs SET started_by = 'source', feature = 'probe' WHERE id = 1")
         .await;
     add(&s, None, "milk").await;
     add(&s, Some(1), "eggs").await;
@@ -1608,12 +1608,55 @@ async fn the_first_part_of_a_result_is_kept_where_the_work_may_be_handed_on() {
     assert!(held(&w, 9).await[0].is_some());
 }
 
-#[test]
-fn a_scripts_budget_is_larger_in_a_jobs_run() {
-    // specs/100 FR-008
-    use crate::core::runs::SourceKind;
-    let s = Settings::default();
-    assert_eq!(s.budget(SourceKind::Chat), (s.deadline, s.max_calls));
-    assert_eq!(s.budget(SourceKind::Schedule), (s.deadline, s.max_calls));
-    assert_eq!(s.budget(SourceKind::Job), (Duration::from_secs(180), 500));
+#[tokio::test]
+async fn a_scripts_budget_is_its_sittings_features_own() {
+    // specs/100 FR-008, specs/113 FR-005: a script has a budget of its
+    // own only in a sitting of a feature that declares one, read from
+    // that feature's settings; in any other run the surface's holds.
+    let w = world(REG, |s| {
+        s.features
+            .insert("probe_work".into(), json!({"script_calls": 7}));
+    })
+    .await;
+    w.db.admin(
+        "UPDATE runs SET started_by = 'source', feature = 'probe' WHERE id = 1;
+         UPDATE runs SET started_by = 'source', feature = 'probe_work', source = 'w1' WHERE id = 2;",
+    )
+    .await;
+    let ana = crate::core::cx::Owner("ana".into());
+    let mut budgets = vec![];
+    for n in [9, 1, 2] {
+        let run = w
+            .kernel
+            .run_by_id(&ana, crate::core::cx::RunId(n))
+            .await
+            .unwrap()
+            .unwrap();
+        budgets.push(w.kernel.script_budget(&run));
+    }
+    assert_eq!(
+        budgets,
+        [None, None, Some((Duration::from_secs(180), 7))],
+        "a chat's run, a run that stands alone, a sitting"
+    );
+    // A value outside the declared bounds is never read: the default.
+    let w = world(REG, |s| {
+        s.features
+            .insert("probe_work".into(), json!({"script_secs": 9000}));
+    })
+    .await;
+    w.db.admin(
+        "UPDATE runs SET started_by = 'source', feature = 'probe_work', source = 'w1' WHERE id = 2",
+    )
+    .await;
+    let run = w
+        .kernel
+        .run_by_id(&ana, crate::core::cx::RunId(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        w.kernel.script_budget(&run),
+        Some((Duration::from_secs(180), 500))
+    );
 }

@@ -291,9 +291,9 @@ pub(crate) async fn world_serving(
     );
     // Each agent's chat runs, in progress.
     db.admin(&format!(
-        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, \
+        "INSERT INTO runs (id, owner, agent, started_by, source, chat, state, \
            queued_at, started_at) OVERRIDING SYSTEM VALUE \
-         SELECT base + n, owner, agent, 'chat', 'chat', 'chat-' || short || '-' || n, \
+         SELECT base + n, owner, agent, 'chat', 'chat-' || short || '-' || n, \
            'chat-' || short || '-' || n, 'running', {START}, {START} \
          FROM (VALUES (0, 'ana', 'a1', '{A1}'::uuid), (100, 'ana', 'a2', '{A2}'::uuid), \
            (200, 'ben', 'b1', '{B1}'::uuid)) AS a(base, owner, short, agent), \

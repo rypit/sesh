@@ -29,7 +29,9 @@
 //!
 //! Each is a tool and a command. It also has a deferred kind (`mark`), a
 //! housekeeping hook (one row in `probe_ticks` per owner per call), a
-//! source of runs (`probe_due`: rows a test writes as the admin), two
+//! source of runs (`probe_due`: rows a test writes as the admin; those of
+//! kind `work` are the second test feature's, `probe_work`, whose runs
+//! are sittings), two
 //! cards (`items`, and `other` about one item), two credentials, an
 //! outside service, a model purpose, two searchable kinds and a file
 //! source.
@@ -39,20 +41,21 @@ use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Ta
 use crate::core::cx::{
     AgentId, CardRef, Cx, Effect, FileRef, Notice, Outcome, Refusal, SessionRef,
 };
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
     CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon,
     KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Rights,
-    Sample, Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
+    Sample, Schema, SchemaStep, Searches, Setting, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose,
+    Words,
 };
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
 use crate::core::outside::Req;
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::refs::NewFile;
-use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource};
+use crate::core::runs::{Due, End, Ended, Posting, RunSource, Runs, Script, Sittings};
 use crate::core::seams::model::{Content, Kind as ModelKind, RERANK, Reply};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -95,7 +98,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(add),
@@ -131,7 +134,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(remove),
@@ -171,7 +174,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("dropped"),
                 check: None,
                 counts: true,
-                in_job: InJob::Listed(&DROP_LISTED),
+                in_step: InStep::Listed(&DROP_LISTED),
             }),
             surfaces: BOTH,
             run: crate::typed!(remove),
@@ -217,7 +220,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("sent"),
                 check: Some(crate::checked!(send_check)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(send),
@@ -234,7 +237,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(touch),
@@ -251,7 +254,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(later),
@@ -275,7 +278,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("pinned"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::ChatRun),
@@ -314,7 +317,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("forgotten"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(forget),
@@ -331,7 +334,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(seen),
@@ -369,7 +372,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("kept"),
                 check: None,
                 counts: true,
-                in_job: InJob::Note,
+                in_step: InStep::Note,
             }),
             surfaces: BOTH,
             run: crate::typed!(note),
@@ -386,7 +389,7 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
                 check: None,
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: BOTH,
             run: crate::typed!(unnote),
@@ -562,7 +565,13 @@ pub(crate) static PROBE: Feature = Feature {
         at_most: 2,
         handler: mark,
     }],
-    runs: Some(&SOURCE),
+    runs: Some(&Runs {
+        source: &SOURCE,
+        called: Words::new("Your probe"),
+        turn: None,
+        sittings: None,
+        latest_only: true,
+    }),
     empties: &[],
     takes: None,
     settings: &[],
@@ -1139,21 +1148,85 @@ impl crate::core::declare::Seed for ProbeSeed {
     }
 }
 
-/// The test feature's source of runs: the rows of `probe_due` whose state
-/// is `due`.
-pub(crate) struct Runs;
+/// A test feature's source of runs: the rows of `probe_due` whose state
+/// is `due`, of its own kind. `probe`'s are every kind but `work`, each
+/// a run that stands alone; `probe_work`'s are the `work` rows, each a
+/// sitting of that row's work.
+pub(crate) struct Dues {
+    work: bool,
+}
 
-pub(crate) static SOURCE: Runs = Runs;
+pub(crate) static SOURCE: Dues = Dues { work: false };
+pub(crate) static WORK: Dues = Dues { work: true };
 
 const RUN_WORDS: Words = Words::new("This is a probe run. Do what the request says.");
 
+/// What a row of `probe_due` is marked with when its runs are sittings.
+pub(crate) const WORK_KIND: &str = "work";
+
+/// The second test feature, `probe_work` (specs/113): what the core
+/// does for a feature whose runs are sittings of one piece of work (a
+/// step's tools asked for, changes listed, a script's own budget, one
+/// record across sittings), with no feature of the registry named.
+/// Its rows are `probe`'s `probe_due`, so it is registered beside it.
+pub(crate) static PROBE_WORK: Feature = Feature {
+    id: "probe_work",
+    about: Words::new("Work the kernel's tests do in sittings."),
+    actions: &[],
+    cards: &[],
+    hooks: Hooks::NONE,
+    knows: None,
+    schema: Schema::NONE,
+    outside: &[],
+    credentials: &[],
+    purposes: &[],
+    searchable: &[],
+    searches: Searches::Own,
+    files: None,
+    shelf: false,
+    deferred: &[],
+    runs: Some(&Runs {
+        source: &WORK,
+        called: Words::new("Your work"),
+        turn: Some(WORK_TURN),
+        sittings: Some(Sittings {
+            script: Some(Script {
+                secs: "script_secs",
+                calls: "script_calls",
+            }),
+            steps: true,
+            lists: true,
+        }),
+        latest_only: false,
+    }),
+    empties: &[],
+    takes: None,
+    settings: &[
+        Setting {
+            key: "script_secs",
+            about: Words::new("A script's deadline in a sitting, in seconds."),
+            default: 180.0,
+            min: 1.0,
+            max: 240.0,
+        },
+        Setting {
+            key: "script_calls",
+            about: Words::new("The calls one script may make in a sitting."),
+            default: 500.0,
+            min: 1.0,
+            max: 2000.0,
+        },
+    ],
+    session: None,
+    test_only: true,
+    seed: None,
+};
+
+/// What `probe_work` has the agent told of the turn.
+pub(crate) const WORK_TURN: &str = "This is a sitting of the tests' work. Nobody is in the chat.";
+
 fn due_of(r: &crate::core::data::Row) -> Due {
     Due {
-        kind: if r.get::<_, String>("kind") == "job" {
-            Background::Job
-        } else {
-            Background::Schedule
-        },
         id: r.get("id"),
         agent: AgentId(r.get("agent")),
         words: RUN_WORDS,
@@ -1163,7 +1236,7 @@ fn due_of(r: &crate::core::data::Row) -> Due {
     }
 }
 
-impl RunSource for Runs {
+impl RunSource for Dues {
     fn due<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
@@ -1173,8 +1246,9 @@ impl RunSource for Runs {
             let rows = cx
                 .rows
                 .query(
-                    "SELECT id, agent, kind, request, chat FROM probe_due WHERE state = 'due' ORDER BY id",
-                    &[],
+                    "SELECT id, agent, request, chat FROM probe_due \
+                     WHERE state = 'due' AND (kind = $1) = $2 ORDER BY id",
+                    &[&WORK_KIND, &self.work],
                 )
                 .await?;
             Ok(rows.iter().map(due_of).collect())
@@ -1184,16 +1258,15 @@ impl RunSource for Runs {
     fn resume<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>> {
         Box::pin(async move {
             let r = cx
                 .rows
                 .query_opt(
-                    "SELECT id, agent, kind, request, chat FROM probe_due \
-                     WHERE id = $1 AND state <> 'cancelled'",
-                    &[&id],
+                    "SELECT id, agent, request, chat FROM probe_due \
+                     WHERE id = $1 AND state <> 'cancelled' AND (kind = $2) = $3",
+                    &[&id, &WORK_KIND, &self.work],
                 )
                 .await?;
             Ok(r.as_ref().map(due_of))
@@ -1203,7 +1276,6 @@ impl RunSource for Runs {
     fn named<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
         Box::pin(async move {
@@ -1221,11 +1293,11 @@ impl RunSource for Runs {
         e: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>> {
         Box::pin(async move {
-            // A job waits on its ask, and is due again after a failure;
+            // Work waits on its ask, and is due again after a failure;
             // anything else has run.
-            let state = match (&e.kind, &e.end) {
-                (Background::Job, End::Waiting(_)) => "waiting",
-                (Background::Job, End::Failed) => "due",
+            let state = match (self.work, &e.end) {
+                (true, End::Waiting(_)) => "waiting",
+                (true, End::Failed) => "due",
                 _ => "ran",
             };
             let r = cx

@@ -133,7 +133,7 @@ impl Cx<'_> {
             .rows
             .query_opt(
                 "SELECT taken_by FROM runs WHERE feature = $1 AND source = $2 \
-                 AND source_kind <> 'chat' ORDER BY id DESC LIMIT 1",
+                 AND started_by <> 'chat' ORDER BY id DESC LIMIT 1",
                 &[&self.feature().id, &source],
             )
             .await?;
@@ -248,18 +248,18 @@ pub struct Took {
 }
 
 impl Cx<'_> {
-    /// What the chat a job was started in keeps things under
-    /// (`chat:<id>`), in a run of that job: a job begins with what its
-    /// chat had (specs/093 FR-067). `None` in any other run, and for a
-    /// job no stored chat's run handed over.
+    /// What the chat a piece of work was started in keeps things under
+    /// (`chat:<id>`), in a sitting of that work: it begins with what its
+    /// chat had (specs/093 FR-067). `None` in any other run, and for
+    /// work no stored chat's run handed over.
     pub async fn began_under(&self) -> Result<Option<String>, Refusal> {
-        let Some(job) = self.run.as_ref().and_then(|r| r.job()) else {
+        let Some(job) = self.run.as_ref().and_then(|r| r.work()) else {
             return Ok(None);
         };
         let row = self
             .rows
             .query_opt(
-                "SELECT chat FROM runs WHERE taken_by = $1 AND source_kind = 'chat' \
+                "SELECT chat FROM runs WHERE taken_by = $1 AND feature IS NULL \
                  AND chat IS NOT NULL AND chat <> '' ORDER BY id LIMIT 1",
                 &[&job],
             )
@@ -326,8 +326,8 @@ impl Cx<'_> {
             .query(
                 "SELECT c.id, c.run, c.feature, c.action, c.reads, c.counts, c.label, c.result, \
                  c.held, c.args FROM run_calls c JOIN runs r ON r.id = c.run \
-                 WHERE (r.source_kind = 'job' AND r.source = $1 AND r.feature = $2) \
-                    OR r.taken_by = $1 ORDER BY c.id",
+                 WHERE (r.source = $1 AND r.feature = $2) OR r.taken_by = $1 \
+                 ORDER BY c.id",
                 &[&job, &self.feature().id],
             )
             .await?;
@@ -361,8 +361,8 @@ impl Cx<'_> {
             .query(
                 "SELECT e.run, e.feature, e.action, e.outcome, e.confirms FROM run_entries e \
                  JOIN runs r ON r.id = e.run \
-                 WHERE e.does = 'change' AND ((r.source_kind = 'job' AND r.source = $1 \
-                 AND r.feature = $2) OR r.taken_by = $1) ORDER BY e.id",
+                 WHERE e.does = 'change' AND ((r.source = $1 AND r.feature = $2) \
+                 OR r.taken_by = $1) ORDER BY e.id",
                 &[&job, &self.feature().id],
             )
             .await?;
@@ -448,7 +448,7 @@ impl Cx<'_> {
         let Some(run) = self.run.as_ref() else {
             return Ok(None);
         };
-        if run.job().is_some() {
+        if run.work().is_some() {
             return Ok(None);
         }
         let hands: Vec<&str> = self
@@ -492,7 +492,10 @@ impl Cx<'_> {
     /// or a schedule's run.
     pub fn sitting_of(&self) -> Option<String> {
         self.taking().ok()?;
-        self.run.as_ref().and_then(|r| r.job()).map(str::to_string)
+        let run = self.run.as_ref()?;
+        (run.started_by.as_deref() == Some(self.feature().id))
+            .then(|| run.work().map(str::to_string))
+            .flatten()
     }
 
     /// The calls a sitting may make.

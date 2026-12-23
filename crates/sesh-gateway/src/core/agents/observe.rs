@@ -29,9 +29,9 @@ use super::tool_name;
 use crate::core::asks::{canonical, sha256_hex};
 use crate::core::cx::RunId;
 use crate::core::data::{self, Error, Rows};
-use crate::core::declare::{Does, Feature, InJob};
+use crate::core::declare::{Does, Feature, InStep};
 use crate::core::kernel::Kernel;
-use crate::core::runs::{Run, SourceKind};
+use crate::core::runs::Run;
 use serde_json::Value;
 
 /// What the gate makes of one result.
@@ -308,7 +308,7 @@ impl Tool {
                 // A read, or a change that only reads (FR-066).
                 reads: match &a.does {
                     Does::Read => true,
-                    Does::Change(c) => c.in_job == InJob::Reads,
+                    Does::Change(c) => c.in_step == InStep::Reads,
                 },
                 takes: f.takes.is_some_and(|t| t.hands(a.id)),
                 script: false,
@@ -402,6 +402,7 @@ pub(in crate::core) async fn reserve(
     tool: &Tool,
     calls: i64,
     taking: &[String],
+    own_budget: bool,
     now: i64,
 ) -> Result<Before, Error> {
     let locked = rows
@@ -440,10 +441,10 @@ pub(in crate::core) async fn reserve(
     let (made, shut): (i64, bool) = (data::col(&r, "made")?, data::col(&r, "shut")?);
     let stop = stop.or((!tool.takes && (shut || made >= calls)).then_some(Shut::Calls));
     let closed = stop.is_some();
-    // A job's script spends its own budget, not the sitting's (specs/102
-    // FR-001); elsewhere a script's calls take their places (specs/093
-    // FR-003).
-    let budgeted = tool.from_script && run.source_kind == SourceKind::Job;
+    // A script with a budget of its own spends that, not the sitting's
+    // (specs/102 FR-001); elsewhere a script's calls take their places
+    // (specs/093 FR-003).
+    let budgeted = tool.from_script && own_budget;
     let counts = !tool.takes && !tool.script && !budgeted && !closed;
     let row = rows
         .query_one(
@@ -535,9 +536,10 @@ pub(in crate::core) async fn settle(
 
 impl Kernel {
     /// `run`'s sitting for `agent`: the calls it may make and what the
-    /// gate's lines may name. A job's own run hands nothing over.
+    /// gate's lines may name. A sitting of work a feature already holds
+    /// hands nothing over.
     pub(in crate::core) fn sitting(&self, agent: &sesh_core::Agent, run: &Run) -> Sitting {
-        let hands_over = run.source_kind != SourceKind::Job;
+        let hands_over = self.sittings_of(run).is_none();
         let tool = self
             .registry
             .iter()
@@ -549,6 +551,20 @@ impl Kernel {
             hand_over: hands_over.then_some(self.settings.hand_over),
             tool,
         }
+    }
+
+    /// A script's own deadline and call limit in `run`, where the
+    /// feature whose sitting it is declares them (`Sittings::script`),
+    /// from that feature's settings: none in any other run, where the
+    /// agent surface's own hold.
+    pub(in crate::core) fn script_budget(&self, run: &Run) -> Option<(std::time::Duration, u32)> {
+        let (f, sittings) = self.sittings_of(run)?;
+        let script = sittings.script?;
+        let section = crate::core::cx::Section::of(self, f);
+        Some((
+            std::time::Duration::from_secs(section.count(script.secs) as u64),
+            section.count(script.calls) as u32,
+        ))
     }
 
     /// Whether the gate keeps the first part of each result of `run`: a
@@ -569,6 +585,7 @@ impl Kernel {
         tool: &Tool,
     ) -> Result<Before, Error> {
         let (calls, now) = (self.settings.calls, self.now());
+        let own_budget = self.script_budget(run).is_some();
         let (r, t) = (run.clone(), tool.clone());
         let taking: Vec<String> = self
             .registry
@@ -580,7 +597,7 @@ impl Kernel {
             })
             .collect();
         self.in_tx(&run.owner, |rows| {
-            Box::pin(async move { reserve(&rows, &r, &t, calls, &taking, now).await })
+            Box::pin(async move { reserve(&rows, &r, &t, calls, &taking, own_budget, now).await })
         })
         .await
     }

@@ -13,7 +13,7 @@
   keeps no summary" now holds only for an agent that cannot hand work
   over, d11 below). The number 0088 was
   used by a draft that was closed and is skipped.
-- **Amended by**: ADR 0098 (decisions 4, 5: listed changes), ADR 0099 (decision 2: a script's call in a job's run takes no place in the sitting), ADR 0101 (decision 5: a `do` step whose tool doesn't confirm is proven by a look after it)
+- **Amended by**: ADR 0098 (decisions 4, 5: listed changes), ADR 0099 (decision 2: a script's call in a job's run takes no place in the sitting), ADR 0101 (decision 5: a `do` step whose tool doesn't confirm is proven by a look after it), ADR 0108 (decisions 1, 2 and 5: the core has no kind of run named for a job; what a job's runs are is declared by its feature, and its questions about its runs are `cx.runs()`)
 
 ## Context
 

@@ -26,7 +26,7 @@ mod store;
 mod tests;
 
 use crate::core::cx::Cx;
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::declare::{
     Action, AfterTurnFn, Ask, BeforeTurn, Button, CardDecl, Change, Does, Feature, Hooks, Icon,
     KeyField, Kind, Lifetime, Opens, Print, Prompt, Rights, Sample, SampleAbout, Schema,
@@ -51,14 +51,14 @@ const fn change(repeat_safe: bool, done: &'static str) -> Does {
         done: Words::new(done),
         check: None,
         counts: true,
-        in_job: InJob::Bound,
+        in_step: InStep::Bound,
     })
 }
 
 /// An agent's change of memory's that asks when it touches the profile
 /// (specs/071): `asks` reads whether it does. No standing rule.
 macro_rules! profile_change {
-    ($repeat_safe:expr, $done:literal, $in_job:expr, $ask:expr $(,)?) => {
+    ($repeat_safe:expr, $done:literal, $in_step:expr, $ask:expr $(,)?) => {
         Does::Change(Change {
             scope: &[],
             ask: $ask,
@@ -68,7 +68,7 @@ macro_rules! profile_change {
             done: Words::new($done),
             check: None,
             counts: true,
-            in_job: $in_job,
+            in_step: $in_step,
         })
     };
 }
@@ -117,7 +117,7 @@ stays out of the profile, and a profile fact can't be restated or forgotten.",
                 "remembered",
                 // A note of sesh's own: made in any step of a job
                 // (specs/093 FR-066).
-                InJob::Note,
+                InStep::Note,
                 Ask::Reading(
                     Prompt {
                         question: Words::new("Save this to your profile?"),
@@ -180,7 +180,7 @@ the profile), to answer and act on; the card speaks for itself.",
             does: profile_change!(
                 false,
                 "forgotten",
-                InJob::Bound,
+                InStep::Bound,
                 Ask::Reading(
                     Prompt {
                         question: Words::new("Forget this fact from your profile?"),

@@ -143,11 +143,13 @@ pub(in crate::core) struct AskFile {
     pub size: i64,
 }
 
-/// The job or schedule whose run made an ask, outside any chat
+/// What a feature's run that made an ask, outside any chat, was about
 /// (specs/091).
 #[derive(Clone, Debug)]
 pub(in crate::core) struct During {
-    pub kind: crate::core::runs::Background,
+    /// What the feature that started the run calls what its runs are
+    /// about (`Runs::called`): the fact's label.
+    pub called: Words,
     /// Its name, as its feature keeps it (outside text); `None` once it
     /// is gone or couldn't be read.
     pub name: Option<String>,
@@ -419,12 +421,10 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         let shown = shown_as(d.kind, &Value::String(d.value.clone()));
         facts.push(Fact::new(d.label.clone(), shown));
     }
-    // Which job or schedule asked, before anything else (specs/091).
+    // What the run that asked was about, before anything else
+    // (specs/091).
     if let Some(d) = &v.during {
-        let label = match d.kind {
-            crate::core::runs::Background::Job => Words::new("Your job"),
-            crate::core::runs::Background::Schedule => Words::new("Your schedule"),
-        };
+        let label = d.called.clone();
         let value = match &d.name {
             Some(n) => Shown::Lines(vec![Outside::whole(n, FieldKind::Other)]),
             None => Shown::Words(Words::new("No longer there")),
@@ -709,7 +709,7 @@ impl Kernel {
         };
         // A job's list: every row on one card (specs/100).
         if crate::core::lists::is_list(&ask.identity)
-            && let crate::core::declare::InJob::Listed(listing) = change.in_job
+            && let crate::core::declare::InStep::Listed(listing) = change.in_step
         {
             let read = ask.id.clone();
             let rows = if pending {
@@ -780,18 +780,13 @@ impl Kernel {
         .flatten()
     }
 
-    /// Which job or schedule a run is one of, named by the feature whose
-    /// source made it due, read as the person in a transaction of theirs
-    /// that is always rolled back; `None` for a chat's run (specs/091).
+    /// What a feature's run is about, named by the feature whose source
+    /// made it due, read as the person in a transaction of theirs that
+    /// is always rolled back; `None` for a chat's run (specs/091).
     async fn during_of(&self, o: &Opened, run: &crate::core::runs::Run) -> Option<During> {
-        let kind = run.source_kind.background()?;
+        let (f, runs) = self.runs_of(run)?;
         let name = async {
-            let f = self
-                .registry
-                .iter()
-                .copied()
-                .find(|f| Some(f.id) == run.feature.as_deref())?;
-            let src = f.runs?;
+            let src = runs.source;
             let mut conn = self.pool.conn().await.ok()?;
             let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
             let tx = conn.begin(scope).await.ok()?;
@@ -807,13 +802,16 @@ impl Kernel {
                     self.now(),
                     added,
                 );
-                src.named(&mut cx, kind, run.source.clone()).await
+                src.named(&mut cx, run.source.clone()).await
             };
             let _ = tx.rollback().await;
             r.ok().flatten()
         }
         .await;
-        Some(During { kind, name })
+        Some(During {
+            called: runs.called.clone(),
+            name,
+        })
     }
 
     /// The files an ask's `Shows::File` fields name, in order, one for
@@ -901,7 +899,8 @@ impl Kernel {
     /// run's, when that run is about a chat.
     async fn chat_of_ask(&self, ask: &crate::core::asks::Ask) -> Option<String> {
         let r = self.run_of_ask(ask).await?;
-        (r.source_kind == crate::core::runs::SourceKind::Chat)
+        r.feature
+            .is_none()
             .then_some(r.chat)
             .flatten()
             .filter(|c| !c.is_empty())

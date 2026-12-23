@@ -22,7 +22,7 @@ use super::{Limits, REST, TRACK, limits};
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Actor, AgentId, CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, TurnEnded, Words};
-use crate::core::runs::{Background, Stands, Tell};
+use crate::core::runs::{Stands, Tell};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -594,7 +594,7 @@ pub fn stop<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
         if !store::end(&cx.rows, &job.id, "stopped", by(cx), cx.now).await? {
             return Err(Refusal::Conflict(ENDED));
         }
-        cx.cancel_runs(Background::Job, &job.id).await?;
+        cx.cancel_runs(&job.id).await?;
         if matches!(cx.actor, Actor::Operator { .. }) && cx.agent_shown(&job.agent).is_some() {
             cx.tell(Tell {
                 agent: AgentId(job.agent.clone()),

@@ -21,7 +21,7 @@ use crate::core::cards::model::words::Slot;
 use crate::core::cx::{AgentId, CardRef, Cx, Refusal, RunId};
 use crate::core::declare::Words;
 use crate::core::runs::{
-    self, Background, Called, Due, End, Ended, Own, Posting, RunSource, Stands, Tell, Tools, Waits,
+    self, Called, Due, End, Ended, Own, Posting, RunSource, Stands, Tell, Tools, Waits,
 };
 use futures_util::future::BoxFuture;
 
@@ -114,7 +114,6 @@ async fn due_of(
     step: &Step,
 ) -> Result<Due, Refusal> {
     Ok(Due {
-        kind: Background::Job,
         id: job.id.clone(),
         agent: AgentId(job.agent.clone()),
         words: match step.kind {
@@ -255,7 +254,6 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
         }
         let calls = cx.job_calls(&rest.id).await?;
         out.push(Due {
-            kind: Background::Job,
             id: rest.id.clone(),
             agent: AgentId(rest.agent.clone()),
             words: REST_WORDS,
@@ -571,7 +569,6 @@ impl RunSource for Jobs {
     fn resume<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>> {
         Box::pin(resume(cx, id))
@@ -580,7 +577,6 @@ impl RunSource for Jobs {
     fn named<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        _kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
         Box::pin(async move {

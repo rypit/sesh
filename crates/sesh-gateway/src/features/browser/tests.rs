@@ -1012,7 +1012,7 @@ pub(crate) mod fake {
 
 use fake::Chrome;
 
-static REG: &[&Feature] = &[&BROWSER];
+static REG: &[&Feature] = &[&BROWSER, &crate::core::testing::probe::PROBE_WORK];
 
 /// A world with ana's and ben's browsers faked, each at its own address.
 async fn bw() -> (World, Chrome) {
@@ -1710,11 +1710,11 @@ async fn a_jobs_sites_are_kept_under_the_job_for_all_its_sittings() {
     w.db.admin("UPDATE runs SET taken_by = 'j1' WHERE id = 1")
         .await;
     w.db.admin(
-        "UPDATE runs SET started_by = 'job', source_kind = 'job', source = 'j1' WHERE id IN (3, 4)",
+        "UPDATE runs SET started_by = 'source', feature = 'probe_work', source = 'j1' WHERE id IN (3, 4)",
     )
     .await;
     w.db.admin(
-        "UPDATE runs SET started_by = 'job', source_kind = 'job', source = 'j2' WHERE id = 5",
+        "UPDATE runs SET started_by = 'source', feature = 'probe_work', source = 'j2' WHERE id = 5",
     )
     .await;
     // The job begins with its chat's site: nobody is asked.

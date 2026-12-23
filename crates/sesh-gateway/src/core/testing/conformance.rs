@@ -45,7 +45,7 @@ use crate::core::cards::{CORE, Texts};
 use crate::core::credentials::{store_key, valid_name};
 use crate::core::cx::Outcome;
 use crate::core::cx::{AgentId, Owner};
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::declare::{Action, Ask, Does, Feature, Ids, Schema, ToolIn, Words};
 use crate::core::declare::{CredentialKind, Whose};
 use crate::core::effects::DeliveryKind;
@@ -517,7 +517,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         // again on a retry: it must be safe to repeat (specs/093 FR-066).
         for a in f.actions {
             if let Does::Change(c) = &a.does
-                && c.in_job == InJob::Reads
+                && c.in_step == InStep::Reads
                 && !c.repeat_safe
             {
                 problems.push(format!(
@@ -723,10 +723,17 @@ fn samples(f: &Feature) -> Vec<String> {
             let texts =
                 std::iter::once(Texts::Plain).chain(hostile.iter().map(|h| Texts::Hostile(h)));
             for t in texts {
-                // As a chat's ask, and as a job's run made it (specs/091).
+                // As a chat's ask, and as a feature's run made it
+                // (specs/091).
                 let cards = [
                     sample_ask(f, a, s, &t, Settled::Pending),
-                    crate::core::cards::sample_ask_in_job(f, a, s, &t),
+                    crate::core::cards::sample_ask_in_run(
+                        f,
+                        a,
+                        s,
+                        &t,
+                        &crate::core::cards::SAMPLE_CALLED,
+                    ),
                 ];
                 for card in cards.into_iter().flatten() {
                     let html = render::card(&card);
@@ -1598,7 +1605,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
-                    in_job: InJob::Reads,
+                    in_step: InStep::Reads,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1647,7 +1654,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
-                    in_job: InJob::Bound,
+                    in_step: InStep::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1676,7 +1683,7 @@ mod tests {
                     done: Words::new("kept"),
                     check: None,
                     counts: true,
-                    in_job: InJob::Bound,
+                    in_step: InStep::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1916,7 +1923,7 @@ mod tests {
                     done: Words::new("dropped"),
                     check: None,
                     counts: true,
-                    in_job: InJob::Bound,
+                    in_step: InStep::Bound,
                 }),
                 surfaces: BY_ID,
                 run: crate::typed!(drop_kept),

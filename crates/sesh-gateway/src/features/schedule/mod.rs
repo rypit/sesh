@@ -32,12 +32,12 @@ mod trigger;
 mod watch;
 
 use crate::core::cx::Cx;
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Choice, ChoiceKind, Does, Feature, Hooks, Icon,
-    KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleAbout, Schema, SchemaStep, Searches,
-    Setting, Surfaces, ToolIn, Words,
+    KeyField, Lifetime, Print, Prompt, Rights, Runs, Sample, SampleAbout, Schema, SchemaStep,
+    Searches, Setting, Surfaces, ToolIn, Words,
 };
 use serde_json::json;
 
@@ -69,7 +69,7 @@ const fn theirs(done: &'static str) -> Does {
         done: Words::new(done),
         check: None,
         counts: true,
-        in_job: InJob::Bound,
+        in_step: InStep::Bound,
     })
 }
 
@@ -199,7 +199,7 @@ chooses where its results go.",
                 done: Words::new("started"),
                 check: Some(crate::checked!(actions::check_propose)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::propose),
@@ -241,7 +241,7 @@ time. Nothing is posted.",
                 check: None,
                 // sesh's own record of the run, not a change made.
                 counts: false,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::nothing),
@@ -325,7 +325,7 @@ stalls are there this weekend, and anything new.",
                 done: Words::new("cancelled"),
                 check: Some(crate::checked!(actions::check_cancel)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::ChatRun),
@@ -460,7 +460,15 @@ last_end, run_now, rings, job)",
     files: None,
     shelf: false,
     deferred: &[],
-    runs: Some(&source::SOURCE),
+    runs: Some(&Runs {
+        source: &source::SOURCE,
+        called: Words::new("Your schedule"),
+        turn: None,
+        sittings: None,
+        // An answer to an older run's ask starts nothing once a later
+        // run of the same schedule has started (ADR 0043 d19).
+        latest_only: true,
+    }),
     empties: &[crate::core::declare::Empty {
         action: "show",
         when: Some(crate::core::agents::observe::nothing_shown),

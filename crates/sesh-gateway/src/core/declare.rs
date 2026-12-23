@@ -55,9 +55,8 @@ pub struct Feature {
     pub shelf: bool,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
-    /// What it makes due for the scheduler: a schedule's or a job's runs
-    /// (contract §6).
-    pub runs: Option<&'static dyn RunSource>,
+    /// The runs it starts, and how they stand (contract §6; specs/113).
+    pub runs: Option<&'static Runs>,
     /// Its reads whose results the gate's own rule for "nothing found"
     /// reads wrongly (specs/093 FR-004): each says when one is empty.
     pub empties: &'static [Empty],
@@ -316,13 +315,14 @@ pub struct Change {
     /// report"): its entry is kept as a read, and it is never "already
     /// made".
     pub counts: bool,
-    /// Its standing in a job's run (specs/093 FR-066).
-    pub in_job: InJob,
+    /// Its standing in a run held to its step (specs/093 FR-066).
+    pub in_step: InStep,
 }
 
-/// A change's standing in a job's run (specs/093 FR-059, FR-066).
+/// A change's standing in a run held to its step: a sitting of a feature
+/// that declares `Sittings::steps` (specs/093 FR-059, FR-066).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum InJob {
+pub enum InStep {
     /// Made only in the `do` step that names its tool.
     Bound,
     /// It only reads (a page opened and read): made in any step, counted
@@ -335,7 +335,8 @@ pub enum InJob {
     /// Bound to its step as `Bound` is, and there, where it would ask,
     /// listed and not made: the person approves the sitting's list on
     /// one card, and the core makes the rows they leave ticked
-    /// (specs/100, ADR 0098). Outside a job it asks as any change.
+    /// (specs/100, ADR 0098), in a sitting of a feature that declares
+    /// `Sittings::lists`. Anywhere else it asks as any change.
     Listed(&'static Listing),
 }
 
@@ -1040,7 +1041,7 @@ pub struct Deferred {
 /// It holds the item's id only; what the id names it reads from its rows.
 pub type DeferredFn = for<'a, 'c> fn(&'a mut Cx<'c>, String) -> BoxFuture<'a, Result<(), Refusal>>;
 
-pub use super::runs::source::RunSource;
+pub use super::runs::source::{RunSource, Runs, Script, Sittings};
 
 /// The statements that give `role` exactly a schema's rights, once its
 /// steps are applied: each owner table under the owner policy, each grant,
@@ -1169,7 +1170,7 @@ mod tests {
                     done: Words::new("added"),
                     check: None,
                     counts: true,
-                    in_job: InJob::Bound,
+                    in_step: InStep::Bound,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),

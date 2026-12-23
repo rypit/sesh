@@ -16,8 +16,7 @@
 //!   as it posts a run's result, and a notification if asked. Nothing an
 //!   agent wrote can be in it.
 
-use super::source::Background;
-use super::{End, RunState, SourceKind};
+use super::{End, RunState};
 use crate::core::cx::{Actor, AgentId, CardRef, Cx, Refusal, RunId};
 use crate::core::declare::Words;
 
@@ -110,36 +109,32 @@ impl Cx<'_> {
         })
     }
 
-    /// Cancels every queued or running run of this feature's schedule or
-    /// job `id`, and withdraws every ask its runs still wait on: nothing
+    /// Cancels every queued or running run this feature started for its
+    /// id `id`, and withdraws every ask its runs still wait on: nothing
     /// they did changes anything afterwards, and no run follows them. How
     /// many runs it ended. An agent's call may, only as the stored call of
     /// the person's yes (a schedule cancelled on the person's answer).
-    pub async fn cancel_runs(&self, kind: Background, id: &str) -> Result<u64, Refusal> {
+    pub async fn cancel_runs(&self, id: &str) -> Result<u64, Refusal> {
         if !self.on_yes() {
             self.not_an_agent()?;
         }
-        let source_kind = match kind {
-            Background::Schedule => SourceKind::Schedule,
-            Background::Job => SourceKind::Job,
-        };
-        let (k, f) = (source_kind.as_str(), self.feature().id);
+        let f = self.feature().id;
         let n = self
             .rows
             .execute(
-                "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $4, \
-                 effects = '[]'::jsonb WHERE source_kind = $1 AND source = $2 AND feature = $3 \
+                "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $3, \
+                 effects = '[]'::jsonb WHERE source = $1 AND feature = $2 \
                  AND state IN ('queued', 'running')",
-                &[&k, &id, &f, &self.now],
+                &[&id, &f, &self.now],
             )
             .await?;
         let asks = self
             .rows
             .query(
                 "SELECT a.id FROM asks a JOIN runs r ON r.id = a.run \
-                 WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 \
+                 WHERE r.source = $1 AND r.feature = $2 \
                  AND a.state = 'pending'",
-                &[&k, &id, &f],
+                &[&id, &f],
             )
             .await?;
         for a in asks {
@@ -195,30 +190,6 @@ impl Cx<'_> {
             )
             .await?;
         Ok(())
-    }
-
-    /// What every run of this feature's schedule or job `id` came to,
-    /// from their record alone (a job's status line on its card and in
-    /// its status): never from an agent's reply.
-    pub async fn record_status(
-        &self,
-        kind: Background,
-        id: &str,
-    ) -> Result<super::Status, Refusal> {
-        let source_kind = match kind {
-            Background::Schedule => SourceKind::Schedule,
-            Background::Job => SourceKind::Job,
-        };
-        let entries = self
-            .rows
-            .all::<super::Entry>(
-                "SELECT e.run, e.at, e.feature, e.action, e.does, e.outcome, e.confirms, \
-                 e.digest, e.summary, e.ask, e.made FROM run_entries e JOIN runs r ON r.id = e.run \
-                 WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 ORDER BY e.id",
-                &[&source_kind.as_str(), &id, &self.feature().id],
-            )
-            .await?;
-        Ok(super::Status::of(&entries))
     }
 
     /// Whether the owner's results can reach them: they are linked to

@@ -28,7 +28,7 @@ use serde_json::Value;
 
 pub use handle::{Tell, Waits};
 pub use source::{
-    Background, Called, Due, Ended, Look, Own, Posting, RunSource, Stands, Tools, Why,
+    Called, Due, Ended, Look, Own, Posting, RunSource, Runs, Script, Sittings, Stands, Tools, Why,
 };
 pub use status::{Came, Status};
 
@@ -37,54 +37,12 @@ pub use status::{Came, Status};
 pub enum StartedBy {
     /// The person's message; `None` for a temporary chat, which is a run
     /// but not a chat to post to.
-    Chat {
-        chat: Option<String>,
-    },
-    Schedule {
-        id: String,
-    },
-    Job {
-        id: String,
-    },
+    Chat { chat: Option<String> },
+    /// A feature's source made it due: [`Run::feature`] says which, and
+    /// [`Run::source`] is that feature's own id for what it is about.
+    Source,
     /// A person's yes to an ask a run ended waiting on (d19).
-    Answer {
-        ask: String,
-    },
-}
-
-/// What a run is about: the chat, the schedule or the job. An answer's
-/// run has the source of the run it follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SourceKind {
-    Chat,
-    Schedule,
-    Job,
-}
-
-impl SourceKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SourceKind::Chat => "chat",
-            SourceKind::Schedule => "schedule",
-            SourceKind::Job => "job",
-        }
-    }
-
-    fn parse(s: &str) -> SourceKind {
-        match s {
-            "schedule" => SourceKind::Schedule,
-            "job" => SourceKind::Job,
-            _ => SourceKind::Chat,
-        }
-    }
-
-    pub fn background(self) -> Option<Background> {
-        match self {
-            SourceKind::Chat => None,
-            SourceKind::Schedule => Some(Background::Schedule),
-            SourceKind::Job => Some(Background::Job),
-        }
-    }
+    Answer { ask: String },
 }
 
 /// How a run ended: one of a closed set.
@@ -130,11 +88,12 @@ pub struct Run {
     pub owner: Owner,
     pub agent: AgentId,
     pub started_by: StartedBy,
-    pub source_kind: SourceKind,
-    /// The chat's, the schedule's or the job's id ('' for a temporary
-    /// chat).
+    /// The chat's id ('' for a temporary chat), or the feature's own id
+    /// for what the run is about.
     pub source: String,
-    /// The feature whose source made it due.
+    /// The feature whose source made it due: the run's kind (specs/113,
+    /// ADR 0108). None for a chat's run; an answer's run has what the
+    /// run it follows had.
     pub feature: Option<String>,
     /// Where its result goes, or the chat it is in.
     pub chat: Option<String>,
@@ -157,9 +116,18 @@ impl Run {
     pub fn running(&self) -> bool {
         self.state == RunState::Running
     }
+
+    /// What the run is about, as its audit row says it: the feature that
+    /// started it, or `chat`.
+    pub fn about(&self) -> &str {
+        self.feature.as_deref().unwrap_or(ABOUT_A_CHAT)
+    }
 }
 
-pub(in crate::core) const RUN_COLS: &str = "id, owner, agent, started_by, source_kind, source, \
+/// What a run no feature started is about.
+const ABOUT_A_CHAT: &str = "chat";
+
+pub(in crate::core) const RUN_COLS: &str = "id, owner, agent, started_by, source, \
      feature, chat, ask, follows, state, end_state, waiting_on, why, queued_at, started_at, \
      ended_at, post, posted_at";
 
@@ -178,14 +146,12 @@ impl FromRow for Run {
             owner: Owner(data::col(r, "owner")?),
             agent: data::col(r, "agent")?,
             started_by: match started_by.as_str() {
-                "schedule" => StartedBy::Schedule { id: source.clone() },
-                "job" => StartedBy::Job { id: source.clone() },
-                "answer" => StartedBy::Answer {
+                BY_SOURCE => StartedBy::Source,
+                BY_ANSWER => StartedBy::Answer {
                     ask: ask.unwrap_or_default(),
                 },
                 _ => StartedBy::Chat { chat: chat.clone() },
             },
-            source_kind: SourceKind::parse(&data::col::<String>(r, "source_kind")?),
             source,
             feature: data::col(r, "feature")?,
             chat,
@@ -212,12 +178,18 @@ impl FromRow for Run {
     }
 }
 
+/// `runs.started_by`: the person's message, a feature's source, or the
+/// person's answer to an ask a run ended waiting on.
+pub(in crate::core) const BY_CHAT: &str = "chat";
+pub(in crate::core) const BY_SOURCE: &str = "source";
+pub(in crate::core) const BY_ANSWER: &str = "answer";
+
 /// A new run's row.
 pub(in crate::core) struct NewRun<'a> {
     pub owner: &'a str,
     pub agent: &'a str,
+    /// [`BY_CHAT`], [`BY_SOURCE`] or [`BY_ANSWER`].
     pub started_by: &'a str,
-    pub source_kind: SourceKind,
     pub source: &'a str,
     pub feature: Option<&'a str>,
     pub chat: Option<&'a str>,
@@ -232,14 +204,13 @@ pub(in crate::core) async fn insert(rows: &Rows<'_>, n: &NewRun<'_>) -> Result<R
     let started = (n.state == "running").then_some(n.now);
     let r = rows
         .query_one(
-            "INSERT INTO runs (owner, agent, started_by, source_kind, source, feature, chat, ask, \
+            "INSERT INTO runs (owner, agent, started_by, source, feature, chat, ask, \
              follows, state, queued_at, started_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
             &[
                 &n.owner,
                 &AgentRef(n.agent),
                 &n.started_by,
-                &n.source_kind.as_str(),
                 &n.source,
                 &n.feature,
                 &n.chat,
@@ -442,44 +413,45 @@ pub(in crate::core) async fn entries(rows: &Rows<'_>, run: RunId) -> Result<Vec<
     .await
 }
 
-/// The entries of every run about one schedule or job, up to `before`
-/// (not included), in order.
+/// The entries of every run `feature` started for its id `source`, up
+/// to `before` (not included), in order.
 pub(in crate::core) async fn entries_of(
     rows: &Rows<'_>,
-    kind: SourceKind,
+    feature: &str,
     source: &str,
     before: Option<RunId>,
 ) -> Result<Vec<Entry>, Error> {
     rows.all(
         &format!(
             "SELECT {ENTRY_COLS} FROM run_entries WHERE run IN \
-             (SELECT id FROM runs WHERE source_kind = $1 AND source = $2 \
+             (SELECT id FROM runs WHERE feature = $1 AND source = $2 \
               AND ($3::bigint IS NULL OR id < $3)) ORDER BY id"
         ),
-        &[&kind.as_str(), &source, &before.map(|r| r.0)],
+        &[&feature, &source, &before.map(|r| r.0)],
     )
     .await
 }
 
-/// Whether an earlier run of the same job, or the run the job took its
-/// work over from, made this change and it went through (contract §6,
-/// L-RUN-027; specs/093 FR-038).
+/// Whether an earlier sitting of the same work (`feature`'s id `work`),
+/// or the run that work was taken over from, made this change and it
+/// went through (contract §6, L-RUN-027; specs/093 FR-038).
 pub(in crate::core) async fn already_made(
     rows: &Rows<'_>,
-    job: &str,
+    feature: &str,
+    work: &str,
     digest: &str,
     run: RunId,
 ) -> Result<bool, Error> {
     Ok(rows
         .query_opt(
             "SELECT 1 FROM run_entries e JOIN runs r ON r.id = e.run \
-             WHERE ((r.source_kind = 'job' AND r.source = $1) OR r.taken_by = $1) \
+             WHERE ((r.feature = $4 AND r.source = $1) OR r.taken_by = $1) \
                AND e.digest = $2 AND e.outcome = 'done' AND e.run <> $3 LIMIT 1",
-            &[&job, &digest, &run.0],
+            &[&work, &digest, &run.0, &feature],
         )
         .await?
         .is_some()
-        || super::lists::made(rows, job, digest).await?)
+        || super::lists::made(rows, work, digest).await?)
 }
 
 /// The newest ask of `run` still waiting for the person.
@@ -554,8 +526,7 @@ impl Kernel {
                         &NewRun {
                             owner: &o,
                             agent: &ag,
-                            started_by: "chat",
-                            source_kind: SourceKind::Chat,
+                            started_by: BY_CHAT,
                             source: c.as_deref().unwrap_or(""),
                             feature: None,
                             chat: c.as_deref(),
@@ -724,9 +695,10 @@ impl Kernel {
 
     /// When the person says yes to an ask a run ended waiting on, one
     /// follow-up run is queued, begun by what began the first (d19): a
-    /// chat's posts in that chat, a job's is its next run, a schedule's
-    /// finishes that run's work unless a later run of the same schedule
-    /// has started since. A run still in progress sees the answer itself.
+    /// chat's posts in that chat; a feature's is asked of its source,
+    /// unless the feature declares `latest_only` and a later run for the
+    /// same id has started since. A run still in progress sees the
+    /// answer itself.
     pub(in crate::core) async fn follow_up(&self, owner: &Owner, ask: &Ask) {
         // A plan the person started is the job's from here: its steps
         // are the runs that follow (specs/093 FR-015).
@@ -786,6 +758,7 @@ impl Kernel {
     /// Queues the one follow-up run of `first`, which ended waiting.
     async fn follow(&self, owner: &Owner, first: RunId, ask_id: Option<String>) {
         let now = self.now();
+        let registry = self.registry;
         let _ = self
             .in_tx(owner, |rows| {
                 Box::pin(async move {
@@ -795,7 +768,8 @@ impl Kernel {
                     if !matches!(f.state, RunState::Ended(End::Waiting(_))) {
                         return Ok(());
                     }
-                    if f.source_kind == SourceKind::Schedule && later_run(&rows, &f, None).await? {
+                    let latest_only = declared(registry, &f).is_some_and(|(_, r)| r.latest_only);
+                    if latest_only && later_run(&rows, &f, None).await? {
                         return Ok(());
                     }
                     let r = insert(
@@ -803,8 +777,7 @@ impl Kernel {
                         &NewRun {
                             owner: f.owner.as_str(),
                             agent: &f.agent.0,
-                            started_by: "answer",
-                            source_kind: f.source_kind,
+                            started_by: BY_ANSWER,
                             source: &f.source,
                             feature: f.feature.as_deref(),
                             chat: f.chat.as_deref(),
@@ -884,8 +857,40 @@ impl Kernel {
 /// `end` under another name, for the kernel's methods above.
 use self::end as end_run;
 
-/// Whether a later run about the same schedule as `first` has started
-/// (other than `except`).
+/// What the feature that started `run` declares of its runs: none for a
+/// chat's run, or once that feature is no longer registered (the run
+/// then stands alone).
+pub(in crate::core) fn declared(
+    registry: &[&'static super::declare::Feature],
+    run: &Run,
+) -> Option<(&'static super::declare::Feature, &'static Runs)> {
+    let id = run.feature.as_deref()?;
+    let f = registry.iter().copied().find(|f| f.id == id)?;
+    f.runs.map(|r| (f, r))
+}
+
+impl Kernel {
+    /// [`declared`], over this kernel's registry.
+    pub(in crate::core) fn runs_of(
+        &self,
+        run: &Run,
+    ) -> Option<(&'static super::declare::Feature, &'static Runs)> {
+        declared(self.registry, run)
+    }
+
+    /// The feature whose sitting `run` is, with what it declares of its
+    /// sittings: none for a run that stands alone.
+    pub(in crate::core) fn sittings_of(
+        &self,
+        run: &Run,
+    ) -> Option<(&'static super::declare::Feature, Sittings)> {
+        let (f, r) = self.runs_of(run)?;
+        r.sittings.map(|s| (f, s))
+    }
+}
+
+/// Whether a later run for the same id of the same feature as `first`
+/// has started (other than `except`).
 pub(in crate::core) async fn later_run(
     rows: &Rows<'_>,
     first: &Run,
@@ -893,10 +898,10 @@ pub(in crate::core) async fn later_run(
 ) -> Result<bool, Error> {
     Ok(rows
         .query_opt(
-            "SELECT 1 FROM runs WHERE source_kind = $1 AND source = $2 AND id > $3 \
+            "SELECT 1 FROM runs WHERE feature IS NOT DISTINCT FROM $1 AND source = $2 AND id > $3 \
              AND ($4::bigint IS NULL OR id <> $4) AND state <> 'queued' LIMIT 1",
             &[
-                &first.source_kind.as_str(),
+                &first.feature,
                 &first.source,
                 &first.id.0,
                 &except.map(|r| r.0),

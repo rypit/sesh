@@ -6,7 +6,7 @@ use super::routes::{Site, router};
 use super::*;
 use crate::core::cx::RunId;
 use crate::core::declare::Does;
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::testing::ROLE;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::A1;
@@ -1307,7 +1307,7 @@ static ABOUT_CHANGE: crate::core::declare::Change = crate::core::declare::Change
     done: Words::new("cancelled"),
     check: None,
     counts: true,
-    in_job: InJob::Bound,
+    in_step: InStep::Bound,
 };
 
 #[test]
@@ -1365,10 +1365,11 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
 #[test]
 fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
     // specs/091 FR-001 to FR-003 (#193): an ask a job's or a schedule's
-    // run made says so, and names it as outside text; one whose job or
-    // schedule is gone says that; a chat's ask says neither.
+    // run made says so, in the words its feature declares for what its
+    // runs are about (specs/113 FR-004), and names it as outside text;
+    // one whose job or schedule is gone says that; a chat's ask says
+    // neither.
     use crate::core::cards::model::icon::Icon;
-    use crate::core::runs::Background;
     static ASK: crate::core::declare::Prompt = crate::core::declare::Prompt {
         question: Words::new("Cancel this?"),
         note: None,
@@ -1402,7 +1403,7 @@ fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
         html
     };
     let job = draw(Some(ask::During {
-        kind: Background::Job,
+        called: Words::new("Your job"),
         name: Some(hostile.into()),
     }));
     assert!(job.contains("Your job"), "{job}");
@@ -1412,7 +1413,7 @@ fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
         "{job}"
     );
     let schedule = draw(Some(ask::During {
-        kind: Background::Schedule,
+        called: Words::new("Your schedule"),
         name: Some("Ferry".into()),
     }));
     assert!(
@@ -1420,7 +1421,7 @@ fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
         "{schedule}"
     );
     let gone = draw(Some(ask::During {
-        kind: Background::Job,
+        called: Words::new("Your job"),
         name: None,
     }));
     assert!(

@@ -30,7 +30,7 @@ mod client;
 #[cfg(test)]
 mod tests;
 
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
     Prompt, Rights, Sample, SampleAbout, SampleFile, Schema, SchemaStep, Searches, Setting, Shows,
@@ -172,7 +172,7 @@ macro_rules! tidy {
             done: Words::new($done),
             check: Some($check),
             counts: true,
-            in_job: InJob::Bound,
+            in_step: InStep::Bound,
         })
     };
 }
@@ -265,7 +265,7 @@ the thread of the message it answers.",
                 done: Words::new("drafted"),
                 check: Some(crate::checked!(actions::check_draft)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::draft),
@@ -318,7 +318,7 @@ unasked, whatever it says; mail with a file is always asked.",
                 done: Words::new("sent"),
                 check: Some(crate::checked!(actions::check_send)),
                 counts: true,
-                in_job: InJob::Bound,
+                in_step: InStep::Bound,
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::send),

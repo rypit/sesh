@@ -111,8 +111,8 @@ impl Kernel {
                 let r = tx
                     .rows()
                     .query_one(
-                        "SELECT EXISTS (SELECT 1 FROM runs WHERE source_kind = 'chat' \
-                         AND started_by = 'chat' AND state = 'running') AS busy",
+                        "SELECT EXISTS (SELECT 1 FROM runs WHERE started_by = 'chat' \
+                         AND state = 'running') AS busy",
                         &[],
                     )
                     .await

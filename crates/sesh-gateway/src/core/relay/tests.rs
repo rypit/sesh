@@ -704,8 +704,8 @@ async fn a_chat_waits_for_the_agents_background_run() {
     // (so every call is one run's)
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
     w.db.admin(
-        "INSERT INTO runs (owner, agent, started_by, source_kind, source, state, queued_at, started_at) \
-         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 1, 1)",
+        "INSERT INTO runs (owner, agent, started_by, feature, source, state, queued_at, started_at) \
+         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'source', 'probe', 's1', 'running', 1, 1)",
     )
     .await;
     let (base, seen) = relay(&w, Mode::Act, Duration::from_millis(300)).await;
@@ -726,8 +726,8 @@ async fn a_chat_asks_its_agents_background_run_to_make_way() {
     // starts once it has, long before the run's limit.
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
     w.db.admin(
-        "INSERT INTO runs (owner, agent, started_by, source_kind, source, state, queued_at, started_at) \
-         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'schedule', 'schedule', 's1', 'running', 1, 1)",
+        "INSERT INTO runs (owner, agent, started_by, feature, source, state, queued_at, started_at) \
+         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'source', 'probe', 's1', 'running', 1, 1)",
     )
     .await;
     // The scheduler's side, played here: the run ends when asked.

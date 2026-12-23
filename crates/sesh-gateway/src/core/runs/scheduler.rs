@@ -22,9 +22,9 @@
 //!   again ([`Scheduler::recover`]).
 
 use super::post::Chats;
-use super::source::{Background, Due, Ended, Posting, RunSource, Why};
+use super::source::{Due, Ended, Posting, RunSource, Runs, Why};
 use super::status::{Status, so_far};
-use super::{End, NewRun, Run, SourceKind, entries, entries_of, get, insert};
+use super::{BY_SOURCE, End, NewRun, Run, entries, entries_of, get, insert};
 use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
 use crate::core::cx::{Actor, AgentId, Cx, Owner, RunId};
 use crate::core::data::{self, Scope};
@@ -282,7 +282,9 @@ impl Scheduler {
         for name in k.directory.owners() {
             let owner = Owner(name);
             for f in k.registry.iter().copied() {
-                let Some(src) = f.runs else { continue };
+                let Some(src) = f.runs.map(|r| r.source) else {
+                    continue;
+                };
                 let due = self
                     .with_source(&owner, f, move |cx| src.due(cx, now))
                     .await
@@ -313,7 +315,7 @@ impl Scheduler {
             .feature
             .as_deref()
             .and_then(|id| k.registry.iter().copied().find(|x| x.id == id))?;
-        let src = f.runs?;
+        let src = f.runs?.source;
         let id = run.source.clone();
         let tools = self
             .with_source(&run.owner, f, move |cx| src.tools(cx, id))
@@ -434,10 +436,6 @@ impl Scheduler {
     async fn start_due(&self, owner: Owner, f: &'static Feature, due: Due) {
         let k = &self.kernel;
         let now = k.now();
-        let kind = match due.kind {
-            Background::Schedule => SourceKind::Schedule,
-            Background::Job => SourceKind::Job,
-        };
         let allowed = self.may_run(&owner, &due.agent, Some(f.id));
         let (o, a, id, chat) = (
             owner.0.clone(),
@@ -445,7 +443,6 @@ impl Scheduler {
             due.id.clone(),
             due.chat.clone(),
         );
-        let started_by = kind.as_str();
         let state = if allowed { "running" } else { "queued" };
         let Ok(run) = k
             .in_tx(&owner, |rows| {
@@ -460,8 +457,7 @@ impl Scheduler {
                         &NewRun {
                             owner: &o,
                             agent: &a,
-                            started_by,
-                            source_kind: kind,
+                            started_by: BY_SOURCE,
                             source: &id,
                             feature: Some(f.id),
                             chat: chat.as_deref(),
@@ -489,8 +485,9 @@ impl Scheduler {
         if let Some(look) = due.look {
             return self.look(&run, look).await;
         }
-        // A job's page says what it has done: nothing else is carried
-        // from one sitting to the next (specs/093 FR-019, FR-054).
+        // Work done in sittings says what it has done on its own page:
+        // nothing else is carried from one sitting to the next
+        // (specs/093 FR-019, FR-054).
         self.go(&run, due.words, due.request, String::new()).await;
     }
 
@@ -549,7 +546,7 @@ impl Scheduler {
             };
             k.gate_after(&agent, run, &tool, place, back).await;
         }
-        // A job's list becomes its one ask (specs/100).
+        // What it listed becomes its one ask (specs/100).
         k.close_list(run).await;
         let id = run.id;
         let pending = k
@@ -592,10 +589,7 @@ impl Scheduler {
         let Ok(Some(run)) = k.run_by_id(&run.owner, id).await else {
             return;
         };
-        let feature = run
-            .feature
-            .as_deref()
-            .and_then(|f| k.registry.iter().copied().find(|x| x.id == f));
+        let declared = k.runs_of(&run);
         if !self.may_run(&run.owner, &run.agent, run.feature.as_deref()) {
             return self
                 .finish(&run, End::Failed, Some(Why::AgentGone), "")
@@ -603,8 +597,8 @@ impl Scheduler {
         }
         let first = run.follows;
         let so_far = match first {
-            // A job's page replaces it (specs/093 FR-054).
-            Some(_) if run.source_kind == SourceKind::Job => String::new(),
+            // A sitting's own page replaces it (specs/093 FR-054).
+            Some(_) if declared.is_some_and(|(_, r)| r.sittings.is_some()) => String::new(),
             Some(first) => {
                 let owner = run.owner.clone();
                 k.in_tx(&owner, |rows| {
@@ -616,12 +610,12 @@ impl Scheduler {
             }
             None => String::new(),
         };
-        let (words, request) = match (run.source_kind.background(), feature) {
+        let (words, request) = match (run.feature.as_deref(), declared) {
             (None, _) => (FOLLOW_UP, String::new()),
-            (Some(kind), Some(f)) => {
-                // d19's guard: a later run of the same schedule started
+            (Some(_), Some((f, runs))) => {
+                // d19's guard: a later run for the same id started
                 // since, so nothing starts; its notice waits.
-                if kind == Background::Schedule {
+                if runs.latest_only {
                     let owner = run.owner.clone();
                     let (r, first) = (run.clone(), first.unwrap_or(run.id));
                     let later = k
@@ -639,12 +633,10 @@ impl Scheduler {
                         return self.cancel(&run).await;
                     }
                 }
-                let Some(src) = f.runs else {
-                    return self.cancel(&run).await;
-                };
+                let src = runs.source;
                 let source = run.source.clone();
                 match self
-                    .with_source(&run.owner, f, move |cx| src.resume(cx, kind, source))
+                    .with_source(&run.owner, f, move |cx| src.resume(cx, source))
                     .await
                 {
                     // A look the person said yes to: the read again,
@@ -653,7 +645,7 @@ impl Scheduler {
                         look: Some(look), ..
                     })) => return self.look(&run, look).await,
                     Some(Some(due)) => (due.words, due.request),
-                    // Nothing to resume: a job cancelled meanwhile.
+                    // Nothing to resume: cancelled meanwhile.
                     _ => return self.cancel(&run).await,
                 }
             }
@@ -687,10 +679,8 @@ impl Scheduler {
                 .finish(run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         };
-        let kind = match run.source_kind {
-            SourceKind::Job => sesh_core::identity::Kind::Job,
-            _ => sesh_core::identity::Kind::ScheduledRun,
-        };
+        // The feature's own line for the turn, or the core's.
+        let kind = sesh_core::identity::Kind::Away(k.runs_of(run).and_then(|(_, r)| r.turn));
         let req = RunRequest {
             run: run.id,
             owner: run.owner.clone(),
@@ -723,7 +713,7 @@ impl Scheduler {
         let ran = match ran {
             Some(r) => r,
             None => {
-                // What a job listed before it made way is put to the
+                // What it listed before it made way is put to the
                 // person as one ask, as when it replies (specs/100); a
                 // change it asked for still waits for the person's yes.
                 k.close_list(run).await;
@@ -744,7 +734,7 @@ impl Scheduler {
             Err(_) => (End::Limit, None, String::new()),
             Ok(Err(RuntimeFailed)) => (End::Failed, Some(Why::Runtime), String::new()),
             Ok(Ok(reply)) => {
-                // A job's list becomes its one ask (specs/100).
+                // What it listed becomes its one ask (specs/100).
                 k.close_list(run).await;
                 let id = run.id;
                 let pending = k
@@ -790,14 +780,15 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let (id, e) = (run.id, end.clone());
-        // A job's status covers every run of it; any other run's, its own.
-        let job = (run.source_kind == SourceKind::Job).then(|| run.source.clone());
+        // The status of work done in sittings covers every sitting of
+        // it; any other run's, its own.
+        let work = k.sittings_of(run).map(|(f, _)| (f.id, run.source.clone()));
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
                     let moved = super::end(&rows, id, &e, why, now).await?;
-                    let record = match job {
-                        Some(g) => entries_of(&rows, SourceKind::Job, &g, None).await?,
+                    let record = match work {
+                        Some((feature, of)) => entries_of(&rows, feature, &of, None).await?,
                         None => entries(&rows, id).await?,
                     };
                     Ok((moved, record))
@@ -810,25 +801,18 @@ impl Scheduler {
         };
         let status = Status::of(&record);
         let made_way = end == End::MadeWay;
-        let posting = match (run.source_kind.background(), run.feature.as_deref()) {
+        let posting = match (run.feature.as_deref(), k.runs_of(run)) {
             (None, _) => Posting::Post,
-            (Some(kind), Some(feature)) => {
-                let f = k.registry.iter().copied().find(|x| x.id == feature);
-                match f.and_then(|f| f.runs.map(|s| (f, s))) {
-                    Some((f, src)) => {
-                        let told = Ended {
-                            run: run.id,
-                            kind,
-                            id: run.source.clone(),
-                            end: end.clone(),
-                            why,
-                            changed: status.changed(),
-                            reply: reply.trim().to_string(),
-                        };
-                        self.tell(&run.owner, f, src, told).await
-                    }
-                    None => Posting::Nothing,
-                }
+            (Some(_), Some((f, runs))) => {
+                let told = Ended {
+                    run: run.id,
+                    id: run.source.clone(),
+                    end: end.clone(),
+                    why,
+                    changed: status.changed(),
+                    reply: reply.trim().to_string(),
+                };
+                self.tell(&run.owner, f, runs, told).await
             }
             (Some(_), None) => Posting::Nothing,
         };
@@ -906,9 +890,10 @@ impl Scheduler {
         &self,
         owner: &Owner,
         f: &'static Feature,
-        src: &'static dyn RunSource,
+        runs: &'static Runs,
         e: Ended,
     ) -> Posting {
+        let src: &'static dyn RunSource = runs.source;
         self.with_source(owner, f, move |cx| src.ended(cx, e))
             .await
             .unwrap_or(Posting::Nothing)
@@ -921,14 +906,14 @@ impl Scheduler {
         row.agent = Some(run.agent.0.clone());
         row.owner = Some(run.owner.0.clone());
         row.run = Some(run.id.0);
-        row.feature = Some(run.feature.clone().unwrap_or_else(|| "chat".into()));
+        row.feature = Some(run.about().to_string());
         row.action = Some("run".into());
-        row.args = json!({"id": run.source_kind.as_str(), "ref": run.id.0});
+        row.args = json!({"id": run.about(), "ref": run.id.0});
         row.reason = Some(format!(
             "{reason} ({})",
             match &run.started_by {
-                super::StartedBy::Answer { .. } => "answer",
-                _ => run.source_kind.as_str(),
+                super::StartedBy::Answer { .. } => super::BY_ANSWER,
+                _ => run.about(),
             }
         ));
         row.call = Some(format!("run-{}", run.id.0));
@@ -953,18 +938,11 @@ impl Scheduler {
     async fn cut_off(&self, cut: &[Run]) {
         let k = &self.kernel;
         for run in cut {
-            let (Some(kind), Some(feature)) =
-                (run.source_kind.background(), run.feature.as_deref())
-            else {
+            let Some((f, src)) = k.runs_of(run) else {
                 continue;
             };
-            let Some(f) = k.registry.iter().copied().find(|x| x.id == feature) else {
-                continue;
-            };
-            let Some(src) = f.runs else { continue };
             let told = Ended {
                 run: run.id,
-                kind,
                 id: run.source.clone(),
                 end: End::Failed,
                 why: Some(Why::Interrupted),
