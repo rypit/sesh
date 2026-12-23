@@ -18,16 +18,14 @@ pub(in crate::core) const PAGES_MAX: usize = 64;
 pub(in crate::core) struct Pages {
     owner: Owner,
     agent: Option<AgentId>,
-    run: RunId,
     made: HashMap<(String, String), Option<String>>,
 }
 
 impl Pages {
-    pub(in crate::core) fn new(owner: Owner, agent: Option<AgentId>, run: RunId) -> Pages {
+    pub(in crate::core) fn new(owner: Owner, agent: Option<AgentId>) -> Pages {
         Pages {
             owner,
             agent,
-            run,
             made: HashMap::new(),
         }
     }
@@ -79,16 +77,6 @@ impl Kernel {
             }
         }
         out
-    }
-
-    /// A whole reply, checked and written (a background run's result, a
-    /// chat's reply that wasn't streamed).
-    pub(in crate::core) async fn checked_reply(&self, pages: &mut Pages, text: &str) -> String {
-        if text.is_empty() {
-            return String::new();
-        }
-        let pieces = self.with_judge(pages.run, |j| super::check(text, j));
-        self.write_pieces(pages, pieces).await
     }
 }
 

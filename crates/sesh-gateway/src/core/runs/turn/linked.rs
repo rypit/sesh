@@ -29,7 +29,7 @@ impl Linked {
         Linked {
             kernel,
             run: run.id,
-            pages: Pages::new(run.owner.clone(), Some(run.agent.clone()), run.id),
+            pages: Pages::new(run.owner.clone(), Some(run.agent.clone())),
             streams: Streams::default(),
             head: Map::new(),
         }

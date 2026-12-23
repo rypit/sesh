@@ -4,13 +4,23 @@
 
 use crate::core::cx::RunId;
 use crate::core::runs::post::{Chats, Post, PostFailed, Posted};
-use crate::core::runs::scheduler::{Reply, RunRequest, Runtime, RuntimeFailed};
+use crate::core::runs::turn::RunRequest;
 use crate::core::seams::runtime::reply::Event;
-use crate::core::seams::runtime::{Cut, Failed, Heard};
+use crate::core::seams::runtime::{Cut, Failed, Heard, Runtime};
 use futures_util::future::BoxFuture;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What a script says the agent replied: its own words.
+#[derive(Clone, Debug, Default)]
+pub struct Reply {
+    pub text: String,
+}
+
+/// What a script says of a runtime that failed or couldn't be reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeFailed;
 
 /// One run's script: what the agent does, given its request.
 pub(crate) type Script =
@@ -92,23 +102,6 @@ impl FakeRuntime {
 }
 
 impl Runtime for FakeRuntime {
-    fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Reply, RuntimeFailed>> {
-        Box::pin(async move {
-            let mut heard = self.turn(req).await.map_err(|_| RuntimeFailed)?;
-            let mut text = String::new();
-            while let Some(e) = heard.next().await {
-                match e {
-                    Ok(Event::Chunk(c)) => {
-                        text.push_str(crate::core::seams::runtime::reply::answer(&c).unwrap_or(""))
-                    }
-                    Ok(_) => {}
-                    Err(_) => return Err(RuntimeFailed),
-                }
-            }
-            Ok(Reply { text })
-        })
-    }
-
     fn turn<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Heard, Failed>> {
         self.seen.lock().unwrap().push(req.clone());
         let next = self

@@ -386,16 +386,20 @@ impl Turn {
         let (owner, run) = (self.request.owner.clone(), self.request.run);
         // After the turn, before its run ends: the features' hooks.
         self.kernel.after_turn(&owner, run).await;
-        for (kind, n) in std::mem::take(&mut self.dropped) {
-            self.audit(DROPPED, json!({"kind": kind, "count": n})).await;
-        }
+        let mut rows: Vec<Entry> = std::mem::take(&mut self.dropped)
+            .into_iter()
+            .map(|(kind, n)| self.row(DROPPED, json!({"kind": kind, "count": n})))
+            .collect();
         if self.cut {
-            self.audit(TOO_LONG, json!({})).await;
+            rows.push(self.row(TOO_LONG, json!({})));
+        }
+        for e in rows {
+            let _ = self.kernel.audit.write(&e).await;
         }
     }
 
     /// One content-free audit row of the turn's.
-    async fn audit(&self, reason: &str, args: Value) {
+    fn row(&self, reason: &str, args: Value) -> Entry {
         let mut e = Entry::new(Who::Core, Logged::Refused);
         e.agent = Some(self.request.agent.0.clone());
         e.owner = Some(self.request.owner.0.clone());
@@ -404,7 +408,7 @@ impl Turn {
         e.action = Some("reply".into());
         e.reason = Some(reason.to_string());
         e.args = args;
-        let _ = self.kernel.audit.write(&e).await;
+        e
     }
 
     /// Ends a chat's turn and its run: closed, then failed if the turn

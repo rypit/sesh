@@ -626,3 +626,95 @@ async fn a_chats_end_is_failed_waiting_or_finished_from_its_record() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(end_state(&t, &run).await, ("running".into(), None));
 }
+
+/// The system messages a request opens with, before anything else.
+fn opening(req: &RunRequest) -> Vec<String> {
+    req.messages()
+        .as_array()
+        .unwrap()
+        .iter()
+        .take_while(|m| m["role"] == "system")
+        .map(|m| m["content"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// News waiting for a1: a declined ask, a change a restart left
+/// unknown, and a session given back.
+async fn news(t: &T) {
+    declined_ask(t).await;
+    t.w.db
+        .admin(&format!(
+            "INSERT INTO operations (owner, agent, run, feature, action, digest, state, started_at) \
+             VALUES ('ana', '{A1}', 1, 'probe', 'add', 'd1', 'started', {})",
+            crate::core::testing::world::START
+        ))
+        .await;
+    t.w.kernel.recover().await.unwrap();
+    t.w.kernel.session_given_back(&AgentId(A1.into()), "probe");
+}
+
+const NEWS: &str = "Notices from the gateway:\n\
+    - Your owner declined probe.remove; don't retry it.\n\
+    - Whether your probe.add was made is unknown: it was cut off. \
+    Check before you try it again.\n\
+    - Your owner took over the probe session and has given it back. \
+    Look again before you carry on.";
+
+#[tokio::test]
+async fn a_chat_and_a_background_run_are_told_the_same_news_the_same_way_once() {
+    // User Story 2, scenarios 1 to 3; specs/111 FR-001 to FR-005, FR-009.
+    use crate::core::testing::world::B1;
+    for chat_first in [true, false] {
+        let t = t().await;
+        news(&t).await;
+        // Another person's agent hears nothing of it.
+        let bens =
+            t.w.kernel
+                .start_chat(&AgentId(B1.into()), None)
+                .await
+                .unwrap()
+                .row;
+        let turn = t.turns.begin(&bens, said("hello")).await.unwrap();
+        assert!(turn.request().notices.is_empty());
+        assert_eq!(turn.end().await, End::Finished);
+        // Whichever turn of a1's comes first is told, the other isn't.
+        let (told, first_identity, untold) = if chat_first {
+            let c = chat_run(&t).await;
+            let first = t.turns.begin(&c, said("hello")).await.unwrap();
+            let told = (opening(first.request()), first.request().identity.clone());
+            assert_eq!(first.end().await, End::Finished);
+            let b = background(&t, SourceKind::Schedule).await;
+            let second = t.turns.begin(&b, work()).await.unwrap();
+            (told.0, told.1, opening(second.request()))
+        } else {
+            let b = background(&t, SourceKind::Schedule).await;
+            let mut first = t.turns.begin(&b, work()).await.unwrap();
+            let told = (opening(first.request()), first.request().identity.clone());
+            first.close().await;
+            t.w.db
+                .admin(&format!(
+                    "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 \
+                     WHERE id = {}",
+                    b.id.0
+                ))
+                .await;
+            let c = chat_run(&t).await;
+            let second = t.turns.begin(&c, said("hello")).await.unwrap();
+            (told.0, told.1, opening(second.request()))
+        };
+        // The gateway's lines in their one order: who is talking, the
+        // time, the context, a background run's words, the news last.
+        assert_eq!(told[0], first_identity);
+        assert!(told[1].starts_with(sesh_core::NOW_PREFIX), "{told:?}");
+        assert!(told[2].starts_with(sesh_core::CONTEXT_HEADER), "{told:?}");
+        if !chat_first {
+            assert_eq!(told[3], "Do the schedule's work.");
+        }
+        assert_eq!(told.last().map(String::as_str), Some(NEWS), "{told:?}");
+        assert_eq!(told.len(), if chat_first { 4 } else { 5 });
+        assert_eq!(told.iter().filter(|b| b.contains(NOTICES)).count(), 1);
+        assert!(untold.iter().all(|b| !b.contains(NOTICES)), "{untold:?}");
+        // But for the news, the second opens as the first would have.
+        assert_eq!(untold.len(), if chat_first { 4 } else { 3 });
+    }
+}

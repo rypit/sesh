@@ -12,46 +12,40 @@
 //!   Open WebUI keeps one model list for all its accounts, replaced by
 //!   each account's listing, so it answers every one the same (ADR 0077
 //!   d5). Without a header that verifies it is 404 and reaches nothing.
-//! - **A chat is a run.** The relay starts it ([`Kernel::start_chat`])
-//!   once the person is checked and ends it ([`Kernel::end_chat`]) when the
-//!   reply ends, however it ends (a guard ends it failed if the relay
-//!   stops before). One chat of an agent at a time; a chat waits for the
-//!   agent's background run to end. So an agent's calls belong to its one
-//!   run in progress.
+//! - **A chat is a run, and its turn is the turn's.** The relay starts
+//!   the run ([`Kernel::start_chat`]) once the person is checked, and
+//!   hands the turn to `runs::turn` (specs/114, ADR 0109): what the
+//!   gateway says first, asking the runtime, reducing and checking its
+//!   reply, the steps after it and the run's end, however it ends. One
+//!   chat of an agent at a time; a chat asks the agent's background run
+//!   to make way and waits for it. So an agent's calls belong to its
+//!   one run in progress.
 //! - **An answer to an ask's card** (`core/answers.rs`, threat model F6):
 //!   a message carrying one is the person's, signed in, and is answered
 //!   by the gateway's own fixed words; it starts no run and never reaches
 //!   the runtime, nor does it in a later turn's history ([`strip_answers`]).
-//! - **What reaches the runtime**: the request without Open WebUI's tools
-//!   ([`TOOL_FIELDS`]), without any file or image part, without any
-//!   message's cards (their addresses carry secrets), with the identity
-//!   block first (`sesh_core::identity::block`), then the line with the
-//!   time (`identity::now`), then the features' before-a-turn context
-//!   (`Kernel::before_turn`), then the agent's notices
-//!   (`effects::notices_block` of what [`Kernel::start_chat`] took: what
-//!   came of its earlier asks, told once, as a background run is told;
-//!   specs/111). Only the key, the
-//!   body's type and what it accepts are forwarded as headers.
-//! - **What reaches the person**: the runtime's reply as a plain reply
-//!   only ([`reply`]), what was dropped audited by kind and count; the
-//!   run's deliveries as cards, each `embeds` event carrying all of the
-//!   reply's cards so far, in order ([`Frames`]); never text the gateway
-//!   wrote beside a card. The after-a-turn hooks run before the reply's
-//!   end, so their cards ride on it. The files the run handed over follow
-//!   the end, in one `files` event of the chat app's own items
-//!   ([`files_event`], `Kernel::attachments`); a runtime's own is dropped.
-
-mod links;
+//! - **What the relay takes out of the chat app's request** ([`cleaned`]):
+//!   Open WebUI's tools ([`TOOL_FIELDS`]), every file or image part, every
+//!   message's cards (their addresses carry secrets), every answer to an
+//!   ask's card. Only the key, the body's type and what it accepts are
+//!   passed on as headers.
+//! - **What the relay adds to the reply**: the run's deliveries as cards,
+//!   each `embeds` event carrying all of the reply's cards so far, in
+//!   order ([`Frames`]), looked for twice a second while the reply
+//!   streams and once more when the turn's steps have run, before the
+//!   reply's end; never text the gateway wrote beside a card. The files
+//!   the run handed over follow the end, in one `files` event of the chat
+//!   app's own items ([`files_event`], `Kernel::attachments`). A reply the
+//!   runtime gave whole is answered whole.
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::{AgentId, Owner, RunId};
 use super::effects::Delivery;
 use super::kernel::Kernel;
-use super::seams::runtime::Runtimes;
+use super::runs::turn::{self, Asked, Piece, Turns};
 #[cfg(test)]
 use super::seams::runtime::events::EVENT_MAX;
-use super::seams::runtime::events::Events;
-use super::seams::runtime::reply;
+use super::seams::runtime::{Failed, Runtimes};
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
@@ -59,12 +53,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
-use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sesh_core::User;
 use sha2::Sha256;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -72,6 +65,9 @@ use std::time::Duration;
 pub const USER_HEADER: &str = "x-openwebui-user-jwt";
 /// The header Open WebUI names its chat in: only ever a hint.
 pub const CHAT_HEADER: &str = "x-openwebui-chat-id";
+
+/// What the relay says to a chat it refuses.
+pub const NOT_YOURS: &str = "this agent belongs to someone else";
 
 /// Request fields Open WebUI offers its own tools in: removed.
 pub const TOOL_FIELDS: [&str; 5] = [
@@ -81,11 +77,6 @@ pub const TOOL_FIELDS: [&str; 5] = [
     "function_call",
     "parallel_tool_calls",
 ];
-
-/// What the relay says to a chat it refuses.
-pub const NOT_YOURS: &str = "this agent belongs to someone else";
-/// The audit's reason for content dropped from a reply.
-pub const DROPPED: &str = "dropped runtime content";
 
 /// How long Open WebUI's signed header may be signed to last, and how
 /// long ago it may have been signed: Open WebUI v0.14 signs `iat` = now
@@ -184,42 +175,20 @@ pub fn strip_attachments(v: &mut Value) -> usize {
     gone
 }
 
-/// The request as it reaches the runtime: no Open WebUI tools, no files,
-/// no cards, and the gateway's `blocks` first, in order, before anything
-/// the chat app sent. `None` when the body isn't a JSON object.
-pub fn forwarded_body(body: &[u8], blocks: &[&str]) -> Option<Vec<u8>> {
+/// The chat app's request as the relay hands it to the turn: no Open
+/// WebUI tools, no files, no cards, no answer to an ask's card; and
+/// whether files or images were taken out. `None` when the body isn't a
+/// JSON object. What the gateway says first is the turn's to add
+/// (`runs::turn`).
+pub fn cleaned(body: &[u8]) -> Option<(Value, bool)> {
     let mut v: Value = serde_json::from_slice(body).ok()?;
     let obj = v.as_object_mut()?;
     for f in TOOL_FIELDS {
         obj.remove(f);
     }
-    strip_attachments(&mut v);
+    let attached = strip_attachments(&mut v) > 0;
     strip_answers(&mut v);
-    let first: Vec<Value> = blocks
-        .iter()
-        .map(|b| json!({"role": "system", "content": b}))
-        .collect();
-    match v.get_mut("messages").and_then(Value::as_array_mut) {
-        Some(m) => {
-            m.splice(0..0, first);
-        }
-        None => v["messages"] = json!(first),
-    }
-    serde_json::to_vec(&v).ok()
-}
-
-/// A message's text: a string, or its text parts joined.
-fn text_of(m: &Value) -> String {
-    match &m["content"] {
-        Value::String(s) => s.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter(|p| p["type"] == "text")
-            .filter_map(|p| p["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
+    Some((v, attached))
 }
 
 /// Removes every answer the person sent to an ask's card, and the
@@ -238,7 +207,7 @@ pub fn strip_answers(v: &mut Value) -> usize {
             continue;
         }
         skip_reply = false;
-        if x["role"] == "user" && super::answers::is_answer(&text_of(&x)) {
+        if x["role"] == "user" && super::answers::is_answer(&turn::request::text_of(&x)) {
             gone += 1;
             skip_reply = true;
             continue;
@@ -294,16 +263,10 @@ fn answer_reply(stream: bool, model: &str, said: &str, card: Option<String>) -> 
 
 /// The text of the person's latest message.
 pub fn latest_message(body: &[u8]) -> String {
-    let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    v["messages"]
-        .as_array()
-        .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
-        .map(text_of)
+    serde_json::from_slice(body)
+        .map(|v| turn::request::latest(&v))
         .unwrap_or_default()
 }
-
-/// What the relay's audit row says of a streamed reply it cut.
-pub const TOO_LONG: &str = "the runtime's reply was too long; cut";
 
 /// The cards on one streamed reply. Open WebUI shows only the list of a
 /// message's latest `embeds` event, so whenever a card is added the whole
@@ -350,30 +313,34 @@ impl Frames {
 /// The relay's state.
 pub struct Relay {
     pub kernel: Arc<Kernel>,
+    /// The runtimes' model lists.
     pub runtimes: Arc<Runtimes>,
+    /// Where a chat's turn is made.
+    turns: Turns,
     /// The secret Open WebUI signs its user header with; empty refuses
     /// every chat.
     pub jwt_secret: String,
     /// How long a chat waits for the agent's background run to end.
     pub wait_busy: Duration,
     /// One chat of an agent at a time.
-    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Relay {
     pub fn new(kernel: Arc<Kernel>, runtimes: Arc<Runtimes>, jwt_secret: String) -> Relay {
         let wait_busy = Duration::from_secs(kernel.settings.run_secs + 5);
         Relay {
+            turns: Turns::new(kernel.clone(), runtimes.clone()),
             kernel,
             runtimes,
             jwt_secret,
             wait_busy,
-            turns: Mutex::default(),
+            locks: Mutex::default(),
         }
     }
 
     fn turn_lock(&self, agent: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut m = self.turns.lock().unwrap_or_else(|p| p.into_inner());
+        let mut m = self.locks.lock().unwrap_or_else(|p| p.into_inner());
         m.entry(agent.to_string()).or_default().clone()
     }
 }
@@ -453,36 +420,6 @@ async fn models(
     }
 }
 
-/// Ends a chat's run when dropped, unless it was ended: a relay that stops
-/// early never leaves a run in progress.
-struct EndGuard {
-    kernel: Arc<Kernel>,
-    owner: Owner,
-    run: RunId,
-    done: bool,
-}
-
-impl EndGuard {
-    async fn end(mut self, failed: bool) {
-        self.done = true;
-        let _ = self.kernel.end_chat(&self.owner, self.run, failed).await;
-    }
-}
-
-impl Drop for EndGuard {
-    fn drop(&mut self) {
-        if self.done {
-            return;
-        }
-        let (k, o, r) = (self.kernel.clone(), self.owner.clone(), self.run);
-        if let Ok(h) = tokio::runtime::Handle::try_current() {
-            h.spawn(async move {
-                let _ = k.end_chat(&o, r, true).await;
-            });
-        }
-    }
-}
-
 fn refused(status: StatusCode, message: &str) -> Response {
     (status, axum::Json(json!({"error": {"message": message}}))).into_response()
 }
@@ -510,11 +447,9 @@ async fn chat(
     let Some(user) = owner_user else {
         return refused(StatusCode::FORBIDDEN, NOT_YOURS);
     };
-    if serde_json::from_slice::<Value>(&body)
-        .ok()
-        .filter(Value::is_object)
-        .is_none()
-    {
+    // The request as it may reach a runtime: cleaned here, before
+    // anything is started.
+    let Some((clean, attached)) = cleaned(&body) else {
         k.audit_relay(
             &agent,
             Some(&user.name),
@@ -523,15 +458,12 @@ async fn chat(
         )
         .await;
         return refused(StatusCode::BAD_REQUEST, "not a JSON chat request");
-    }
+    };
     // An answer to an ask's card, sent signed in as the person: the
     // gateway's own business, never the agent's (threat model F6).
     let latest = latest_message(&body);
     if super::answers::is_answer(&latest) {
-        let stream = serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|v| v["stream"].as_bool())
-            .unwrap_or(false);
+        let stream = clean["stream"].as_bool().unwrap_or(false);
         let owner = Owner(user.name.clone());
         let (said, card) = match k.answer_in_chat(&owner, &latest).await {
             Some(Ok(a)) => (
@@ -566,83 +498,57 @@ async fn chat(
             }
         }
     };
-    let guard = EndGuard {
-        kernel: k.clone(),
-        owner: started.owner.clone(),
-        run: started.run,
-        done: false,
+    // The turn: what the gateway says first, the runtime asked, its
+    // reply checked, the steps after it and the run's end (`runs::turn`).
+    let asked = Asked::Chat {
+        body: clean,
+        passed: passed_on(&headers),
+        attached,
     };
-    // The addresses the person wrote pass (specs/090 FR-003).
-    links::note_person(&k, started.run, &body);
-    let identity = sesh_core::identity::block(&record, &user, sesh_core::identity::Kind::Chat);
-    // The time apart from the block, so the block reads the same all day
-    // (specs/104 FR-007): the runtime opens the person's turn with it.
-    let now = sesh_core::identity::now(k.now().max(0) as u64, k.settings.zone.as_deref());
-    // Whether the person sent files or images, which never reach the
-    // runtime: a hook may say what became of them.
-    let attached = serde_json::from_slice::<Value>(&body)
-        .map(|mut v| strip_attachments(&mut v) > 0)
-        .unwrap_or(false);
-    let context = k
-        .before_turn(
-            &started.owner,
-            started.run,
-            &latest_message(&body),
-            attached,
-        )
-        .await;
-    // What came of the agent's earlier asks, and the core's other news
-    // since it last heard: the start took them and marked them told, so
-    // this request is where the agent hears (specs/111).
-    let notices = k.notices(&started.owner, &id).await;
-    let told = super::effects::notices_block(&notices);
-    let blocks: Vec<&str> = [identity.as_str(), now.as_str()]
-        .into_iter()
-        .chain(context.as_deref())
-        .chain(told.as_deref())
-        .collect();
-    let Some(forward) = forwarded_body(&body, &blocks) else {
-        guard.end(true).await;
-        return refused(StatusCode::BAD_REQUEST, "not a JSON chat request");
-    };
-    let resp = match r
-        .runtimes
-        .chat(&agent, started.run, passed_on(&headers), forward)
-        .await
-    {
-        Ok(resp) => resp,
+    let mut turn = match r.turns.begin(&started.row, asked).await {
+        Ok(t) => t,
         Err(_) => {
-            guard.end(true).await;
-            return refused(StatusCode::BAD_GATEWAY, "the agent isn't reachable");
+            let _ = k.end_chat(&started.owner, started.run, true).await;
+            return refused(StatusCode::FORBIDDEN, "agent no longer exists");
         }
     };
-    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let ctype = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/json")
-        .to_string();
-    if !status.is_success() {
-        let b = super::outside::read(resp, 64 << 10)
-            .await
-            .unwrap_or_default();
-        guard.end(true).await;
-        return (status, axum::Json(reply::reduce_error(&b))).into_response();
+    if let Err(failed) = turn.ask().await {
+        // The run ends, failed, after the steps every turn ends with.
+        turn.end().await;
+        return match failed {
+            Failed::Refused { status, message } => (
+                StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+                axum::Json(json!({"error": {"message": message}})),
+            )
+                .into_response(),
+            _ => refused(StatusCode::BAD_GATEWAY, "the agent isn't reachable"),
+        };
     }
-    if !ctype.starts_with("text/event-stream") {
+    if !turn.streamed() {
         // A whole reply carries no events: its cards wait for nobody.
-        let b = super::outside::read(resp, 2 << 20).await;
-        let failed = b.is_err();
-        let (out, kinds) = reply::reduce_json(&b.unwrap_or_default());
-        // Its links checked before the run ends (specs/090).
-        let out = links::whole(&k, &started.owner, &id, started.run, out).await;
-        audit_dropped(&k, &agent, &user.name, &kinds).await;
-        k.after_turn(&started.owner, started.run).await;
-        guard.end(failed).await;
+        let mut whole = Whole::default();
+        while let Some(p) = turn.next().await {
+            if let Piece::Said(chunk) = p {
+                whole.add(chunk);
+            }
+        }
+        turn.end().await;
         drop(lock);
-        return (status, axum::Json(out)).into_response();
+        return (StatusCode::OK, axum::Json(whole.reply())).into_response();
     }
+    // The turn's pieces come from a task of its own, which ends the run
+    // when they are over or nobody listens: the cards' refresh below
+    // never waits on the runtime, and a piece is never half taken.
+    let (said, mut pieces) = tokio::sync::mpsc::channel::<Piece>(1);
+    tokio::spawn(async move {
+        while let Some(p) = turn.next().await {
+            if said.send(p).await.is_err() {
+                break;
+            }
+        }
+        // The run ends before the reply does.
+        turn.end().await;
+    });
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let base = k.settings.cards_base.clone();
     tokio::spawn(async move {
@@ -658,110 +564,103 @@ async fn chat(
             seen: vec![],
             frames: Frames::default(),
         };
-        let mut up = resp.bytes_stream();
-        let mut events = Events::default();
-        // Its links checked as it streams (specs/090).
-        let mut linked = links::Linked::new(k.clone(), owner.clone(), id.clone(), run);
-        let mut dropped: Vec<reply::Kind> = vec![];
-        let mut ended_turn = false;
-        let mut failed = false;
+        // Whether the files handed over in the turn went: once, after
+        // the reply's end, as the chat app takes them (L-FIL-013).
+        let mut files = false;
         'stream: loop {
             let woken = k.delivered.notified();
-            tokio::select! {
-                () = woken => {
-                    if let Some(e) = cards.refresh().await
-                        && tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
+            let piece = tokio::select! {
+                () = woken => None,
+                () = tokio::time::sleep(Duration::from_millis(500)) => None,
+                p = pieces.recv() => match p {
+                    Some(p) => Some(p),
+                    None => break 'stream,
+                },
+            };
+            let mut out: Vec<Vec<u8>> = vec![];
+            match piece {
+                // A card delivered meanwhile, or nothing new.
+                None => out.extend(cards.refresh().await),
+                Some(Piece::Said(chunk)) => out.push(format!("data: {chunk}\n\n").into_bytes()),
+                Some(Piece::Quiet(comment)) => out.push(format!("{comment}\n\n").into_bytes()),
+                // The turn's end: its hooks have run, so every card goes
+                // before the reply's end.
+                Some(Piece::Turned) => out.extend(cards.refresh().await),
+                Some(Piece::Done) => {
+                    out.push(b"data: [DONE]\n\n".to_vec());
+                    files = true;
+                    out.extend(files_event(k.attachments(&owner, run).await));
                 }
-                () = tokio::time::sleep(Duration::from_millis(500)) => {
-                    if let Some(e) = cards.refresh().await
-                        && tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
-                }
-                chunk = up.next() => {
-                    let Some(Ok(chunk)) = chunk else {
-                        failed = chunk.is_some();
-                        break 'stream;
-                    };
-                    for ev in events.push(&chunk) {
-                        let (ev, kinds) = reply::reduce_event(&ev);
-                        dropped.extend(kinds);
-                        let Some(ev) = ev else { continue };
-                        let end = reply::is_end(&ev) && !ended_turn;
-                        let checked = linked.event(ev).await;
-                        if end {
-                            // What was held goes first, then the turn's
-                            // end: its hooks, then every card, before the
-                            // reply's end.
-                            for e in &checked[..checked.len() - 1] {
-                                if tx.send(Ok(Bytes::from(e.clone()))).await.is_err() { break 'stream; }
-                            }
-                            ended_turn = true;
-                            k.after_turn(&owner, run).await;
-                            if let Some(e) = cards.refresh().await
-                                && tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
-                            if let Some(e) = checked.last()
-                                && tx.send(Ok(Bytes::from(e.clone()))).await.is_err() { break 'stream; }
-                        } else {
-                            for e in checked {
-                                if tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
-                            }
-                        }
-                        // The files handed over in the turn, after its end,
-                        // as the chat app takes them (L-FIL-013).
-                        if end
-                            && let Some(e) = files_event(k.attachments(&owner, run).await)
-                            && tx.send(Ok(Bytes::from(e))).await.is_err()
-                        {
-                            break 'stream;
-                        }
-                    }
-                    // An event or a stream too long: nothing more is
-                    // read, and the run has failed (#251).
-                    if events.over() {
-                        failed = true;
-                        k.audit_relay(&id.0, Some(owner.as_str()), TOO_LONG, json!({})).await;
-                        break 'stream;
-                    }
+            }
+            for e in out {
+                if tx.send(Ok(Bytes::from(e))).await.is_err() {
+                    break 'stream;
                 }
             }
         }
-        let rest = events.rest();
-        if !rest.is_empty() {
-            let (ev, kinds) = reply::reduce_event(&rest);
-            dropped.extend(kinds);
-            if let Some(ev) = ev {
-                for e in linked.event(ev).await {
-                    let _ = tx.send(Ok(Bytes::from(e))).await;
-                }
-            }
-        }
-        // A reply that ended without `[DONE]`: what was held, checked.
-        if let Some(e) = linked.flush().await {
+        // A reply that ended without `[DONE]`.
+        if !files && let Some(e) = files_event(k.attachments(&owner, run).await) {
             let _ = tx.send(Ok(Bytes::from(e))).await;
         }
-        if !ended_turn {
-            k.after_turn(&owner, run).await;
-            if let Some(e) = cards.refresh().await {
-                let _ = tx.send(Ok(Bytes::from(e))).await;
-            }
-            if let Some(e) = files_event(k.attachments(&owner, run).await) {
-                let _ = tx.send(Ok(Bytes::from(e))).await;
-            }
-        }
-        // The run ends, and what was dropped is audited, before the reply
-        // does.
-        audit_dropped(&k, &id.0, owner.as_str(), &dropped).await;
-        guard.end(failed).await;
+        // The pieces are over once the turn's task has ended the run,
+        // so the run ends before the reply does.
         drop(tx);
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     });
     Response::builder()
-        .status(status)
-        .header("content-type", ctype)
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
         .header("cache-control", "no-cache")
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+/// A reply the runtime gave whole, put back together from the turn's
+/// pieces: the first carries the reply (each choice's message as its
+/// `delta`); a later one only adds text the link check had held.
+#[derive(Default)]
+struct Whole(Option<Value>);
+
+impl Whole {
+    fn add(&mut self, chunk: Value) {
+        let Some(reply) = &mut self.0 else {
+            self.0 = Some(chunk);
+            return;
+        };
+        for c in chunk["choices"].as_array().into_iter().flatten() {
+            let Some(mine) = reply["choices"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .find(|m| m["index"] == c["index"])
+            else {
+                continue;
+            };
+            for (field, more) in c["delta"].as_object().into_iter().flatten() {
+                if let Some(more) = more.as_str() {
+                    let had = mine["delta"][field].as_str().unwrap_or("");
+                    mine["delta"][field] = json!(format!("{had}{more}"));
+                }
+            }
+        }
+    }
+
+    /// The reply as a chat completion; one with no choice for none.
+    fn reply(self) -> Value {
+        let Some(mut reply) = self.0 else {
+            return json!({"object": "chat.completion", "choices": []});
+        };
+        for c in reply["choices"].as_array_mut().into_iter().flatten() {
+            if let Some(c) = c.as_object_mut()
+                && let Some(d) = c.remove("delta")
+            {
+                c.insert("message".into(), d);
+            }
+        }
+        reply
+    }
 }
 
 /// The event that shows a reply's handed-over files, all of them at once:
@@ -772,23 +671,6 @@ pub fn files_event(items: Vec<Value>) -> Option<Vec<u8>> {
     }
     let ev = json!({"event": {"type": "files", "data": {"files": items}}});
     Some(format!("data: {ev}\n\n").into_bytes())
-}
-
-/// One row per kind dropped from a reply, with its count; no content.
-async fn audit_dropped(k: &Kernel, agent: &str, owner: &str, kinds: &[reply::Kind]) {
-    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
-    for kind in kinds {
-        *counts.entry(kind.name()).or_default() += 1;
-    }
-    for (kind, n) in counts {
-        k.audit_relay(
-            agent,
-            Some(owner),
-            DROPPED,
-            json!({"kind": kind, "count": n}),
-        )
-        .await;
-    }
 }
 
 /// A chat's cards: the run's deliveries, each given its address once.

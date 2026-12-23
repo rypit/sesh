@@ -817,7 +817,7 @@ async fn test_run(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value
         Json(match req {
             Some(req) => json!({
                 "run": req.run.0,
-                "messages": crate::core::seams::runtime::run_messages(&req),
+                "messages": req.messages(),
                 "tools": req.tools,
             }),
             None => json!({"run": null}),
@@ -1274,7 +1274,15 @@ mod tests {
             now: String::new(),
             chat: None,
         };
-        assert_eq!(handed.run(&req).await.unwrap().text, "from the runtime");
+        let mut heard = handed.turn(&req).await.unwrap();
+        let Some(Ok(crate::core::seams::runtime::reply::Event::Chunk(said))) = heard.next().await
+        else {
+            panic!("the runtime's reply wasn't passed on")
+        };
+        assert_eq!(
+            crate::core::seams::runtime::reply::answer(&said),
+            Some("from the runtime")
+        );
         assert!(handed.take(A1).is_none());
         let (home, base, _) = handed_world(false).await;
         make_due(&home, "d1").await;

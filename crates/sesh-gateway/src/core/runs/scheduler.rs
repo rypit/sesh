@@ -24,13 +24,13 @@
 use super::post::Chats;
 use super::source::{Background, Due, Ended, Posting, RunSource, Why};
 use super::status::{Status, so_far};
+use super::turn::{Asked, Turns};
 use super::{End, NewRun, Run, SourceKind, entries, entries_of, get, insert};
 use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
 use crate::core::cx::{Actor, AgentId, Cx, Owner};
 use crate::core::data::{self, Scope};
 use crate::core::declare::{Feature, Words};
 use crate::core::kernel::Kernel;
-use crate::core::seams::runtime::{Failed, Heard};
 use futures_util::future::{BoxFuture, join_all};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -48,25 +48,10 @@ pub const FOLLOW_UP: Words = Words::new(
 
 pub use super::turn::RunRequest;
 
-/// The agent's reply: its own words, posted after the core's status line.
-#[derive(Clone, Debug, Default)]
-pub struct Reply {
-    pub text: String,
-}
-
-/// The runtime failed or couldn't be reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RuntimeFailed;
-
-/// The seam to an agent's runtime: one run, start to end. The agent's
-/// calls during it reach the kernel as `Actor::Agent` in `req.run`.
-pub trait Runtime: Send + Sync {
-    fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Reply, RuntimeFailed>>;
-
-    /// One turn (specs/114, ADR 0109): the runtime asked, its reply
-    /// given as reduced events.
-    fn turn<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Heard, Failed>>;
-}
+pub use crate::core::seams::runtime::Runtime;
+/// What a test's script of a runtime answers (the test kit's).
+#[cfg(test)]
+pub use crate::core::testing::fakes::{Reply, RuntimeFailed};
 
 /// What one pass of the scheduler did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,7 +80,8 @@ impl Work {
 
 pub struct Scheduler {
     pub(in crate::core) kernel: Arc<Kernel>,
-    runtime: Arc<dyn Runtime>,
+    /// Where a background run's turn is made.
+    turns: Turns,
     pub(in crate::core) chats: Arc<dyn Chats>,
     /// One pass at a time, whoever asks for it.
     passing: tokio::sync::Mutex<()>,
@@ -118,8 +104,8 @@ pub struct Going {
 impl Scheduler {
     pub fn new(kernel: Arc<Kernel>, runtime: Arc<dyn Runtime>, chats: Arc<dyn Chats>) -> Scheduler {
         Scheduler {
+            turns: Turns::new(kernel.clone(), runtime),
             kernel,
-            runtime,
             chats,
             passing: tokio::sync::Mutex::new(()),
             passed: tokio::sync::watch::Sender::new(0),
@@ -658,34 +644,25 @@ impl Scheduler {
         {
             return self.finish(run, End::Failed, Some(Why::Audit), "").await;
         }
-        let (Some(agent), Some(user)) = (
-            k.directory.agent(&run.agent.0),
-            k.directory.user(run.owner.as_str()),
-        ) else {
+        // The turn: what the gateway says first, the runtime asked and
+        // its reply checked (`runs::turn`). What is a background run's
+        // stays here: the tools it may name, its time limit, making
+        // way for a chat, a job's list, and which end its record means.
+        let Some(agent) = k.directory.agent(&run.agent.0) else {
             return self
                 .finish(run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         };
-        let kind = match run.source_kind {
-            SourceKind::Job => sesh_core::identity::Kind::Job,
-            _ => sesh_core::identity::Kind::ScheduledRun,
-        };
-        let req = RunRequest {
-            run: run.id,
-            owner: run.owner.clone(),
-            agent: run.agent.clone(),
-            identity: sesh_core::identity::block(&agent, &user, kind),
-            now: sesh_core::identity::now(k.now().max(0) as u64, k.settings.zone.as_deref()),
+        let asked = Asked::Background {
             words,
             request,
             so_far,
-            notices: k.notices(&run.owner, &run.agent).await,
-            context: k
-                .before_turn(&run.owner, run.id, "", false)
-                .await
-                .unwrap_or_default(),
             tools: self.tools(run, &agent).await,
-            chat: None,
+        };
+        let Ok(mut turn) = self.turns.begin(run, asked).await else {
+            return self
+                .finish(run, End::Failed, Some(Why::AgentGone), "")
+                .await;
         };
         let limit = Duration::from_secs(k.settings.run_secs);
         // A chat with the agent stops the run: its request to the runtime
@@ -695,11 +672,12 @@ impl Scheduler {
         tokio::pin!(made_way);
         made_way.as_mut().enable();
         let ran = tokio::select! {
-            r = tokio::time::timeout(limit, self.runtime.run(&req)) => Some(r),
+            r = tokio::time::timeout(limit, turn.text()) => Some(r),
             () = &mut made_way => None,
         };
-        // After the turn, before it ends: the features' hooks.
-        k.after_turn(&run.owner, run.id).await;
+        // After the turn, before it ends: the features' hooks, and what
+        // the reply lost, audited.
+        turn.close().await;
         let ran = match ran {
             Some(r) => r,
             None => {
@@ -722,8 +700,8 @@ impl Scheduler {
         };
         let (end, why, text) = match ran {
             Err(_) => (End::Limit, None, String::new()),
-            Ok(Err(RuntimeFailed)) => (End::Failed, Some(Why::Runtime), String::new()),
-            Ok(Ok(reply)) => {
+            Ok(Err(_)) => (End::Failed, Some(Why::Runtime), String::new()),
+            Ok(Ok(text)) => {
                 // A job's list becomes its one ask (specs/100).
                 k.close_list(run).await;
                 let id = run.id;
@@ -745,20 +723,13 @@ impl Scheduler {
                         .map(|d| super::handle::login_key(&d.feature, &d.key)),
                 };
                 match (pending, login) {
-                    (Some(ask), _) => (End::Waiting(ask), None, reply.text),
-                    (None, Some(login)) => (End::Waiting(login), None, reply.text),
-                    (None, None) => (End::Finished, None, reply.text),
+                    (Some(ask), _) => (End::Waiting(ask), None, text),
+                    (None, Some(login)) => (End::Waiting(login), None, text),
+                    (None, None) => (End::Finished, None, text),
                 }
             }
         };
-        // Its links checked as a chat's are, then what it read forgotten
-        // (specs/090 FR-001, FR-003).
-        let mut pages = crate::core::links::pages::Pages::new(
-            run.owner.clone(),
-            Some(run.agent.clone()),
-            run.id,
-        );
-        let text = k.checked_reply(&mut pages, &text).await;
+        // What it read is forgotten with it (specs/090 FR-003).
         k.reads.forget(run.id.0);
         self.finish(run, end, why, &text).await;
     }
