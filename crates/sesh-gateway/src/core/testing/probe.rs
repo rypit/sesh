@@ -587,7 +587,6 @@ pub(crate) static PROBE: Feature = Feature {
     },
     test_only: true,
     seed: Some(&SEED),
-    ..Feature::NONE
 };
 
 // -- Arguments ---------------------------------------------------------------

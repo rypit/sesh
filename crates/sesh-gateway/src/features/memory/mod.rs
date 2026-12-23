@@ -362,7 +362,6 @@ refreshes what is stale, removes what no memory stands behind.",
             when: Some(crate::core::agents::observe::nothing_shown),
             sample: r#"{"summary":{"memories":[]},"left_out":0}"#,
         }],
-        ..Offers::NONE
     },
     keeps: Keeps {
         schema: Schema {

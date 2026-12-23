@@ -657,7 +657,6 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
                 sample: r#"{"url":"https://example.org/","title":"","text":"","elements":[]}"#,
             },
         ],
-        ..Offers::NONE
     },
     reaches: Reaches {
         credentials: &[Credential {

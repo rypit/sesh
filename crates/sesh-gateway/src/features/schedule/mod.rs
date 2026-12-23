@@ -455,7 +455,6 @@ result notifications a day, and whether results notify.",
             when: Some(crate::core::agents::observe::nothing_shown),
             sample: r#"{"summary":{"schedules":[]},"left_out":0}"#,
         }],
-        ..Offers::NONE
     },
     reaches: Reaches {
         outside: &[watch::PAGES],

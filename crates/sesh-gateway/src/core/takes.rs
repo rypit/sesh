@@ -707,12 +707,11 @@ mod tests {
         })
         .await;
         assert_eq!(refused, (true, true, true, true, true));
-        assert_eq!(
+        assert!(
             asking(&w, &PLAIN, Some(1), |cx| Box::pin(async move {
                 cx.run.is_some()
             }))
-            .await,
-            true
+            .await
         );
     }
 
