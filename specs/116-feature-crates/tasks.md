@@ -54,10 +54,10 @@ move that makes them pass. Every story needs both.
 
 ### The move
 
-- [ ] T007 Run the script on the branch (research R2): the `git mv`s of `crates/sesh-gateway/src/core`, each `crates/sesh-gateway/src/features/<id>`, `src/features/mod.rs`, the assets, `examples/card-gallery.rs` and `tests/browser_chrome.rs` to their new places, and the path rewrites in the moved Rust files; then `cargo fmt --all`
-- [ ] T008 Write the manifests: the root `Cargo.toml` (members `crates/features/*`, `crates/sesh-features`, `crates/sesh-gateway-core`; one `[workspace.dependencies]` line for each new crate), `crates/sesh-gateway-core/Cargo.toml` (with `[features] testing = []`), each `crates/features/<id>/Cargo.toml` (contracts/feature-crate.md), `crates/sesh-features/Cargo.toml`, `crates/sesh-gateway/Cargo.toml` (data-model.md "The crates"); update `Cargo.lock` for the new members only
-- [ ] T009 Make the program build: `crates/sesh-gateway/src/lib.rs` names only `forward` and `proxy`; `main.rs` and `proxy.rs` name `sesh_gateway_core::…` and `sesh_features`; `#![forbid(unsafe_code)]` opens `crates/sesh-gateway-core/src/lib.rs`, `crates/sesh-features/src/lib.rs` and each `crates/features/<id>/src/lib.rs`; the paths of files built in (`core/cards/map.rs`, `core/cards/model/icon.rs`, `features/files/make/font.rs`) follow the assets; `cargo build --locked --workspace` passes
-- [ ] T010 Prune each new manifest to what its crate's code names, with `RUSTFLAGS=-Wunused_crate_dependencies cargo check --workspace` read once (research R6); what only a crate's tests name goes under `[dev-dependencies]`
+- [X] T007 Run the script on the branch (research R2): the `git mv`s of `crates/sesh-gateway/src/core`, each `crates/sesh-gateway/src/features/<id>`, `src/features/mod.rs`, the assets, `examples/card-gallery.rs` and `tests/browser_chrome.rs` to their new places, and the path rewrites in the moved Rust files; then `cargo fmt --all`
+- [X] T008 Write the manifests: the root `Cargo.toml` (members `crates/features/*`, `crates/sesh-features`, `crates/sesh-gateway-core`; one `[workspace.dependencies]` line for each new crate), `crates/sesh-gateway-core/Cargo.toml` (with `[features] testing = []`), each `crates/features/<id>/Cargo.toml` (contracts/feature-crate.md), `crates/sesh-features/Cargo.toml`, `crates/sesh-gateway/Cargo.toml` (data-model.md "The crates"); update `Cargo.lock` for the new members only
+- [X] T009 Make the program build: `crates/sesh-gateway/src/lib.rs` names only `forward` and `proxy`; `main.rs` and `proxy.rs` name `sesh_gateway_core::…` and `sesh_features`; `#![forbid(unsafe_code)]` opens `crates/sesh-gateway-core/src/lib.rs`, `crates/sesh-features/src/lib.rs` and each `crates/features/<id>/src/lib.rs`; the paths of files built in (`core/cards/map.rs`, `core/cards/model/icon.rs`, `features/files/make/font.rs`) follow the assets; `cargo build --locked --workspace` passes
+- [X] T010 Prune each new manifest to what its crate's code names, with `RUSTFLAGS=-Wunused_crate_dependencies cargo check --workspace` read once (research R6); what only a crate's tests name goes under `[dev-dependencies]`
 
 **Checkpoint**: the programs build from the new crates; T003 and T005 pass; the tests do not build yet
 
@@ -83,7 +83,7 @@ move that makes them pass. Every story needs both.
 
 **Independent Test**: the three `diff`s of quickstart.md print nothing; the images build
 
-- [ ] T014 [US2] Compare `sesh-gateway features`, `sesh-gateway schema` and the schema with the test features against T001's files: 0 bytes differ (FR-017, SC-002)
+- [X] T014 [US2] Compare `sesh-gateway features`, `sesh-gateway schema` and the schema with the test features against T001's files: 0 bytes differ (FR-017, SC-002)
 - [ ] T015 [US2] Give the image's build every member's manifest: a manifests stage and placeholders beside every `Cargo.toml` in `deploy/sesh.Dockerfile` (research R9), the cargo command unchanged so `scripts/ci-binaries.sh` still reads it; `make images IMAGES="gateway stub"` builds and `docker run --rm sesh-gateway:dev features` prints T001's `features.main.json`
 - [ ] T016 [US2] Check the move was a move where the runs group works: `git diff -M main -- crates/sesh-gateway-core/src/runs crates/sesh-gateway-core/src/relay crates/sesh-gateway-core/src/agents` shows only renamed files whose changed lines are rewritten paths, reformatted imports and (from story 3) tests taken out (FR-020); record the summary for the pull request
 

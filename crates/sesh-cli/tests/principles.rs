@@ -2949,7 +2949,10 @@ fn a_feature_is_built_from_the_core_alone() {
     // feature for its declaration, never the list or the program.
     let ms = manifests();
     let features = ms.iter().filter(|(d, _)| d.starts_with("features/"));
-    assert!(features.count() >= 20, "no feature crate under crates/features");
+    assert!(
+        features.count() >= 20,
+        "no feature crate under crates/features"
+    );
     assert_eq!(feature_crate_breaks(&ms), Vec::<String>::new());
 
     let planted = planted_manifests(&[
@@ -3013,7 +3016,9 @@ fn test_kit_breaks(ms: &Manifests) -> Vec<String> {
         for section in ["dependencies", "build-dependencies"] {
             for (name, features) in deps_of(m, section) {
                 if has_kit(&name) && features.iter().any(|f| f == TEST_KIT) {
-                    out.push(format!("{dir} switches {name}'s {TEST_KIT} on under [{section}]"));
+                    out.push(format!(
+                        "{dir} switches {name}'s {TEST_KIT} on under [{section}]"
+                    ));
                 }
             }
         }
@@ -3034,7 +3039,9 @@ fn test_kit_breaks(ms: &Manifests) -> Vec<String> {
         }
         // A feature's own switch passes the core's on, and nothing else
         // of sesh's.
-        if package_of(m).starts_with(FEATURE_CRATES) && own.is_some_and(|f| f.contains_key(TEST_KIT)) {
+        if package_of(m).starts_with(FEATURE_CRATES)
+            && own.is_some_and(|f| f.contains_key(TEST_KIT))
+        {
             let on = list(TEST_KIT);
             if on != [format!("{CORE_CRATE}/{TEST_KIT}").as_str()] {
                 out.push(format!("{dir}'s {TEST_KIT} turns {on:?} on"));
@@ -3188,7 +3195,9 @@ fn listing_breaks(
             .and_then(|l| l.get("path"))
             .and_then(|p| p.as_str());
         if path != Some(&format!("crates/features/{id}")) {
-            out.push(format!("the workspace has no line for crates/features/{id}"));
+            out.push(format!(
+                "the workspace has no line for crates/features/{id}"
+            ));
         }
     }
     for name in &in_workspace {
@@ -3217,7 +3226,9 @@ fn listing_breaks(
     }
     for name in &listed {
         if !want.contains(name) {
-            out.push(format!("{LIST_CRATE} is built from {name}, which has no folder"));
+            out.push(format!(
+                "{LIST_CRATE} is built from {name}, which has no folder"
+            ));
         }
     }
     out
@@ -3238,13 +3249,22 @@ fn the_folders_the_workspace_and_the_list_name_the_same_features() {
     let lib_of = |dir: &str| std::fs::read_to_string(root.join(dir).join("src/lib.rs")).ok();
     let list = lib_of(LIST_CRATE).unwrap_or_default();
     assert_eq!(
-        listing_breaks(&folders, &workspace, &manifests(), before_tests(&list), &lib_of),
+        listing_breaks(
+            &folders,
+            &workspace,
+            &manifests(),
+            before_tests(&list),
+            &lib_of
+        ),
         Vec::<String>::new()
     );
 
     let planted = planted_manifests(&[
         ("features/news", "[package]\nname = \"sesh-feature-news\"\n"),
-        ("features/google_mail", "[package]\nname = \"sesh-feature-mail\"\n"),
+        (
+            "features/google_mail",
+            "[package]\nname = \"sesh-feature-mail\"\n",
+        ),
         (
             "sesh-features",
             "[package]\nname = \"sesh-features\"\n[dependencies]\nsesh-feature-news.workspace = true\n\
@@ -3354,7 +3374,12 @@ fn the_checks_read_every_file_of_the_gateway() {
         read.sort();
         let want: Vec<String> = all.iter().filter(|f| !test_code(f)).cloned().collect();
         assert_eq!(read, want, "{what}");
-        for must in ["core/lib.rs", "features/lib.rs", "main.rs", "core/kernel/mod.rs"] {
+        for must in [
+            "core/lib.rs",
+            "features/lib.rs",
+            "main.rs",
+            "core/kernel/mod.rs",
+        ] {
             assert!(read.iter().any(|f| f == must), "{what} reads no {must}");
         }
         for id in folders_of(&crates_dir().join("features")) {
