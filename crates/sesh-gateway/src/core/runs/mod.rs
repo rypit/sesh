@@ -848,8 +848,6 @@ impl Kernel {
     }
 }
 
-/// `end` under another name, for the kernel's methods above.
-
 /// Whether a later run about the same schedule as `first` has started
 /// (other than `except`).
 pub(in crate::core) async fn later_run(

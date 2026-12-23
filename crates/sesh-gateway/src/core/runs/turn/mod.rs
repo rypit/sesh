@@ -338,10 +338,7 @@ impl Turn {
     pub async fn text(&mut self) -> Result<String, Failed> {
         self.ask().await?;
         let mut said = String::new();
-        loop {
-            let Some(heard) = self.heard.as_mut() else {
-                break;
-            };
+        while let Some(heard) = self.heard.as_mut() {
             match heard.next().await {
                 Some(Ok(Event::Chunk(v))) => {
                     said.push_str(reply::answer(&v).unwrap_or(""));

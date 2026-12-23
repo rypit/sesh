@@ -180,10 +180,10 @@ place.
 
 ## Phase 9: Polish & Cross-Cutting
 
-- [ ] T034 [P] `AGENTS.md`: the core's paragraph (the turn, the ending, what the relay and the scheduler keep) and the hard rule on a reply's links; the module comments of `core/relay/mod.rs`, `core/runs/scheduler.rs`, `core/runs/mod.rs`, `core/runs/handed.rs`, `core/seams/runtime/mod.rs` say what each now does (FR-018)
-- [ ] T035 [P] `docs/architecture/solutions-architecture.md`: where it says what the relay or the scheduler does in a turn, say the turn; the diagram only if it shows these parts (`diagram.jsx` and `docs/architecture.svg` stay identical)
-- [ ] T036 `make check`; fix what it finds; quote its result
-- [ ] T037 Walk quickstart.md's steps 1 to 5 and note each result; count the lines of `core/relay/mod.rs` and `core/runs/scheduler.rs` before their tests against T001 (SC-007)
+- [x] T034 [P] `AGENTS.md`: the core's paragraph (the turn, the ending, what the relay and the scheduler keep) and the hard rule on a reply's links; the module comments of `core/relay/mod.rs`, `core/runs/scheduler.rs`, `core/runs/mod.rs`, `core/runs/handed.rs`, `core/seams/runtime/mod.rs` say what each now does (FR-018)
+- [x] T035 [P] `docs/architecture/solutions-architecture.md`: where it says what the relay or the scheduler does in a turn, say the turn; the diagram only if it shows these parts (`diagram.jsx` and `docs/architecture.svg` stay identical)
+- [x] T036 `make check`; fix what it finds; quote its result
+- [x] T037 Walk quickstart.md's steps 1 to 5 and note each result; count the lines of `core/relay/mod.rs` and `core/runs/scheduler.rs` before their tests against T001 (SC-007)
 - [ ] T038 Open the pull request into main with "Choices for the owner" (the spec's Clarifications) and what behaviour differs; wait for CI (`ci-ok`: every stack group, `eval_stack` and `eval_failing_stack` among them); fix in one push what a group finds
 
 ---
