@@ -107,8 +107,9 @@ finding as an issue labelled
 [`vulnhunter`](https://github.com/rypit/sesh/issues?q=label%3Avulnhunter).
 The badges up top count the open ones and give the day the last scan
 passed.
-When the fix is small it also opens a pull request, which merges only
-once the maintainer approves it and every check passes (ADR 0075). To run
+It tries a fix for each: a small one opens a pull request, which merges
+only once the maintainer approves it and every check passes, and where
+none opens the issue says why (ADR 0075). To run
 the same scan in Claude Code, use the `vulnhunter` skill in
 `.claude/skills/`. sesh's threat model is
 [#162](https://github.com/rypit/sesh/issues/162). To report a

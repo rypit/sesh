@@ -38,6 +38,8 @@ Once, in github.com/rypit/sesh:
    for what it needs.
 3. **The labels.** Issues → Labels: `vulnhunter` (findings) and
    `security-autofix` (fix pull requests). `security` exists already.
+   `autofix-declined` (a finding whose fix is left for a person) is made
+   by the workflow the first time it is needed.
 4. **Private reports.** Settings → Advanced Security (called Code
    security on some accounts) → Private vulnerability reporting → Enable.
    `SECURITY.md` sends reporters there; until it is on, the link shows
@@ -54,7 +56,10 @@ gives it.
 
 Every Monday, and when you run it by hand (Actions → vulnhunter → Run
 workflow), a run files each new finding as a public issue labelled
-`security` and `vulnhunter` and opens a pull request for each small fix.
+`security` and `vulnhunter` and tries a fix for each: a pull request
+opens when the fix is small, and a comment on the issue says why when
+none does. Take `autofix-declined` off an issue to have the next run try
+its fix again.
 
 To merge a fix: read its diff, then approve the pull request. It merges
 once every check has passed on the commit you approved. A push after your

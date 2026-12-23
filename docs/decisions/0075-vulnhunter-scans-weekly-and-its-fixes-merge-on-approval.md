@@ -42,8 +42,9 @@ the hole open, so a person decides each merge.
    no one else's text is read, since anyone can open an issue); `scan`
    runs `/vulnhunt` read-only with Anthropic's Claude Code Action and
    writes `findings.json`; `file` opens an issue per new finding; `fix`
-   tries each small one (three a week at most); `pr` pushes each fix that
-   passes and opens its pull request. `file`, `fix` and `pr` don't run
+   tries a fix for each (decision 14); `pr` pushes each fix that
+   passes and opens its pull request; `tell` says on an issue why its
+   fix opened none. `file`, `fix`, `pr` and `tell` don't run
    when publishing is off (decision 8).
 3. **Claude never runs beside a token that writes.** `scan` and `fix`
    have `contents: read` only, keep no git credential, and give Claude
@@ -151,6 +152,27 @@ the hole open, so a person decides each merge.
    what Claude wrote, beside an identity token, and a toolchain file
    there would be Claude's to name.
 
+14. **Every finding gets a fix tried, and its issue says what came of
+   it.** A run tried three small fixes at most and nothing after: the
+   run of 2026-12-21 filed nine findings, each issue saying a fix was
+   coming, and six never got one until the owner asked where they were
+   (#251 to #256). `fix` now tries each finding the run files, whatever
+   size the scan judged its fix, and each finding found again whose
+   issue is open with no fix yet, those first: ten a run at most, the
+   most it files, three at a time. A finding found again is tried only
+   on this workflow's own issue and its own marker: never an issue the
+   owner opened, which may wait on his decision, and never on the
+   model's word that two are the same. What may be pushed is unchanged
+   (decision 5), so a fix that can't be made small opens nothing. Then
+   `tell`, a job that runs no model and whose token writes issues and
+   nothing else, comments on the issue: Claude's reason for changing
+   nothing, or why the patch was refused, shown cut and made safe as a
+   finding's text is; and labels it `autofix-declined`, which keeps
+   later runs from trying again until the owner takes the label off. A
+   try that didn't finish is said too, with no label, and tried again by
+   the next run. An issue past a run's most says the next run tries it;
+   none says a fix is coming that isn't.
+
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
 `a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested`,
@@ -168,6 +190,9 @@ name reaches any other manual run if any of this is undone; `make vulnhunter-che
 - In a dry run, anyone can see that a scan ran and how many findings it
   had, not what they are. Only someone with the results key can read
   them, so the key is kept outside GitHub too (a password manager).
+- A run with many findings is as many Opus sessions more, one a fix,
+  on the same plan or workspace; a finding whose fix needs a decision
+  costs one session, once, before it is left for a person.
 - Each run is a long Opus session, with Sonnet helpers, billed to the
   workspace of the federation rule's service account (or of
   `ANTHROPIC_API_KEY` until a rule is set), or counted against the
