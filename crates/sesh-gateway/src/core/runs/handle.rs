@@ -124,15 +124,16 @@ impl Cx<'_> {
             Background::Job => SourceKind::Job,
         };
         let (k, f) = (source_kind.as_str(), self.feature().id);
-        let n = self
-            .rows
-            .execute(
-                "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $4, \
-                 effects = '[]'::jsonb WHERE source_kind = $1 AND source = $2 AND feature = $3 \
-                 AND state IN ('queued', 'running')",
-                &[&k, &id, &f, &self.now],
-            )
-            .await?;
+        let n = super::ending::cancel_of(
+            &self.kernel().reads,
+            &self.rows,
+            source_kind,
+            id,
+            f,
+            self.now,
+        )
+        .await?
+        .len() as u64;
         let asks = self
             .rows
             .query(

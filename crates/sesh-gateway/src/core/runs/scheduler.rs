@@ -693,7 +693,6 @@ impl Scheduler {
                     .await
                     .ok()
                     .flatten();
-                k.reads.forget(run.id.0);
                 let end = pending.map_or(End::MadeWay, End::Waiting);
                 return self.finish(run, end, None, "").await;
             }
@@ -729,8 +728,6 @@ impl Scheduler {
                 }
             }
         };
-        // What it read is forgotten with it (specs/090 FR-003).
-        k.reads.forget(run.id.0);
         self.finish(run, end, why, &text).await;
     }
 
@@ -739,14 +736,14 @@ impl Scheduler {
     /// effects) or its effects dropped.
     async fn finish(&self, run: &Run, end: End, why: Option<Why>, reply: &str) {
         let k = &self.kernel;
-        let now = k.now();
+        let (reads, now) = (k.reads.clone(), k.now());
         let (id, e) = (run.id, end.clone());
         // A job's status covers every run of it; any other run's, its own.
         let job = (run.source_kind == SourceKind::Job).then(|| run.source.clone());
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
-                    let moved = super::end(&rows, id, &e, why, now).await?;
+                    let moved = super::ending::end(&reads, &rows, id, &e, why, now).await?;
                     let record = match job {
                         Some(g) => entries_of(&rows, SourceKind::Job, &g, None).await?,
                         None => entries(&rows, id).await?,

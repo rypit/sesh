@@ -13,6 +13,7 @@
 //!   ([`status`]), never from the agent's reply.
 //! - Posting a background run's result is the core's ([`post`]).
 
+pub(in crate::core) mod ending;
 pub mod handed;
 pub mod handle;
 pub mod post;
@@ -296,29 +297,6 @@ pub(in crate::core) async fn busy_background(rows: &Rows<'_>, agent: &str) -> Re
         .is_some())
 }
 
-/// Ends a run in progress (or queued): a compare-and-set, so a run that
-/// was cancelled meanwhile keeps its end. True if it moved.
-pub(in crate::core) async fn end(
-    rows: &Rows<'_>,
-    run: RunId,
-    end: &End,
-    why: Option<Why>,
-    now: i64,
-) -> Result<bool, Error> {
-    let waiting = match end {
-        End::Waiting(a) => Some(a.as_str()),
-        _ => None,
-    };
-    Ok(rows
-        .execute(
-            "UPDATE runs SET state = 'ended', end_state = $2, waiting_on = $3, why = $4, \
-             ended_at = $5 WHERE id = $1 AND state IN ('queued', 'running')",
-            &[&run.0, &end.as_str(), &waiting, &why.map(Why::as_str), &now],
-        )
-        .await?
-        == 1)
-}
-
 // ---------------------------------------------------------------------------
 // The record
 
@@ -591,9 +569,7 @@ impl Kernel {
     /// asks is still unanswered, failed if the reply failed. Its
     /// deliveries stay for the relay; nothing is posted.
     pub async fn end_chat(&self, owner: &Owner, run: RunId, failed: bool) -> Result<End, Error> {
-        // What the run read goes with it (specs/090 FR-003).
-        self.reads.forget(run.0);
-        let now = self.now();
+        let (reads, now) = (self.reads.clone(), self.now());
         self.in_tx(owner, |rows| {
             Box::pin(async move {
                 let end = match (failed, pending_ask(&rows, run).await?) {
@@ -601,7 +577,8 @@ impl Kernel {
                     (false, Some(ask)) => End::Waiting(ask),
                     (false, None) => End::Finished,
                 };
-                end_run(&rows, run, &end, None, now).await?;
+                // What the run read goes with it (specs/090 FR-003).
+                ending::end(&reads, &rows, run, &end, None, now).await?;
                 Ok(end)
             })
         })
@@ -613,11 +590,11 @@ impl Kernel {
     /// asks are withdrawn, and no run follows it. False if there was
     /// nothing to cancel.
     pub async fn cancel_run(&self, owner: &Owner, run: RunId) -> Result<bool, Error> {
-        let now = self.now();
+        let (reads, now) = (self.reads.clone(), self.now());
         let moved = self
             .in_tx(owner, |rows| {
                 Box::pin(async move {
-                    if !end_run(&rows, run, &End::Cancelled, None, now).await? {
+                    if !ending::end(&reads, &rows, run, &End::Cancelled, None, now).await? {
                         return Ok(false);
                     }
                     let pending = rows
@@ -835,22 +812,7 @@ impl Kernel {
         background_only: bool,
         agent: Option<&str>,
     ) -> Result<Vec<Run>, Error> {
-        let now = self.now();
-        let mut conn = self.pool.sweep().await?;
-        let tx = conn.begin(Scope::all_owners()).await?;
-        let cut: Vec<Run> = tx
-            .rows()
-            .all(
-                &format!(
-                    "UPDATE runs SET state = 'ended', end_state = 'failed', why = 'interrupted', \
-                     ended_at = $1 WHERE state = 'running' AND (NOT $2 OR started_by <> 'chat') \
-                     AND ($3::text IS NULL OR agent::text = $3::text) RETURNING {RUN_COLS}"
-                ),
-                &[&now, &background_only, &agent],
-            )
-            .await?;
-        tx.commit().await?;
-        Ok(cut)
+        ending::cut_off(self, background_only, agent).await
     }
 
     /// Housekeeping: deletes ended runs older than the setting, with their
@@ -883,7 +845,6 @@ impl Kernel {
 }
 
 /// `end` under another name, for the kernel's methods above.
-use self::end as end_run;
 
 /// Whether a later run about the same schedule as `first` has started
 /// (other than `except`).

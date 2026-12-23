@@ -133,11 +133,11 @@ them; the reply comes back checked.
 
 ### Tests for User Story 4
 
-- [ ] T027 [US4] In `core/runs/ending.rs`'s tests (or `core/runs/tests.rs` where a scheduler is needed): for each ending (finished, waiting, failed, limit, made way, `Kernel::cancel_run`, `Cx::cancel_runs` through the probe, cut off by `recover_runs`) a run notes an address as read, ends that way, and the address no longer counts as read for it. The cancelled, the source's cancelled and the cut-off ones fail today
+- [x] T027 [US4] In `core/runs/ending.rs`'s tests (or `core/runs/tests.rs` where a scheduler is needed): for each ending (finished, waiting, failed, limit, made way, `Kernel::cancel_run`, `Cx::cancel_runs` through the probe, cut off by `recover_runs`) a run notes an address as read, ends that way, and the address no longer counts as read for it. The cancelled, the source's cancelled and the cut-off ones fail today
 
 ### Implementation for User Story 4
 
-- [ ] T028 [US4] `core/runs/ending.rs`: `end`, `cut_off`, `cancel_of` (contracts/turn.md, the ending), each forgetting the reads of the runs it moved; `core/runs/mod.rs`'s `end`, `end_chat`, `cancel_run`, `recover_runs`, the scheduler's `finish` and both `reads.forget` calls, `core/runs/handle.rs`'s `cancel_runs` and the turn's `end` and guard go through it (T027 passes)
+- [x] T028 [US4] `core/runs/ending.rs`: `end`, `cut_off`, `cancel_of` (contracts/turn.md, the ending), each forgetting the reads of the runs it moved; `core/runs/mod.rs`'s `end`, `end_chat`, `cancel_run`, `recover_runs`, the scheduler's `finish` and both `reads.forget` calls, `core/runs/handle.rs`'s `cancel_runs` and the turn's `end` and guard go through it (T027 passes)
 
 **Checkpoint**: every ending forgets.
 

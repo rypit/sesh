@@ -217,10 +217,12 @@ pub(crate) fn key(raw: &str) -> Option<String> {
     Some(clean::clean(u).url.as_str().to_string())
 }
 
-/// Each run's read addresses, in memory only (FR-003).
-#[derive(Default)]
+/// Each run's read addresses, in memory only (FR-003). A clone is the
+/// same record: a run's ending holds one where it can't borrow the
+/// kernel's (`runs::ending`).
+#[derive(Clone, Default)]
 pub struct Reads {
-    inner: Mutex<ReadsIn>,
+    inner: std::sync::Arc<Mutex<ReadsIn>>,
 }
 
 #[derive(Default)]
