@@ -347,7 +347,7 @@ const CLIENT_MODULES: &[&str] = &[
     "core/seams/model.rs",
     "core/seams/ntfy.rs",
     "core/seams/webui.rs",
-    "core/seams/runtime.rs",
+    "core/seams/runtime/mod.rs",
     "core/seams/executor.rs",
     // specs/106: the converter, sesh's own like the executor.
     "core/seams/converter.rs",

@@ -1,5 +1,6 @@
-//! The plain reply (specs/018 research.md R1, ADR 0025; specs/037): what the chat
-//! relay lets through from an agent runtime to Open WebUI.
+//! The plain reply (specs/018 research.md R1, ADR 0025; specs/037;
+//! specs/114): what the gateway keeps of an agent runtime's reply,
+//! for Open WebUI or for itself.
 //!
 //! Open WebUI acts on much more than a reply's text: events (embeds,
 //! files, sources, notifications, status, message rewrites), a model

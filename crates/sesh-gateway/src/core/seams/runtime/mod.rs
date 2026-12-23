@@ -3,13 +3,15 @@
 //! forwards a chat's request through it ([`Runtimes::chat`]); the
 //! scheduler asks it for a background run ([`Runtime`]), with the
 //! runtime's own API key, and keeps only the plain reply, reduced by the
-//! same rules as a chat's ([`crate::core::relay::reply`]).
+//! same rules as a chat's ([`reply`]).
+
+pub mod events;
+pub mod reply;
 
 use super::keys::Keys;
 use crate::core::cx::RunId;
-use crate::core::relay::Events;
-use crate::core::relay::reply;
 use crate::core::runs::scheduler::{Reply, RunRequest, Runtime, RuntimeFailed};
+use events::Events;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
