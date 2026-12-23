@@ -566,18 +566,29 @@ fn bares(d: &[char], from: usize, to: usize) -> Vec<Found> {
 }
 
 /// A bare address's end without its trailing punctuation, as GFM
-/// autolinks it: what's trimmed can carry nothing.
+/// autolinks it: what's trimmed can carry nothing. The brackets are
+/// counted once and the count kept as closing ones are dropped (an
+/// opening one never is), so a run costs its length and not its square.
 fn trim(d: &[char], s: usize, mut e: usize) -> usize {
+    let round = count(d, s, e, '(');
+    let square = count(d, s, e, '[');
+    let mut round_closed = count(d, s, e, ')');
+    let mut square_closed = count(d, s, e, ']');
     while e > s {
         let c = d[e - 1];
         let drop = match c {
             '?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' | '"' => true,
-            ')' => count(d, s, e, '(') < count(d, s, e, ')'),
-            ']' => count(d, s, e, '[') < count(d, s, e, ']'),
+            ')' => round < round_closed,
+            ']' => square < square_closed,
             _ => false,
         };
         if !drop {
             break;
+        }
+        match c {
+            ')' => round_closed -= 1,
+            ']' => square_closed -= 1,
+            _ => {}
         }
         e -= 1;
     }
@@ -835,5 +846,48 @@ mod tests {
         }
         let r = read("<a href=\"https://e.example/?a=1&amp;b=2\">");
         assert!(r.iter().any(|x| x == "https://e.example/?a=1&b=2"), "{r:?}");
+    }
+
+    #[test]
+    fn a_closing_bracket_is_trimmed_only_past_its_opening_ones() {
+        // What `trim` drops, by its counts kept as it goes (#252): a
+        // closing bracket with no opening one before it in the address,
+        // and the punctuation after it.
+        for (text, want) in [
+            ("see https://a.example/x_(y) now", "https://a.example/x_(y)"),
+            (
+                "(see https://a.example/x_(y)) now",
+                "https://a.example/x_(y)",
+            ),
+            ("(https://a.example/x).", "https://a.example/x"),
+            ("https://a.example/x))]].", "https://a.example/x"),
+            ("https://a.example/[a]_(b)]).", "https://a.example/[a]_(b)"),
+            ("https://a.example/((x)))", "https://a.example/((x))"),
+            ("https://a.example/(x", "https://a.example/(x"),
+        ] {
+            assert_eq!(values(text), [want], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_run_of_closing_brackets_takes_linear_time() {
+        // CWE-407 (#252): a megabyte of `)` after an address, as a page
+        // or a mail a tool returned might hold, cost a count of the whole
+        // run for each one dropped: minutes on a gateway worker. It
+        // costs one count now. The limit is generous so a slow machine
+        // never fails it.
+        let run = 1 << 20;
+        for close in [')', ']'] {
+            let text = format!("https://a.example/x{}", close.to_string().repeat(run));
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send((values(&text), read(&text)));
+            });
+            let (found, read) = rx
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("took too long: work that should be linear in the input");
+            assert_eq!(found, ["https://a.example/x"]);
+            assert!(read.iter().any(|x| x == "https://a.example/x"));
+        }
     }
 }
