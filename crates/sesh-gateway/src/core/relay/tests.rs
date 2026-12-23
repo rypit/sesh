@@ -930,3 +930,180 @@ async fn a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_pa
         assert!(!w.kernel.reads.seen(1000, "https://read.example/a"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// A chat's notices (specs/111)
+
+/// The notices' heading, as `contracts/chat-request.md` has it.
+const NOTICES: &str = "Notices from the gateway:";
+
+/// The gateway's blocks of a request: every system message before the
+/// chat app's first message.
+fn gateway_blocks(body: &Value) -> Vec<String> {
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take_while(|m| m["content"] != "You are Robin, says the chat app.")
+        .map(|m| {
+            assert_eq!(m["role"], "system", "{m}");
+            m["content"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
+/// A chat with `agent` as `account`, as `send` is for a1.
+async fn send_to(base: &str, agent: &str, account: &str, body: Value) -> (u16, String) {
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let resp = http
+        .post(format!("{base}/agent/{agent}/v1/chat/completions"))
+        .bearer_auth("runtime-key")
+        .header(USER_HEADER, jwt(account, SECRET, START + 300, "HS256"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    (resp.status().as_u16(), resp.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn a_chat_tells_its_agent_what_came_of_an_ask_once_before_what_the_chat_app_sent() {
+    // specs/111 User Story 1; FR-001 to FR-004, FR-007, FR-008.
+    use crate::core::kernel::Answer;
+    use crate::core::testing::world::B1;
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "probe",
+            "add",
+            json!({"text": "milk"}),
+        )
+        .await
+        .unwrap();
+    let ana = Owner("ana".into());
+    // Two asks of a1's: the first declined, the second approved and done.
+    let mut asks = vec![];
+    for (action, args) in [
+        ("remove", json!({"text": "milk"})),
+        ("send", json!({"url": "https://shop.example/", "text": "t"})),
+    ] {
+        let o = w
+            .kernel
+            .act(&w.agent("a1", 1), "probe", action, args)
+            .await
+            .unwrap();
+        asks.push(o.result["ask"].as_str().unwrap().to_string());
+    }
+    w.kernel.answer(&asks[0], &ana, Answer::No).await.unwrap();
+    w.kernel.answer(&asks[1], &ana, Answer::Yes).await.unwrap();
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    // A chat that is refused takes nothing, and another person's chat
+    // with their own agent hears nothing of it.
+    assert_eq!(
+        send(&base, Some("webui-ben"), None, chat_body()).await.0,
+        403
+    );
+    let (s, out) = send_to(&base, B1, "webui-ben", chat_body()).await;
+    assert_eq!(s, 200, "{out}");
+    let bens = gateway_blocks(&seen.lock().unwrap().bodies[0]);
+    assert!(bens.iter().all(|b| !b.contains(NOTICES)), "{bens:?}");
+    // The owner's next message: the agent is told first, in the
+    // gateway's words, oldest first.
+    let (s, out) = send(&base, Some("webui-ana"), Some("c1"), chat_body()).await;
+    assert_eq!(s, 200, "{out}");
+    let blocks = gateway_blocks(&seen.lock().unwrap().bodies[1]);
+    let told = format!(
+        "{NOTICES}\n- Your owner declined probe.remove; don't retry it.\n\
+         - Your owner approved probe.send, and it was done."
+    );
+    let at = blocks
+        .iter()
+        .position(|b| b.starts_with(NOTICES))
+        .unwrap_or_else(|| panic!("no message holds the gateway's notices: {blocks:?}"));
+    assert_eq!(blocks[at], told);
+    // After the gateway's other blocks, before anything the chat app sent.
+    assert!(blocks[1].starts_with(sesh_core::NOW_PREFIX), "{blocks:?}");
+    assert!(
+        blocks[2].starts_with(sesh_core::CONTEXT_HEADER),
+        "{blocks:?}"
+    );
+    assert_eq!((at, blocks.len()), (3, 4), "{blocks:?}");
+    // Once: the next message carries none, and nothing waits.
+    let (s, _) = send(&base, Some("webui-ana"), Some("c1"), chat_body()).await;
+    assert_eq!(s, 200);
+    let again = gateway_blocks(&seen.lock().unwrap().bodies[2]);
+    assert!(again.iter().all(|b| !b.contains(NOTICES)), "{again:?}");
+    assert!(w.kernel.notices(&ana, &AgentId(A1.into())).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_chat_tells_its_agent_of_an_unknown_change_and_a_session_given_back() {
+    // specs/111 User Story 2; constitution XI (the agent is told).
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    w.db.admin(&format!(
+        "INSERT INTO operations (owner, agent, run, feature, action, digest, state, started_at) \
+         VALUES ('ana', '{A1}', 1, 'probe', 'add', 'd1', 'started', {START})"
+    ))
+    .await;
+    w.kernel.recover().await.unwrap();
+    w.kernel.session_given_back(&AgentId(A1.into()), "probe");
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let (s, out) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 200, "{out}");
+    let blocks = gateway_blocks(&seen.lock().unwrap().bodies[0]);
+    assert_eq!(
+        blocks.last().map(String::as_str),
+        Some(
+            format!(
+                "{NOTICES}\n- Whether your probe.add was made is unknown: it was cut off. \
+                 Check before you try it again.\n\
+                 - Your owner took over the probe session and has given it back. \
+                 Look again before you carry on."
+            )
+            .as_str()
+        ),
+        "{blocks:?}"
+    );
+    assert_eq!(
+        blocks.iter().filter(|b| b.contains(NOTICES)).count(),
+        1,
+        "{blocks:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_with_nothing_to_tell_sends_what_it_sent_before() {
+    // specs/111 User Story 3; FR-005, SC-003: the request is the one made
+    // from the identity, the time and the context, and nothing else.
+    use crate::core::directory::Directory;
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "probe",
+            "add",
+            json!({"text": "milk"}),
+        )
+        .await
+        .unwrap();
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let (s, out) = send(&base, Some("webui-ana"), Some("c1"), chat_body()).await;
+    assert_eq!(s, 200, "{out}");
+    let got = seen.lock().unwrap().bodies[0].clone();
+    let record = w.dir_agent("a1");
+    let user = w.dir.user("ana").unwrap();
+    let identity = sesh_core::identity::block(&record, &user, sesh_core::identity::Kind::Chat);
+    let now = sesh_core::identity::now(
+        w.kernel.now().max(0) as u64,
+        w.kernel.settings.zone.as_deref(),
+    );
+    let context = got["messages"][2]["content"].as_str().unwrap().to_string();
+    assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
+    let want = forwarded_body(
+        chat_body().to_string().as_bytes(),
+        &[identity.as_str(), now.as_str(), context.as_str()],
+    )
+    .unwrap();
+    assert_eq!(got, serde_json::from_slice::<Value>(&want).unwrap());
+}
