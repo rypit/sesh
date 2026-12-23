@@ -781,6 +781,19 @@ fn after_call<'a>(
         if c.action != "pin" || outcome != "done" {
             return Ok(vec![]);
         }
+        // With an item `defer`, the hook leaves work for later, to show
+        // a hook's context wakes the worker too (specs/112 FR-013).
+        let defer = cx
+            .rows
+            .query_opt(
+                "SELECT 1 FROM probe_items WHERE text = 'defer' LIMIT 1",
+                &[],
+            )
+            .await?
+            .is_some();
+        if defer {
+            cx.later.add("mark", "from-hook").await?;
+        }
         let mut out = vec![Effect::Note(CardRef::of("items"))];
         let rogue = cx
             .rows
@@ -1242,6 +1255,12 @@ impl RunSource for Runs {
                     ],
                 )
                 .await?;
+            // A row named `later…` leaves work for later as it ends, to
+            // show a source's context wakes the worker too (specs/112
+            // FR-013).
+            if e.id.starts_with("later") {
+                cx.later.add("mark", "from-source").await?;
+            }
             Ok(if r.get::<_, bool>("post") {
                 Posting::Post
             } else {

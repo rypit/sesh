@@ -620,22 +620,8 @@ impl Kernel {
                     if !end_run(&rows, run, &End::Cancelled, None, now).await? {
                         return Ok(false);
                     }
-                    let pending = rows
-                        .query(
-                            "SELECT id FROM asks WHERE run = $1 AND state = 'pending'",
-                            &[&run.0],
-                        )
-                        .await?;
-                    for p in pending {
-                        let id: String = data::col(&p, "id")?;
-                        super::asks::close(
-                            &rows,
-                            &id,
-                            "denied",
-                            Some("its run was cancelled"),
-                            now,
-                        )
-                        .await?;
+                    for id in super::asks::waiting_of_run(&rows, run.0).await? {
+                        super::asks::deny(&rows, &id, "its run was cancelled", now).await?;
                     }
                     rows.execute(
                         "UPDATE runs SET effects = '[]'::jsonb WHERE id = $1",

@@ -373,6 +373,34 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
 }
 
 #[tokio::test]
+async fn an_ask_past_its_time_is_settled_to_the_chats_courtesy_notice() {
+    // specs/112 FR-002 (ADR 0107 d1): the courtesy notice asks the ask
+    // module whether the ask still waits, so a late ask no sweep has
+    // marked is settled to it (it read the stored word before, and kept
+    // saying "waiting").
+    let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId(A1.into());
+    let script = json!([call("probe", "remove", json!({"text": "milk"}))]).to_string();
+    let pointed = Pointed::default();
+    s.execute(&a1, None, &script, std::future::pending(), &pointed)
+        .await;
+    let ask = w.channel.last();
+    assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
+    assert!(pointed.1.lock().unwrap().is_empty(), "it still waits");
+    w.clock.set(crate::core::testing::world::START + 901);
+    let rows =
+        w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{ask}'"))
+            .await;
+    assert_eq!(rows[0].get::<_, String>("state"), "pending", "no sweep ran");
+    let pointed = Pointed::default();
+    s.execute(&a1, None, "[]", std::future::pending(), &pointed)
+        .await;
+    assert_eq!(*pointed.1.lock().unwrap(), vec![ask]);
+}
+
+#[tokio::test]
 async fn without_a_run_in_progress_nothing_runs() {
     // L-RUN-025 (an agent acts only in a run of its own in progress)
     let w = world(REG, |_| {}).await;
@@ -869,6 +897,23 @@ async fn the_status_page_says_who_waits_and_cannot_decide() {
         w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{ask}'"))
             .await;
     assert_eq!(rows[0].get::<_, String>("state"), "pending");
+    // Past its time it reads as expired, marked or not (specs/112
+    // FR-002).
+    w.clock.set(crate::core::testing::world::START + 901);
+    let page = http
+        .get(format!("{base}{path}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("probe.remove: expired"), "{page}");
+    let rows =
+        w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{ask}'"))
+            .await;
+    assert_eq!(rows[0].get::<_, String>("state"), "pending", "no sweep ran");
+    w.clock.set(crate::core::testing::world::START);
     // Without its token, with another's, or for no such ask: one answer.
     let other = "0".repeat(64);
     for wrong in [
@@ -934,6 +979,50 @@ async fn the_agent_port_takes_a_known_token_and_limits_a_flood_of_bad_ones() {
     // A removed agent's token is refused at its next request.
     w.dir.change(|a, _| a.agents.retain(|x| x.id != A1));
     assert_ne!(get("tok-a1").await, 200);
+}
+
+#[tokio::test]
+async fn a_refusal_whose_audit_row_is_lost_still_refuses_and_the_loss_is_counted() {
+    // specs/112 FR-018, FR-020 (ADR 0107 d5): a refusal's row is a record
+    // of what already happened; losing it never lets the request in, and
+    // is counted.
+    let w = world(REG, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    let app = axum::Router::new()
+        .route("/probe", axum::routing::get(|| async { "in" }))
+        .layer(axum::middleware::from_fn_with_state(
+            s.clone(),
+            auth::require_agent,
+        ));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/probe", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(
+            l,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+    });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    w.db.admin(&format!(
+        "REVOKE INSERT ON audit FROM {}",
+        crate::core::testing::ROLE
+    ))
+    .await;
+    assert_eq!(w.kernel.audit.lost(), 0);
+    let r = http.get(&base).bearer_auth("bad").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 401);
+    assert_eq!(w.kernel.audit.lost(), 1);
+    // An answer in the chat with a lapsed code: still refused.
+    let words = format!("yes [sesh answer {}]", "0".repeat(32));
+    let e = w
+        .kernel
+        .answer_in_chat(&Owner("ana".into()), &words)
+        .await
+        .expect("it carries a code")
+        .unwrap_err();
+    assert_eq!(e.status, 410);
+    assert_eq!(w.kernel.audit.lost(), 2);
 }
 
 // ---------------------------------------------------------------------------

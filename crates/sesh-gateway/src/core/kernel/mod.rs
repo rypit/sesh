@@ -36,9 +36,11 @@
 //! outcome's effects are delivered to the run, with the core's words and
 //! the agent's notices added (`core/effects`).
 
-use super::asks::{self, Ask};
+use super::asks::{self, Ask, Ending, Stands};
 use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
-use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Outcome, Owner, Refusal, RunId};
+use super::cx::{
+    Actor, AgentId, AskRef, Effect, Grant, Lost, Open, Outcome, Owner, Refusal, RunId,
+};
 use super::data::{self, Pool, Scope};
 use super::declare::{Action, Ask as AskRule, Call, Carry, Change, Check, Does, Feature, ToolIn};
 use super::directory::Directory;
@@ -57,6 +59,8 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 mod lists;
+mod stored;
+pub(in crate::core) use stored::{Settles, Stored};
 #[cfg(test)]
 mod tests;
 
@@ -467,6 +471,7 @@ impl Drop for Slot<'_> {
 }
 
 /// What the kernel keeps of an agent's call for the run's record.
+#[derive(Clone)]
 pub(in crate::core) struct Rec {
     pub run: Run,
     pub feature: &'static str,
@@ -909,8 +914,15 @@ impl Kernel {
         let mut note = None;
         if let (Actor::Agent { agent, run }, Does::Change(change)) = (actor, &a.does) {
             if let Some(check) = change.check {
-                self.check(actor, &d.owner, f, check, &args, rec.as_ref())
-                    .await?;
+                self.check(
+                    actor,
+                    &d.owner,
+                    f,
+                    check,
+                    &args,
+                    rec.as_ref().map(|r| &r.run),
+                )
+                .await?;
             }
             match self
                 .gate(agent, *run, &d.owner, f, a, change, &args, entry, rec)
@@ -981,22 +993,23 @@ impl Kernel {
             feature: f.id,
             stands: runs::Stands::of(a),
         };
-        let down = |_| stop(503, DB_DOWN, "database unavailable");
-        let mut conn = self.pool.conn().await.map_err(down)?;
-        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
         let core = Actor::Core {
             owner: owner.clone(),
         };
-        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let r = {
-            let mut cx = Cx::new(self, jf, owner, &core, tx.rows(), self.now(), added);
-            src.allows(&mut cx, run.source.clone(), call).await
-        };
-        let _ = tx.rollback().await;
+        let source = run.source.clone();
+        // Nothing it writes is kept.
+        let r = self
+            .with_cx(Open::read(jf, owner, &core), move |cx| {
+                src.allows(cx, source, call)
+            })
+            .await;
         match r {
             Ok(None) => Ok(()),
             Ok(Some(words)) => Err(stop(409, words.text(), "not this step's call")),
-            Err(_) => Err(stop(503, DB_DOWN, "the job could not be read")),
+            Err(Lost::Open(_)) => Err(stop(503, DB_DOWN, "database unavailable")),
+            Err(Lost::Code(_) | Lost::Commit(_)) => {
+                Err(stop(503, DB_DOWN, "the job could not be read"))
+            }
         }
     }
 
@@ -1152,35 +1165,32 @@ impl Kernel {
         };
         if let Some(earlier) = earlier {
             let id = earlier.id.clone();
-            match earlier.state.as_str() {
-                "pending" if earlier.expires_at > now => {
+            match earlier.stands(now) {
+                // Still waiting on the person, or its call is running.
+                Stands::Waiting | Stands::Running => {
                     tx.commit().await.map_err(unavailable)?;
                     drop(conn);
                     mark_written(rec);
                     return self.hold(owner, &name, &id, true, entry).await;
                 }
-                "pending" => {
-                    asks::close(&tx.rows(), &id, "expired", None, now)
+                // Its time ran out. Not marked yet: it is now, and this
+                // call is told; marked already (the sweep, or a call
+                // before this one): this is a new call.
+                Stands::Expired => {
+                    let marked = asks::expire(&tx.rows(), &id, now)
                         .await
                         .map_err(unavailable)?;
-                    tx.commit().await.map_err(unavailable)?;
-                    entry.call = Some(id.clone());
-                    return Err(stop(
-                        403,
-                        format!("the ask for {name} expired; making the call again asks again"),
-                        format!("ask {id} expired"),
-                    ));
+                    if marked {
+                        tx.commit().await.map_err(unavailable)?;
+                        entry.call = Some(id.clone());
+                        return Err(stop(
+                            403,
+                            format!("the ask for {name} expired; making the call again asks again"),
+                            format!("ask {id} expired"),
+                        ));
+                    }
                 }
-                "running" => {
-                    tx.commit().await.map_err(unavailable)?;
-                    drop(conn);
-                    mark_written(rec);
-                    return self.hold(owner, &name, &id, true, entry).await;
-                }
-                "done"
-                    if earlier.delivered_at.is_none()
-                        && earlier.hold_until.is_some_and(|h| h > now) =>
-                {
+                Stands::Ended(_) if earlier.collectable(now) => {
                     let won = asks::deliver(&tx.rows(), &id, now)
                         .await
                         .map_err(unavailable)?;
@@ -1193,7 +1203,7 @@ impl Kernel {
                     return Box::pin(self.gate(agent, run, owner, f, a, change, args, entry, rec))
                         .await;
                 }
-                "denied"
+                Stands::Denied
                     if earlier.decided_at.unwrap_or(earlier.created_at)
                         + self.settings.ask_ttl_secs
                         > now =>
@@ -1206,7 +1216,8 @@ impl Kernel {
                         format!("ask {id} denied"),
                     ));
                 }
-                _ => {}
+                // Collected, or its hold or its denial is over: a new call.
+                Stands::Ended(_) | Stands::Denied => {}
             }
         }
         tx.commit().await.map_err(unavailable)?;
@@ -1273,7 +1284,7 @@ impl Kernel {
             )));
         }
         let identity_again = identity.clone();
-        let ask = Ask {
+        let ask = Ask::new(asks::New {
             id: id.clone(),
             owner: owner.0.clone(),
             agent: agent.0.clone(),
@@ -1283,16 +1294,8 @@ impl Kernel {
             identity,
             created_at: now,
             expires_at: now + self.settings.ask_ttl_secs,
-            state: "pending".into(),
-            reason: None,
-            decided_at: None,
-            args: Some(args.clone()),
-            outcome: None,
-            result: None,
-            hold_until: None,
-            delivered_at: None,
-            chosen: None,
-        };
+            args: args.clone(),
+        });
         // Counted again where it is inserted, under the owner's lock: calls
         // made at once all passed the count above.
         let (pending_max, per_hour) = (self.settings.pending_max, self.settings.per_hour);
@@ -1332,7 +1335,7 @@ impl Kernel {
                     })
                     .await
                     .map_err(unavailable)?;
-                let Some(earlier) = earlier.filter(|e| e.state == "pending") else {
+                let Some(earlier) = earlier.filter(|e| e.stands(now) == Stands::Waiting) else {
                     return Err(stop(503, APPROVALS_DOWN, "approvals unavailable"));
                 };
                 mark_written(rec);
@@ -1354,14 +1357,7 @@ impl Kernel {
             let _ = self
                 .in_tx(owner, |rows| {
                     Box::pin(async move {
-                        asks::close(
-                            &rows,
-                            &close_id,
-                            "denied",
-                            Some("approval channel unavailable"),
-                            at,
-                        )
-                        .await
+                        asks::deny(&rows, &close_id, "approval channel unavailable", at).await
                     })
                 })
                 .await;
@@ -1413,38 +1409,47 @@ impl Kernel {
             let Some(ask) = ask else {
                 return Err(stop(503, APPROVALS_DOWN, "the ask is gone"));
             };
-            match ask.state.as_str() {
-                "done" | "denied" | "expired" => {
-                    let at = self.now();
-                    let deliver_id = id.to_string();
-                    let won = self
-                        .in_tx(owner, |rows| {
-                            Box::pin(async move { asks::deliver(&rows, &deliver_id, at).await })
+            let at = self.now();
+            let stands = ask.stands(at);
+            if !matches!(stands, Stands::Waiting | Stands::Running) {
+                let deliver_id = id.to_string();
+                let won = self
+                    .in_tx(owner, |rows| {
+                        Box::pin(async move {
+                            // Out of time and not marked yet: it is now.
+                            if stands == Stands::Expired {
+                                asks::expire(&rows, &deliver_id, at).await?;
+                            }
+                            asks::deliver(&rows, &deliver_id, at).await
                         })
-                        .await
-                        .map_err(|_| stop(503, APPROVALS_DOWN, "approvals unavailable"))?;
-                    if !won {
-                        return Err(stop(
-                            409,
-                            format!("the outcome of {name} was already delivered"),
-                            format!("ask {id} already delivered"),
-                        ));
-                    }
-                    return match ask.state.as_str() {
-                        "done" => self.collected(&ask, name, entry).await,
-                        "denied" => Err(stop(
-                            403,
-                            format!("{name} was denied by the person; don't retry it"),
-                            format!("ask {id} denied"),
-                        )),
-                        _ => Err(stop(
-                            403,
-                            format!("the ask for {name} expired; making the call again asks again"),
-                            format!("ask {id} expired"),
-                        )),
-                    };
+                    })
+                    .await
+                    .map_err(|_| stop(503, APPROVALS_DOWN, "approvals unavailable"))?;
+                if !won {
+                    return Err(stop(
+                        409,
+                        format!("the outcome of {name} was already delivered"),
+                        format!("ask {id} already delivered"),
+                    ));
                 }
-                _ => {}
+                if stands == Stands::Expired {
+                    self.decided.notify_waiters();
+                }
+                return match stands {
+                    Stands::Ended(_) => self.collected(&ask, name, entry).await,
+                    Stands::Denied => Err(stop(
+                        403,
+                        format!("{name} was denied by the person; don't retry it"),
+                        format!("ask {id} denied"),
+                    )),
+                    // Only expired is left: waiting and running were
+                    // ruled out above.
+                    Stands::Expired | Stands::Waiting | Stands::Running => Err(stop(
+                        403,
+                        format!("the ask for {name} expired; making the call again asks again"),
+                        format!("ask {id} expired"),
+                    )),
+                };
             }
             if tokio::time::Instant::now() >= deadline {
                 break;
@@ -1488,15 +1493,17 @@ impl Kernel {
         if self.audit.write(&row).await.is_err() {
             return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
         }
-        let why = match ask.outcome.as_deref() {
-            Some("done") => {
+        let why = match ask.outcome {
+            Some(Ending::Done) => {
                 return Ok(Pass::Answer(Outcome::result(
                     ask.result.clone().unwrap_or(Value::Null),
                 )));
             }
-            Some("refused") => "it was refused when it was to run",
-            Some("failed") => "it failed when it ran",
-            _ => "whether it was done is unknown; check before trying again",
+            Some(Ending::Refused) => "it was refused when it was to run",
+            Some(Ending::Failed) => "it failed when it ran",
+            Some(Ending::Unknown | Ending::Waiting) | None => {
+                "whether it was done is unknown; check before trying again"
+            }
         };
         Err(Stop::Recorded(refused(
             409,
@@ -1687,151 +1694,168 @@ impl Kernel {
         } else {
             None
         };
-        let mut conn = match self.pool.conn().await {
-            Ok(c) => c,
-            Err(_) => {
-                self.settle_op(owner, op, Settled::Failed, None, false)
-                    .await;
-                return Err(down());
-            }
-        };
-        let scope = Scope::owner(owner.as_str()).map_err(|_| down())?;
-        let tx = match conn.begin(scope).await {
-            Ok(t) => t,
-            Err(_) => {
-                self.settle_op(owner, op, Settled::Failed, None, false)
-                    .await;
-                return Err(down());
-            }
-        };
-        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         // The call as made, should a service ask the person to confirm it.
         let made = args.clone();
-        let r = {
-            let mut cx = Cx::new(self, f, owner, actor, tx.rows(), now, added.clone());
-            if let Some(rec) = &rec {
-                cx = cx.in_run(&rec.run);
-            }
-            cx.chosen = chosen;
-            cx.confirmed = confirmed;
-            (a.run.handler)(&mut cx, args).await
+        let asker = match actor {
+            Actor::Agent { agent, run } => Some((agent.clone(), *run)),
+            _ => None,
         };
-        // An agent's call that needs the person first is answered, not
-        // refused: the person is asked, and the call's entry waits.
-        let mut waits = false;
-        let r = match r {
-            Err(Refusal::NeedGrant) if matches!(actor, Actor::Agent { .. }) => {
-                waits = true;
-                Ok(Outcome::with(
-                    json!({"connected": false, "note": ASKED_TO_CONNECT}),
-                    vec![Effect::NeedGrant],
-                ))
-            }
-            // The operator's command is answered too, with the card's
-            // page to hand the person: only they can connect.
-            Err(Refusal::NeedGrant) if matches!(actor, Actor::Operator { .. }) => {
-                waits = true;
-                Ok(Outcome::with(
-                    json!({"connected": false, "note": NOT_CONNECTED}),
-                    vec![Effect::NeedGrant],
-                ))
-            }
-            // A service asks the person itself: the call is kept, in
-            // this transaction, and the core's card goes on the run. A
-            // repeat that is asked again is refused: one answer, one try.
-            Err(Refusal::Confirm(p)) if !repeat => match actor {
-                Actor::Agent { agent, run } => super::confirm::store(
-                    &tx.rows(),
-                    owner,
-                    agent,
-                    *run,
-                    f,
-                    a,
-                    &made,
-                    &p,
-                    now,
-                    self.settings.pending_max,
-                )
-                .await
-                .map(|id| {
-                    waits = true;
-                    Outcome::with(
-                        json!({"confirming": true, "note": ASKED_TO_CONFIRM}),
-                        vec![Effect::Confirm(id)],
-                    )
-                }),
-                _ => Err(Refusal::Confirm(p)),
-            },
-            other => other,
-        };
-        type Ran<'r> = Result<(Outcome, Option<&'r mut Rec>), (Refusal, Option<&'r mut Rec>)>;
-        let r: Ran<'_> = match (r, rec) {
-            (Ok(o), Some(rec)) => {
-                let summary = Some(runs::bounded(&o.result.to_string()));
-                let confirms = rec.confirms && !waits;
-                let word = if waits { "asked" } else { "done" };
-                // Evidence is a change's: a read's outcome keeps none.
-                rec.made = o
-                    .made
-                    .as_deref()
-                    .filter(|_| !waits && matches!(a.does, Does::Change(_)))
-                    .map(super::operations::bounded);
-                match rec.write(&tx.rows(), word, confirms, summary, now).await {
-                    Ok(()) => Ok((o, Some(rec))),
-                    Err(e) => Err((Refusal::Data(e), None)),
-                }
-            }
-            (Ok(o), None) => Ok((o, None)),
-            (Err(why), rec) => Err((why, rec)),
-        };
-        match r {
-            Ok((o, rec)) => match tx.commit().await {
-                Ok(()) => {
-                    drop(conn);
-                    // Asked to connect or confirm: nothing was made yet.
-                    let how = if waits {
-                        Settled::Failed
-                    } else {
-                        Settled::Done
-                    };
-                    let made = o.made.as_deref().filter(|_| !waits);
-                    self.settle_op(owner, op, how, made, false).await;
-                    if added.load(Ordering::SeqCst) {
-                        self.deferred_added.notify_one();
-                    }
-                    Ok(o)
-                }
-                // The handler returned and the commit failed: its rows
-                // rolled back, but a change that reaches outside may be
-                // made there, so nobody is told nothing was (specs/102
-                // FR-003). The run keeps it as unknown, in its own
-                // transaction, for the guard against making it twice.
-                Err(e) if matches!(a.does, Does::Change(_)) && reaches_outside(f) => {
-                    drop(conn);
-                    // The caller is told now: no notice later.
-                    self.settle_op(owner, op, Settled::Unknown, None, true)
-                        .await;
-                    if let Some(rec) = rec {
-                        let _ = self.write_rec(rec, "unknown", false, None).await;
-                    }
-                    Err(Failure {
-                        logged: Logged::Failed,
-                        reason: format!("{UNKNOWN_REASON}: {e}"),
-                        refused: refused(503, UNKNOWN_OUTCOME),
+        let operator = matches!(actor, Actor::Operator { .. });
+        let is_change = matches!(a.does, Does::Change(_));
+        let (whose, pending_max) = (owner.clone(), self.settings.pending_max);
+        // The call's entry is written in the handler's transaction when
+        // it went through: a copy of its record goes in, and what was
+        // written of it is left here, whatever becomes of the commit.
+        let entry = rec.as_deref().cloned();
+        let entered: Arc<std::sync::Mutex<(Option<Rec>, bool)>> = Arc::default();
+        let wrote = entered.clone();
+        let ran = self
+            .with_cx(
+                Open::kept(f, owner, actor)
+                    .in_run(rec.as_deref().map(|r| &r.run))
+                    .at(now),
+                move |cx| {
+                    Box::pin(async move {
+                        cx.chosen = chosen;
+                        cx.confirmed = confirmed;
+                        let r = (a.run.handler)(cx, args).await;
+                        // An agent's call that needs the person first is
+                        // answered, not refused: the person is asked, and
+                        // the call's entry waits.
+                        let mut waits = false;
+                        let r = match r {
+                            Err(Refusal::NeedGrant) if asker.is_some() => {
+                                waits = true;
+                                Ok(Outcome::with(
+                                    json!({"connected": false, "note": ASKED_TO_CONNECT}),
+                                    vec![Effect::NeedGrant],
+                                ))
+                            }
+                            // The operator's command is answered too, with
+                            // the card's page to hand the person: only they
+                            // can connect.
+                            Err(Refusal::NeedGrant) if operator => {
+                                waits = true;
+                                Ok(Outcome::with(
+                                    json!({"connected": false, "note": NOT_CONNECTED}),
+                                    vec![Effect::NeedGrant],
+                                ))
+                            }
+                            // A service asks the person itself: the call is
+                            // kept, in this transaction, and the core's
+                            // card goes on the run. A repeat that is asked
+                            // again is refused: one answer, one try.
+                            Err(Refusal::Confirm(p)) if !repeat => match &asker {
+                                Some((agent, run)) => super::confirm::store(
+                                    &cx.rows,
+                                    &whose,
+                                    agent,
+                                    *run,
+                                    f,
+                                    a,
+                                    &made,
+                                    &p,
+                                    now,
+                                    pending_max,
+                                )
+                                .await
+                                .map(|id| {
+                                    waits = true;
+                                    Outcome::with(
+                                        json!({"confirming": true, "note": ASKED_TO_CONFIRM}),
+                                        vec![Effect::Confirm(id)],
+                                    )
+                                }),
+                                None => Err(Refusal::Confirm(p)),
+                            },
+                            other => other,
+                        };
+                        let o = r?;
+                        if let Some(mut rec) = entry {
+                            let summary = Some(runs::bounded(&o.result.to_string()));
+                            let confirms = rec.confirms && !waits;
+                            let word = if waits { "asked" } else { "done" };
+                            // Evidence is a change's: a read's outcome
+                            // keeps none.
+                            rec.made = o
+                                .made
+                                .as_deref()
+                                .filter(|_| !waits && is_change)
+                                .map(super::operations::bounded);
+                            let written = rec.write(&cx.rows, word, confirms, summary, now).await;
+                            let mut kept = wrote.lock().unwrap_or_else(|p| p.into_inner());
+                            match written {
+                                Ok(()) => kept.0 = Some(rec),
+                                Err(e) => {
+                                    // Its entry couldn't be written: no
+                                    // other is tried for it.
+                                    kept.1 = true;
+                                    return Err(Refusal::Data(e));
+                                }
+                            }
+                        }
+                        Ok((o, waits))
                     })
-                }
-                Err(e) => Err(Failure {
-                    logged: Logged::Failed,
-                    reason: e.to_string(),
-                    refused: refused(500, "the database failed; nothing was changed"),
-                }),
-            },
-            Err((why, rec)) => {
-                let _ = tx.rollback().await;
-                drop(conn);
+                },
+            )
+            .await;
+        let (written, unentered) = {
+            let mut kept = entered.lock().unwrap_or_else(|p| p.into_inner());
+            (kept.0.take(), kept.1)
+        };
+        let rec = match (rec, written) {
+            (Some(rec), Some(written)) => {
+                rec.made = written.made;
+                rec.written = written.written;
+                Some(rec)
+            }
+            (rec, _) => rec,
+        };
+        match ran {
+            Ok((o, waits)) => {
+                // Asked to connect or confirm: nothing was made yet.
+                let how = if waits {
+                    Settled::Failed
+                } else {
+                    Settled::Done
+                };
+                let made = o.made.as_deref().filter(|_| !waits);
+                self.settle_op(owner, op, how, made, false).await;
+                Ok(o)
+            }
+            // No transaction: the handler never ran.
+            Err(Lost::Open(_)) => {
                 self.settle_op(owner, op, Settled::Failed, None, false)
                     .await;
+                Err(down())
+            }
+            // The handler returned and the commit failed: its rows
+            // rolled back, but a change that reaches outside may be
+            // made there, so nobody is told nothing was (specs/102
+            // FR-003). The run keeps it as unknown, in its own
+            // transaction, for the guard against making it twice.
+            Err(Lost::Commit(e)) if is_change && reaches_outside(f) => {
+                // The caller is told now: no notice later.
+                self.settle_op(owner, op, Settled::Unknown, None, true)
+                    .await;
                 if let Some(rec) = rec {
+                    let _ = self.write_rec(rec, "unknown", false, None).await;
+                }
+                Err(Failure {
+                    logged: Logged::Failed,
+                    reason: format!("{UNKNOWN_REASON}: {e}"),
+                    refused: refused(503, UNKNOWN_OUTCOME),
+                })
+            }
+            Err(Lost::Commit(e)) => Err(Failure {
+                logged: Logged::Failed,
+                reason: e.to_string(),
+                refused: refused(500, "the database failed; nothing was changed"),
+            }),
+            Err(Lost::Code(why)) => {
+                self.settle_op(owner, op, Settled::Failed, None, false)
+                    .await;
+                if let Some(rec) = rec.filter(|_| !unentered) {
                     let outcome = match &why {
                         Refusal::Data(_) => "failed",
                         _ => "refused",
@@ -1863,29 +1887,14 @@ impl Kernel {
         f: &'static Feature,
         check: Check,
         args: &Value,
-        rec: Option<&Rec>,
+        run: Option<&Run>,
     ) -> Result<(), Stop> {
-        let down = |_| stop(503, DB_DOWN, "database unavailable");
-        let mut conn = self.pool.conn().await.map_err(down)?;
-        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
-        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let r = {
-            let mut cx = Cx::new(self, f, owner, actor, tx.rows(), self.now(), added);
-            if let Some(rec) = rec {
-                cx = cx.in_run(&rec.run);
-            }
-            check(&mut cx, args.clone()).await
-        };
-        let _ = tx.rollback().await;
-        r.map_err(|why| {
-            let fail = failure(why);
-            Stop::Audit {
-                outcome: fail.logged,
-                status: fail.refused.status,
-                message: fail.refused.message,
-                reason: format!("{CHECKED}{}", fail.reason),
-            }
+        let args = args.clone();
+        self.with_cx(Open::read(f, owner, actor).in_run(run), move |cx| {
+            check(cx, args)
         })
+        .await
+        .map_err(checked_stop)
     }
 
     /// Whether an agent's call of a change declared `Ask::Reading` asks:
@@ -1903,31 +1912,17 @@ impl Kernel {
         args: &Value,
         rec: Option<&Rec>,
     ) -> Result<bool, Stop> {
-        let down = |_| stop(503, DB_DOWN, "database unavailable");
-        let mut conn = self.pool.conn().await.map_err(down)?;
-        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
-        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let actor = Actor::Agent {
             agent: agent.clone(),
             run,
         };
-        let r = {
-            let mut cx = Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added);
-            if let Some(rec) = rec {
-                cx = cx.in_run(&rec.run);
-            }
-            asks(&mut cx, args.clone()).await
-        };
-        let _ = tx.rollback().await;
-        r.map_err(|why| {
-            let fail = failure(why);
-            Stop::Audit {
-                outcome: fail.logged,
-                status: fail.refused.status,
-                message: fail.refused.message,
-                reason: format!("{CHECKED}{}", fail.reason),
-            }
-        })
+        let args = args.clone();
+        self.with_cx(
+            Open::read(f, owner, &actor).in_run(rec.map(|r| &r.run)),
+            move |cx| asks(cx, args),
+        )
+        .await
+        .map_err(checked_stop)
     }
 
     /// `f` in a transaction bound to `owner`, committed if it succeeds.
@@ -2014,24 +2009,26 @@ impl Kernel {
         }
         let owner = Owner(ask.owner.clone());
         let now = self.now();
-        if ask.state == "pending" && ask.expires_at <= now {
-            let close_id = ask.id.clone();
-            let _ = self
-                .in_tx(&owner, |rows| {
-                    Box::pin(
-                        async move { asks::close(&rows, &close_id, "expired", None, now).await },
-                    )
-                })
-                .await;
-            self.decided.notify_waiters();
-            return Err(stop(410, "this ask has expired", "answer after expiry"));
-        }
-        if ask.state != "pending" {
-            return Err(stop(
-                409,
-                "this ask was already answered",
-                format!("already {}", ask.state),
-            ));
+        match ask.stands(now) {
+            Stands::Waiting => {}
+            // Out of time, marked yet or not: the same answer.
+            Stands::Expired => {
+                let close_id = ask.id.clone();
+                let _ = self
+                    .in_tx(&owner, |rows| {
+                        Box::pin(async move { asks::expire(&rows, &close_id, now).await })
+                    })
+                    .await;
+                self.decided.notify_waiters();
+                return Err(stop(410, "this ask has expired", "answer after expiry"));
+            }
+            Stands::Running | Stands::Denied | Stands::Ended(_) => {
+                return Err(stop(
+                    409,
+                    "this ask was already answered",
+                    format!("already {}", ask.state.as_str()),
+                ));
+            }
         }
         entry.args = summarize(ask.args.as_ref().unwrap_or(&Value::Null));
 
@@ -2064,14 +2061,7 @@ impl Kernel {
         let moved = if yes {
             asks::start(&tx.rows(), &ask.id, now, &chosen).await
         } else {
-            asks::close(
-                &tx.rows(),
-                &ask.id,
-                "denied",
-                Some("denied by the person"),
-                now,
-            )
-            .await
+            asks::deny(&tx.rows(), &ask.id, "denied by the person", now).await
         }
         .map_err(db)?;
         if !moved {
@@ -2122,13 +2112,27 @@ impl Kernel {
 
         // The stored call runs now, as the agent that asked, with what the
         // person chose; a list's ticked rows are made one by one.
-        let mut ask = ask;
-        ask.chosen = Some(chosen);
-        let (kind, result, waits) = if super::lists::is_list(&ask.identity) {
-            let (k, r) = self.make_list(&ask, sent).await;
-            (k, r, None)
+        let (ending, result, waits) = if super::lists::is_list(&ask.identity) {
+            let (e, r) = self.make_list(&ask, sent).await;
+            (e, r, None)
         } else {
-            self.run_stored(&ask).await
+            let ran = self
+                .stored(Stored {
+                    owner: &ask.owner,
+                    agent: &ask.agent,
+                    run: ask.run,
+                    feature: &ask.feature,
+                    action: &ask.action,
+                    args: ask.args.clone().unwrap_or(Value::Null),
+                    call: &ask.id,
+                    note: format!("approved {}", ask.id),
+                    // Always some: the stored call of the person's yes.
+                    chosen: Some(super::cx::Chosen(chosen)),
+                    confirmed: None,
+                    settles: Settles::Ask(ask.id.clone()),
+                })
+                .await;
+            (ran.ending, ran.result, ran.waits)
         };
         // Work handed over is put to the person every time (specs/093
         // FR-014, FR-047): its outcome is the held call's alone, and a
@@ -2147,7 +2151,7 @@ impl Kernel {
         let _ = self
             .in_tx(&owner, |rows| {
                 Box::pin(async move {
-                    asks::finish(&rows, &finish_id, kind, result.as_ref(), hold_until).await
+                    asks::finish(&rows, &finish_id, ending, result.as_ref(), hold_until).await
                 })
             })
             .await;
@@ -2156,244 +2160,8 @@ impl Kernel {
         self.follow_up(&owner, &ask).await;
         Ok(match waits {
             Some(w) => Answered::Waits(w),
-            None => Answered::Ran(kind),
+            None => Answered::Ran(ending.as_str()),
         })
-    }
-
-    /// Runs an approved ask's stored call through the same checks as a
-    /// direct call, as the agent that asked, under the ask's id. Its
-    /// outcome's kind, the result if it was done, and what it waits on if
-    /// it was answered and not done (`waiting`).
-    async fn run_stored(&self, ask: &Ask) -> (&'static str, Option<Value>, Option<Waits>) {
-        let actor = Actor::Agent {
-            agent: AgentId(ask.agent.clone()),
-            run: RunId(ask.run),
-        };
-        let args = ask.args.clone().unwrap_or(Value::Null);
-        let mut entry = Entry::new(who_of(&actor), Logged::Refused);
-        entry.run = Some(ask.run);
-        entry.owner = Some(ask.owner.clone());
-        entry.feature = Some(ask.feature.clone());
-        entry.action = Some(ask.action.clone());
-        entry.args = summarize(&args);
-        entry.call = Some(ask.id.clone());
-        // The ask's entry in the run that asked, whatever that run's state.
-        let mut rec = match self
-            .run_of(
-                &Owner(ask.owner.clone()),
-                &AgentId(ask.agent.clone()),
-                RunId(ask.run),
-                true,
-            )
-            .await
-        {
-            Ok(run) => Some(Rec {
-                run,
-                feature: "",
-                action: "",
-                change: true,
-                confirms: false,
-                digest: None,
-                ask: Some(ask.id.clone()),
-                written: false,
-                made: None,
-            }),
-            Err(_) => None,
-        };
-        let checked = async {
-            let d = self.derive(&actor)?;
-            // The agent's owner now must be the ask's: an ask never runs
-            // under another owner.
-            if d.owner.0 != ask.owner {
-                return Err(stop_same(403, "the agent's owner changed"));
-            }
-            let (f, a) = self.find(&actor, &d, &ask.feature, &ask.action)?;
-            let Does::Change(change) = &a.does else {
-                return Err(stop_same(404, "no such action"));
-            };
-            check_args(a, &args)?;
-            // The change's own check again: what the person said yes to
-            // may have changed since they were asked (threat model F29).
-            if let Some(check) = change.check {
-                self.check(&actor, &d.owner, f, check, &args, rec.as_ref())
-                    .await?;
-            }
-            Ok((d.owner, f, a, change.confirms))
-        }
-        .await;
-        let (owner, f, a, confirms) = match checked {
-            Ok(c) => c,
-            Err(Stop::Audit { reason, .. }) => {
-                entry.reason = Some(format!("approved {}, not run: {reason}", ask.id));
-                let _ = self.audit.write(&entry).await;
-                self.settle_stored(rec, "refused").await;
-                return ("refused", None, None);
-            }
-            Err(Stop::Recorded(_)) => {
-                self.settle_stored(rec, "refused").await;
-                return ("refused", None, None);
-            }
-        };
-        if let Some(r) = rec.as_mut() {
-            r.feature = f.id;
-            r.action = a.id;
-            r.confirms = confirms;
-        }
-        let note = Some(format!("approved {}", ask.id));
-        let ran = self
-            .run(
-                &actor,
-                &owner,
-                f,
-                a,
-                args,
-                Some(ask.id.clone()),
-                note,
-                &mut entry,
-                rec.as_mut(),
-                // Always some: the stored call of the person's yes.
-                Some(super::cx::Chosen(
-                    ask.chosen.clone().unwrap_or_else(|| json!({})),
-                )),
-                None,
-            )
-            .await;
-        let written = rec.as_ref().is_none_or(|r| r.written);
-        let kind = match ran {
-            Ok(mut o) => {
-                // Its effects go to the run that asked if it is still in
-                // progress; otherwise nobody is there.
-                let waits = o.effects.iter().find_map(|e| match e {
-                    Effect::NeedGrant => Some(Waits::Connect),
-                    Effect::Confirm(id) => Some(Waits::Confirm(id.clone())),
-                    _ => None,
-                });
-                if let Some(r) = &rec {
-                    self.deliver(&r.run, r.feature, &mut o).await;
-                }
-                return match waits {
-                    // Answered, not done: the person is asked first.
-                    Some(w) => ("waiting", None, Some(w)),
-                    None => ("done", Some(o.result), None),
-                };
-            }
-            // It acted but couldn't be recorded: never reported as done.
-            Err(_) if entry.outcome == Logged::Allowed => "unknown",
-            // It ran, reaches outside, and its commit failed (specs/102
-            // FR-004).
-            Err(_)
-                if entry
-                    .reason
-                    .as_deref()
-                    .is_some_and(|r| r.contains(UNKNOWN_REASON)) =>
-            {
-                "unknown"
-            }
-            Err(_) if entry.outcome == Logged::Failed => "failed",
-            Err(_) => "refused",
-        };
-        if !written {
-            self.settle_stored(rec, kind).await;
-        }
-        (kind, None, None)
-    }
-
-    /// Repeats the call a service asked the person to confirm, as the
-    /// agent that made it, through the same checks as a direct call, with
-    /// the person's answer for its one tool call: `done`, `refused` or
-    /// `failed`. No gate: sesh's own ask, if the action has one, was
-    /// answered before the service was ever called.
-    pub(in crate::core) async fn run_confirmed(
-        &self,
-        c: &super::confirm::Confirmation,
-        confirmed: super::mcp_out::Confirmed,
-    ) -> &'static str {
-        let actor = Actor::Agent {
-            agent: AgentId(c.agent.clone()),
-            run: RunId(c.run),
-        };
-        let mut entry = Entry::new(who_of(&actor), Logged::Refused);
-        entry.run = Some(c.run);
-        entry.owner = Some(c.owner.clone());
-        entry.feature = Some(c.feature.clone());
-        entry.action = Some(c.action.clone());
-        entry.args = summarize(&c.args);
-        entry.call = Some(c.id.clone());
-        let checked = (|| {
-            let d = self.derive(&actor)?;
-            if d.owner.0 != c.owner {
-                return Err(stop_same(403, "the agent's owner changed"));
-            }
-            let (f, a) = self.find(&actor, &d, &c.feature, &c.action)?;
-            check_args(a, &c.args)?;
-            Ok((d.owner, f, a))
-        })();
-        let (owner, f, a) = match checked {
-            Ok(x) => x,
-            Err(Stop::Audit { reason, .. }) => {
-                entry.reason = Some(format!("confirmed {}, not run: {reason}", c.id));
-                let _ = self.audit.write(&entry).await;
-                return "refused";
-            }
-            Err(Stop::Recorded(_)) => return "refused",
-        };
-        // Its entry in the run that called, whatever that run's state.
-        let (change, confirms) = match &a.does {
-            Does::Change(ch) if ch.counts => (true, ch.confirms),
-            Does::Change(_) | Does::Read => (false, false),
-        };
-        let mut rec = self
-            .run_of(&owner, &AgentId(c.agent.clone()), RunId(c.run), true)
-            .await
-            .ok()
-            .map(|run| Rec {
-                run,
-                feature: f.id,
-                action: a.id,
-                change,
-                confirms,
-                digest: change.then(|| runs::digest(f.id, a.id, &c.args)),
-                ask: None,
-                written: false,
-                made: None,
-            });
-        let ran = self
-            .run(
-                &actor,
-                &owner,
-                f,
-                a,
-                c.args.clone(),
-                Some(c.id.clone()),
-                Some(format!("confirmed {}", c.id)),
-                &mut entry,
-                rec.as_mut(),
-                None,
-                Some(confirmed),
-            )
-            .await;
-        let kind = match ran {
-            Ok(mut o) => {
-                if let Some(r) = &rec {
-                    self.deliver(&r.run, r.feature, &mut o).await;
-                }
-                return "done";
-            }
-            Err(_) if entry.outcome == Logged::Failed => "failed",
-            Err(_) => "refused",
-        };
-        if let Some(r) = rec.as_mut()
-            && !r.written
-        {
-            let _ = self.write_rec(r, kind, false, None).await;
-        }
-        kind
-    }
-
-    /// An ask's entry gets the outcome of a stored call that didn't run.
-    async fn settle_stored(&self, rec: Option<Rec>, outcome: &'static str) {
-        let Some(mut rec) = rec else { return };
-        let _ = self.write_rec(&mut rec, outcome, false, None).await;
     }
 
     /// Writes a call's entry in a transaction of its own.
@@ -2651,15 +2419,9 @@ impl Kernel {
         let actor = Actor::Core {
             owner: owner.clone(),
         };
-        let mut conn = self.pool.conn().await?;
-        let tx = conn.begin(Scope::owner(INSTALL)?).await?;
-        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let r = {
-            let mut cx = Cx::new(self, f, &owner, &actor, tx.rows(), self.now(), added);
-            rotate(&mut cx, value).await
-        };
-        let _ = tx.rollback().await;
-        r
+        self.with_cx(Open::read(f, &owner, &actor), move |cx| rotate(cx, value))
+            .await
+            .map_err(Refusal::from)
     }
 
     // -- Housekeeping -------------------------------------------------------
@@ -2685,6 +2447,23 @@ impl Kernel {
         super::operations::recover(&tx.rows(), self.now()).await?;
         tx.commit().await?;
         Ok(n)
+    }
+}
+
+/// How a check that never ran or refused stops its call: a refusal is
+/// audited with the check's mark, and nobody is asked.
+fn checked_stop(lost: Lost) -> Stop {
+    let why = match lost {
+        Lost::Open(_) => return stop(503, DB_DOWN, "database unavailable"),
+        Lost::Code(why) => why,
+        Lost::Commit(e) => Refusal::Data(e),
+    };
+    let fail = failure(why);
+    Stop::Audit {
+        outcome: fail.logged,
+        status: fail.refused.status,
+        message: fail.refused.message,
+        reason: format!("{CHECKED}{}", fail.reason),
     }
 }
 

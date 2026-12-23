@@ -8,13 +8,21 @@
 //! feature that declared none gets a handle that refuses everything. A
 //! handler returns its effects in its [`Outcome`]; the core delivers them
 //! (`core/effects`).
+//!
+//! A context is opened in one place (ADR 0107 d3): [`Kernel::with_cx`]
+//! takes the owner's transaction, builds the context, runs the code,
+//! commits or rolls back, and wakes the deferred worker when work was
+//! added and kept. A context for another feature inside an open
+//! transaction comes from [`Within::cx`], and shares its record of work
+//! added. Nothing else can build one: the constructor is this module's.
 
-use super::data::{self, Rows};
+use super::data::{self, Rows, Scope};
 use super::declare::{Feature, Words};
 use super::kernel::Kernel;
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One person: every row, call and card is someone's (ADR 0022).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -94,6 +102,185 @@ pub struct Cx<'a> {
     pub(in crate::core) confirmed: Option<super::mcp_out::Confirmed>,
     feature: &'static Feature,
     k: &'a Kernel,
+    /// Set when deferred work is added in this transaction.
+    added: Arc<AtomicBool>,
+}
+
+/// What a context is opened for.
+pub(in crate::core) struct Open<'o> {
+    pub feature: &'static Feature,
+    pub owner: &'o Owner,
+    pub actor: &'o Actor,
+    /// The run the code is in, when it is in one.
+    pub run: Option<&'o super::runs::Run>,
+    /// The agent a card was put up for, when the actor isn't that agent.
+    pub agent: Option<&'o str>,
+    /// Whether what the code wrote is kept when it succeeds: false for a
+    /// read, which is always rolled back.
+    pub keep: bool,
+    /// The clock's reading the code is given; the kernel's now if none.
+    pub now: Option<i64>,
+}
+
+impl<'o> Open<'o> {
+    /// A context whose writes are kept when its code succeeds.
+    pub fn kept(feature: &'static Feature, owner: &'o Owner, actor: &'o Actor) -> Open<'o> {
+        Open {
+            feature,
+            owner,
+            actor,
+            run: None,
+            agent: None,
+            keep: true,
+            now: None,
+        }
+    }
+
+    /// A context that only reads: nothing it wrote is kept.
+    pub fn read(feature: &'static Feature, owner: &'o Owner, actor: &'o Actor) -> Open<'o> {
+        Open {
+            keep: false,
+            ..Open::kept(feature, owner, actor)
+        }
+    }
+
+    pub fn in_run(mut self, run: Option<&'o super::runs::Run>) -> Self {
+        self.run = run;
+        self
+    }
+
+    pub fn for_agent(mut self, agent: Option<&'o str>) -> Self {
+        self.agent = agent;
+        self
+    }
+
+    pub fn at(mut self, now: i64) -> Self {
+        self.now = Some(now);
+        self
+    }
+}
+
+/// How an opened context came to nothing.
+#[derive(Debug)]
+pub(in crate::core) enum Lost {
+    /// No connection or no transaction: the code never ran.
+    Open(data::Error),
+    /// The code refused: rolled back.
+    Code(Refusal),
+    /// The code succeeded and its commit failed: nothing was kept.
+    Commit(data::Error),
+}
+
+impl From<Lost> for Refusal {
+    fn from(l: Lost) -> Refusal {
+        match l {
+            Lost::Open(e) | Lost::Commit(e) => Refusal::Data(e),
+            Lost::Code(why) => why,
+        }
+    }
+}
+
+/// An open transaction, as a context for another feature needs it: the
+/// same owner, actor, rows, clock and record of work added.
+#[derive(Clone)]
+pub(in crate::core) struct Within<'a> {
+    k: &'a Kernel,
+    owner: &'a Owner,
+    actor: &'a Actor,
+    rows: Rows<'a>,
+    now: i64,
+    added: Arc<AtomicBool>,
+}
+
+impl<'a> Within<'a> {
+    /// `f`'s context in this transaction: what it adds for later wakes
+    /// the worker when the transaction is kept, as the outer context's
+    /// does.
+    pub(in crate::core) fn cx(&self, f: &'static Feature) -> Cx<'a> {
+        Cx::new(
+            self.k,
+            f,
+            self.owner,
+            self.actor,
+            self.rows,
+            self.now,
+            self.added.clone(),
+        )
+    }
+
+    /// What a handle bound to this transaction holds of it.
+    pub(in crate::core) fn parts(&self) -> (&'a Kernel, &'a Owner, &'a Actor, Rows<'a>, i64) {
+        (self.k, self.owner, self.actor, self.rows, self.now)
+    }
+
+    /// As [`Within::cx`], as the core for the same owner (a feature
+    /// asking another what it holds).
+    pub(in crate::core) fn cx_as<'b>(&self, f: &'static Feature, actor: &'b Actor) -> Cx<'b>
+    where
+        'a: 'b,
+    {
+        Cx::new(
+            self.k,
+            f,
+            self.owner,
+            actor,
+            self.rows,
+            self.now,
+            self.added.clone(),
+        )
+    }
+}
+
+impl Kernel {
+    /// Opens `open.feature`'s context for `open.owner` and runs `code`
+    /// in it (ADR 0107 d3): one transaction bound to the owner,
+    /// committed when the code succeeds and `open.keep`, rolled back
+    /// otherwise. After a commit, and only then, the deferred worker is
+    /// woken if the code added deferred work.
+    pub(in crate::core) async fn with_cx<T, F>(&self, open: Open<'_>, code: F) -> Result<T, Lost>
+    where
+        T: Send,
+        F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, Refusal>> + Send,
+    {
+        let mut conn = self.pool.conn().await.map_err(Lost::Open)?;
+        let scope = Scope::owner(open.owner.as_str()).map_err(Lost::Open)?;
+        let tx = conn.begin(scope).await.map_err(Lost::Open)?;
+        let added = Arc::new(AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx::new(
+                self,
+                open.feature,
+                open.owner,
+                open.actor,
+                tx.rows(),
+                open.now.unwrap_or_else(|| self.now()),
+                added.clone(),
+            )
+            .for_agent(open.agent);
+            if let Some(run) = open.run {
+                cx = cx.in_run(run);
+            }
+            code(&mut cx).await
+        };
+        match r {
+            Ok(v) if open.keep => {
+                tx.commit().await.map_err(Lost::Commit)?;
+                if added.load(Ordering::SeqCst) {
+                    self.deferred_added.notify_one();
+                }
+                Ok(v)
+            }
+            Ok(v) => {
+                // It only read: nothing it did is kept.
+                let _ = tx.rollback().await;
+                Ok(v)
+            }
+            Err(why) => {
+                let _ = tx.rollback().await;
+                Err(Lost::Code(why))
+            }
+        }
+    }
 }
 
 /// What the person chose on an ask's card (contract §3): the core checked
@@ -227,8 +414,9 @@ pub use super::refs::Files;
 
 impl<'a> Cx<'a> {
     /// What the core hands `f`'s handler, hook or deferred work: every
-    /// handle bound to `owner` and narrowed to `f`'s declaration.
-    pub(in crate::core) fn new(
+    /// handle bound to `owner` and narrowed to `f`'s declaration. This
+    /// module's alone: [`Kernel::with_cx`] and [`Within::cx`] call it.
+    fn new(
         k: &'a Kernel,
         f: &'static Feature,
         owner: &'a Owner,
@@ -272,11 +460,34 @@ impl<'a> Cx<'a> {
                     _ => None,
                 },
             ),
-            files: Files::new(k, f, owner, actor, rows, now, added),
+            files: Files::new(
+                f,
+                Within {
+                    k,
+                    owner,
+                    actor,
+                    rows,
+                    now,
+                    added: added.clone(),
+                },
+            ),
             chosen: None,
             confirmed: None,
             feature: f,
             k,
+            added,
+        }
+    }
+
+    /// This context's transaction, for another feature's context in it.
+    pub(in crate::core) fn within(&self) -> Within<'a> {
+        Within {
+            k: self.k,
+            owner: self.owner,
+            actor: self.actor,
+            rows: self.rows,
+            now: self.now,
+            added: self.added.clone(),
         }
     }
 

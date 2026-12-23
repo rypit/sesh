@@ -99,6 +99,24 @@ fn poke<'a>(cx: &'a mut Cx<'_>, a: Q) -> BoxFuture<'a, Result<Outcome, Refusal>>
     })
 }
 
+/// `poke`'s check: a poke asked for as `until:<time>` is refused once
+/// that time has passed, so a test can make the check fail between a
+/// confirmation and its answer.
+fn poke_check<'a>(cx: &'a mut Cx<'_>, a: Q) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        match a
+            .q
+            .strip_prefix("until:")
+            .and_then(|t| t.parse::<i64>().ok())
+        {
+            Some(until) if cx.now > until => {
+                Err(Refusal::Invalid(Words::new("It is too late to poke that.")))
+            }
+            _ => Ok(()),
+        }
+    })
+}
+
 /// A plain request with the grant (`cx.rest`): what the service said.
 fn fetch<'a>(cx: &'a mut Cx<'_>, a: Q) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
@@ -154,7 +172,7 @@ pub(crate) static LINKED: Feature = Feature {
                 repeat_safe: false,
                 confirms: true,
                 done: Words::new("poked"),
-                check: None,
+                check: Some(crate::checked!(poke_check)),
                 counts: true,
                 in_job: InJob::Bound,
             }),

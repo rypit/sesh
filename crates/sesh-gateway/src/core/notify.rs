@@ -459,32 +459,35 @@ impl Kernel {
         e.owner = Some(owner.0.clone());
         e.feature = Some(super::cards::CORE.into());
         e.action = Some("notify_settings".into());
-        if self.audit.write(&e).await.is_err() {
-            return Err(Refused {
+        let o = owner.0.clone();
+        let saved = self.in_tx(&owner, |rows| {
+            Box::pin(async move {
+                rows.execute(
+                    "INSERT INTO notify_prefs (owner, quiet_from, quiet_to, daily_max, results_on) \
+                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner) DO UPDATE SET \
+                     quiet_from = $2, quiet_to = $3, daily_max = $4, results_on = $5",
+                    &[&o, &s.quiet_from, &s.quiet_to, &s.daily_max, &s.results_on],
+                )
+                .await
+            })
+        });
+        // Its attempt, the save, its outcome: not saved without the first
+        // (ADR 0107 d4).
+        let r = self
+            .audit
+            .step(e, saved, |r| {
+                let how = if r.is_ok() {
+                    super::audit::Outcome::Allowed
+                } else {
+                    super::audit::Outcome::Failed
+                };
+                (how, None)
+            })
+            .await
+            .map_err(|_| Refused {
                 status: 503,
                 message: "the audit log is unavailable; nothing was changed".into(),
-            });
-        }
-        let o = owner.0.clone();
-        let r = self
-            .in_tx(&owner, |rows| {
-                Box::pin(async move {
-                    rows.execute(
-                        "INSERT INTO notify_prefs (owner, quiet_from, quiet_to, daily_max, results_on) \
-                         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner) DO UPDATE SET \
-                         quiet_from = $2, quiet_to = $3, daily_max = $4, results_on = $5",
-                        &[&o, &s.quiet_from, &s.quiet_to, &s.daily_max, &s.results_on],
-                    )
-                    .await
-                })
-            })
-            .await;
-        e.outcome = if r.is_ok() {
-            super::audit::Outcome::Allowed
-        } else {
-            super::audit::Outcome::Failed
-        };
-        let _ = self.audit.write(&e).await;
+            })?;
         r.map(|_| ()).map_err(|_| unavailable())
     }
 }
@@ -846,6 +849,22 @@ mod tests {
             !json_text(&rows).contains("21:30"),
             "no value in the audit log"
         );
+        // Without its audit row nothing is saved (specs/112 FR-019).
+        w.db.admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+        let e = w
+            .kernel
+            .set_notify_settings(&w.person("ana"), NotifySettings::default())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (503, "the audit log is unavailable; nothing was changed")
+        );
+        assert_eq!(w.kernel.notify_settings(&w.person("ana")).await.unwrap(), s);
     }
 
     fn json_text(v: &[serde_json::Value]) -> String {

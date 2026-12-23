@@ -15,6 +15,14 @@
 //!   F32). A new field is private until someone adds it to the list.
 //! - The gateway's role may insert rows and run `audit_prune` (rows older
 //!   than at least 30 days); it can't read, change or delete one.
+//! - The core's own steps outside the kernel's action path write their
+//!   rows through two calls (ADR 0107 d4). [`Audit::step`] is for a step
+//!   that changes something: its attempt, then the step, then its
+//!   outcome; without the attempt the step never runs. [`Audit::note`]
+//!   is for a row nothing waits on: a refusal, a count, a record of what
+//!   already happened. No write's failure is discarded: a row that can't
+//!   be written is logged, without content, and counted
+//!   ([`Audit::lost`]).
 
 use super::data::{AgentRef, Error, Pool};
 use serde_json::{Map, Value, json};
@@ -125,6 +133,9 @@ pub struct Audit {
     pool: Pool,
     /// The operator's refusal alert, which counts as rows are written.
     alerts: Option<std::sync::Arc<super::alerts::Alerts>>,
+    /// Rows that could not be written and that nothing waited on, since
+    /// the gateway started.
+    lost: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 const INSERT: &str = "INSERT INTO audit (actor, agent, owner, run, feature, action, args_summary, outcome, reason, call_id) \
@@ -133,7 +144,11 @@ const INSERT: &str = "INSERT INTO audit (actor, agent, owner, run, feature, acti
 impl Audit {
     /// A writer on `pool`, which no action's transaction uses.
     pub fn new(pool: Pool) -> Audit {
-        Audit { pool, alerts: None }
+        Audit {
+            pool,
+            alerts: None,
+            lost: std::sync::Arc::default(),
+        }
     }
 
     /// This writer, counting each refusal of a real agent toward the
@@ -184,6 +199,54 @@ impl Audit {
             }
         }
         Err(Unavailable)
+    }
+
+    /// A step of the core's own that changes something: `entry` is
+    /// written as attempted, then `step` runs, then its outcome is
+    /// written, as `ended` says it (the outcome, and a reason if it is
+    /// not the attempt's). If the attempt can't be written `step` never
+    /// runs and the caller must say the audit log is unavailable. If the
+    /// outcome can't be, the step's result stands: the log keeps an
+    /// attempt with no outcome, and the row is lost ([`Audit::lost`]).
+    pub async fn step<T, E>(
+        &self,
+        mut entry: Entry,
+        step: impl Future<Output = Result<T, E>>,
+        ended: impl FnOnce(&Result<T, E>) -> (Outcome, Option<String>),
+    ) -> Result<Result<T, E>, Unavailable> {
+        entry.outcome = Outcome::Attempted;
+        self.write(&entry).await?;
+        let result = step.await;
+        let (outcome, reason) = ended(&result);
+        entry.outcome = outcome;
+        if reason.is_some() {
+            entry.reason = reason;
+        }
+        self.note(&entry).await;
+        Ok(result)
+    }
+
+    /// A row nothing waits on: a refusal, a count, a record of what
+    /// already happened. It never stops the work; one that can't be
+    /// written is lost, and said so.
+    pub async fn note(&self, e: &Entry) {
+        if self.write(e).await.is_err() {
+            self.lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // Who, what and how it ended: never an owner, an agent, the
+            // arguments or a reason.
+            tracing::warn!(
+                actor = e.who.kind(),
+                feature = e.feature.as_deref().unwrap_or(""),
+                action = e.action.as_deref().unwrap_or(""),
+                outcome = e.outcome.as_str(),
+                "an audit row was lost: the audit log could not be written"
+            );
+        }
+    }
+
+    /// How many rows were lost since the gateway started.
+    pub fn lost(&self) -> u64 {
+        self.lost.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Deletes rows older than `keep_days` through `audit_prune()`, batch
@@ -386,6 +449,138 @@ mod tests {
         assert_eq!(s["list"].as_array().unwrap().len(), 6);
         let s = summarize(&json!({"a": {"b": {"c": {"d": 1}}}}));
         assert_eq!(s["a"]["b"]["c"], "…");
+    }
+
+    use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::{World, world};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static REG: &[&crate::core::declare::Feature] = &[&PROBE];
+
+    fn a_step() -> Entry {
+        let mut e = Entry::new(Who::Core, Outcome::Attempted);
+        e.feature = Some("core".into());
+        e.action = Some("a_step".into());
+        e.reason = Some("try it".into());
+        e
+    }
+
+    /// The step's rows: (outcome, reason), in order.
+    async fn told(w: &World) -> Vec<(String, String)> {
+        w.db.audit_rows()
+            .await
+            .iter()
+            .filter(|r| r["action"] == "a_step")
+            .map(|r| {
+                (
+                    r["outcome"].as_str().unwrap_or("").to_string(),
+                    r["reason"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.into(), b.into())
+    }
+
+    async fn audit_down(w: &World) {
+        w.db.admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_step_is_audited_before_it_runs_and_after_as_it_ended() {
+        // specs/112 FR-016 (ADR 0107 d4)
+        let w = world(REG, |_| {}).await;
+        let audit = &w.kernel.audit;
+        let r: Result<Result<u8, ()>, Unavailable> = audit
+            .step(
+                a_step(),
+                async {
+                    // Its attempt is in the log before it runs.
+                    assert_eq!(told(&w).await, [pair("attempted", "try it")]);
+                    Ok(7)
+                },
+                |r| {
+                    assert_eq!(r, &Ok(7));
+                    (Outcome::Allowed, Some("did it".into()))
+                },
+            )
+            .await;
+        assert_eq!(r.ok(), Some(Ok(7)));
+        // A step that fails, with no reason of its own: the attempt's.
+        let r: Result<Result<u8, ()>, Unavailable> = audit
+            .step(a_step(), async { Err(()) }, |_| (Outcome::Failed, None))
+            .await;
+        assert_eq!(r.ok(), Some(Err(())));
+        assert_eq!(
+            told(&w).await,
+            [
+                pair("attempted", "try it"),
+                pair("allowed", "did it"),
+                pair("attempted", "try it"),
+                pair("failed", "try it"),
+            ]
+        );
+        assert_eq!(audit.lost(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_step_never_runs_without_its_attempt_row() {
+        // specs/112 FR-016, FR-019
+        let w = world(REG, |_| {}).await;
+        audit_down(&w).await;
+        let ran = AtomicBool::new(false);
+        let r: Result<Result<(), ()>, Unavailable> = w
+            .kernel
+            .audit
+            .step(
+                a_step(),
+                async {
+                    ran.store(true, Ordering::SeqCst);
+                    Ok(())
+                },
+                |_| (Outcome::Allowed, None),
+            )
+            .await;
+        assert!(r.is_err(), "the caller is told the log is unavailable");
+        assert!(!ran.load(Ordering::SeqCst), "the step was never polled");
+        assert_eq!(
+            w.kernel.audit.lost(),
+            0,
+            "nothing was done to lose a row of"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_step_whose_outcome_row_is_lost_keeps_its_result_and_the_loss_is_counted() {
+        // specs/112 FR-017, FR-018
+        let w = world(REG, |_| {}).await;
+        let audit = &w.kernel.audit;
+        let r: Result<Result<u8, ()>, Unavailable> = audit
+            .step(
+                a_step(),
+                async {
+                    // The log goes down while the step runs.
+                    audit_down(&w).await;
+                    Ok(7)
+                },
+                |_| (Outcome::Allowed, Some("did it".into())),
+            )
+            .await;
+        assert_eq!(r.ok(), Some(Ok(7)), "what was done is not unsaid");
+        assert_eq!(told(&w).await, [pair("attempted", "try it")]);
+        assert_eq!(audit.lost(), 1);
+        // A row nothing waits on never stops the work.
+        let mut e = a_step();
+        e.outcome = Outcome::Refused;
+        audit.note(&e).await;
+        assert_eq!(audit.lost(), 2);
+        assert_eq!(told(&w).await.len(), 1);
     }
 
     #[test]

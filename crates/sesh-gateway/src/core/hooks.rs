@@ -24,15 +24,12 @@
 //! Housekeeping is `deferred.rs`'s.
 
 use super::audit::{Entry, Outcome as Logged, Who};
-use super::cx::{Actor, AgentId, Cx, Effect, Outcome, Owner, Refusal, SessionRef};
-use super::data::Scope;
+use super::cx::{Actor, AgentId, Cx, Effect, Open, Outcome, Owner, Refusal, SessionRef};
 use super::declare::{Call, Carry, Feature, Turn, TurnEnded, TurnKind};
 use super::kernel::Kernel;
 use super::runs::{self, Run};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The most characters one feature's before-a-turn text may hold,
 /// whatever its declaration says.
@@ -99,33 +96,16 @@ impl Kernel {
     /// transaction committed if it succeeds; `None` if it failed.
     async fn with_hook<T, F>(&self, run: &Run, f: &'static Feature, call: F) -> Option<T>
     where
-        F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, Refusal>>,
+        T: Send,
+        F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, Refusal>> + Send,
     {
         let owner = &run.owner;
-        let mut conn = self.pool.conn().await.ok()?;
-        let tx = conn.begin(Scope::owner(owner.as_str()).ok()?).await.ok()?;
         let actor = Actor::Core {
             owner: owner.clone(),
         };
-        let added = Arc::new(AtomicBool::new(false));
-        let r = {
-            let mut cx =
-                Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added.clone()).in_run(run);
-            call(&mut cx).await
-        };
-        match r {
-            Ok(v) => {
-                tx.commit().await.ok()?;
-                if added.load(Ordering::SeqCst) {
-                    self.deferred_added.notify_one();
-                }
-                Some(v)
-            }
-            Err(_) => {
-                let _ = tx.rollback().await;
-                None
-            }
-        }
+        self.with_cx(Open::kept(f, owner, &actor).in_run(Some(run)), call)
+            .await
+            .ok()
     }
 
     /// Delivers a hook's informing effects to `run`, as `f`'s.
@@ -285,7 +265,7 @@ impl Kernel {
             "unnamed": reached.unnamed,
         });
         e.reason = Some("hosts reached through the egress port this turn".into());
-        let _ = self.audit.write(&e).await;
+        self.audit.note(&e).await;
     }
 }
 

@@ -10,7 +10,7 @@ use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
 use super::model::{Action, Block, Card, Style, Target};
 use super::{Opened, bad};
-use crate::core::confirm::Confirmation;
+use crate::core::confirm::{self, Confirmation};
 use crate::core::kernel::{Kernel, Refused};
 use crate::core::mcp_out::MESSAGE_MAX;
 
@@ -111,11 +111,11 @@ impl Kernel {
             .find(|f| f.id == c.feature)
             .and_then(|f| Some((f.grant()?.1, f.actions.iter().find(|a| a.id == c.action)?)));
         let (g, a) = found.ok_or_else(bad)?;
-        let stands = match c.status.as_str() {
-            "allowed" => Stands::Allowed,
-            "denied" => Stands::Denied,
-            "pending" if c.expires_at > self.now() => Stands::Pending,
-            _ => Stands::Expired,
+        let stands = match c.stands(self.now()) {
+            confirm::Stands::Allowed => Stands::Allowed,
+            confirm::Stands::Denied => Stands::Denied,
+            confirm::Stands::Waiting => Stands::Pending,
+            confirm::Stands::Expired => Stands::Expired,
         };
         Ok(draw(&View {
             service: g.service.clone(),
@@ -146,17 +146,20 @@ impl Kernel {
             }
         };
         let c = self.confirm_of(o).await?;
-        if c.status != "pending" {
-            return Err(Refused {
-                status: 409,
-                message: super::USED.into(),
-            });
-        }
-        if c.expires_at <= self.now() {
-            return Err(Refused {
-                status: 410,
-                message: "This has expired.".into(),
-            });
+        match c.stands(self.now()) {
+            confirm::Stands::Waiting => {}
+            confirm::Stands::Expired => {
+                return Err(Refused {
+                    status: 410,
+                    message: "This has expired.".into(),
+                });
+            }
+            confirm::Stands::Allowed | confirm::Stands::Denied => {
+                return Err(Refused {
+                    status: 409,
+                    message: super::USED.into(),
+                });
+            }
         }
         let words = self.offer_confirm(&o.owner, &c.id, c.expires_at, allow)?;
         Ok(super::Acted::Chat(words))

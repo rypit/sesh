@@ -13,6 +13,9 @@
 //!   feature; no feature names another; nothing outside `core/data`
 //!   connects to Postgres; nothing outside `core/audit` writes the audit
 //!   log.
+//! - Each of four things has one place (specs/112, ADR 0107): a state's
+//!   words live in its module, a feature's context is opened by
+//!   `Kernel::with_cx`, and no audit write's failure is discarded.
 //!
 //! Each check is a function over (file, code) pairs, so the tests below
 //! also show it failing on a planted violation.
@@ -669,6 +672,331 @@ fn the_time_lines_prefix_is_one_text_everywhere() {
     assert!(
         context.contains(&format!("NOW_PREFIX = \"{}\"", sesh_core::NOW_PREFIX)),
         "runtime/src/context.js's NOW_PREFIX is not sesh_core::NOW_PREFIX"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// One place each (specs/112, ADR 0107)
+
+/// A crate's sources up to each file's tests module (`#[cfg(test)]` on a
+/// `mod`), where [`sources`] stops at the first test-only item: a file
+/// with one such item part-way keeps the code after it.
+fn sources_to_tests(krate: &str) -> Sources {
+    fn walk(root: &Path, dir: &Path, out: &mut Sources) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let name = p.strip_prefix(root).unwrap().display().to_string();
+                if name.ends_with("tests.rs") || name.starts_with("core/testing/") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                let end = text.rfind("#[cfg(test)]\nmod ").unwrap_or(text.len());
+                out.push((name, text[..end].to_string()));
+            }
+        }
+    }
+    let root: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(krate)
+        .join("src");
+    let mut out = vec![];
+    walk(&root, &root, &mut out);
+    assert!(!out.is_empty(), "no sources for {krate}");
+    out
+}
+
+/// `code` with no comments and no whitespace, so a statement reads the
+/// same however it is wrapped.
+fn squeezed(code: &str) -> String {
+    without_comments(code)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// Audit writes whose failure is thrown away (specs/112 FR-020): a
+/// statement that writes a row and discards the result, by `let _ =` or
+/// by `.ok()`. A row nothing waits on goes through `Audit::note`, which
+/// counts and logs a loss; a step that changes something goes through
+/// `Audit::step`. The audit module itself is where both are made.
+fn discarded_audit_writes(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        if file == "core/audit.rs" {
+            continue;
+        }
+        let flat = squeezed(code);
+        for stmt in flat.split(';') {
+            let writes = stmt.contains("audit.write(") || stmt.contains("audit().write(");
+            if !writes {
+                continue;
+            }
+            // The statement's own start: after the last block opened or
+            // closed before the write.
+            let at = stmt.find("audit").unwrap_or(0);
+            let start = stmt[..at].rfind(['{', '}']).map_or(0, |i| i + 1);
+            let own = &stmt[start..];
+            if own.starts_with("let_=") || own.ends_with(".ok()") {
+                out.push(format!("a discarded audit write in {file}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn no_audit_write_is_discarded() {
+    let found = discarded_audit_writes(&sources_to_tests("sesh-gateway"));
+    assert!(found.is_empty(), "{found:#?}");
+
+    // The check fails on a planted violation, on one line or wrapped,
+    // and passes a write that is handled.
+    let planted: Sources = vec![
+        (
+            "core/ports.rs".into(),
+            "fn f() { if bad { let _ = k.audit.write(&e).await; } }".into(),
+        ),
+        (
+            "core/agents/auth.rs".into(),
+            "let _ = s\n    .kernel\n    .audit\n    .write(&failed_row(&src, None, why))\n    .await;"
+                .into(),
+        ),
+        (
+            "core/hooks.rs".into(),
+            "self.audit.write(&e).await.ok();".into(),
+        ),
+        (
+            "core/notify.rs".into(),
+            "if self.audit.write(&e).await.is_err() { return Err(down()); }\n\
+             self.audit.note(&e).await;\n\
+             // let _ = self.audit.write(&e).await;"
+                .into(),
+        ),
+    ];
+    assert_eq!(
+        discarded_audit_writes(&planted),
+        vec![
+            "a discarded audit write in core/ports.rs",
+            "a discarded audit write in core/agents/auth.rs",
+            "a discarded audit write in core/hooks.rs",
+        ]
+    );
+}
+
+/// Where a feature's context may be built (specs/112 FR-015): its own
+/// module, which holds `Kernel::with_cx` and `Within`.
+const CONTEXT_MODULES: &[(&str, &[&str])] = &[("sesh-gateway", &["core/cx.rs"])];
+
+#[test]
+fn a_features_context_is_opened_in_one_place() {
+    let all = [("sesh-gateway", sources_to_tests("sesh-gateway"))];
+    let found = stray_uses(&["Cx::new("], CONTEXT_MODULES, &all);
+    assert!(found.is_empty(), "a context built by hand: {found:#?}");
+    // The one opener is there, and is what the kernel's action path uses.
+    let cx = &all[0].1.iter().find(|(f, _)| f == "core/cx.rs").unwrap().1;
+    assert!(cx.contains("async fn with_cx<"));
+    assert_eq!(
+        cx.matches("Cx::new(").count(),
+        3,
+        "with_cx and Within's two"
+    );
+
+    // The check fails on a planted violation.
+    let planted = [(
+        "sesh-gateway",
+        vec![
+            (
+                "core/known.rs".to_string(),
+                "let mut cx = Cx::new(self, f, owner, &actor, tx.rows(), now, added);".to_string(),
+            ),
+            (
+                "core/cx.rs".to_string(),
+                "let mut cx = Cx::new(self, open.feature, open.owner);".to_string(),
+            ),
+        ],
+    )];
+    assert_eq!(
+        stray_uses(&["Cx::new("], CONTEXT_MODULES, &planted),
+        vec!["Cx::new( in sesh-gateway/src/core/known.rs"]
+    );
+}
+
+/// A state the core keeps under fixed words (specs/112 FR-004, FR-005):
+/// its table, the columns that hold its words, the words, and the one
+/// module that may compare or write them.
+struct Stated {
+    table: &'static str,
+    columns: &'static [&'static str],
+    words: &'static [&'static str],
+    module: &'static str,
+}
+
+const STATES: &[Stated] = &[
+    Stated {
+        table: "asks",
+        columns: &["state", "outcome"],
+        words: &[
+            "pending", "running", "done", "denied", "expired", "refused", "failed", "unknown",
+            "waiting",
+        ],
+        module: "core/asks.rs",
+    },
+    Stated {
+        table: "list_rows",
+        columns: &["state"],
+        words: &[
+            "listed", "made", "skipped", "failed", "refused", "unticked", "declined", "expired",
+        ],
+        module: "core/lists.rs",
+    },
+    Stated {
+        table: "confirmations",
+        columns: &["status", "outcome"],
+        words: &[
+            "pending", "allowed", "denied", "expired", "done", "refused", "failed",
+        ],
+        module: "core/confirm.rs",
+    },
+    Stated {
+        table: "operations",
+        columns: &["state"],
+        words: &["started", "done", "failed", "unknown"],
+        module: "core/operations.rs",
+    },
+];
+
+/// The values a state's module reads a row into, by the field that
+/// holds them: compared with a word outside the module, they are a
+/// state's word in the wrong place.
+const STATE_FIELDS: &[(&str, &str)] = &[
+    ("ask.state", "core/asks.rs"),
+    ("ask.outcome", "core/asks.rs"),
+    ("earlier.state", "core/asks.rs"),
+    ("row.state", "core/lists.rs"),
+    ("c.status", "core/confirm.rs"),
+    ("op.state", "core/operations.rs"),
+];
+
+/// A state's word compared or written outside its module: in a
+/// statement of SQL that names the state's table and gives one of its
+/// columns a quoted word, or in code that compares a state's field with
+/// a string.
+fn stray_state_words(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        // SQL: each string literal (a statement is one literal, wrapped
+        // with `\` or `concat`-free in this crate).
+        let flat: String = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat = flat.replace("\\ ", "");
+        for s in STATES {
+            if file == s.module {
+                continue;
+            }
+            for sql in flat.split('"').skip(1).step_by(2) {
+                let names_table = [" ", "("].iter().any(|before| {
+                    ["FROM", "UPDATE", "INTO", "JOIN"].iter().any(|verb| {
+                        sql.contains(&format!("{verb} {}{before}", s.table))
+                            || sql.ends_with(&format!("{verb} {}", s.table))
+                    })
+                });
+                if !names_table {
+                    continue;
+                }
+                for col in s.columns {
+                    for w in s.words {
+                        let hit = [
+                            format!("{col} = '{w}'"),
+                            format!("{col} <> '{w}'"),
+                            format!("{col} != '{w}'"),
+                        ]
+                        .iter()
+                        .any(|p| sql.contains(p.as_str()))
+                            || sql.split(&format!("{col} IN (")).skip(1).any(|rest| {
+                                rest.split(')')
+                                    .next()
+                                    .unwrap_or("")
+                                    .contains(&format!("'{w}'"))
+                            })
+                            || sql.split(&format!("{col} NOT IN (")).skip(1).any(|rest| {
+                                rest.split(')')
+                                    .next()
+                                    .unwrap_or("")
+                                    .contains(&format!("'{w}'"))
+                            });
+                        if hit {
+                            out.push(format!("{}.{col} '{w}' in SQL in {file}", s.table));
+                        }
+                    }
+                }
+            }
+        }
+        let tight = squeezed(&code);
+        for (field, module) in STATE_FIELDS {
+            if file == module {
+                continue;
+            }
+            for op in [
+                "==\"",
+                "!=\"",
+                ".as_str()==\"",
+                ".as_str()!=\"",
+                ".as_deref()==Some(\"",
+            ] {
+                if tight.contains(&format!("{field}{op}")) {
+                    out.push(format!("{field} compared with a word in {file}"));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn a_states_words_live_in_its_module() {
+    let found = stray_state_words(&sources_to_tests("sesh-gateway"));
+    assert!(found.is_empty(), "{found:#?}");
+
+    // The check fails on a planted violation, in code and in SQL, and
+    // passes the module that owns the words and another table's column
+    // of the same name.
+    let planted: Sources = vec![
+        (
+            "core/cards/ask.rs".into(),
+            "let pending = ask.state == \"pending\" && ask.expires_at > now;".into(),
+        ),
+        (
+            "core/runs/mod.rs".into(),
+            "rows.query(\"SELECT id FROM asks WHERE run = $1 \\\n     AND state = 'pending'\", &[&run])"
+                .into(),
+        ),
+        (
+            "core/kernel/lists.rs".into(),
+            "rows.execute(\"UPDATE list_rows SET state = 'declined' WHERE ask = $1\", &[&id])"
+                .into(),
+        ),
+        (
+            "core/asks.rs".into(),
+            "rows.execute(\"UPDATE asks SET state = 'expired' WHERE state = 'pending'\", &[])"
+                .into(),
+        ),
+        (
+            "core/runs/scheduler.rs".into(),
+            "rows.query(\"SELECT id FROM runs WHERE state = 'running'\", &[])".into(),
+        ),
+    ];
+    assert_eq!(
+        stray_state_words(&planted),
+        vec![
+            "ask.state compared with a word in core/cards/ask.rs",
+            "asks.state 'pending' in SQL in core/runs/mod.rs",
+            "list_rows.state 'declined' in SQL in core/kernel/lists.rs",
+        ]
     );
 }
 
