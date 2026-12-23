@@ -175,6 +175,27 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     }
     assert!(l.w.store.all().is_empty(), "nothing stored yet");
     let sent = json!({"client_id": "cid-1", "client_secret": "cs-secret-1"});
+    // Without its audit row a client is not saved (specs/112 FR-019).
+    l.w.db
+        .admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+    assert_eq!(
+        l.w.press(&c, "save", sent.clone())
+            .await
+            .unwrap_err()
+            .status,
+        503
+    );
+    assert!(l.w.store.all().is_empty(), "nothing stored without its row");
+    l.w.db
+        .admin(&format!(
+            "GRANT INSERT ON audit TO {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
     let Pressed::Said(said) = l.w.press(&c, "save", sent.clone()).await.unwrap() else {
         panic!("words")
     };

@@ -53,6 +53,17 @@ sesh is developed spec-first. Before changing anything:
   configuration (constitution VI).
 - The gateway derives every scope from the calling agent's owner, never
   from arguments.
+- Four things of the core's each have one place (ADR 0107), and
+  `crates/sesh-cli/tests/principles.rs` holds each: a state's words
+  live in its module (`core/asks.rs`, `core/lists.rs`,
+  `core/confirm.rs`, `core/operations.rs`), which says where a row
+  stands and makes every move; a call that runs later on the person's
+  yes runs only through `Kernel::stored`; a feature's context is built
+  only by `Kernel::with_cx` (or, inside one, `Cx::within`); and a core
+  step outside the action path that changes something writes its audit
+  rows through `Audit::step` and is not made without the first, while a
+  row nothing waits on goes through `Audit::note`. No audit write's
+  failure is discarded.
 - A reply's links pass `core/links` on every way to the chat (the
   relay, streamed or whole, and a background run's post): an address
   sesh didn't see that turn becomes a link to its outside link page.
@@ -172,7 +183,12 @@ audits a change before it acts, records a change that reaches outside
 before it runs and settles it after (`core/operations.rs`: done, failed
 or unknown, with the provider's id; a restart leaves it unknown and an
 agent's same call is held; ADR 0101), executes in one transaction bound
-to the owner and records. Every feature table has an `owner` column under
+to the owner and records. A feature's context is opened only by
+`Kernel::with_cx` (`core/cx.rs`), which commits or rolls back and wakes
+the deferred worker after a commit that added work; a stored call (an
+approved ask's, a confirmed step's, an approved list row's) runs only
+through `Kernel::stored` (`core/kernel/stored.rs`), which makes the
+checks again (ADR 0107). Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
 scheduler (`core/runs/`; a chat, a schedule, a job or an answer starts
 a run, one background run at a time for each agent and never during a

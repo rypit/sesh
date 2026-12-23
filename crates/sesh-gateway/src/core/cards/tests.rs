@@ -874,6 +874,14 @@ async fn declining_a_login_card_is_audited_first_and_stores_nothing() {
         .await;
     let (s, _) = post(&act, json!({"secret": link.secret, "action": "decline"})).await;
     assert_eq!(s, 503);
+    // Nor is a login saved without its row (specs/112 FR-019).
+    let (s, _) = post(
+        &act,
+        json!({"secret": link.secret, "action": "save", "password": "p"}),
+    )
+    .await;
+    assert_eq!(s, 503);
+    assert!(w.store.all().is_empty());
     w.db.admin(&format!("GRANT INSERT ON audit TO {ROLE}"))
         .await;
     let (s, b) = post(&act, json!({"secret": link.secret, "action": "decline"})).await;

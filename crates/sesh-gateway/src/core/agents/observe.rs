@@ -415,7 +415,7 @@ pub(in crate::core) async fn reserve(
         None => None,
     };
     // A plan put to the person in this run that still waits for them.
-    let with = crate::core::asks::pending_in_run_for(rows, run.id.0, &taking).await?;
+    let with = crate::core::asks::pending_in_run_for(rows, run.id.0, taking).await?;
     let stop = if taken.is_some() {
         Some(Shut::Taken)
     } else if with {
