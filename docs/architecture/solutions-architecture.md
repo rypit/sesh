@@ -409,15 +409,25 @@ and the audit log.
   of what came back. The record is the owner's alone and is deleted
   thirty days after the job ends. It is never written to the audit log,
   a log or a notification.
-- A job whose every step was proven can be saved as a recipe, only on
-  the person's press. A recipe is a plan with a name. The agent
-  starts one only by its name, and the person is asked with the plan
-  on the card, every time. A schedule is approved with a request or
-  with a recipe's name; one with a recipe begins the job at its time
-  through the core (`core/takes.rs`), with no model run and no second
-  ask, never while its last job is unfinished, and pauses when the
-  recipe is gone. A recipe counts its runs and is marked after two
-  that failed in a row; the person removes one on its card.
+- A job whose every step was proven can be saved as a skill, only on
+  the person's press. A skill is a plan with a name: a file in the
+  person's `skills/` folder (ADR 0104 d9). The agent starts one only
+  by its name, and the person is asked with the plan on the card,
+  every time; it reads one, and changes one only by a find-and-replace
+  the person approves each time. A skill counts its runs and is marked
+  after two that failed in a row; the person removes one on its card.
+- A schedule is a file in the person's `schedules/` folder (ADR 0104
+  d10, d11): its name, when it runs as a systemd calendar line in a
+  named zone, an optional page to watch, and a request or a skill's
+  file name. Its row keeps the version of that file the person
+  approved, and its time fires only while the folder's file is that
+  version; any other pauses it and the person is told. One with a
+  skill begins the job at its time through the core
+  (`core/takes.rs`), with no model run and no second ask, never while
+  its last job is unfinished, and pauses when the skill is gone. An
+  agent's change to a schedule's file asks every time. A schedule
+  that is cancelled, ends or has had its only time loses its file and
+  keeps its row.
 - In a chat turn, a call refused for a missing secret gets a card in
   the reply, added by the gateway and never by the agent: a website
   login is typed in it. The script's

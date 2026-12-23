@@ -87,3 +87,91 @@ can't be met (T020), a removed topic's open chat and a repeated name
 - Under `ask`, the folder's owner approves another person's agent's
   change. Principle IV says only an agent's own person approves what it
   does; T100's amendment covers this case too.
+
+## Pull request 3: skills and schedules (speckit-analyze, 2026-12-22)
+
+A second read-only pass, over what Phases 8 and 9 touch: US6, US7,
+FR-040 to FR-049, plan D7 to D12, research R8, R12 and R13,
+contracts/folder.md and contracts/tools.md, tasks T059 to T074, against
+the constitution and the code as merged in pull request 2. The fixes it
+called for are in the same commit.
+
+### Coverage
+
+| Requirement | Tasks |
+| --- | --- |
+| FR-040 | T060 |
+| FR-041 | T062, T063 |
+| FR-042 | T071, T072 |
+| FR-043 | T070, T070a, T071, T072 |
+| FR-044 | T059 (slug), T061, T063 |
+| FR-045 | T062 |
+| FR-046 | T059 (kept), T071, T072 |
+| FR-047 | T059 (remove), T071 |
+| FR-048 | T070a, T070b, T071 |
+| FR-049 | T070 |
+| FR-060 (the walk) | T062, T071 (both seeds), T063 and T072 (each new asking action's sample) |
+| FR-061 | T062 (a skill is checked at each use), T071 (a request reaches a run as untrusted content, unchanged) |
+
+Each scenario of US6 (1 to 6) and US7 (1 to 8) is named by a test in
+T060 to T072. Each new edge case has one: two names, one file name
+(T059, T062); a name of no letters (T059); a cancelled schedule's name
+free again (T071); a restart between a one-off's firing and its run's
+end (T071, through `kept`).
+
+### Findings, fixed
+
+1. **The tasks named no way to remove a file** (high): a one-off's file
+   "goes when it fires" and a skill is removed, but `cx.folder` had no
+   remove. T059 adds it, recorded like any change (plan D12).
+2. **An ended schedule's card had nothing to read** (high): with the
+   definition only in a file and the file removed, the card of a
+   cancelled or ended schedule, and a run resumed after a restart, lost
+   the name and request. The row now keeps the approved version and the
+   folder reads it from history, for the feature that wrote it only
+   (`kept`; FR-046, FR-047, T059).
+3. **"Recipe" in the spec of jobs** (medium): specs/093 says recipe
+   throughout and is history. This spec's words are skill; the code,
+   cards, tool words, stub, eval and stack follow (T062, T073). No alias
+   is kept (ADR 0043 d30).
+4. **Skill counts had no home** (medium): FR-041 removes `job_recipes`,
+   which held them, and US6 scenario 1 forbids a running job writing the
+   folder. FR-045 keeps them in Postgres by path digest.
+5. **The contract's `watch: <page id>`** (medium): there are no page ids;
+   a watch is a public address read through the egress port, as today.
+   The contract now says an address, looked at on `when`'s times
+   (FR-048).
+6. **`run:` with a body** (medium): the contract's example had both, and
+   nothing reads the body when a skill runs. Now one or the other; both
+   is a parse failure.
+7. **The tool list** (medium): it stands 328 bytes under its bound, and
+   three tools come (`job.skill`, `job.edit`, `schedule.edit`).
+   `schedule.propose` loses three arguments for one, which pays for most
+   of it; T063's test is the check, and words are shortened before the
+   bound is raised (the bound's own rule).
+8. **A plan's `Every`, `At`, `Days` on the ask card** (low): the core's
+   card model draws them for one feature's arguments, which go. The
+   block is drawn from `Runs` and a new `Times` (T072).
+9. **The minimum interval** (low): FR-048 keeps `min_minutes`, checked
+   on a line's next eight times; a line can't be checked for all time.
+
+### Constitution
+
+- **II, V**: `job.edit` and `schedule.edit` are changes that always ask,
+  with no standing rule; `job.save` and removing stay the person's.
+  Nothing new is reachable without the gateway.
+- **IV**: every path comes from the transaction's owner; `kept` reads a
+  version only for the feature and top folder whose change wrote it.
+  The walk covers the new actions with another owner.
+- **VI**: a skill's file and a schedule's request are text an agent
+  wrote. A skill is a starting plan, shaped at each use; a request
+  reaches its run under the same untrusted-content words as before. The
+  scheduler reads only the version the person approved.
+- **VIII**: `oncalendar` through `features/schedule/when.rs` alone, in
+  the component map.
+- ADR 0104 gains decisions 9 to 11 and amends ADR 0029 (a schedule's
+  definition may change, by the person's yes to an edit) (T074).
+
+### Left for the owner
+
+The ten choices of plan.md, "Open, from pull request 3".

@@ -4,9 +4,12 @@
 - **Date**: 2026-12-22
 - **Feature**: specs/108-folder-store
 - **Supersedes / Amends**: amends ADR 0034 (memory is files in the
-  person's folder, found through the index, not rows of `memories`) and
+  person's folder, found through the index, not rows of `memories`),
   ADR 0102 (a file's bytes are kept in the person's folder, under
-  `files/`, outside its history)
+  `files/`, outside its history), ADR 0029 (what a schedule does and
+  when is a file the person approved, its times a systemd calendar
+  line; an agent may change it with the person's yes) and ADR 0089 (a
+  saved plan is a skill, a file in the person's folder)
 
 ## Context
 
@@ -77,6 +80,48 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
    hand-over to another tool ask every time, with no standing rule.
    Cleaned copies of a file, identifiers in documents and showing a
    kept value to the person are a later spec's.
+9. **A skill is a file.** A plan the person saves from a proven job is
+   `skills/<name>.md`: `name:` in its front matter, the request as its
+   body, and its steps as a numbered list under `## Steps`, read back
+   whole or not at all. `job_recipes` is gone; how often a skill ran
+   and how it ended stay rows (`job_skill_counts`, by the path's
+   digest), since they change at every run and are nobody's words. An
+   agent reads a skill (`job.skill`) and changes one only by a
+   find-and-replace the person approves every time, in any run, with
+   no standing rule (`job.edit`): a skill runs while the person is
+   away, so a change to one is a change to what an agent will do
+   unasked. A running job writes nothing to the folder; its plan is
+   its record (the owner dropped `plans/`).
+10. **A schedule is a file, and fires only as approved.**
+    `schedules/<name>.md` holds `name`, `when`, `tz`, an optional
+    `watch` and either `run: skill <file name>` or the request as its
+    body. The row keeps what the gateway alone decides or counts (its
+    agent, chat, end date, quiet hours, state, times and counts) and
+    two things of the file: its path's digest and the version the
+    person approved. A time fires only while the folder's file is that
+    version; one that is gone, changed or unreadable pauses the
+    schedule (`file`) and the person is told. So a file edited outside
+    sesh, or by another feature's bug, can't change what runs unasked:
+    the approval is of a version, not of a path. `schedule.propose`
+    writes the file and the row on the person's yes; `schedule.edit`
+    writes a new version and moves the row to it on their yes. When a
+    schedule is cancelled, ends or has had its only time, its file is
+    removed in one change and its row stays; its card reads its name
+    and request from the version the row names, which the history
+    keeps. This amends ADR 0029, where nothing of an approved schedule
+    could change.
+11. **Times are systemd calendar lines, read by `oncalendar`.** `when:`
+    is a line as `systemd-analyze calendar` reads it (`Mon..Fri 07:00`,
+    `*:0/30`, `2026-12-24 09:00`), in the zone `tz:` names; a line
+    names no zone of its own. `features/schedule/when.rs` is the one
+    module that reaches the `oncalendar` crate (its row in the
+    component map), checked against twenty cases recorded from systemd
+    255, both of 2026's daylight-saving days in New York among them.
+    Times follow systemd's rules: one that doesn't exist on the day the
+    clocks go forward doesn't run that day, and one that comes twice
+    runs once. A watched page is looked at on its `when` times. The
+    operator's shortest interval (`min_minutes`) is the shortest gap
+    between a line's next times, checked when it is written.
 
 ## Consequences
 
@@ -90,3 +135,14 @@ before it replaced anything (specs/108 US1, merged first as PR 263).
   (`sesh memory versions`), and a backup holds it.
 - Sharing a folder (specs/108 US9) amends constitution principle IV and
   has its own ADR (0105).
+- An agent can now ask to change a skill or a schedule; before, only
+  the person's card and the operator changed either. Each change is one
+  ask with what goes and what comes on the card.
+- A schedule set for "every 60 minutes" ran an hour after it last ran;
+  `hourly` runs on the hour. A person who edits a schedule's file by
+  hand pauses it: the card says to put it back or set it up again.
+- `oncalendar` is one more crate in the trusted plane (pure Rust, over
+  `jiff`, which the gateway already used).
+- Two more tools are listed (`job_skill`, `job_edit`) and one more for
+  schedules (`schedule_edit`); their words and the ones beside them
+  were shortened so the whole list still fits its bound.

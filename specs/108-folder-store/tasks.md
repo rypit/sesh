@@ -8,7 +8,7 @@ description: "Task list for spec 108: each person has a folder"
 
 **Tests**: test-first (the constitution): each task's test is written and seen failing before its code. Run one `cargo test` process at a time.
 
-**Pull requests**: Phase 2 is pull request 1, merged to main alone. Pull requests 2 to 4 go into `feature/folder-store`, cut from main after 1 and merged to main once at the end (plan, Delivery). Phases 3 to 7 are pull request 2; Phases 8 to 10 pull request 3; Phase 11 pull request 4 (plan, Delivery).
+**Pull requests**: Phase 2 is pull request 1, merged to main alone. Pull requests 2 to 4 go into `feature/folder-store`, cut from main after 1 and merged to main once at the end (plan, Delivery). Phases 3 to 7 are pull request 2; Phases 8 and 9 pull request 3; Phase 10 pull request 3b (proposed; plan, Choices 10); Phase 11 pull request 4 (plan, Delivery).
 
 ## Phase 1: Setup
 
@@ -69,16 +69,25 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 
 ## Phase 8: User Story 6 - Skills are files (P2) — pull request 3
 
-- [ ] T060 [US6] `features/job/tests.rs`, failing first: `a_running_job_writes_nothing_to_the_folder` (scenario 1; FR-040).
-- [ ] T061 [US6] Tests, failing first: `saving_a_job_writes_a_skill_and_job_run_reads_it`, `an_agents_edit_to_a_skill_asks_in_any_run` (scenarios 2, 3; FR-041). `job_recipes` goes; the recipes card becomes the skills card.
+- [x] T059 Foundational for Phases 8 and 9, tests failing first in `core/folders/tests.rs` and `paths.rs`: `a_removed_file_is_one_change_and_leaves_the_index` (`cx.folder().remove`: a stale version refused, the change recorded before the disk, a restart finishes or fails it), `a_kept_version_is_read_only_by_the_feature_that_wrote_it_under_that_folder` (`cx.folder().kept`), `a_name_makes_one_file_name` (`paths::slug`: case, spaces, marks, a name of no letters, 48 at most). Then the code (plan D12).
+- [x] T060 [US6] `features/job/tests.rs`, failing first: `a_running_job_writes_nothing_to_the_folder` (scenario 1; FR-040).
+- [x] T061 [US6] `features/job/skill.rs` tests, failing first: `a_plan_is_written_as_a_skill_and_read_back_the_same`, `a_file_that_is_no_plan_is_refused_whole` (a missing name, a step out of order, an unknown key, a request that holds a `## Steps` line; FR-044). Then the format (research R12).
+- [x] T062 [US6] `features/job/tests.rs`, failing first, rewriting the recipe tests: `saving_a_job_writes_a_skill_and_job_run_reads_it` (scenario 2: the file, its version's who and where, the name taken, the limit), `an_agent_runs_a_skill_by_its_name_and_the_person_is_asked_with_its_plan` (a file that is no plan starts nothing; scenario 5), `a_skill_counts_how_it_does_and_the_person_removes_it` (scenario 6; FR-045). Then `job_recipes` goes, `job_skill_counts` comes, `jobs.recipe` becomes `jobs.skill`; `job.save`, `job.run`, `job.remove`, `job.skills` over `cx.folder`; the setting `skills`; the recipes card becomes the skills card. The conformance walk's seed writes a skill.
+- [x] T063 [US6] Tests, failing first: `an_agents_edit_to_a_skill_asks_in_any_run` (a chat's, a schedule's and a job's run; scenario 3), `an_edit_that_leaves_no_plan_is_refused_before_anyone_is_asked` (scenario 4), `an_agent_reads_a_skill_and_another_persons_is_unknown`. Then `job.skill` and `job.edit`, their tool words by `specs/047-.../tool-words.md`, the ask's sample; the tool list stays under `MAX_TOOL_LIST_BYTES`.
 
 ## Phase 9: User Story 7 - Schedules are files (P3)
 
-- [ ] T070 [US7] Spike, kept as tests in `features/schedule/when.rs`: the `oncalendar` crate against fixtures recorded from `systemd-analyze calendar` (ranges, lists, steps, `..`, `hourly`/`daily`/`weekly`, the first Monday, a one-off date, both daylight-saving days in America/New_York). If it fails any, write sesh's own parser of that subset instead (research R8).
-- [ ] T070a [US7] Tests, failing first: `today_s_triggers_have_calendar_lines` (every N minutes, a time on some days), `the_card_shows_the_next_three_times`, `a_line_that_doesnt_parse_is_refused_when_written` (FR-043).
-- [ ] T071 [US7] Tests, failing first: `a_schedule_fires_from_its_file`, `a_schedule_file_that_doesnt_parse_is_paused_and_the_person_told`, `a_one_off_reminders_file_goes_when_it_fires`, `making_or_changing_a_schedule_file_asks` (scenarios 1 to 3; FR-042). The table keeps firing state only.
+- [x] T070 [US7] Spike, kept as tests in `features/schedule/when.rs`: the `oncalendar` crate against fixtures recorded from `systemd-analyze calendar` (ranges, lists, steps, `..`, `hourly`/`daily`/`weekly`, the first Monday, a one-off date, both daylight-saving days in America/New_York). If it fails any, write sesh's own parser of that subset instead (research R8). Passed on all twenty cases: `oncalendar` is adopted, with its row in the component map (`crates/sesh-cli/tests/principles.rs`).
+- [x] T070a [US7] Tests, failing first: `today_s_triggers_have_calendar_lines` (every N minutes, a time on some days), `a_line_that_doesnt_parse_is_refused_when_written` (and one that names a zone, never comes or comes too often; FR-043, FR-048), `a_one_off_has_one_time_and_then_none`.
+- [x] T070b [US7] `features/schedule/file.rs` tests, failing first: `a_schedule_is_written_as_a_file_and_read_back_the_same`, `a_file_outside_the_shape_doesnt_parse` (an unknown key, a key twice, no `when`, no `tz`, an unknown zone, `run` with a body, neither; contracts/folder.md). Then the format (research R13).
+- [x] T071 [US7] `features/schedule/tests.rs`, failing first, rewriting what named a trigger: `a_schedule_fires_from_its_file` (scenario 1: the file, the row's version and path digest, no definition in the row), `the_card_shows_the_next_three_times` (scenario 4), `a_schedule_whose_file_isnt_the_approved_version_is_paused_and_the_person_told` (gone, changed, unreadable; scenarios 2 and 6; FR-046), `a_one_off_reminders_file_goes_when_it_fires` (scenario 3), `cancelling_or_ending_a_schedule_removes_its_file_and_keeps_its_card` (scenario 7; FR-047), `a_watched_page_is_looked_at_on_its_times` (scenario 8). Then `schedule.propose` over `cx.folder`, the scheduler reading `kept` versions, the table losing its definition columns, the old `trigger.rs` gone.
+- [x] T072 [US7] Tests, failing first: `making_or_changing_a_schedule_file_asks` (scenario 5: `schedule.edit` in a chat's and a schedule's run; the next three times after the change on the card; a `when` that doesn't parse refused before anyone is asked; the row moves to the new version only on the yes), `a_schedule_runs_a_skill_by_its_file_name`. Then `schedule.edit`, `schedule.list`'s text and version with `full`, the ask card's schedule block from `Shows::Runs` and `Shows::Times` (the core's `Every`, `At` and `Days` go).
+- [x] T073 The rest of the stack on the new shapes: the stub's scripted calls (`crates/sesh-stub-llm`: `schedule.propose` with `when`, `skill` for `recipe`), the eval's tasks and long cases that name them (`crates/sesh-cli/src/eval/`), the household stack's steps (`crates/sesh-cli/tests/stack/household.rs`), the README and the operator's commands (`sesh job skills`). `make screenshots` committed.
+- [x] T074 ADR 0104 gains its decisions on skills, schedules and the calendar parser; `AGENTS.md`'s lines on schedules and the map row for `core/folders/`; `docs/architecture/solutions-architecture.md` where it names recipes or triggers.
 
-## Phase 10: User Story 8 - Topics have their own folder and chats (P2)
+**Checkpoint**: pull request 3 green, a draft: its choices for the owner are in plan.md.
+
+## Phase 10: User Story 8 - Topics have their own folder and chats (P2) — pull request 3b
 
 - [ ] T090 [US8] `core/relay/tests.rs`, failing first: `a_topic_is_an_entry_in_the_agents_model_list`, `a_chat_on_a_topic_carries_it_on_every_turn`, `a_model_naming_no_topic_of_the_persons_is_refused` (scenarios 2, 6; FR-071; research R10).
 - [ ] T091 [US8] `features/topic/` (new feature: `topic.add`, `rename`, `remove`, `list`; the `topics` table, owner, forced RLS). Tests, failing first: `making_a_topic_asks_and_makes_its_folder`, `removing_a_topic_takes_its_folder_history_index_and_schedules` (scenarios 1, 7; FR-070, FR-076). The conformance walk covers it.
@@ -106,4 +115,5 @@ Owner, 2026-12-22: no history rewrite ("I don't think we need to rewrite history
 
 - Phase 2 needs nothing and merges first. Phase 3 blocks Phases 4 to 9.
 - Phase 5 and 6 need Phase 4. Phase 7 needs Phase 3 only. Phase 9 needs Phase 8 (a schedule runs a skill). Phase 10 needs Phases 4, 5, 7 and 8. Phase 11 needs Phase 10.
-- [P] within a phase: T012 and T015; T050 and T051; T060 and T070.
+- T059 blocks T062 and T071. T061 blocks T062; T070 and T070b block T071; T062 blocks T072's skill test.
+- [P] within a phase: T012 and T015; T050 and T051; T060, T061 and T070b.

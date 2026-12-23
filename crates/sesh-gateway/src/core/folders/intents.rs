@@ -106,6 +106,30 @@ pub async fn recover_owner(
             continue;
         }
         settle(&rows, &[id], now).await?;
+        // A removal that was made: its file leaves the index too. The
+        // record holds no path, so the item is found by its digest.
+        if let (None, Some(f)) = (held, k.registry.iter().find(|f| f.id == feature))
+            && let Some(kind) = f.folders.iter().find(|d| d.top == top).and_then(|d| d.kind)
+        {
+            let items = rows
+                .query("SELECT ref FROM index_items WHERE kind = $1", &[&kind])
+                .await?;
+            for r in &items {
+                let rel: String = data::col(r, "ref")?;
+                if super::paths::digest(&format!("{top}/{rel}")) == digest {
+                    let _ = super::super::index::Index::new(
+                        k,
+                        f,
+                        rows,
+                        now,
+                        Arc::new(AtomicBool::new(false)),
+                        None,
+                    )
+                    .remove(kind, &rel)
+                    .await;
+                }
+            }
+        }
         if let (Some((path, v)), Some(f)) = (held, k.registry.iter().find(|f| f.id == feature)) {
             rows.execute(
                 "INSERT INTO folder_versions (owner, path_digest, version, place, at) \

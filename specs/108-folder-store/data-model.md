@@ -14,7 +14,9 @@
 | `folder_versions` (core) | id, owner, path_digest, version, agent (uuid or none), place (`chat`, `schedule`, `job`, `card`, `operator`, `core`), run, at | What the cards show of a file's versions, and the listing's times, without reading git each time. |
 | `index_items` (core, existing) | kind `memory` items keyed by path digest | R5. |
 | `files` (existing) | `withheld` (`''`, `secret`, `fine`, `moved`) and `moved` (how many values were kept in secrets) added | FR-031 to FR-033; a moved value's secret is named `FILES__FOUND__F<digest of the file id>_<n>`. |
-| `schedules` (existing) | definition columns (name, request, trigger, recipe) go; firing state stays; `path_digest` added | FR-042. |
+| `schedules` (existing) | definition columns (name, request, trigger, recipe) go; the agent, the chat, the end date, quiet hours and firing state stay; `path_digest` and `version` (the approved blob) added; `paused_why` gains `file` and `skill_gone` (was `recipe_gone`); `ended_by` gains `once` | FR-042, FR-046, FR-047. |
+| `job_skill_counts` (job feature) | owner, path_digest, used, proven, fails | FR-045. No name, no text. |
+| `jobs` (existing) | `recipe` becomes `skill`: the path digest of the skill it started from or was saved as | FR-041. |
 | `folder_grants` (core) | owner, folder_digest, grantee, role (`reader`, `editor`), agents (`none`, `read`, `ask`, `write`), created_at | FR-081; read by others only through `grants_for(grantee)`. |
 | `folder_settings` (core) | owner, folder_digest, agents (`read`, `write`) | FR-082. |
 | `topics` (topic feature) | owner, slug, name, created_at | FR-070; ownership on the topic, room for a second member later. |
@@ -31,6 +33,7 @@ migration, ADR 0043 d30).
 | --- | --- | --- |
 | `profile_max_words` | 300 | memory |
 | `profile_max_facts`, `profile_max_chars` | removed | memory |
+| `skills` (was `recipes`) | 30 | job |
 
 ## Audit rows
 

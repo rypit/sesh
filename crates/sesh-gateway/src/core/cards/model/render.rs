@@ -457,11 +457,16 @@ fn lines(v: &[Outside]) -> String {
 /// A thing drawn as itself: its icon in a tile, its title, a quiet line
 /// under it.
 fn thing(icon: super::icon::Icon, title: String, sub: String) -> String {
-    let sub = if sub.is_empty() {
-        sub
-    } else {
-        format!("<small>{sub}</small>")
-    };
+    thing_of(icon, title, &[sub])
+}
+
+/// The same, with each of `subs` that has words on a line of its own.
+fn thing_of(icon: super::icon::Icon, title: String, subs: &[String]) -> String {
+    let sub: String = subs
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("<small>{s}</small>"))
+        .collect();
     format!(
         "<div class=thing><span class=tile>{}</span><div class=main><b>{title}</b>{sub}</div></div>",
         icon.html()
@@ -604,10 +609,13 @@ fn value(v: &Value, ck: Ck) -> String {
             };
             thing(super::icon::Icon::Language, title, sub)
         }
-        Value::Schedule(s) => thing(
+        Value::Schedule(s) => thing_of(
             super::icon::Icon::EventRepeat,
             s.name.as_ref().map(Outside::html).unwrap_or_default(),
-            s.when.html_at(ck),
+            &[
+                s.when.html_at(ck),
+                s.next.as_ref().map(|n| n.html_at(ck)).unwrap_or_default(),
+            ],
         ),
     }
 }
@@ -1690,12 +1698,16 @@ data-at=2026-01-15T09:15:00Z data-style=relative>in 15 minutes</time></span></p>
             ScheduleView {
                 name: Some(Outside::new("Market", 100)),
                 when: Line::from(Words::fill("Fridays at {}", vec![Slot::Clock(7, 30)])),
+                next: Some(Line::from(Words::fill(
+                    "Next: {}",
+                    vec![Slot::Time(Time::new(AT + 86_400, TimeStyle::Date))],
+                ))),
             },
         ))]));
         assert!(
             sched.contains("ico-event_repeat")
                 && sched
-                    .contains("<b><bdi dir=auto>Market</bdi></b><small>Fridays at 07:30</small>"),
+                    .contains("<b><bdi dir=auto>Market</bdi></b><small>Fridays at 07:30</small><small>Next: <time"),
             "{sched}"
         );
         for h in [file, gone, feed, fake, sched] {

@@ -105,6 +105,16 @@ sesh is developed spec-first. Before changing anything:
   is kept once a person and an authority, typed once; each feature's
   grant (its consent, scopes and refresh token) is its own, and one
   feature's gives another nothing (specs/042).
+- A skill is a file in the person's `skills/` folder and a schedule one
+  in `schedules/`, each written only by its own feature (`job`,
+  `schedule`) through `cx.folder()`, and changed by an agent only on the
+  person's yes, every time, with no standing rule (`job.edit`,
+  `schedule.edit`). A schedule's row keeps the version of its file the
+  person approved, and its time fires only while the folder's file is
+  that version; any other pauses it (ADR 0104 d9, d10). When it runs is
+  a systemd calendar line, read only by `features/schedule/when.rs`
+  (the `oncalendar` crate; ADR 0104 d11). A running job writes nothing
+  to the folder.
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
 - The project name is always lowercase, **sesh**, even at the start of a

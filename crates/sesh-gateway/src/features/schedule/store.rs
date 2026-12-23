@@ -1,5 +1,8 @@
 //! Schedules' statements: its two tables, through `cx.rows`, in the
-//! action's one transaction. The owner is the transaction's: no statement
+//! action's one transaction. A row holds the person's choices and the
+//! firing state; what a schedule does and when is its file (`file.rs`),
+//! named here only by its path's digest and the version the person
+//! approved (specs/108 FR-042, FR-046). The owner is the transaction's: no statement
 //! names one, and row-level security shows each the owner's rows only.
 //!
 //! A schedule's state moves only as its model allows (L-RUN-048): active
@@ -7,22 +10,19 @@
 //! nothing leaves cancelled or ended. Each move is a compare-and-set on
 //! the state it leaves, so a stale writer changes nothing.
 
-use super::trigger::Trigger;
 use crate::core::cx::Refusal;
 use crate::core::data::{self, AgentRef, FromRow, Row, Rows};
-use serde_json::Value;
 
 /// One schedule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Schedule {
     pub id: String,
     pub agent: String,
-    pub name: String,
-    pub request: String,
-    pub trigger: Option<Trigger>,
-    /// The name of the saved work it begins each time, if it runs one.
-    pub recipe: Option<String>,
-    /// What its last firing began from that name.
+    /// Its file's path digest.
+    pub path_digest: String,
+    /// The version of its file the person approved.
+    pub version: String,
+    /// What its last firing began from its skill.
     pub job: Option<String>,
     pub chat: Option<String>,
     pub state: String,
@@ -52,22 +52,17 @@ impl Schedule {
     }
 }
 
-const COLS: &str = "id, agent, name, request, trigger::text AS trigger, recipe, job, chat, state, paused_why, \
+const COLS: &str = "id, agent, path_digest, version, job, chat, state, paused_why, \
     ended_by, next_run_at, offered_at, ends_at, period_secs, extend_offered, failures, skipped, \
     page_digest, seen_digest, last_run_at, last_end, run_now, rings, created_at";
 
 impl FromRow for Schedule {
     fn from_row(r: &Row) -> Result<Self, data::Error> {
-        let trigger: String = data::col(r, "trigger")?;
         Ok(Schedule {
             id: data::col(r, "id")?,
             agent: data::agent_col(r, "agent")?,
-            name: data::col(r, "name")?,
-            request: data::col(r, "request")?,
-            trigger: serde_json::from_str::<Value>(&trigger)
-                .ok()
-                .and_then(|v| Trigger::stored(&v)),
-            recipe: data::col(r, "recipe")?,
+            path_digest: data::col(r, "path_digest")?,
+            version: data::col(r, "version")?,
             job: data::col(r, "job")?,
             chat: data::col(r, "chat")?,
             state: data::col(r, "state")?,
@@ -95,10 +90,8 @@ impl FromRow for Schedule {
 pub struct New<'a> {
     pub id: &'a str,
     pub agent: &'a str,
-    pub name: &'a str,
-    pub request: &'a str,
-    pub trigger: &'a Trigger,
-    pub recipe: Option<&'a str>,
+    pub path_digest: &'a str,
+    pub version: &'a str,
     pub chat: Option<&'a str>,
     pub next_run_at: i64,
     pub ends_at: i64,
@@ -107,24 +100,21 @@ pub struct New<'a> {
 }
 
 pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
-    let trigger = s.trigger.to_json().to_string();
     rows.execute(
-        "INSERT INTO schedules (id, agent, name, request, trigger, chat, state, next_run_at, \
-         ends_at, period_secs, created_at, rings, recipe) \
-         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10, $11, $12)",
+        "INSERT INTO schedules (id, agent, path_digest, version, chat, state, next_run_at, \
+         ends_at, period_secs, created_at, rings) \
+         VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10)",
         &[
             &s.id,
             &AgentRef(s.agent),
-            &s.name,
-            &s.request,
-            &trigger,
+            &s.path_digest,
+            &s.version,
             &s.chat,
             &s.next_run_at,
             &s.ends_at,
             &(s.ends_at - s.now).max(1),
             &s.now,
             &s.rings,
-            &s.recipe,
         ],
     )
     .await?;
@@ -175,6 +165,8 @@ pub enum Move<'a> {
     Cancel(&'a str),
     /// Active or paused to ended: its date came.
     End,
+    /// Active or paused to ended: the one time it ever had has come.
+    Once,
 }
 
 /// Moves schedule `id` as `m` says, if its state allows: the schedule as
@@ -214,19 +206,41 @@ pub async fn change(rows: &Rows<'_>, id: &str, m: Move<'_>) -> Result<Option<Sch
             )
             .await?
         }
-        Move::End => {
+        Move::End | Move::Once => {
+            let by = if m == Move::Once { "once" } else { "date" };
             rows.opt(
                 &format!(
-                    "UPDATE schedules SET state = 'ended', ended_by = 'date', paused_why = '', \
+                    "UPDATE schedules SET state = 'ended', ended_by = $2, paused_why = '', \
                      next_run_at = NULL, offered_at = NULL, run_now = false \
                      WHERE id = $1 AND state IN ('active', 'paused') RETURNING {COLS}"
                 ),
-                &[&id],
+                &[&id, &by],
             )
             .await?
         }
     };
     Ok(set)
+}
+
+/// The person approved a change to live schedule `id`'s file: the row
+/// moves from the version the change was made on to the new one, with
+/// its next time by what the file now says. False when it was no longer
+/// at `from`, or not live.
+pub async fn approved(
+    rows: &Rows<'_>,
+    id: &str,
+    from: &str,
+    to: &str,
+    next_run_at: Option<i64>,
+) -> Result<bool, Refusal> {
+    Ok(rows
+        .execute(
+            "UPDATE schedules SET version = $3, next_run_at = $4, offered_at = NULL \
+             WHERE id = $1 AND version = $2 AND state IN ('active', 'paused')",
+            &[&id, &from, &to, &next_run_at],
+        )
+        .await?
+        == 1)
 }
 
 /// Moves the end of live schedule `id` to `ends_at` and makes its

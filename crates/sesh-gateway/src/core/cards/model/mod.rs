@@ -592,10 +592,12 @@ impl SiteView {
     }
 }
 
-/// A schedule, as one thing: its name and when it runs.
+/// A schedule, as one thing: its name, when it runs, and its next
+/// times on a line of their own.
 pub struct ScheduleView {
     pub name: Option<Outside>,
     pub when: Line,
+    pub next: Option<Line>,
 }
 
 pub struct CallRow {

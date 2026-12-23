@@ -341,3 +341,163 @@ async fn a_forgets_audit_row_names_no_text_or_path() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_removed_file_is_one_change_and_leaves_the_index() {
+    // specs/108 T059 (plan D12): a file is taken out in one change,
+    // recorded before the disk like any other; its earlier versions stay.
+    let w = w().await;
+    let v = act(&w, "ana", "file", json!({"path": "a.md", "body": "one\n"}))
+        .await
+        .unwrap()["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    act(
+        &w,
+        "ana",
+        "file",
+        json!({"path": "b.md", "body": "other\n"}),
+    )
+    .await
+    .unwrap();
+    // Another person removes nothing of ana's, and a file that isn't
+    // there is said so.
+    let r = act(&w, "ben", "remove_file", json!({"path": "a.md"}))
+        .await
+        .unwrap();
+    assert_eq!(r["removed"], false);
+    let r = act(&w, "ana", "remove_file", json!({"path": "a.md"}))
+        .await
+        .unwrap();
+    assert_eq!(r["removed"], true);
+    assert_eq!(
+        changes(&w).await.last().unwrap(),
+        &("ana".into(), "remove".into(), "done".into())
+    );
+    let r = act(&w, "ana", "read_file", json!({"path": "a.md"}))
+        .await
+        .unwrap();
+    assert_eq!(r["text"], Value::Null);
+    assert_eq!(r["files"].as_array().unwrap().len(), 1, "b.md stays");
+    let found =
+        w.db.admin_rows("SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note'")
+            .await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].get::<_, String>("ref"), "b.md");
+    // What it said is kept by its version, for the feature that wrote it.
+    let r = act(&w, "ana", "kept_file", json!({"version": v}))
+        .await
+        .unwrap();
+    assert_eq!(r["text"], "one\n");
+    // Removed again, there is nothing to remove and no record of it.
+    let n = changes(&w).await.len();
+    let r = act(&w, "ana", "remove_file", json!({"path": "a.md"}))
+        .await
+        .unwrap();
+    assert_eq!(r["removed"], false);
+    assert_eq!(changes(&w).await.len(), n);
+    // The name is free again.
+    act(&w, "ana", "file", json!({"path": "a.md", "body": "new\n"}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_removal_cut_short_is_finished_or_failed_at_restart() {
+    // R4, for a removal: the file is gone and the action's transaction
+    // didn't commit; the restart settles the record and the index.
+    let w = w().await;
+    act(&w, "ana", "file", json!({"path": "a.md", "body": "one\n"}))
+        .await
+        .unwrap();
+    let e = act(
+        &w,
+        "ana",
+        "remove_file",
+        json!({"path": "a.md", "fail": true}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.status, 400);
+    assert_eq!(
+        changes(&w).await.last().unwrap(),
+        &("ana".into(), "remove".into(), "started".into())
+    );
+    let indexed = || async {
+        w.db.admin_rows("SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note'")
+            .await
+            .len()
+    };
+    assert_eq!(indexed().await, 1, "the action's own removal rolled back");
+    w.kernel.recover().await.unwrap();
+    assert_eq!(
+        changes(&w).await.last().unwrap(),
+        &("ana".into(), "remove".into(), "done".into())
+    );
+    assert_eq!(indexed().await, 0, "out of the index when finished");
+    // A removal the folder never got is failed: the file is still there.
+    act(&w, "ana", "file", json!({"path": "b.md", "body": "two\n"}))
+        .await
+        .unwrap();
+    w.db.admin(
+        "INSERT INTO folder_changes (owner, feature, top, path_digest, from_version, action, \
+         state, at) SELECT owner, feature, top, path_digest, to_version, 'remove', 'started', 1 \
+         FROM folder_changes WHERE action = 'edit' ORDER BY id DESC LIMIT 1",
+    )
+    .await;
+    w.kernel.recover().await.unwrap();
+    assert_eq!(
+        changes(&w).await.last().unwrap(),
+        &("ana".into(), "remove".into(), "failed".into())
+    );
+    assert_eq!(indexed().await, 1);
+}
+
+#[tokio::test]
+async fn a_kept_version_is_read_only_by_the_feature_that_wrote_it_under_that_folder() {
+    // specs/108 T059 (plan D12, FR-046): a version names a text only to
+    // the feature whose change wrote it, under the folder it wrote it
+    // in, for its owner.
+    static BOTH: &[&Feature] = &[&PROBE, &crate::features::memory::MEMORY];
+    let w = world(BOTH, |_| {}).await;
+    let v = act(&w, "ana", "file", json!({"path": "a.md", "body": "mine\n"}))
+        .await
+        .unwrap()["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let kept = |owner: &'static str, version: String| {
+        let w = &w;
+        async move {
+            act(w, owner, "kept_file", json!({"version": version}))
+                .await
+                .unwrap()["text"]
+                .clone()
+        }
+    };
+    assert_eq!(kept("ana", v.clone()).await, "mine\n");
+    // Another person, even with the same version in hand.
+    assert_eq!(kept("ben", v.clone()).await, Value::Null);
+    // A version nobody wrote.
+    assert_eq!(kept("ana", "0".repeat(40)).await, Value::Null);
+    assert_eq!(kept("ana", "not a version".into()).await, Value::Null);
+    // Memory's file, in the same person's folder, is not the probe's to
+    // read by its version.
+    let who = w.operator("ana").await;
+    let m = w
+        .kernel
+        .act(
+            &who,
+            "memory",
+            "add",
+            json!({"path": "people/dad.md", "text": "Drives a blue truck.\n"}),
+        )
+        .await
+        .unwrap()
+        .result["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(kept("ana", m).await, Value::Null);
+}

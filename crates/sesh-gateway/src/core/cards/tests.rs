@@ -1095,15 +1095,25 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
     let weekly = html("schedule/ask-propose-weekly");
     let m = main(&weekly);
     assert!(
-        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small>Fridays at 07:30 · until 31 December 2026</small>"),
+        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small><bdi dir=auto>Every Friday at 07:30</bdi> · until 31 December 2026</small><small>Next: <time"),
         "{m}"
     );
-    for raw in ["fri", "2026-12-31", "UTC", "dl class=call"] {
+    // Its next three times, said against the card's clock: the days
+    // alone, since its words say the time.
+    assert!(
+        m.contains(">tomorrow</time>, <time") && m.contains(">30 January 2026</time></small>"),
+        "{m}"
+    );
+    for raw in ["Fri 07:30", "2026-12-31", "1768545000", "dl class=call"] {
         assert!(!m.contains(raw), "{raw} in {m}");
     }
-    assert!(weekly.contains("2026-12-31") && weekly.contains(">fri<"));
+    assert!(weekly.contains("2026-12-31") && weekly.contains(">Fri 07:30<"));
     let watch = main(&html("schedule/ask-propose-watch"));
-    assert!(watch.contains("<small>Every 6 hours</small>"), "{watch}");
+    assert!(
+        watch.contains("<small><bdi dir=auto>Every 6 hours</bdi></small><small>Next: <time")
+            && watch.contains(">today at 12:00</time>"),
+        "{watch}"
+    );
     assert!(watch.contains("<b>town-pool.example</b>"), "{watch}");
     let upload = html("browser/ask-upload-file");
     let m = main(&upload);

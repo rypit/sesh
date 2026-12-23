@@ -5,8 +5,13 @@
 //! notification settings. About
 //! one schedule, that one comes first with its details; the same card in a
 //! larger shell is their own page (`/p/schedule/list/<grant>`). A name or
-//! a request is outside text; every other word is the feature's.
+//! a request is outside text; every other word is the feature's. What a
+//! schedule is called, does and when comes from its file at the version
+//! its row names, which the folder's history keeps after the file has
+//! gone (specs/108 FR-047); one whose version can't be read says so.
 
+use super::actions::{self, Shown as Item};
+use super::file::{self, Def};
 use super::store::{self, Schedule};
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
 use crate::core::cards::model::{
@@ -21,9 +26,9 @@ pub const LABEL: Words = Words::new("Schedules");
 
 /// Everything the card is drawn from.
 pub struct Shown<'a> {
-    pub schedules: &'a [Schedule],
+    pub schedules: &'a [Item],
     /// The one it is about, first.
-    pub focus: Option<&'a Schedule>,
+    pub focus: Option<&'a Item>,
     pub settings: &'a NotifySettings,
     pub now: i64,
     /// An agent's display name, by its id; none for one that is gone.
@@ -82,27 +87,66 @@ fn state(s: &Schedule) -> Line {
         },
         ("paused", "failures") => Line::from("Paused: it failed too many times in a row"),
         ("paused", "agent_gone") => Line::from("Paused: its agent is gone"),
-        ("paused", "recipe_gone") => Line::from("Paused: its recipe is gone"),
+        ("paused", "skill_gone") => Line::from("Paused: its skill is gone"),
+        ("paused", "file") => Line::from("Paused: its file isn't the one you approved"),
         ("paused", "operator") => Line::from("Paused by the operator"),
         ("paused", _) => Line::from("Paused"),
         ("cancelled", "") if s.ended_by == "operator" => Line::from("Cancelled by the operator"),
         ("cancelled", _) => Line::from("Cancelled"),
+        ("ended", _) if s.ended_by == "once" => Line::from("Done: its one time came"),
         _ => Line::from(Words::fill("Ended {}", vec![at(s.ends_at)])),
     }
 }
 
 /// How it runs, in the gateway's words (shown as text it made).
-fn runs(s: &Schedule) -> Outside {
-    let w = s.trigger.as_ref().map(|t| t.words()).unwrap_or_default();
-    let mut c = w.chars();
-    let first: String = c
-        .next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default();
-    Outside::new(&first, 200)
+fn runs(def: &Def) -> Outside {
+    Outside::new(&def.when.words(), 200)
 }
 
-fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
+/// A schedule's name, or that its file can't be read.
+fn title(i: &Item) -> Line {
+    match &i.def {
+        Some(d) => Line::from(Outside::new(&d.name, 300)),
+        None => Line::from("A schedule whose file can't be read"),
+    }
+}
+
+/// When it runs and where it stands.
+fn sub(i: &Item) -> Line {
+    match &i.def {
+        Some(d) => Line::from(runs(d)).then(" · ").and(state(&i.row)),
+        None => state(&i.row),
+    }
+}
+
+/// A live schedule's next three times, none past its end: their days
+/// alone where it runs at one time of day, which its line already says.
+fn next_times(i: &Item, now: i64) -> Option<Fact> {
+    let def = i.def.as_ref().filter(|_| i.row.state == "active")?;
+    let times = actions::next_three(def, now, i.row.ends_at);
+    if times.is_empty() {
+        return None;
+    }
+    let style = if actions::one_clock(def, &times) {
+        TimeStyle::Date
+    } else {
+        TimeStyle::DateTime
+    };
+    let mut line = Line::default();
+    for (n, t) in times.iter().enumerate() {
+        if n > 0 {
+            line = line.then(", ");
+        }
+        line = line.and(Line::from(Words::fill(
+            "{}",
+            vec![Slot::Time(Time::new(*t, style))],
+        )));
+    }
+    Some(Fact::new("Next times", Value::Line(line)))
+}
+
+fn focus(sh: &Shown, i: &Item) -> Vec<Block> {
+    let s = &i.row;
     let who = match (sh.name)(&s.agent) {
         Some(n) => Value::Outside(Outside::new(&n, 100)),
         None => Value::Words(Words::new("Its agent is gone")),
@@ -128,8 +172,24 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
             })),
         ),
     ];
-    if let Some(url) = s.trigger.as_ref().and_then(|t| t.watched()) {
+    if let Some(next) = next_times(i, sh.now) {
+        details.insert(0, next);
+    }
+    if let Some(url) = i.def.as_ref().and_then(|d| d.watch.as_deref()) {
         details.push(Fact::new("Watches", Value::Site(SiteView::of(url))));
+    }
+    if let (true, Some(def)) = (s.live(), &i.def) {
+        // Made of the name's letters and digits alone, and shown as text
+        // sesh didn't write all the same.
+        let path = format!("{}/{}", file::TOP, file::path(&file::slug(&def.name)));
+        details.push(Fact::new(
+            "Its times are in",
+            Value::Outside(Outside::new(&def.zone, 64)),
+        ));
+        details.push(Fact::new(
+            "Its file in your folder",
+            Value::Outside(Outside::new(&path, 120)),
+        ));
     }
     if s.skipped > 0 {
         details.push(Fact::new(
@@ -141,19 +201,20 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
         ));
     }
     let (seen, more) = buttons(s);
-    vec![
-        Block::Heading(Line::from(Outside::new(&s.name, 300))),
-        Block::Note(Line::from(runs(s)).then(" · ").and(state(s))),
-        Block::Fields(vec![match &s.recipe {
+    let mut out = vec![Block::Heading(title(i)), Block::Note(sub(i))];
+    if let Some(def) = &i.def {
+        out.push(Block::Fields(vec![match &def.skill {
             Some(r) => Fact::new(
-                "Each time, it starts your recipe",
+                "Each time, it starts your skill",
                 Value::Outside(Outside::new(r, 100)),
             ),
             None => Fact::new(
                 "Each time, your agent is asked",
-                Value::Quote(Outside::lines(&s.request, 4000)),
+                Value::Quote(Outside::lines(&def.request, 4000)),
             ),
-        }]),
+        }]));
+    }
+    out.extend([
         Block::Group {
             id: RowId::new(&s.id),
             blocks: if seen.is_empty() {
@@ -183,17 +244,18 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
             open: false,
             blocks: vec![Block::Fields(details)],
         },
-    ]
+    ]);
+    out
 }
 
-fn row(s: &Schedule) -> Row {
-    let (actions, more) = buttons(s);
+fn row(i: &Item) -> Row {
+    let (actions, more) = buttons(&i.row);
     Row {
-        title: Line::from(Outside::new(&s.name, 300)),
-        sub: Some(Line::from(runs(s)).then(" · ").and(state(s))),
+        title: title(i),
+        sub: Some(sub(i)),
         actions,
         more,
-        id: RowId::new(&s.id),
+        id: RowId::new(&i.row.id),
     }
 }
 
@@ -273,7 +335,7 @@ pub fn list(sh: &Shown) -> Card {
     let others: Vec<Row> = sh
         .schedules
         .iter()
-        .filter(|s| sh.focus.is_none_or(|f| f.id != s.id))
+        .filter(|s| sh.focus.is_none_or(|f| f.row.id != s.row.id))
         .map(row)
         .collect();
     if !others.is_empty() {
@@ -289,7 +351,6 @@ pub fn list(sh: &Shown) -> Card {
             more: 0,
         });
     }
-    let _ = sh.now;
     c.with(Block::Details {
         key: "notify",
         summary: Words::new("Notifications"),
@@ -305,11 +366,18 @@ pub fn draw_list<'a>(
     about: Option<String>,
 ) -> BoxFuture<'a, Result<Card, Refusal>> {
     Box::pin(async move {
-        let schedules = store::list(&cx.rows, false).await?;
+        let schedules = actions::shown(cx, false).await?;
         // What it is about, looked up as the owner: anything else is no
-        // focus.
+        // focus. One that is over is still shown, from its file's last
+        // version.
         let focus = match &about {
-            Some(id) => store::get(&cx.rows, id).await?,
+            Some(id) => match store::get(&cx.rows, id).await? {
+                Some(row) => Some(Item {
+                    def: actions::def_of(cx, &row).await?,
+                    row,
+                }),
+                None => None,
+            },
             None => None,
         };
         let settings = cx.notify_settings().await.unwrap_or_default();
@@ -330,62 +398,61 @@ pub fn draw_list<'a>(
 /// reads as tomorrow at 07:00 in the gallery's Oslo.
 const DAY: i64 = 1_768_539_600;
 
-pub fn sample(t: &Texts) -> Vec<Schedule> {
-    use super::trigger::{Asked, Day, Trigger};
-    let one = |id: &str, name: String, request: String, trigger: Trigger, state: &str| Schedule {
-        id: id.into(),
-        agent: "robin".into(),
-        name,
-        request,
-        trigger: Some(trigger),
-        recipe: None,
-        job: None,
-        chat: None,
-        state: state.into(),
-        paused_why: String::new(),
-        ended_by: String::new(),
-        next_run_at: (state == "active").then_some(DAY + 3_600),
-        offered_at: None,
-        ends_at: DAY + 60 * 86_400,
-        period_secs: 90 * 86_400,
-        extend_offered: false,
-        failures: 0,
-        skipped: 0,
-        page_digest: String::new(),
-        seen_digest: String::new(),
-        last_run_at: None,
-        last_end: None,
-        run_now: false,
-        rings: state == "active",
-        created_at: DAY - 30 * 86_400,
-    };
-    let weekdays = [Day::Mon, Day::Tue, Day::Wed, Day::Thu, Day::Fri];
-    let morning = Trigger::of(
-        Asked {
-            at: Some("07:00"),
-            days: Some(&weekdays),
-            ..Asked::default()
+pub fn sample(t: &Texts) -> Vec<Item> {
+    let one = |id: &str, parts: file::Parts<'_>, state: &str| Item {
+        def: file::read(&file::write(&parts)),
+        row: Schedule {
+            id: id.into(),
+            agent: "robin".into(),
+            path_digest: "0".repeat(32),
+            version: "0".repeat(40),
+            job: None,
+            chat: None,
+            state: state.into(),
+            paused_why: String::new(),
+            ended_by: String::new(),
+            next_run_at: (state == "active").then_some(DAY + 3_600),
+            offered_at: None,
+            ends_at: DAY + 60 * 86_400,
+            period_secs: 90 * 86_400,
+            extend_offered: false,
+            failures: 0,
+            skipped: 0,
+            page_digest: String::new(),
+            seen_digest: String::new(),
+            last_run_at: None,
+            last_end: None,
+            run_now: false,
+            rings: state == "active",
+            created_at: DAY - 30 * 86_400,
         },
-        1,
-    )
-    .expect("a trigger");
-    let parcel = Trigger::Watch {
-        url: t.t("https://parcels.example/track/1"),
-        minutes: 240,
     };
+    // A name, a request and an address are what a file holds of anyone's
+    // words; a hostile one that is no address is no file, and its card
+    // says so.
     vec![
         one(
             "0123456789abcdef0123456789abcdef",
-            t.t("Ferry times"),
-            t.t("Tell me the first sailing from Lauvik each morning."),
-            morning,
+            file::Parts {
+                name: &t.t("Ferry times"),
+                when: "Mon..Fri 07:00",
+                zone: "Europe/Oslo",
+                watch: None,
+                skill: None,
+                request: &t.t("Tell me the first sailing from Lauvik each morning."),
+            },
             "active",
         ),
         one(
             "fedcba9876543210fedcba9876543210",
-            t.t("Parcel"),
-            t.t("Tell me when the parcel's status changes."),
-            parcel,
+            file::Parts {
+                name: &t.t("Parcel"),
+                when: "0/4:00",
+                zone: "Europe/Oslo",
+                watch: Some("https://parcels.example/track/1"),
+                skill: None,
+                request: &t.t("Tell me when the parcel's status changes."),
+            },
             "paused",
         ),
     ]
@@ -393,13 +460,32 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
 
 pub fn list_fixtures(t: &Texts) -> Vec<Fixture> {
     let schedules = sample(t);
-    let recipe: Vec<Schedule> = schedules
+    let skill: Vec<Item> = schedules
         .first()
-        .map(|s| Schedule {
-            name: t.t("Sunday hike"),
-            request: String::new(),
-            recipe: Some(t.t("Weekend hike plan")),
-            ..s.clone()
+        .map(|s| Item {
+            def: file::read(&file::write(&file::Parts {
+                name: &t.t("Sunday hike"),
+                when: "Sun 08:00",
+                zone: "Europe/Oslo",
+                watch: None,
+                skill: Some("weekend-hike-plan"),
+                request: "",
+            })),
+            row: s.row.clone(),
+        })
+        .into_iter()
+        .collect();
+    // One whose file's version can no longer be read.
+    let unreadable: Vec<Item> = schedules
+        .first()
+        .map(|s| Item {
+            def: None,
+            row: Schedule {
+                state: "paused".into(),
+                paused_why: "file".into(),
+                next_run_at: None,
+                ..s.row.clone()
+            },
         })
         .into_iter()
         .collect();
@@ -444,12 +530,22 @@ pub fn list_fixtures(t: &Texts) -> Vec<Fixture> {
                 name: &name,
             }),
         },
-        // One that starts a recipe each time, in place of a request.
+        // One that starts a skill each time, in place of a request.
         Fixture {
-            state: Some("recipe"),
+            state: Some("skill"),
             card: list(&Shown {
-                schedules: &recipe,
-                focus: recipe.first(),
+                schedules: &skill,
+                focus: skill.first(),
+                settings: &quiet,
+                now: DAY,
+                name: &name,
+            }),
+        },
+        Fixture {
+            state: Some("unreadable"),
+            card: list(&Shown {
+                schedules: &unreadable,
+                focus: unreadable.first(),
                 settings: &quiet,
                 now: DAY,
                 name: &name,

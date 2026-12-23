@@ -335,6 +335,31 @@ impl World {
         .ok()
     }
 
+    /// Writes `text` at `path` in `owner`'s folder, or removes the file
+    /// for `None`, behind sesh's back: a commit no action made, so no
+    /// record, version or index entry follows it (specs/108).
+    pub fn behind(&self, owner: &str, path: &str, text: Option<&str>) {
+        let vol = self.kernel.seams.folders.volume(owner).expect("a folder");
+        let repo = crate::core::folders::git::Repo::open(&vol).expect("a repository");
+        let tip = repo.tip().expect("a tip");
+        repo.commit(
+            tip.as_deref(),
+            &[(path.to_string(), text.map(|t| t.as_bytes().to_vec()))],
+            "behind sesh's back",
+            0,
+        )
+        .expect("a commit");
+    }
+
+    /// `path`'s text in `owner`'s folder, as its repository holds it now.
+    pub fn in_folder(&self, owner: &str, path: &str) -> Option<String> {
+        let vol = self.kernel.seams.folders.volume(owner).ok()?;
+        let repo = crate::core::folders::git::Repo::open(&vol).ok()?;
+        repo.read(path)
+            .ok()?
+            .map(|(t, _)| String::from_utf8_lossy(&t).into_owned())
+    }
+
     /// Agent `name` (`a1`, `a2`, `b1`, or its id), in its chat run `n`
     /// (1 to 9).
     pub fn agent(&self, name: &str, n: i64) -> Authorised {

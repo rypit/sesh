@@ -2761,6 +2761,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oncalendar"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d81bf734248086f5105527f9d76718a2f72bdafdfea7c5d5e698f667d3598814"
+dependencies = [
+ "jiff",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3860,6 +3869,7 @@ dependencies = [
  "gix",
  "hmac",
  "jiff",
+ "oncalendar",
  "pdf-writer",
  "psl",
  "regex-automata",

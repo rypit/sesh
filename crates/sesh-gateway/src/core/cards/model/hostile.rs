@@ -97,6 +97,7 @@ pub fn hostile_card(h: &str) -> Card {
             Fact::bare(Value::Schedule(ScheduleView {
                 name: Some(o()),
                 when: l(),
+                next: Some(l()),
             })),
         ]))
         .with(Block::Call(vec![

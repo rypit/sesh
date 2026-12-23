@@ -191,9 +191,11 @@ core draws each as that on the ask's card: `Line` (a line of text),
 site, its validated host first, the whole address under it), `File` (a
 file reference: the core resolves it from `file_refs` for the asking
 agent and draws the file, its type's icon, name, type and size, never
-the reference), the parts of one schedule (`Name`, `Every`, `At`,
-`Days`, `Until`, or `Runs` already in words: drawn as one schedule, its
-name and "Fridays at 07:30 · until 31 December 2026") and `Internal`
+the reference), the parts of one schedule (`Name`, `Until`, `Runs`
+already in words, and its next times as `Times` or, where its words
+say the time of day, `Days`: drawn as one schedule, its name, "Every
+Friday at 07:30 · until 31 December 2026" and "Next: tomorrow, 23
+January 2026, 30 January 2026"; specs/108) and `Internal`
 (an element's number, an id, a file's name given again: only under
 "Exactly what will be done"). `Described::kind` and
 `SampleAbout::kind` are the same `Shows`. "Exactly what will be done"

@@ -175,3 +175,94 @@
   `MAX_TOOL_LIST_BYTES` (41 KiB), written by
   `specs/047-shorter-tool-list/contracts/tool-words.md`; the tool-list
   test is the check.
+
+## R12. A skill's file
+
+- **Decision**: Markdown a person can read and an agent can edit with
+  one find-and-replace:
+
+  ```text
+  ---
+  name: Saturday hike
+  ---
+  Plan Saturday's hike: check the weather and the ferry, and ask me which trail.
+
+  ## Steps
+
+  1. find: Check the weather
+     Saturday's forecast for the hills
+  2. ask: Choose the trail
+     You pick between the two
+     question: Which trail: the ridge or the lake?
+  3. wait: Wait for the forecast
+     Friday evening's is the one that counts
+     hours: 20
+  ```
+
+  A step is its number, kind and title on one line, what it is for on
+  the next, then at most `question:`, `hours:`, `tool:` and `args:`
+  lines (`args` as one line of JSON, as a plan gives it). The request
+  is everything between the front matter and the last `## Steps` line.
+- **Read strictly**: `features/job/skill.rs` reads exactly this and
+  nothing else; a file that isn't it is "no longer a plan". What it
+  reads is a plan as an agent hands one over, so `plan::shape` checks it
+  for the calling agent at every use (specs/093 FR-046): a skill is text
+  an agent wrote, never trusted.
+- **Its name**: the person's, kept in `name:`. The file's name is
+  `paths::slug(name)` (lower-case letters and digits, other runs as one
+  `-`, at most 48; a name that leaves nothing is named by a digest of
+  itself). An edit that changes `name:` to another slug is refused: the
+  path is what a schedule names.
+- **Counts**: `job_skill_counts` (owner, path digest, used, proven,
+  fails), since a job's start and end must not write the folder.
+- **Not chosen**: the steps as JSON in a fenced block (exact, unreadable
+  for a person, brittle for find-and-replace); YAML (a parser to adopt
+  for seven keys).
+
+## R13. A schedule's file, and what fires
+
+- **Decision**:
+
+  ```text
+  ---
+  name: Weekend market list
+  when: Fri 07:30
+  tz: Europe/Oslo
+  ---
+  Look at the farmers' market page and tell me which stalls are there this weekend.
+  ```
+
+  with `watch: https://…` for a page looked at on each of `when`'s
+  times, or `run: skill saturday-hike` and no body for a skill. Plain
+  `key: value` lines read by `features/schedule/file.rs`; an unknown
+  key, a missing `when` or `tz`, both a `run` and a body, or neither, is
+  a parse failure.
+- **What stays in Postgres**: the agent, the chat results go to, the end
+  date and its extension, quiet hours, state, next and last run,
+  failures, skips and page digests: the person's choices on cards and
+  the firing state. And `path_digest` and `version`.
+- **Fires only as approved**: `version` is the blob the person said yes
+  to (the proposal's, or the last approved edit's). At a due time the
+  scheduler finds the file by its digest in the folder's listing; the
+  same version fires, anything else pauses the schedule with `file`.
+  The definition itself is read from that version (`cx.folder().kept`),
+  so an ended schedule's card, and a run resumed after a restart, read
+  the same text.
+- **Removed when it is over**: cancel, the end date and a one-off's
+  firing remove the file in one change (`cx.folder().remove`).
+- **Not chosen**: firing whatever the file says (one less column, and
+  today nothing else writes `schedules/`; but the folder card's editor
+  is coming with sharing, and a schedule is standing authority).
+
+## R8, the spike's result (T070)
+
+- `oncalendar` 0.2.0 (MIT or Apache-2.0, no `unsafe`, `no_std`, depends
+  only on `jiff`, which sesh has): adopted, with default features off
+  and `jiff` on. Its parse errors never repeat the input. Its own tests
+  compare with `systemd-analyze calendar`; sesh's spike compares it
+  again with answers recorded from systemd 255 here
+  (`features/schedule/when_fixtures.tsv`): ranges, lists, steps, the
+  shortcuts, the first Monday, a one-off date, and both
+  daylight-saving days in America/New_York.
+- A `when` that names its own time zone is refused: the zone is the
+  file's `tz:` line.
