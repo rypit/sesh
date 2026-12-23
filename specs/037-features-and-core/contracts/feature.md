@@ -84,8 +84,9 @@ One `Action` per read or change, whatever surface reaches it:
   is a `File` (the core resolves it: the file's name, type and size; its
   sample names the file in `files`), `site` a `Site`, `n` and `filename`
   `Internal` (only under "Exactly what will be done");
-  `schedule.propose`'s `title`, `every_minutes`, `at`, `days` and `ends`
-  are one schedule ("Fridays at 07:30 · until 31 December 2026"), its
+  `schedule.propose`'s `title` and `ends`, with when it runs in words
+  and its next times from its `about`, are one schedule ("Every Friday
+  at 07:30 · until 31 December 2026"), its `when` `Internal`, its
   `request` a `Quote`. Declare every argument the action takes: one
   left out is announced as more than the summary shows.
 - `surfaces`: `tool: Some(ToolIn::AnyRun)` for the agent (a read is
