@@ -62,7 +62,7 @@ pub struct Feature {
     /// Test builds only: how the conformance walk seeds one owner's data
     /// and which ids to use (contract §13). A feature with an action that
     /// takes an id must have one.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub seed: Option<&'static dyn Seed>,
 }
 
@@ -180,7 +180,7 @@ impl Feature {
         background: Background::NONE,
         hooks: Hooks::NONE,
         test_only: false,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         seed: None,
     };
 }
@@ -260,14 +260,14 @@ impl Takes {
 /// text holding `mark` where it has text, and for each argument that
 /// takes an id (`id`, `…_id`) one id of what was written. The walk seeds
 /// two owners and makes each one's calls with the other's ids.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub trait Seed: Sync {
     fn seed<'a>(&'a self, cx: &'a mut Cx<'_>, mark: &'a str)
     -> BoxFuture<'a, Result<Ids, Refusal>>;
 }
 
 /// The ids a seed names: an argument's name and one id for it.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub type Ids = Vec<(&'static str, String)>;
 
 /// One of a feature's settings: a number, its default and its bounds.
@@ -1511,20 +1511,9 @@ mod tests {
         );
         // Only a plain role name.
         assert!(schema_json(&Schema::NONE, &[&NOTES], "gw; DROP TABLE x").is_err());
-        let all = schema_json(&crate::tables::SCHEMA, crate::features::REGISTRY, "gw").unwrap();
-        let ids: Vec<&str> = all["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|f| f["id"].as_str())
-            .collect();
-        assert_eq!(
-            ids,
-            crate::features::REGISTRY
-                .iter()
-                .map(|f| f.id)
-                .collect::<Vec<_>>()
-        );
+        // The core's own part (every registered feature's is checked with
+        // the list of features: `sesh-features`' `together/tables.rs`).
+        let all = schema_json(&crate::tables::SCHEMA, &[&NOTES], "gw").unwrap();
         assert_eq!(
             all["core"]["owner_tables"],
             json!([

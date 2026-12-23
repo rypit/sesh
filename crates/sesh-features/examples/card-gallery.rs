@@ -1,7 +1,7 @@
 //! Writes every card fixture as one self-contained HTML file, for the
 //! screenshots (specs/035 contracts/screenshots.md, specs/037):
 //!
-//!     cargo run -p sesh-gateway --example card-gallery -- <dir>
+//!     cargo run -p sesh-features --example card-gallery -- <dir>
 //!
 //! gives `<dir>/<feature>/<card>[-<state>].html`: for each feature in
 //! `REGISTRY`, a fixture of every card it declares, each sample of each
@@ -13,11 +13,11 @@
 
 #![forbid(unsafe_code)]
 
-use sesh_gateway::core::cards::{gallery, gallery_page};
-use sesh_gateway::features::REGISTRY;
+use sesh_features::REGISTRY;
+use sesh_gateway_core::cards::{gallery, gallery_page};
 use std::path::PathBuf;
 
-const FONT: &[u8] = include_bytes!("../assets/DejaVuSans.ttf");
+const FONT: &[u8] = include_bytes!("../../features/files/assets/DejaVuSans.ttf");
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);

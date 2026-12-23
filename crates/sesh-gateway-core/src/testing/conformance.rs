@@ -46,9 +46,7 @@ use crate::credentials::{store_key, valid_name};
 use crate::cx::Outcome;
 use crate::cx::{AgentId, Owner};
 use crate::declare::InStep;
-use crate::declare::{
-    Action, Ask, Background, Does, Feature, Ids, Keeps, Offers, Reaches, Schema, ToolIn, Words,
-};
+use crate::declare::{Action, Ask, Does, Feature, Ids, Schema, ToolIn, Words};
 use crate::declare::{CredentialKind, Whose};
 use crate::effects::DeliveryKind;
 use crate::input;
@@ -841,7 +839,7 @@ fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
 }
 
 /// The walk: every problem found in `registry`'s features.
-pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> {
+pub async fn check(registry: &'static [&'static Feature]) -> Vec<String> {
     let mut problems = declarations(registry);
     let w = world(registry, |_| {}).await;
     let secrets = plant_secrets(&w, registry);
@@ -1511,6 +1509,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
 mod tests {
     use super::*;
     use crate::cx::{Cx, Outcome, Refusal};
+    use crate::declare::{Background, Keeps, Offers, Reaches};
     use crate::declare::{Change, Hooks, Print, Rights, SchemaStep, Surfaces, ToolIn};
     use crate::input::NoArgs;
     use crate::testing::probe::PROBE;
@@ -1521,12 +1520,6 @@ mod tests {
         // L-ISO-006, L-ISO-003, L-AUD-002, L-AUD-014
         static REG: &[&Feature] = &[&PROBE];
         let problems = check(REG).await;
-        assert!(problems.is_empty(), "{problems:#?}");
-    }
-
-    #[tokio::test]
-    async fn every_registered_feature_conforms() {
-        let problems = check(crate::features::REGISTRY).await;
         assert!(problems.is_empty(), "{problems:#?}");
     }
 

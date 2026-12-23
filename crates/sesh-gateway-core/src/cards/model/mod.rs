@@ -841,69 +841,14 @@ connect-src 'self'{connect}; font-src 'self';{workers}{images} base-uri 'none'; 
         .into_response()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 mod hostile;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub use hostile::{HOSTILE, hostile_card, hostile_texts};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every card in the gallery, as first drawn, fits one phone screen
-    /// (specs/101 FR-001): the committed pictures are what the cards
-    /// draw (`make screenshots-check`, CI's `card-screenshots`), so each
-    /// phone picture's height, at scale 2, is the card's. A picture of a
-    /// card with a fold open shows what the person opened to read, and
-    /// a fold is never open as a card is first drawn: it is left out.
-    #[test]
-    fn every_card_fits_one_phone_screen() {
-        let opened: std::collections::HashSet<String> =
-            crate::cards::gallery(crate::features::REGISTRY)
-                .iter()
-                .filter(|s| s.html().contains(" open><summary>"))
-                .map(|s| s.stem.clone())
-                .collect();
-        fn pngs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap() {
-                let p = e.unwrap().path();
-                if p.is_dir() {
-                    pngs(&p, out);
-                } else if p.to_string_lossy().contains("-mobile-") {
-                    out.push(p);
-                }
-            }
-        }
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots/cards");
-        let mut all = Vec::new();
-        pngs(&root, &mut all);
-        assert!(all.len() > 100, "{} pictures", all.len());
-        let mut tall = Vec::new();
-        for p in all {
-            let name = p
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            let stem = name.split("-mobile-").next().unwrap();
-            if opened.contains(stem) {
-                continue;
-            }
-            let b = std::fs::read(&p).unwrap();
-            assert_eq!(&b[12..16], b"IHDR", "{}", p.display());
-            let height = u32::from_be_bytes(b[20..24].try_into().unwrap()) / 2;
-            if height > PHONE_HEIGHT {
-                tall.push(format!("{name} {height}"));
-            }
-        }
-        tall.sort();
-        assert!(
-            tall.is_empty(),
-            "taller than a phone screen:\n{}",
-            tall.join("\n")
-        );
-    }
 
     async fn shell_of(icon: Option<Icon>, live: bool) -> (String, String) {
         let own = if live { Own::Live } else { Own::Plain };
@@ -1188,7 +1133,7 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
     fn the_theme_variables_are_the_ones_the_doctor_checks() {
         // `webui::THEME_VARS` (sesh-cli) is what `sesh doctor` checks
         // Open WebUI still uses; the cards declare these. One list, twice.
-        let cli = include_str!("../../../../../sesh-cli/src/webui.rs");
+        let cli = include_str!("../../../../sesh-cli/src/webui.rs");
         let start = cli.find("pub const THEME_VARS").expect("webui::THEME_VARS");
         let list = &cli[start..start + cli[start..].find("];").unwrap()];
         let theirs: Vec<&str> = list.split('"').skip(1).step_by(2).collect();

@@ -247,7 +247,7 @@ async fn connect(url: &str) -> Result<Client, Error> {
 }
 
 /// A client outside any pool, for the test harness's admin work.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) async fn connect_admin(url: &str) -> Result<Client, Error> {
     connect(url).await
 }
@@ -1074,34 +1074,5 @@ mod tests {
             );
         }
         assert_eq!(uuid_text(&[0; 15]), None);
-    }
-
-    #[tokio::test]
-    async fn every_agent_column_of_the_core_and_the_features_is_a_uuid() {
-        // ADR 0073 d6: a column named agent holds an agent's id and nothing
-        // else, so Postgres refuses anything that isn't a UUID.
-        let mut schemas = vec![&crate::tables::SCHEMA];
-        schemas.extend(crate::features::REGISTRY.iter().map(|f| &f.keeps.schema));
-        let db = testing::with_schemas(&schemas).await;
-        let cols = db
-            .admin_rows(
-                "SELECT table_name::text, data_type::text FROM information_schema.columns \
-                 WHERE table_schema = 'public' AND column_name = 'agent' ORDER BY 1",
-            )
-            .await;
-        let tables: Vec<String> = cols.iter().map(|r| r.get(0)).collect();
-        for t in [
-            "audit",
-            "asks",
-            "runs",
-            "schedules",
-            "jobs",
-            "browser_downloads",
-        ] {
-            assert!(tables.iter().any(|x| x == t), "{t} in {tables:?}");
-        }
-        for r in &cols {
-            assert_eq!(r.get::<_, String>(1), "uuid", "{}", r.get::<_, String>(0));
-        }
     }
 }

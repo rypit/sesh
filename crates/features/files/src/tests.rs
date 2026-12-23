@@ -1557,56 +1557,6 @@ async fn a_kept_file_has_its_title_and_tags_is_found_by_them_and_outlives_the_ag
     assert!(!all.contains("Boat insurance") && !all.contains("Tides"));
 }
 
-/// The conformance walk's seed: one entry, its name holding the mark.
-pub(super) struct FilesSeed;
-
-pub(super) static SEED: FilesSeed = FilesSeed;
-
-impl sesh_gateway_core::declare::Seed for FilesSeed {
-    fn seed<'a>(
-        &'a self,
-        cx: &'a mut sesh_gateway_core::cx::Cx<'_>,
-        mark: &'a str,
-    ) -> futures_util::future::BoxFuture<
-        'a,
-        Result<sesh_gateway_core::declare::Ids, sesh_gateway_core::cx::Refusal>,
-    > {
-        Box::pin(async move {
-            let n = cx.now as u64 + mark.len() as u64;
-            let stored = format!("00000000-0000-4000-9000-{:012x}", n % 0xffff_ffff_ffff);
-            let text = format!("Seeded text {mark}");
-            let (e, _) = super::store::add(
-                &cx.rows,
-                &cx.files,
-                super::store::New {
-                    stored: Some(&stored),
-                    name: &format!("Seeded {mark}.txt"),
-                    kind: "text/plain",
-                    size: text.len() as i64,
-                    origin: super::store::Origin::Sent,
-                    bytes: Some(text.as_bytes()),
-                    unread: None,
-                },
-                cx.now,
-                100,
-            )
-            .await?
-            .expect("room");
-            super::store::record(
-                &cx.rows,
-                &e.id,
-                &super::store::Progress {
-                    body: text,
-                    ..Default::default()
-                },
-                cx.now,
-            )
-            .await?;
-            Ok(vec![("id", e.id)])
-        })
-    }
-}
-
 #[tokio::test]
 async fn a_file_kept_while_it_is_read_keeps_its_title_in_the_index() {
     // specs/106 FR-010: a read that ends after `files.keep` doesn't put

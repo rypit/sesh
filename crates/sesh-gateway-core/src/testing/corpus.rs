@@ -12,29 +12,29 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The most one fixture may weigh.
-pub(crate) const MAX_FILE: u64 = 256 << 10;
+pub const MAX_FILE: u64 = 256 << 10;
 /// The most the whole corpus may weigh.
-pub(crate) const MAX_TOTAL: u64 = 2 << 20;
+pub const MAX_TOTAL: u64 = 2 << 20;
 /// The manifest's own name, in the corpus's directory.
-pub(crate) const MANIFEST: &str = "corpus.toml";
+pub const MANIFEST: &str = "corpus.toml";
 
 const GROUPS: [&str; 5] = ["picture", "text", "scan", "made", "hostile"];
 
 /// The committed corpus's directory.
-pub(crate) fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/files")
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Manifest {
+pub struct Manifest {
     pub file: Vec<Row>,
 }
 
 /// One fixture and what happens to it today.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Row {
+pub struct Row {
     pub id: String,
     /// The fixture in the directory; empty for a made row.
     #[serde(default)]
@@ -73,14 +73,14 @@ pub(crate) struct Row {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Make {
+pub struct Make {
     pub action: String,
     pub args: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Photo {
+pub struct Photo {
     pub taken: String,
     #[serde(default)]
     pub zone: Option<String>,
@@ -92,7 +92,7 @@ pub(crate) struct Photo {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Today {
+pub struct Today {
     /// `read`, or `unread: <the gateway's reason>`.
     pub chat: String,
     /// Words `files.read` returns.
@@ -119,7 +119,7 @@ impl Row {
 }
 
 /// The manifest in `dir`.
-pub(crate) fn load(dir: &Path) -> Result<Manifest, String> {
+pub fn load(dir: &Path) -> Result<Manifest, String> {
     let text =
         std::fs::read_to_string(dir.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
     toml::from_str(&text).map_err(|e| format!("{MANIFEST}: {e}"))
@@ -127,7 +127,7 @@ pub(crate) fn load(dir: &Path) -> Result<Manifest, String> {
 
 /// What is wrong between the manifest in `dir` and the files beside it:
 /// nothing when the corpus is whole.
-pub(crate) fn check(dir: &Path) -> Vec<String> {
+pub fn check(dir: &Path) -> Vec<String> {
     let m = match load(dir) {
         Ok(m) => m,
         Err(e) => return vec![e],
@@ -204,7 +204,7 @@ pub(crate) fn check(dir: &Path) -> Vec<String> {
 /// What a test found that a row didn't expect, collected so that every
 /// row is checked before the test fails.
 #[derive(Default)]
-pub(crate) struct Differences(Vec<[String; 4]>);
+pub struct Differences(Vec<[String; 4]>);
 
 impl Differences {
     /// Notes a difference when `found` isn't `expected`.

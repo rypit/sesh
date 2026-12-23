@@ -73,7 +73,7 @@ const SITE: ScopeField = ScopeField {
     source: Source::UrlHost("url"),
 };
 
-pub(crate) static PROBE: Feature = Feature {
+pub static PROBE: Feature = Feature {
     id: "probe",
     about: &Words::new("Items the kernel's tests keep."),
     offers: Offers {
@@ -591,14 +591,14 @@ pub(crate) static PROBE: Feature = Feature {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Text {
+pub struct Text {
     #[schemars(length(min = 1, max = 200))]
     text: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Add {
+pub struct Add {
     #[schemars(length(min = 1, max = 200))]
     text: String,
     /// Refuse after the write.
@@ -608,7 +608,7 @@ pub(crate) struct Add {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Send {
+pub struct Send {
     #[schemars(length(min = 1, max = 500))]
     url: String,
     #[schemars(length(min = 1, max = 200))]
@@ -621,7 +621,7 @@ pub(crate) struct Send {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Later {
+pub struct Later {
     #[schemars(length(min = 1, max = 100))]
     item: String,
     #[serde(default)]
@@ -630,7 +630,7 @@ pub(crate) struct Later {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Show {
+pub struct Show {
     #[schemars(length(max = 20))]
     card: Option<String>,
     #[serde(default)]
@@ -645,14 +645,14 @@ pub(crate) struct Show {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ById {
+pub struct ById {
     #[schemars(length(min = 1, max = 40))]
     id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Fetch {
+pub struct Fetch {
     #[schemars(length(min = 1, max = 100))]
     path: String,
     #[serde(default)]
@@ -661,14 +661,14 @@ pub(crate) struct Fetch {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Site {
+pub struct Site {
     #[schemars(length(min = 1, max = 200))]
     site: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Summarise {
+pub struct Summarise {
     #[schemars(length(min = 1, max = 200))]
     text: String,
     #[serde(default)]
@@ -680,7 +680,7 @@ pub(crate) struct Summarise {
 /// The probe's two kinds in the index.
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum NoteKind {
+pub enum NoteKind {
     Note,
     Scrap,
 }
@@ -696,7 +696,7 @@ impl NoteKind {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Note {
+pub struct Note {
     #[schemars(length(min = 1, max = 200))]
     r#ref: String,
     #[schemars(length(max = 200))]
@@ -710,7 +710,7 @@ pub(crate) struct Note {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Unnote {
+pub struct Unnote {
     #[schemars(length(min = 1, max = 200))]
     r#ref: String,
     kind: Option<NoteKind>,
@@ -718,7 +718,7 @@ pub(crate) struct Unnote {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Find {
+pub struct Find {
     #[schemars(length(min = 1, max = 500))]
     q: String,
     #[schemars(length(max = 20))]
@@ -731,7 +731,7 @@ pub(crate) struct Find {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Open {
+pub struct Open {
     #[schemars(length(min = 1, max = 64))]
     r#ref: String,
 }
@@ -974,9 +974,9 @@ fn drop_about<'a>(
 
 /// The site `send` is never allowed to send to: refused by its check,
 /// before anyone is asked.
-pub(crate) const NEVER_SITE: &str = "never.example";
+pub const NEVER_SITE: &str = "never.example";
 /// An item with this text stops every `send` at its check.
-pub(crate) const SENDS_STOPPED: &str = "sends stopped";
+pub const SENDS_STOPPED: &str = "sends stopped";
 
 /// `send`'s check: no item goes to [`NEVER_SITE`]. It tries to write,
 /// to show that a check's writes never last.
@@ -1098,7 +1098,7 @@ fn tick<'a>(cx: &'a mut Cx<'_>) -> BoxFuture<'a, Result<(), Refusal>> {
 
 /// How many `mark` handlers run at once, by the tag before an item's
 /// first `-`: (now, most).
-pub(crate) static MARKING: Mutex<Option<HashMap<String, (u32, u32)>>> = Mutex::new(None);
+pub static MARKING: Mutex<Option<HashMap<String, (u32, u32)>>> = Mutex::new(None);
 
 fn marking(tag: &str, by: i32) {
     let mut g = MARKING.lock().unwrap_or_else(|p| p.into_inner());
@@ -1111,7 +1111,7 @@ fn marking(tag: &str, by: i32) {
 }
 
 /// The most `mark` handlers of `tag` that ran at once.
-pub(crate) fn most_marking(tag: &str) -> u32 {
+pub fn most_marking(tag: &str) -> u32 {
     MARKING
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -1144,9 +1144,9 @@ fn mark<'a>(cx: &'a mut Cx<'_>, item: String) -> BoxFuture<'a, Result<(), Refusa
 }
 
 /// The walk's seed: one item holding the mark, and its id for `id`.
-pub(crate) struct ProbeSeed;
+pub struct ProbeSeed;
 
-pub(crate) static SEED: ProbeSeed = ProbeSeed;
+pub static SEED: ProbeSeed = ProbeSeed;
 
 impl crate::declare::Seed for ProbeSeed {
     fn seed<'a>(
@@ -1172,24 +1172,24 @@ impl crate::declare::Seed for ProbeSeed {
 /// is `due`, of its own kind. `probe`'s are every kind but `work`, each
 /// a run that stands alone; `probe_work`'s are the `work` rows, each a
 /// sitting of that row's work.
-pub(crate) struct Dues {
+pub struct Dues {
     work: bool,
 }
 
-pub(crate) static SOURCE: Dues = Dues { work: false };
-pub(crate) static WORK: Dues = Dues { work: true };
+pub static SOURCE: Dues = Dues { work: false };
+pub static WORK: Dues = Dues { work: true };
 
 const RUN_WORDS: Words = Words::new("This is a probe run. Do what the request says.");
 
 /// What a row of `probe_due` is marked with when its runs are sittings.
-pub(crate) const WORK_KIND: &str = "work";
+pub const WORK_KIND: &str = "work";
 
 /// The second test feature, `probe_work` (specs/113): what the core
 /// does for a feature whose runs are sittings of one piece of work (a
 /// step's tools asked for, changes listed, a script's own budget, one
 /// record across sittings), with no feature of the registry named.
 /// Its rows are `probe`'s `probe_due`, so it is registered beside it.
-pub(crate) static PROBE_WORK: Feature = Feature {
+pub static PROBE_WORK: Feature = Feature {
     id: "probe_work",
     about: &Words::new("Work the kernel's tests do in sittings."),
     offers: Offers {
@@ -1233,7 +1233,7 @@ pub(crate) static PROBE_WORK: Feature = Feature {
 };
 
 /// What `probe_work` has the agent told of the turn.
-pub(crate) const WORK_TURN: &str = "This is a sitting of the tests' work. Nobody is in the chat.";
+pub const WORK_TURN: &str = "This is a sitting of the tests' work. Nobody is in the chat.";
 
 fn due_of(r: &crate::data::Row) -> Due {
     Due {
@@ -1343,7 +1343,7 @@ impl RunSource for Dues {
 // Cards, credentials, the outside service, the model, the index, files
 
 /// The probe's one purpose on the model channel.
-pub(crate) static SUMMARISE: Purpose = Purpose {
+pub static SUMMARISE: Purpose = Purpose {
     name: "probe-summarise",
     version: 1,
     kind: ModelKind::Text,
@@ -1544,9 +1544,9 @@ fn open<'a>(cx: &'a mut Cx<'_>, args: Open) -> BoxFuture<'a, Result<Outcome, Ref
 }
 
 /// The probe's files: an item's text, by its id, read as the owner.
-pub(crate) struct ProbeFiles;
+pub struct ProbeFiles;
 
-pub(crate) static FILES: ProbeFiles = ProbeFiles;
+pub static FILES: ProbeFiles = ProbeFiles;
 
 impl FileSource for ProbeFiles {
     fn bytes<'a>(

@@ -25,10 +25,8 @@ use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use sesh_gateway::core::egress::{Gate, Proxy, Refusals, Until};
-use sesh_gateway::features::browser::cdp::{
-    PERSON_SENDS, Page, Read, proxy_rules, read_fresh, ws_url,
-};
+use sesh_feature_browser::cdp::{PERSON_SENDS, Page, Read, proxy_rules, read_fresh, ws_url};
+use sesh_gateway_core::egress::{Gate, Proxy, Refusals, Until};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -184,7 +182,7 @@ fn start(cdp: u16, proxy: &str) -> Chrome {
     );
     let seccomp = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../deploy/browser/seccomp.json"
+        "/../../../deploy/browser/seccomp.json"
     );
     let name = format!("sesh-browser-test-{}", std::process::id());
     let mut args: Vec<String> = [
@@ -277,7 +275,7 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
         p.cdp
             .call(
                 "Target.setAutoAttach",
-                sesh_gateway::features::browser::cdp::auto_attach_browser()
+                sesh_feature_browser::cdp::auto_attach_browser()
             )
             .await
     );
@@ -664,7 +662,7 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
 /// target, which only this test evaluates in. The gateway's code never
 /// does: its one script is `page.js`.
 struct Probe {
-    cdp: sesh_gateway::features::browser::cdp::Cdp,
+    cdp: sesh_feature_browser::cdp::Cdp,
     session: String,
 }
 
@@ -743,8 +741,8 @@ fn pages(targets: &serde_json::Value) -> Vec<String> {
 /// headed one, kept to its one page at its size; the person's input does
 /// in the page what it says; the live view is told where the pointer is.
 async fn headed(p: &Arc<Page>, base: &str, refusals: &Refusals, t: Duration) {
-    use sesh_gateway::core::sessions::{Button, Edit, Key, Mark, Mods};
-    use sesh_gateway::features::browser::cdp::{HEIGHT, WIDTH};
+    use sesh_feature_browser::cdp::{HEIGHT, WIDTH};
+    use sesh_gateway_core::sessions::{Button, Edit, Key, Mark, Mods};
     let none = Mods::default();
     let probe = Probe::attach(p).await;
     p.navigate(&format!("{base}/words"), t).await.unwrap();
@@ -985,7 +983,7 @@ fn a_profile_an_earlier_container_locked_still_starts() {
     }
     let seccomp = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../deploy/browser/seccomp.json"
+        "/../../../deploy/browser/seccomp.json"
     );
     let name = format!("sesh-browser-lock-{}", std::process::id());
     let _gone = Chrome::Image(name.clone());

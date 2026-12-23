@@ -6,43 +6,14 @@
 
 use super::*;
 use serde_json::{Value, json};
-use sesh_gateway_core::cards::model::words::Host;
-use sesh_gateway_core::credentials::{Login, store_key};
+use sesh_gateway_core::credentials::store_key;
 use sesh_gateway_core::cx::{Effect, Outcome, Owner, RunId};
 use sesh_gateway_core::declare::Shows;
-use sesh_gateway_core::declare::{Ids, Seed};
 use sesh_gateway_core::effects::DeliveryKind;
 use sesh_gateway_core::kernel::{Answer, Refused, RuleRequest};
-use sesh_gateway_core::seams::secrets::SecretValue;
 use sesh_gateway_core::testing::world::A1;
 use sesh_gateway_core::testing::world::{Pressed, World, world};
 use std::time::Duration;
-
-/// The walk's data: a login stored for a site named for the mark.
-pub(super) struct BrowserSeed;
-pub(super) static SEED: BrowserSeed = BrowserSeed;
-
-impl Seed for BrowserSeed {
-    fn seed<'a>(
-        &'a self,
-        cx: &'a mut Cx<'_>,
-        mark: &'a str,
-    ) -> BoxFuture<'a, Result<Ids, Refusal>> {
-        Box::pin(async move {
-            let site = format!("{}.example", mark.to_ascii_lowercase());
-            let host = Host::new(&site).ok_or(Refusal::NotFound)?;
-            let login = Login {
-                username: SecretValue::new(format!("user-{mark}")),
-                password: SecretValue::new(format!("pw-{mark}")),
-                totp: None,
-            };
-            cx.secrets
-                .store_for_test(LOGIN, &host, &login, cx.now)
-                .await?;
-            Ok(vec![("id", site)])
-        })
-    }
-}
 
 /// A Chromium faked at the seam.
 pub(crate) mod fake {

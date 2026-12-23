@@ -23,6 +23,8 @@
 
 mod actions;
 mod cards;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -394,8 +396,8 @@ refreshes what is stale, removes what no memory stands behind.",
         after_turn: Some(actions::after_turn as AfterTurnFn),
         ..Hooks::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };
 

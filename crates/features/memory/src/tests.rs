@@ -14,29 +14,6 @@ use sesh_gateway_core::testing::world::{Pressed, World, world, world_serving};
 
 static REG: &[&Feature] = &[&MEMORY];
 
-/// The conformance walk's seed: one fact holding the mark, in the
-/// profile, and its id for `id`.
-pub(super) struct MemorySeed;
-
-pub(super) static SEED: MemorySeed = MemorySeed;
-
-impl sesh_gateway_core::declare::Seed for MemorySeed {
-    fn seed<'a>(
-        &'a self,
-        cx: &'a mut sesh_gateway_core::cx::Cx<'_>,
-        mark: &'a str,
-    ) -> futures_util::future::BoxFuture<
-        'a,
-        Result<sesh_gateway_core::declare::Ids, sesh_gateway_core::cx::Refusal>,
-    > {
-        Box::pin(async move {
-            let id = super::store::insert(&cx.rows, &format!("Seeded fact {mark}"), cx.now).await?;
-            super::store::set_profile(&cx.rows, id, true, 20, 2000).await?;
-            Ok(vec![("id", id.to_string())])
-        })
-    }
-}
-
 fn ana() -> Owner {
     Owner("ana".into())
 }

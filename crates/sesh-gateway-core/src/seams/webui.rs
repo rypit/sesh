@@ -666,7 +666,7 @@ impl Chats for Webui {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) mod fake;
 #[cfg(test)]
 mod tests;

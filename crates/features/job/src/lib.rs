@@ -34,6 +34,8 @@ mod looks;
 mod page;
 mod plan;
 mod proof;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 mod source;
 mod store;
 #[cfg(test)]
@@ -559,8 +561,8 @@ wait_run, wake_at, began_at)",
         after_turn: Some(actions::after_turn as AfterTurnFn),
         ..Hooks::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };
 

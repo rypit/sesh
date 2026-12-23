@@ -26,6 +26,8 @@
 
 mod actions;
 mod client;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 #[cfg(test)]
 mod tests;
 
@@ -434,7 +436,7 @@ a few words if wanted. Google tells the organizer.",
         }],
         ..Reaches::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };

@@ -4,7 +4,7 @@
 //! one), so a stack test proves a credential set through the secret store
 //! reaches only its own service, across a rotation and a restore. Only
 //! whether it worked comes back, never the credential. Never in a
-//! production registry (`features::registry`).
+//! production registry (`sesh_features::registry`).
 
 #![forbid(unsafe_code)]
 

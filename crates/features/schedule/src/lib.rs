@@ -26,6 +26,8 @@
 
 mod actions;
 mod cards;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 mod source;
 mod store;
 #[cfg(test)]
@@ -494,8 +496,8 @@ last_end, run_now, rings, job)",
         }),
         ..Background::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };
 

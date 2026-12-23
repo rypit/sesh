@@ -53,6 +53,8 @@ pub mod cards;
 pub mod cdp;
 pub mod downloads;
 pub mod evidence;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 pub mod sites;
 mod store;
 #[cfg(test)]
@@ -712,8 +714,8 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
         }),
         ..Hooks::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };
 

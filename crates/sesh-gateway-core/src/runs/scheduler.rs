@@ -53,7 +53,7 @@ pub use super::turn::RunRequest;
 
 pub use crate::seams::runtime::Runtime;
 /// What a test's script of a runtime answers (the test kit's).
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub use crate::testing::fakes::{Reply, RuntimeFailed};
 
 /// What one pass of the scheduler did.

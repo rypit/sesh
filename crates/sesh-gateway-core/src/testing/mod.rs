@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::sync::OnceCell;
 
 const DEFAULT_ADMIN: &str = "postgres://postgres:sesh-test@127.0.0.1:55432/postgres";
-pub(crate) const ROLE: &str = "sesh_test_gateway";
+pub const ROLE: &str = "sesh_test_gateway";
 const ROLE_PASSWORD: &str = "sesh-test";
 const SWEEPER: &str = sesh_core::SWEEPER_DB_ROLE;
 
@@ -105,12 +105,12 @@ async fn ensure_role(admin: &str) {
 /// A fresh database with `sql` applied and each of `owner_tables` under
 /// the owner policy and granted all four rights; a pool of up to four
 /// connections as the test role.
-pub(crate) async fn database(sql: &str, owner_tables: &[&str]) -> Pool {
+pub async fn database(sql: &str, owner_tables: &[&str]) -> Pool {
     database_max(sql, owner_tables, 4).await
 }
 
 /// As [`database`], with a pool of at most `max` connections.
-pub(crate) async fn database_max(sql: &str, owner_tables: &[&str], max: usize) -> Pool {
+pub async fn database_max(sql: &str, owner_tables: &[&str], max: usize) -> Pool {
     let (db, url) = fresh().await;
     db.batch_execute(sql)
         .await
@@ -138,7 +138,7 @@ fn sweeper_url(url: &str) -> String {
 /// A fresh database with each schema applied as `sesh up` applies it:
 /// its steps in order, its owner tables under the policy, and exactly its
 /// grants to the test role.
-pub(crate) async fn with_schemas(schemas: &[&Schema]) -> TestDb {
+pub async fn with_schemas(schemas: &[&Schema]) -> TestDb {
     let (db, url) = fresh().await;
     for schema in schemas {
         for step in schema.steps {
@@ -163,7 +163,7 @@ pub(crate) async fn with_schemas(schemas: &[&Schema]) -> TestDb {
 
 /// A test database: the gateway's pools, and the admin for the test's own
 /// reading and breaking.
-pub(crate) struct TestDb {
+pub struct TestDb {
     pub pool: Pool,
     pub audit: Pool,
     admin: tokio_postgres::Client,
@@ -206,7 +206,7 @@ impl TestDb {
 }
 
 /// A new database, the admin connected to it, and the test role's URL.
-async fn fresh() -> (tokio_postgres::Client, String) {
+pub async fn fresh() -> (tokio_postgres::Client, String) {
     static N: AtomicU32 = AtomicU32::new(0);
     let admin = admin_url();
     ensure_role(&admin).await;
@@ -272,44 +272,12 @@ async fn grant(db: &tokio_postgres::Client, on: &str, rights: &str) {
             .unwrap_or_else(|e| panic!("granting {seq}: {e:?}"));
     }
 }
-pub(crate) mod conformance;
-#[cfg(test)]
-pub(crate) mod corpus;
-pub(crate) mod fakes;
+pub mod conformance;
+pub mod corpus;
+pub mod fakes;
 #[cfg(test)]
 mod handles;
-pub(crate) mod linked;
-pub(crate) mod probe;
-pub(crate) mod world;
-
-#[cfg(test)]
-mod tests {
-    /// `sesh up` records each schema step under its part's name: `core`
-    /// or a feature's id, which may hold underscores. The record's table,
-    /// as `gateway.sql` makes it, takes every part the registry declares.
-    #[tokio::test]
-    async fn every_schema_part_can_be_recorded() {
-        let sql = include_str!("../../../../../deploy/postgres/gateway.sql");
-        let start = sql
-            .find("CREATE TABLE IF NOT EXISTS schema_steps")
-            .expect("gateway.sql makes schema_steps");
-        let end = start + sql[start..].find(");").expect("its end") + 2;
-        let (db, _) = super::fresh().await;
-        db.batch_execute(&sql[start..end]).await.unwrap();
-        let parts = std::iter::once("core").chain(
-            crate::features::REGISTRY
-                .iter()
-                .chain(crate::features::TESTS)
-                .filter(|f| !f.keeps.schema.steps.is_empty())
-                .map(|f| f.id),
-        );
-        for part in parts {
-            db.execute(
-                "INSERT INTO schema_steps (part, n, sesh) VALUES ($1, 1, 'test')",
-                &[&part],
-            )
-            .await
-            .unwrap_or_else(|e| panic!("recording a step of {part}: {e:?}"));
-        }
-    }
-}
+pub mod kept;
+pub mod linked;
+pub mod probe;
+pub mod world;

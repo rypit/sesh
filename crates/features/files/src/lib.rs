@@ -43,6 +43,8 @@ mod corpus_tests;
 mod make;
 mod out;
 mod read;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -311,8 +313,8 @@ the chat app, and from the gateway and the index.",
         }),
         ..Hooks::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };
 

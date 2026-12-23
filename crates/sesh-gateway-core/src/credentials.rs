@@ -230,7 +230,7 @@ impl<'a> Secrets<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 impl Secrets<'_> {
     /// Test builds: stores the person's login for `host` as the
     /// credential card does (the secret, then its site's row), for a

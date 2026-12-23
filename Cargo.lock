@@ -2931,7 +2931,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sesh-core",
+ "sesh-features",
  "sesh-gateway",
+ "sesh-gateway-core",
  "sha2",
  "tar",
  "tiny_http",
@@ -3249,7 +3251,9 @@ dependencies = [
 name = "sesh-features"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "serde_json",
+ "sesh-core",
  "sesh-feature-browser",
  "sesh-feature-directions",
  "sesh-feature-files",
@@ -3271,6 +3275,7 @@ dependencies = [
  "sesh-feature-web",
  "sesh-feature-wiki",
  "sesh-gateway-core",
+ "tokio",
 ]
 
 [[package]]
@@ -3308,6 +3313,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-postgres",
+ "tokio-tungstenite 0.30.0",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "url",

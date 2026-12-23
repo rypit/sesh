@@ -23,6 +23,8 @@
 
 mod actions;
 mod client;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 #[cfg(test)]
 mod tests;
 
@@ -326,7 +328,7 @@ is Google's to say.",
         knows: Some(&actions::KNOWN),
         ..Keeps::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };

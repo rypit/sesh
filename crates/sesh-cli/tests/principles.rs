@@ -25,32 +25,55 @@ use std::path::{Path, PathBuf};
 /// (file relative to its crate's `src/`, the code before its tests).
 type Sources = Vec<(String, String)>;
 
+/// Where a file is, for a check's message: a file of the gateway's by
+/// its short name (specs/116: `core/…` is the core crate's, `features/<id>/…`
+/// a feature crate's), any other by its crate.
+fn place(krate: &str, file: &str) -> String {
+    if krate == PROGRAM_CRATE {
+        format!("the gateway's {file}")
+    } else {
+        format!("{krate}/src/{file}")
+    }
+}
+
 fn sources(krate: &str) -> Sources {
-    fn walk(root: &Path, dir: &Path, out: &mut Sources) {
+    read_sources(krate, |text| before_tests(text).to_string())
+}
+
+/// A crate's Rust files as (short name, what `code_of` keeps of the
+/// text). The gateway is four places since specs/116 (its core's crate,
+/// a crate a feature, the list's crate, the program), read under the
+/// short names they had as folders of one crate ([`gateway_places`]);
+/// any other crate is its `src/`. A file of tests alone is left out
+/// ([`test_code`]).
+fn read_sources(krate: &str, code_of: fn(&str) -> String) -> Sources {
+    fn walk(root: &Path, dir: &Path, prefix: &str, code_of: fn(&str) -> String, out: &mut Sources) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
-                walk(root, &p, out);
+                walk(root, &p, prefix, code_of, out);
             } else if p.extension().is_some_and(|x| x == "rs") {
-                let text = std::fs::read_to_string(&p).unwrap();
-                let code = before_tests(&text).to_string();
-                let name = p.strip_prefix(root).unwrap().display().to_string();
-                // A file of tests alone (`tests.rs`, the core's test
-                // harness) is test code throughout.
-                if name.ends_with("tests.rs") || name.starts_with("core/testing/") {
+                let rest = p.strip_prefix(root).unwrap().display().to_string();
+                let name = format!("{prefix}{rest}");
+                if test_code(&name) {
                     continue;
                 }
-                out.push((name, code));
+                let text = std::fs::read_to_string(&p).unwrap();
+                out.push((name, code_of(&text)));
             }
         }
     }
-    let root: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(krate)
-        .join("src");
+    let places = if krate == PROGRAM_CRATE {
+        gateway_places()
+    } else {
+        vec![(crates_dir().join(krate).join("src"), String::new())]
+    };
     let mut out = vec![];
-    walk(&root, &root, &mut out);
-    assert!(!out.is_empty(), "no sources for {krate}");
+    for (root, prefix) in places {
+        let before = out.len();
+        walk(&root, &root, &prefix, code_of, &mut out);
+        assert!(out.len() > before, "no sources under {}", root.display());
+    }
     out
 }
 
@@ -396,7 +419,7 @@ fn stray_reaches(krate: &str, srcs: &Sources) -> Vec<String> {
         for (file, code) in srcs {
             for m in c.markers {
                 if code.contains(m) && !allowed(file, modules) {
-                    out.push(format!("{}: {m} in {krate}/src/{file}", c.name));
+                    out.push(format!("{}: {m} in {}", c.name, place(krate, file)));
                 }
             }
         }
@@ -429,7 +452,7 @@ fn stray_clients(srcs: &Sources) -> Vec<String> {
             (code.contains("reqwest::Client::builder()") || code.contains("reqwest::Client::new()"))
                 && !CLIENT_MODULES.contains(&f.as_str())
         })
-        .map(|(f, _)| format!("an HTTP client in sesh-gateway/src/{f}"))
+        .map(|(f, _)| format!("an HTTP client in the gateway's {f}"))
         .collect()
 }
 
@@ -452,8 +475,9 @@ fn each_adopted_component_is_reached_through_one_module() {
                     srcs.iter()
                         .any(|(f, code)| allowed(f, &[m])
                             && c.markers.iter().any(|k| code.contains(k))),
-                    "{}: {krate}/src/{m} doesn't reach it; update the map",
-                    c.name
+                    "{}: {} doesn't reach it; update the map",
+                    c.name,
+                    place(krate, m)
                 );
             }
         }
@@ -484,13 +508,13 @@ fn a_second_module_reaching_a_component_fails() {
     assert_eq!(
         found,
         vec![
-            "Miniflux: /v1/feeds in sesh-gateway/src/features/news/actions.rs",
-            "Open WebUI: /api/v1/chats in sesh-gateway/src/core/relay/mod.rs",
+            "Miniflux: /v1/feeds in the gateway's features/news/actions.rs",
+            "Open WebUI: /api/v1/chats in the gateway's core/relay/mod.rs",
         ]
     );
     assert_eq!(
         stray_clients(&planted),
-        vec!["an HTTP client in sesh-gateway/src/features/news/client.rs"]
+        vec!["an HTTP client in the gateway's features/news/client.rs"]
     );
 }
 
@@ -519,7 +543,7 @@ fn stray_trust(srcs: &Sources) -> Vec<String> {
     for (file, code) in srcs {
         for (what, may) in rules {
             if code.contains(what) && !may.contains(&file.as_str()) {
-                out.push(format!("{what} in sesh-gateway/src/{file}"));
+                out.push(format!("{what} in the gateway's {file}"));
             }
         }
     }
@@ -546,8 +570,8 @@ fn configuration_and_rules_come_only_from_their_owners() {
     assert_eq!(
         stray_trust(&planted),
         vec![
-            "toml::from_str in sesh-gateway/src/features/memory/actions.rs",
-            "INSERT INTO standing_rules in sesh-gateway/src/features/docs/store.rs",
+            "toml::from_str in the gateway's features/memory/actions.rs",
+            "INSERT INTO standing_rules in the gateway's features/docs/store.rs",
         ]
     );
 }
@@ -620,7 +644,7 @@ fn turns_elsewhere(srcs: &Sources) -> Vec<String> {
     for (what, may) in TURN_ONLY {
         for (file, code) in srcs {
             if without_comments(code).contains(what) && !allowed(file, may) {
-                out.push(format!("{what} in sesh-gateway/src/{file}"));
+                out.push(format!("{what} in the gateway's {file}"));
             }
         }
     }
@@ -639,7 +663,7 @@ fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) 
         for (file, code) in files {
             for w in what {
                 if code.contains(w) && !allowed(file, may) {
-                    out.push(format!("{w} in {krate}/src/{file}"));
+                    out.push(format!("{w} in {}", place(krate, file)));
                 }
             }
         }
@@ -709,7 +733,7 @@ fn only_the_core_opens_an_outside_address_from_a_card() {
     )];
     assert_eq!(
         stray_uses(OUTSIDE_OPENERS, OUTSIDE_OPENER_MODULES, &planted),
-        vec!["Target::Beside in sesh-gateway/src/features/news/cards.rs"]
+        vec!["Target::Beside in the gateway's features/news/cards.rs"]
     );
 }
 
@@ -751,7 +775,7 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
     )];
     assert_eq!(
         stray_uses(&calls, BLOCK_CALLERS, &planted),
-        vec!["identity::block( in sesh-gateway/src/features/memory/actions.rs"]
+        vec!["identity::block( in the gateway's features/memory/actions.rs"]
     );
 }
 
@@ -806,7 +830,7 @@ fn a_turn_is_put_together_in_one_place() {
                 "core/commands.rs",
                 "features/job/actions.rs"
             ]
-            .map(|f| format!("{what} in sesh-gateway/src/{f}")),
+            .map(|f| format!("{what} in the gateway's {f}")),
             "{what}"
         );
     }
@@ -854,30 +878,10 @@ fn the_time_lines_prefix_is_one_text_everywhere() {
 /// `mod`), where [`sources`] stops at the first test-only item: a file
 /// with one such item part-way keeps the code after it.
 fn sources_to_tests(krate: &str) -> Sources {
-    fn walk(root: &Path, dir: &Path, out: &mut Sources) {
-        for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                let name = p.strip_prefix(root).unwrap().display().to_string();
-                if name.ends_with("tests.rs") || name.starts_with("core/testing/") {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&p).unwrap();
-                let end = text.rfind("#[cfg(test)]\nmod ").unwrap_or(text.len());
-                out.push((name, text[..end].to_string()));
-            }
-        }
-    }
-    let root: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(krate)
-        .join("src");
-    let mut out = vec![];
-    walk(&root, &root, &mut out);
-    assert!(!out.is_empty(), "no sources for {krate}");
-    out
+    read_sources(krate, |text| {
+        let end = text.rfind("#[cfg(test)]\nmod ").unwrap_or(text.len());
+        text[..end].to_string()
+    })
 }
 
 /// `code` with no comments and no whitespace, so a statement reads the
@@ -992,7 +996,7 @@ fn a_features_context_is_opened_in_one_place() {
     )];
     assert_eq!(
         stray_uses(&["Cx::new("], CONTEXT_MODULES, &planted),
-        vec!["Cx::new( in sesh-gateway/src/core/known.rs"]
+        vec!["Cx::new( in the gateway's core/known.rs"]
     );
 }
 
@@ -1271,6 +1275,9 @@ fn layer_breaks(srcs: &Sources) -> Vec<String> {
         {
             for other in ids.iter().filter(|id| *id != mine) {
                 for n in [
+                    // Another feature's crate (specs/116): the compiler
+                    // refuses it too, while the manifests say so.
+                    format!("sesh_feature_{other}"),
                     format!("features::{other}"),
                     format!("super::super::{other}"),
                     format!("features/{other}/"),
@@ -1308,18 +1315,18 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
     let gw = sources("sesh-gateway");
     assert!(
         !feature_ids(&gw).is_empty(),
-        "no feature under sesh-gateway/src/features/"
+        "no feature under crates/features/"
     );
     let found = layer_breaks(&gw);
     assert!(found.is_empty(), "the gateway's layers: {found:#?}");
 
     // Each fails on a planted violation.
     let planted: Sources = vec![
-        ("features/memory/mod.rs".into(), "pub static MEMORY".into()),
-        ("features/news/mod.rs".into(), "pub static NEWS".into()),
+        ("features/memory/lib.rs".into(), "pub static MEMORY".into()),
+        ("features/news/lib.rs".into(), "pub static NEWS".into()),
         (
             "core/hooks.rs".into(),
-            "// memory:: in a comment is fine\nlet m = &crate::features::memory::MEMORY;".into(),
+            "// memory:: in a comment is fine\nlet m = &sesh_features::memory::MEMORY;".into(),
         ),
         (
             "core/index/mod.rs".into(),
@@ -1327,7 +1334,11 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
         ),
         (
             "features/news/actions.rs".into(),
-            "use crate::features::memory::store;".into(),
+            "use sesh_feature_memory::store;".into(),
+        ),
+        (
+            "features/news/cards.rs".into(),
+            "include_str!(\"../../features/memory/schema.sql\")".into(),
         ),
         (
             "features/memory/store.rs".into(),
@@ -1337,7 +1348,7 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
             "core/kernel/mod.rs".into(),
             "rows.execute(\"INSERT INTO audit (actor) VALUES ('x')\", &[])".into(),
         ),
-        ("features/files/mod.rs".into(), "pub static FILES".into()),
+        ("features/files/lib.rs".into(), "pub static FILES".into()),
         // Open WebUI's own word, in its seam: not the feature.
         ("core/seams/webui.rs".into(), "m[\"files\"] = items;".into()),
         ("core/effects.rs".into(), "if f.id == \"files\" {}".into()),
@@ -1356,6 +1367,7 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
             "core names a feature (memory::) in core/hooks.rs",
             "core names a feature (\"memory\") in core/index/mod.rs",
             "features/news names features/memory in features/news/actions.rs",
+            "features/news names features/memory in features/news/cards.rs",
             "a connection to Postgres (tokio_postgres::connect) in features/memory/store.rs",
             "a connection to Postgres (NoTls) in features/memory/store.rs",
             "a write to the audit log (INSERT INTO audit) in core/kernel/mod.rs",
@@ -2975,8 +2987,8 @@ fn a_feature_is_built_from_the_core_alone() {
         vec![
             "features/news is built from sesh-feature-memory",
             "features/news is built from sesh-features",
-            "features/news's tests are built from sesh-gateway",
             "features/news's tests switch [\"testing\"] of sesh-feature-wiki on",
+            "features/news's tests are built from sesh-gateway",
         ]
     );
 }
@@ -3056,7 +3068,7 @@ fn test_kit_breaks(ms: &Manifests) -> Vec<String> {
                         .filter_map(|x| x.as_str())
                         .any(|x| x.ends_with(&format!("/{TEST_KIT}")) || x == TEST_KIT)
                 });
-                if key != TEST_KIT && turns_kit {
+                if key != TEST_KIT && key != "default" && turns_kit {
                     out.push(format!("{dir}'s feature {key} turns {TEST_KIT} on"));
                 }
             }

@@ -888,7 +888,7 @@ pub(crate) fn sample_ask(
 
 /// What a sample ask made outside any chat is labelled with, where no
 /// registered feature's words are at hand.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) const SAMPLE_CALLED: Words = Words::new("Your work");
 
 /// As [`sample_ask`], made by a feature's run outside any chat, which

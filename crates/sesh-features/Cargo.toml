@@ -32,6 +32,10 @@ sesh-feature-web.workspace = true
 sesh-feature-wiki.workspace = true
 
 [dev-dependencies]
+# The card gallery's example (`make screenshots`).
+anyhow.workspace = true
+sesh-core.workspace = true
+tokio.workspace = true
 sesh-gateway-core = { workspace = true, features = ["testing"] }
 sesh-feature-browser = { workspace = true, features = ["testing"] }
 sesh-feature-directions = { workspace = true, features = ["testing"] }

@@ -1,11 +1,13 @@
-//! The features (specs/037, ADR 0043 d1, d10).
+//! The features (specs/037, ADR 0043 d1, d10; a crate of its own since
+//! specs/116, ADR 0110).
 //!
 //! The rule: [`REGISTRY`] is the one list of features; no other table
-//! lists them. A feature is one folder, `features/<id>/`, with one
-//! declaration (a `static` [`Feature`] in its `mod.rs`), named for what it
-//! does. It names no other feature except through what that one declares
-//! as its interface, and it is removed by deleting its folder and its line
-//! here.
+//! lists them. A feature is one crate, `crates/features/<id>/`, with one
+//! declaration (a `static` [`Feature`] in its `src/lib.rs`), named for
+//! what it does. It is built from the core's crate alone, so it names no
+//! other feature, and it is removed by deleting its folder, its line in
+//! the workspace and its lines here (two in `Cargo.toml`, one in the
+//! list). The tests about the features taken together are `together/`.
 //!
 //! [`TESTS`] are the features only a test stack has (`test_only`): the
 //! stub's and the eval's gateway adds them when it is told to
@@ -98,6 +100,9 @@ pub fn list_json() -> serde_json::Value {
             .collect::<Vec<_>>(),
     })
 }
+
+#[cfg(test)]
+mod together;
 
 #[cfg(test)]
 mod tests {

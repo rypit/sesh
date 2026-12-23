@@ -29,16 +29,16 @@ use sesh_core::{Agent, AgentsFile, User, UsersFile, token_hash};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub(crate) const ADMIN: &str = "test-admin-token";
-pub(crate) const START: i64 = 1_800_000_000;
+pub const ADMIN: &str = "test-admin-token";
+pub const START: i64 = 1_800_000_000;
 /// Where every outside service declared at one address is in a world
 /// until its test says otherwise: a closed port on loopback.
-pub(crate) const CLOSED: &str = "http://127.0.0.1:9";
+pub const CLOSED: &str = "http://127.0.0.1:9";
 
 /// The notification channel (ntfy, faked): keeps every notification;
 /// can be down. The approval channel sends each ask through it.
 #[derive(Default)]
-pub(crate) struct Recorder {
+pub struct Recorder {
     sent: Mutex<Vec<Notification>>,
     pub down: AtomicBool,
     /// While set, a notification is kept and then held until [`go`] is
@@ -99,7 +99,7 @@ impl Notifier for Recorder {
     }
 }
 
-pub(crate) struct World {
+pub struct World {
     pub db: TestDb,
     pub kernel: Arc<Kernel>,
     pub dir: Arc<Fixed>,
@@ -120,7 +120,7 @@ pub(crate) struct World {
 }
 
 /// The id of agent `name`'s chat run `n`.
-pub(crate) fn chat_run(name: &str, n: i64) -> i64 {
+pub fn chat_run(name: &str, n: i64) -> i64 {
     match short(name) {
         "a2" => 100 + n,
         "b1" => 200 + n,
@@ -131,14 +131,14 @@ pub(crate) fn chat_run(name: &str, n: i64) -> i64 {
 /// Agent `a1`'s id. An agent's id is a UUID and every agent column is a
 /// Postgres `uuid` (ADR 0073), so each of the world's agents has one,
 /// ending in its short name; tests name an agent by that short name.
-pub(crate) const A1: &str = "00000000-0000-4000-8000-0000000000a1";
+pub const A1: &str = "00000000-0000-4000-8000-0000000000a1";
 /// Agent `a2`'s id.
-pub(crate) const A2: &str = "00000000-0000-4000-8000-0000000000a2";
+pub const A2: &str = "00000000-0000-4000-8000-0000000000a2";
 /// Agent `b1`'s id.
-pub(crate) const B1: &str = "00000000-0000-4000-8000-0000000000b1";
+pub const B1: &str = "00000000-0000-4000-8000-0000000000b1";
 
 /// The id of the world's agent `name` (`a1`, `a2`, `b1`).
-pub(crate) fn id(name: &str) -> &'static str {
+pub fn id(name: &str) -> &'static str {
     match name {
         "a1" => A1,
         "a2" => A2,
@@ -159,7 +159,7 @@ fn short(name: &str) -> &str {
 }
 
 /// The token of the world's agent `name`, given its short name or its id.
-pub(crate) fn token(name: &str) -> String {
+pub fn token(name: &str) -> String {
     format!("tok-{}", short(name))
 }
 
@@ -192,7 +192,7 @@ fn user(name: &str) -> User {
 
 /// A kernel serving `registry` on a fresh database with the core's schema
 /// and each feature's. `hold` and the ask limits come from `tune`.
-pub(crate) async fn world(
+pub async fn world(
     registry: &'static [&'static Feature],
     tune: impl FnOnce(&mut Settings),
 ) -> World {
@@ -200,7 +200,7 @@ pub(crate) async fn world(
 }
 
 /// As [`world`], with a model router that serves `aliases`.
-pub(crate) async fn world_serving(
+pub async fn world_serving(
     registry: &'static [&'static Feature],
     tune: impl FnOnce(&mut Settings),
     aliases: &[&str],
@@ -374,7 +374,7 @@ impl World {
 /// A card opened through a grant, as a feature's tests drive it: the
 /// person's side of the card routes, without the routes' HTTP.
 #[derive(Clone, Debug)]
-pub(crate) struct TestCard {
+pub struct TestCard {
     pub feature: String,
     pub card: String,
     grant: String,
@@ -383,7 +383,7 @@ pub(crate) struct TestCard {
 
 /// What pressing a card's button came to.
 #[derive(Debug)]
-pub(crate) enum Pressed {
+pub enum Pressed {
     /// The words for the person.
     Said(String),
     /// Another card in this one's place.
@@ -393,7 +393,12 @@ pub(crate) enum Pressed {
 }
 
 impl TestCard {
-    pub(crate) fn of(link: &crate::cards::CardLink) -> Option<TestCard> {
+    /// The id of the grant that opens it, as `card_grants` has it.
+    pub fn grant(&self) -> &str {
+        &self.grant
+    }
+
+    pub fn of(link: &crate::cards::CardLink) -> Option<TestCard> {
         let mut parts = link.path.strip_prefix("/c/")?.split('/');
         Some(TestCard {
             feature: parts.next()?.to_string(),
@@ -478,6 +483,7 @@ impl World {
     }
 
     /// The card's grant, checked, as its routes open it.
+    #[cfg(test)]
     pub(crate) async fn opened(
         &self,
         c: &TestCard,

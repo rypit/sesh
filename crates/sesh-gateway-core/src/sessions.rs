@@ -1220,8 +1220,8 @@ impl Kernel {
 
     /// Test builds: the person takes over `feature`'s session of `agent`
     /// through window `grant`, as the larger window's "Take over" does.
-    #[cfg(test)]
-    pub(crate) fn take_over_for_test(&self, feature: &str, agent: &str, grant: &str) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn take_over_for_test(&self, feature: &str, agent: &str, grant: &str) {
         self.live.take(feature, agent, grant, None);
     }
 }

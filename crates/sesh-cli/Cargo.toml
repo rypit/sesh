@@ -33,6 +33,9 @@ nix.workspace = true
 
 [dev-dependencies]
 # The eval's suite is checked against the registry's features (T030).
+sesh-features.workspace = true
+sesh-gateway-core.workspace = true
+# The proxy's argument parser, for the test of the Compose file's commands.
 sesh-gateway.workspace = true
 tiny_http.workspace = true
 tungstenite.workspace = true

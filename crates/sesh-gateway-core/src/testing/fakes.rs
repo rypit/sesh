@@ -23,7 +23,7 @@ pub struct Reply {
 pub struct RuntimeFailed;
 
 /// One run's script: what the agent does, given its request.
-pub(crate) type Script =
+pub type Script =
     Box<dyn FnOnce(RunRequest) -> BoxFuture<'static, Result<Reply, RuntimeFailed>> + Send>;
 
 /// A script that answers a turn with events of its own.
@@ -40,7 +40,7 @@ enum Plays {
 /// order; with none left it replies with nothing. It keeps every
 /// request.
 #[derive(Default)]
-pub(crate) struct FakeRuntime {
+pub struct FakeRuntime {
     scripts: Mutex<HashMap<String, VecDeque<Plays>>>,
     seen: Mutex<Vec<RunRequest>>,
 }
@@ -127,7 +127,7 @@ impl Runtime for FakeRuntime {
 /// Open WebUI's chats: each person's chats, by id; a main chat per agent
 /// made on the first post that has none. Can be down, or refuse the key.
 #[derive(Default)]
-pub(crate) struct FakeChats {
+pub struct FakeChats {
     /// chat id -> owner.
     chats: Mutex<HashMap<String, String>>,
     posts: Mutex<Vec<(Post, String)>>,
@@ -198,7 +198,7 @@ use serde_json::{Value, json};
 
 /// The secret store (Infisical, faked): values in memory; can be down.
 #[derive(Default)]
-pub(crate) struct FakeStore {
+pub struct FakeStore {
     values: Mutex<HashMap<String, String>>,
     pub down: AtomicBool,
 }
@@ -283,7 +283,7 @@ impl SecretStore for FakeStore {
 /// axis for boats, one for engines, so a question in other words finds
 /// its passage.
 #[derive(Default)]
-pub(crate) struct FakeRouter {
+pub struct FakeRouter {
     pub seen: Mutex<Vec<(String, axum::http::HeaderMap, Value)>>,
     pub chat: Mutex<Value>,
     /// Chat replies chosen by the request: the first whose text is found
@@ -301,11 +301,11 @@ pub(crate) struct FakeRouter {
 }
 
 /// The stand-in models' vector size.
-pub(crate) const HASHED: usize = 384;
+pub const HASHED: usize = 384;
 
 /// A stand-in model's vector for `t`: each word of two or more letters
 /// hashed into one of [`HASHED`] dimensions, normalised.
-pub(crate) fn hashed_vector(t: &str) -> Vec<f64> {
+pub fn hashed_vector(t: &str) -> Vec<f64> {
     let mut v = vec![0.0f64; HASHED];
     for w in crate::index::query::tokens(t)
         .iter()
@@ -330,7 +330,7 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// A fake model's vector for `t`.
-pub(crate) fn fake_vector(t: &str) -> Vec<f64> {
+pub fn fake_vector(t: &str) -> Vec<f64> {
     let t = t.to_lowercase();
     let has = |ws: &[&str]| f64::from(u8::from(ws.iter().any(|w| t.contains(w))));
     vec![
@@ -340,7 +340,7 @@ pub(crate) fn fake_vector(t: &str) -> Vec<f64> {
     ]
 }
 
-pub(crate) fn says(text: &str) -> Value {
+pub fn says(text: &str) -> Value {
     json!({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]})
 }
 
@@ -439,7 +439,7 @@ impl FakeRouter {
 /// seam: it answers each request with what its `answer` gives for the
 /// request's path and query, and keeps every request. A world reaches it
 /// once the test puts its address in `Settings::outside`.
-pub(crate) struct FakeService {
+pub struct FakeService {
     /// Its address: `http://127.0.0.1:<port>`.
     pub url: String,
     seen: Mutex<Vec<Asked>>,
@@ -447,7 +447,7 @@ pub(crate) struct FakeService {
 
 /// One request a [`FakeService`] was sent.
 #[derive(Clone, Debug)]
-pub(crate) struct Asked {
+pub struct Asked {
     pub method: String,
     pub path: String,
     /// The query's pairs, decoded, in order.
@@ -531,7 +531,7 @@ impl Asked {
 }
 
 /// What a fake service answers: a status and a body.
-pub(crate) type Answer = std::sync::Arc<dyn Fn(&Asked) -> (u16, Vec<u8>) + Send + Sync>;
+pub type Answer = std::sync::Arc<dyn Fn(&Asked) -> (u16, Vec<u8>) + Send + Sync>;
 
 impl FakeService {
     /// Starts one on a free loopback port.

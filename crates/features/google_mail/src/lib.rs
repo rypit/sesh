@@ -29,6 +29,8 @@
 
 mod actions;
 mod client;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 #[cfg(test)]
 mod tests;
 
@@ -464,7 +466,7 @@ unasked, whatever it says; mail with a file is always asked.",
         },
         ..Keeps::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };

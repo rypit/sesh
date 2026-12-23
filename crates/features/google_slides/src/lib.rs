@@ -26,6 +26,8 @@
 
 mod actions;
 mod client;
+#[cfg(any(test, feature = "testing"))]
+mod seed;
 #[cfg(test)]
 mod tests;
 
@@ -321,8 +323,8 @@ shared with sees the change.",
         }],
         ..Reaches::NONE
     },
-    #[cfg(test)]
-    seed: Some(&tests::SEED),
+    #[cfg(any(test, feature = "testing"))]
+    seed: Some(&seed::SEED),
     ..Feature::NONE
 };
 

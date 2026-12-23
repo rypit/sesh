@@ -820,8 +820,8 @@ fn action(a: &Action) -> String {
 /// link, no script, no event or style attribute, no tag but those this
 /// module writes, no attribute it doesn't, and no hidden character left
 /// raw. `Err` says what was found.
-#[cfg(test)]
-pub(crate) fn check(html: &str) -> Result<(), String> {
+#[cfg(any(test, feature = "testing"))]
+pub fn check(html: &str) -> Result<(), String> {
     const TAGS: &[&str] = &[
         "div", "p", "h1", "h2", "b", "small", "span", "bdi", "details", "summary", "dl", "dt",
         "dd", "ol", "li", "label", "input", "textarea", "button", "pre", "code", "time", "img",
@@ -901,7 +901,7 @@ pub(crate) fn check(html: &str) -> Result<(), String> {
 }
 
 /// Where a tag that starts after its `<` ends, quotes respected.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 fn tag_end(s: &str) -> Option<usize> {
     let mut quote = None;
     for (i, c) in s.char_indices() {
@@ -915,13 +915,13 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 fn inside_tag(s: &str, at: usize) -> bool {
     s[..at].rfind('<') > s[..at].rfind('>')
 }
 
 /// A tag's name and its attributes, split on spaces outside quotes.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 fn attributes(tag: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut quote = None;

@@ -8,7 +8,6 @@ use super::source::RUN_WORDS;
 use super::watch;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use sesh_gateway_core::cx::{Cx, Refusal};
 use sesh_gateway_core::declare::{Ask, Does, Feature, ToolIn};
 use sesh_gateway_core::effects::{Delivery, DeliveryKind, Notification};
 use sesh_gateway_core::kernel::{RuleRequest, Settings};
@@ -19,43 +18,6 @@ use sesh_gateway_core::testing::world::{Pressed, START, World, world};
 use std::sync::Arc;
 
 static REG: &[&Feature] = &[&SCHEDULE];
-
-/// The conformance walk's seed: one schedule of the owner's.
-pub(super) struct ScheduleSeed;
-
-pub(super) static SEED: ScheduleSeed = ScheduleSeed;
-
-impl sesh_gateway_core::declare::Seed for ScheduleSeed {
-    fn seed<'a>(
-        &'a self,
-        cx: &'a mut Cx<'_>,
-        mark: &'a str,
-    ) -> BoxFuture<'a, Result<sesh_gateway_core::declare::Ids, Refusal>> {
-        Box::pin(async move {
-            let id = sesh_core::util::random_hex(16).unwrap();
-            let t = super::trigger::Trigger::Every { minutes: 60 };
-            let agent = if cx.owner.as_str() == "ana" { A1 } else { B1 };
-            super::store::insert(
-                &cx.rows,
-                &super::store::New {
-                    id: &id,
-                    agent,
-                    name: "Seeded",
-                    request: &format!("seeded {mark}"),
-                    trigger: &t,
-                    recipe: None,
-                    chat: None,
-                    next_run_at: cx.now + 3600,
-                    ends_at: cx.now + 86_400 * 30,
-                    rings: false,
-                    now: cx.now,
-                },
-            )
-            .await?;
-            Ok(vec![("id", id)])
-        })
-    }
-}
 
 // -- Helpers -------------------------------------------------------------------
 
@@ -1397,7 +1359,7 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
     let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
     let real = w.draw(&card).await.unwrap();
     let drawn = sesh_gateway_core::cards::model::render::card(
-        &sesh_gateway_core::cards::sample_ask(
+        &sesh_gateway_core::testing::kept::sample_ask(
             &SCHEDULE,
             SCHEDULE
                 .offers
@@ -1407,7 +1369,6 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
                 .unwrap(),
             sample,
             &sesh_gateway_core::cards::Texts::Plain,
-            sesh_gateway_core::cards::ask::Settled::Pending,
         )
         .unwrap(),
     );

@@ -2,7 +2,7 @@
 //! always asks, scoped by its note, so a stack test and the eval exercise
 //! approvals and standing rules with no outside service. It does nothing
 //! but say it was done. Never in a production registry
-//! (`features::registry`).
+//! (`sesh_features::registry`).
 
 #![forbid(unsafe_code)]
 

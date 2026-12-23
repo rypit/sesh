@@ -1,11 +1,19 @@
-//! The core (specs/037, ADR 0043): exactly what a feature declares into.
-//! The kernel and runs, the card model, the index, file references, hooks
-//! and deferred work, the ports and the shared seams.
+//! The core (specs/037, ADR 0043; a crate of its own since specs/116,
+//! ADR 0110): exactly what a feature declares into. The kernel and runs,
+//! the card model, the index, file references, hooks and deferred work,
+//! the ports and the shared seams.
 //!
-//! The rule: nothing in `core/` names a feature. It owns exactly what a
-//! feature declares into ([`declare`]); a thing only one feature uses
-//! stays in that feature's folder (`features/<id>/`). The shape to build
-//! is `specs/037-features-and-core/contracts/core.md`.
+//! The rule: nothing here names a feature, in code or in tests, and this
+//! crate is built from none. It owns exactly what a feature declares
+//! into ([`declare`]); a thing only one feature uses stays in that
+//! feature's crate (`crates/features/<id>/`). The shape to build is
+//! `specs/037-features-and-core/contracts/core.md`. Documents and checks
+//! call a file here `core/<path>`.
+//!
+//! The test kit ([`testing`]) and the test-only items other crates'
+//! tests use are behind the cargo feature `testing`, which only a
+//! crate's `[dev-dependencies]` switch on
+//! (`specs/116-feature-crates/contracts/test-kit.md`).
 
 #![forbid(unsafe_code)]
 
@@ -50,6 +58,6 @@ pub mod sessions;
 pub mod shown;
 pub mod tables;
 pub mod takes;
-#[cfg(test)]
-pub(crate) mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod text;

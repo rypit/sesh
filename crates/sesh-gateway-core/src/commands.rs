@@ -1789,8 +1789,6 @@ mod tests {
         assert_eq!(get(&format!("{base}/admin/version"), "").await.0, 401);
         let (_, b) = get(&format!("{base}/admin/version"), ADMIN).await;
         assert_eq!(b["schema"], json!(sesh_core::SCHEMA_VERSION));
-        // No feature may take the core's commands' id.
-        assert!(crate::features::REGISTRY.iter().all(|f| f.id != RULES));
         // A credential no rotation is declared for is none to rotate here.
         let (s, _) = post(
             &format!("{base}/admin/credentials/probe/TOKEN"),
