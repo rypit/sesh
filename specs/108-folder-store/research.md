@@ -175,15 +175,17 @@
   every version id stays), with two records per file before the disk
   (it leaves the old path; it arrives at the new), then, in one
   transaction: the records settled, `folder_versions` moved to the new
-  path's digest (so the file keeps its history and its times),
+  path's digest (so the file keeps its history and its times) and
   `index_items` references rewritten (the passages and their vectors
-  stay: nothing is embedded again), and the chat's row moved.
+  stay: nothing is embedded again). Then the chat's row moves.
 - **Why records per file**: `recover` already finishes or fails a
   change by whether the folder holds the version at the path; a move is
   then two changes it knows. A restart between the commit and the
   transaction leaves the files at the new path, the index entries
   re-put by recovery, and the chat's row at the old slug; the chat's
-  next turn finds its old folder empty and only moves its row.
+  next turn finds its old folder empty and only moves its row. After
+  such a restart a file's list of earlier versions starts again at the
+  move (the versions themselves are whole in the history).
 - **When a folder moves**: only if no other chat has the old name and
   the new folder holds no file. The other chats kept under the old slug
   (at most five are asked; more count as holding it) are read from Open

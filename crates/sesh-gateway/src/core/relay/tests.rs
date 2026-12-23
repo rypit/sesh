@@ -812,14 +812,16 @@ async fn a_chats_turn_sets_its_topic_before_the_hooks() {
         .lock()
         .unwrap()
         .named_chat("ana", "chat-77", "Rentals in Ohio");
-    w.webui.lock().unwrap().named_chat("ben", "chat-ben", "Ben's");
+    w.webui
+        .lock()
+        .unwrap()
+        .named_chat("ben", "chat-ben", "Ben's");
     let (base, _) = relay(&w, Mode::Act, Duration::from_secs(5)).await;
     let (status, _) = send(&base, Some("webui-ana"), Some("chat-77"), chat_body()).await;
     assert_eq!(status, 200);
-    let kept = w
-        .db
-        .admin_rows("SELECT owner, chat, slug FROM chat_topics ORDER BY chat")
-        .await;
+    let kept =
+        w.db.admin_rows("SELECT owner, chat, slug FROM chat_topics ORDER BY chat")
+            .await;
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].get::<_, String>("owner"), "ana");
     assert_eq!(kept[0].get::<_, String>("slug"), "rentals-in-ohio");

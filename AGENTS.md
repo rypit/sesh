@@ -115,6 +115,17 @@ sesh is developed spec-first. Before changing anything:
   a systemd calendar line, read only by `features/schedule/when.rs`
   (the `oncalendar` crate; ADR 0104 d11). A running job writes nothing
   to the folder.
+- A chat's name in Open WebUI is its topic (ADR 0104 d12 to d14): a
+  folder `topics/<slug>/` in the person's folder, the slug made by the
+  core. Only `core/topics.rs` says which topic a chat is in, asking
+  Open WebUI for the name through `core/seams/webui.rs` with the
+  person's own key; of the name only its slug is kept, and it is never
+  stored, shown, logged, audited or read as an instruction. A topic
+  holds memory (`FolderDecl::topics`); a memory path says the place
+  (`topic/`, `topics/<slug>/`, or the person's own), read only by
+  `features/memory/place.rs`. Before a turn only the chat's topic and
+  the person's own memory load, and an agent changes only those. No
+  action, card or tool makes, picks or removes a topic.
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
 - The project name is always lowercase, **sesh**, even at the start of a
@@ -169,7 +180,9 @@ effects and notices
 the index (`core/index/`), file references (`core/refs.rs`), files' bytes in the person's folder (`core/blobs.rs`), each
 person's folder, a git repository written by `gix` with every change
 recorded before the disk (`core/folders/`: `cx.folder()`, bound to the
-owner and the folders a feature declares, ADR 0104), the secrets check
+owner and the folders a feature declares, ADR 0104), which topic each
+chat is in and the rename of its folder (`core/topics.rs`: a chat's
+name in Open WebUI is its topic, ADR 0104 d12), the secrets check
 on a file's text before it is indexed (`core/secret_scan.rs`: gitleaks's
 rules, read only there), hooks
 (`core/hooks.rs`), deferred work and the supervisor

@@ -525,7 +525,8 @@ async fn a_topics_file_is_under_its_folder_with_its_own_versions() {
         Some("The person's own.\n")
     );
     assert_eq!(
-        w.in_folder("ana", "topics/rentals/notes/list.md").as_deref(),
+        w.in_folder("ana", "topics/rentals/notes/list.md")
+            .as_deref(),
         Some("Elm Street.\n")
     );
     let r = act(
@@ -547,11 +548,13 @@ async fn a_topics_file_is_under_its_folder_with_its_own_versions() {
     assert_eq!(own["text"], "The person's own.\n");
     assert_eq!(own["files"].as_array().unwrap().len(), 1);
     let refs: Vec<String> =
-        w.db.admin_rows("SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note' ORDER BY ref")
-            .await
-            .iter()
-            .map(|r| r.get("ref"))
-            .collect();
+        w.db.admin_rows(
+            "SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note' ORDER BY ref",
+        )
+        .await
+        .iter()
+        .map(|r| r.get("ref"))
+        .collect();
     assert_eq!(
         refs,
         vec!["list.md", "topics/boats/list.md", "topics/rentals/list.md"]
@@ -624,7 +627,10 @@ async fn one_change_can_write_the_persons_file_and_a_topics() {
     )
     .await
     .unwrap();
-    assert!(w.in_folder("ana", "topics/rentals/notes/deals.md").is_some());
+    assert!(
+        w.in_folder("ana", "topics/rentals/notes/deals.md")
+            .is_some()
+    );
     assert!(w.in_folder("ana", "notes/moved.md").is_some());
     // One commit, two records.
     let one = w.commit_of("ana", "notes/moved.md");

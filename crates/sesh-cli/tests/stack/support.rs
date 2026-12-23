@@ -1363,6 +1363,21 @@ impl Stack {
     /// WebUI's container, as Open WebUI sends it: the agent's key and a
     /// signed user header for `sub`. (status, body or event stream).
     pub(crate) fn relay(&self, agent: &str, sub: &str, req: Value) -> (u16, String) {
+        self.relay_in(agent, sub, None, req)
+    }
+
+    /// As [`Stack::relay`], in stored chat `chat`: its id in the header
+    /// Open WebUI sends one in.
+    pub(crate) fn relay_in(
+        &self,
+        agent: &str,
+        sub: &str,
+        chat: Option<&str>,
+        req: Value,
+    ) -> (u16, String) {
+        let in_chat = chat
+            .map(|c| format!("-H 'X-OpenWebUI-Chat-Id: {c}' "))
+            .unwrap_or_default();
         let key = self.secret(&format!(
             "AGENT_{}_API_KEY",
             agent.to_ascii_uppercase().replace('-', "_")
@@ -1372,7 +1387,7 @@ impl Stack {
         let (_, out) = self.bash_in(
             "open-webui",
             &format!(
-                "curl -sS -N --max-time 120 -w '\\n%{{http_code}}' -H 'Authorization: Bearer {key}' -H 'X-OpenWebUI-User-Jwt: {jwt}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{agent}/v1/chat/completions"
+                "curl -sS -N --max-time 120 -w '\\n%{{http_code}}' -H 'Authorization: Bearer {key}' -H 'X-OpenWebUI-User-Jwt: {jwt}' {in_chat}-H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{agent}/v1/chat/completions"
             ),
         );
         let (body, code) = out.trim_end().rsplit_once('\n').unwrap_or(("", out.trim()));

@@ -71,11 +71,13 @@ async fn read(w: &World, topic: &str, path: &str) -> Value {
 }
 
 async fn refs(w: &World) -> Vec<String> {
-    w.db.admin_rows("SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note' ORDER BY ref")
-        .await
-        .iter()
-        .map(|r| r.get("ref"))
-        .collect()
+    w.db.admin_rows(
+        "SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'note' ORDER BY ref",
+    )
+    .await
+    .iter()
+    .map(|r| r.get("ref"))
+    .collect()
 }
 
 #[tokio::test]
@@ -84,7 +86,10 @@ async fn a_chats_name_is_its_topic() {
     // nothing made or asked beforehand. Of the name only the slug is kept.
     let w = world(REG, |_| {}).await;
     named(&w, "c1", "🏠 Rentals: Ravenna, Ohio");
-    assert_eq!(topic(&w, "c1").await.as_deref(), Some("rentals-ravenna-ohio"));
+    assert_eq!(
+        topic(&w, "c1").await.as_deref(),
+        Some("rentals-ravenna-ohio")
+    );
     assert_eq!(kept(&w).await, vec![pair("c1", "rentals-ravenna-ohio")]);
     let row = &w
         .db
@@ -94,7 +99,10 @@ async fn a_chats_name_is_its_topic() {
     assert!(!j.contains("Ravenna") && !j.contains('🏠'), "{j}");
     // Asked again, the same; a name with nothing a folder can keep is
     // named by its digest, the same one each time.
-    assert_eq!(topic(&w, "c1").await.as_deref(), Some("rentals-ravenna-ohio"));
+    assert_eq!(
+        topic(&w, "c1").await.as_deref(),
+        Some("rentals-ravenna-ohio")
+    );
     named(&w, "c2", "家賃");
     let t = topic(&w, "c2").await.unwrap();
     assert!(t.starts_with("n-") && t.len() == 14, "{t}");
@@ -129,8 +137,18 @@ async fn chats_of_one_name_share_a_topic() {
     named(&w, "c2", "rentals!");
     assert_eq!(topic(&w, "c1").await.as_deref(), Some("rentals"));
     assert_eq!(topic(&w, "c2").await.as_deref(), Some("rentals"));
-    note(&w, "rentals", "deals.md", None, "The duplex on Elm Street.\n").await;
-    assert_eq!(read(&w, "rentals", "deals.md").await["topics"], json!(["rentals"]));
+    note(
+        &w,
+        "rentals",
+        "deals.md",
+        None,
+        "The duplex on Elm Street.\n",
+    )
+    .await;
+    assert_eq!(
+        read(&w, "rentals", "deals.md").await["topics"],
+        json!(["rentals"])
+    );
 }
 
 #[tokio::test]
@@ -154,7 +172,10 @@ async fn a_chat_that_isnt_the_persons_names_nothing() {
     // Scenario 10: the chat id is only a hint. Another person's chat, a
     // chat that never was and an id of the wrong shape all read as gone.
     let w = world(REG, |_| {}).await;
-    w.webui.lock().unwrap().named_chat("ben", "bens", "Ben's secret plans");
+    w.webui
+        .lock()
+        .unwrap()
+        .named_chat("ben", "bens", "Ben's secret plans");
     assert_eq!(topic(&w, "bens").await, None);
     assert_eq!(topic(&w, "nobodys").await, None);
     assert_eq!(topic(&w, "../c1").await, None);
@@ -211,7 +232,14 @@ async fn renaming_a_chat_renames_its_folder() {
     let w = world(REG, |_| {}).await;
     named(&w, "c1", "Rentals");
     topic(&w, "c1").await;
-    let v1 = note(&w, "rentals", "deals.md", None, "The duplex on Elm Street.\n").await;
+    let v1 = note(
+        &w,
+        "rentals",
+        "deals.md",
+        None,
+        "The duplex on Elm Street.\n",
+    )
+    .await;
     w.clock.set(crate::core::testing::world::START + 60);
     let v2 = note(
         &w,
@@ -221,20 +249,37 @@ async fn renaming_a_chat_renames_its_folder() {
         "The duplex on Elm Street is under contract.\n",
     )
     .await;
-    note(&w, "rentals", "people/agent.md", None, "Dana shows the houses.\n").await;
-    assert_eq!(refs(&w).await, vec!["topics/rentals/deals.md", "topics/rentals/people/agent.md"]);
+    note(
+        &w,
+        "rentals",
+        "people/agent.md",
+        None,
+        "Dana shows the houses.\n",
+    )
+    .await;
+    assert_eq!(
+        refs(&w).await,
+        vec!["topics/rentals/deals.md", "topics/rentals/people/agent.md"]
+    );
 
     rename(&w, "c1", "Ohio rentals");
     w.clock.set(crate::core::testing::world::START + 120);
     assert_eq!(topic(&w, "c1").await.as_deref(), Some("ohio-rentals"));
     assert_eq!(kept(&w).await, vec![pair("c1", "ohio-rentals")]);
     assert_eq!(
-        w.in_folder("ana", "topics/ohio-rentals/notes/deals.md").as_deref(),
+        w.in_folder("ana", "topics/ohio-rentals/notes/deals.md")
+            .as_deref(),
         Some("The duplex on Elm Street is under contract.\n")
     );
-    assert!(w.in_folder("ana", "topics/ohio-rentals/notes/people/agent.md").is_some());
+    assert!(
+        w.in_folder("ana", "topics/ohio-rentals/notes/people/agent.md")
+            .is_some()
+    );
     assert_eq!(w.in_folder("ana", "topics/rentals/notes/deals.md"), None);
-    assert_eq!(w.in_folder("ana", "topics/rentals/notes/people/agent.md"), None);
+    assert_eq!(
+        w.in_folder("ana", "topics/rentals/notes/people/agent.md"),
+        None
+    );
     // The file is what it was: same version, both versions on record,
     // changed when it was last written, not when its folder moved.
     let r = read(&w, "ohio-rentals", "deals.md").await;
@@ -242,18 +287,28 @@ async fn renaming_a_chat_renames_its_folder() {
     assert_eq!(r["versions"], json!([[v2, "operator"], [v1, "operator"]]));
     assert_eq!(r["topics"], json!(["ohio-rentals"]));
     let at = crate::core::testing::world::START + 60;
-    assert!(r["files"].as_array().unwrap().contains(&json!(["deals.md", at])), "{r}");
+    assert!(
+        r["files"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["deals.md", at])),
+        "{r}"
+    );
     assert_eq!(read(&w, "rentals", "deals.md").await["versions"], json!([]));
     // The index follows, passages and all.
     assert_eq!(
         refs(&w).await,
-        vec!["topics/ohio-rentals/deals.md", "topics/ohio-rentals/people/agent.md"]
+        vec![
+            "topics/ohio-rentals/deals.md",
+            "topics/ohio-rentals/people/agent.md"
+        ]
     );
-    let passages = w
-        .db
-        .admin_rows("SELECT count(*) AS n FROM index_passages WHERE owner = 'ana' AND kind = 'note'")
+    let passages =
+        w.db.admin_rows(
+            "SELECT count(*) AS n FROM index_passages WHERE owner = 'ana' AND kind = 'note'",
+        )
         .await[0]
-        .get::<_, i64>("n");
+            .get::<_, i64>("n");
     assert_eq!(passages, 2);
     // Two records a file, a leaving and an arriving, all settled; none
     // holds a path or a name.
@@ -271,7 +326,14 @@ async fn renaming_a_chat_renames_its_folder() {
         assert!(!j.contains("rentals") && !j.contains("deals"), "{j}");
     }
     // A change at the new path goes on from the version it had.
-    note(&w, "ohio-rentals", "deals.md", Some(&v2), "Closed in March.\n").await;
+    note(
+        &w,
+        "ohio-rentals",
+        "deals.md",
+        Some(&v2),
+        "Closed in March.\n",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -283,12 +345,25 @@ async fn a_rename_leaves_the_folder_to_another_chat_of_the_old_name() {
     named(&w, "c2", "Rentals");
     topic(&w, "c1").await;
     topic(&w, "c2").await;
-    note(&w, "rentals", "deals.md", None, "The duplex on Elm Street.\n").await;
+    note(
+        &w,
+        "rentals",
+        "deals.md",
+        None,
+        "The duplex on Elm Street.\n",
+    )
+    .await;
     rename(&w, "c1", "Ohio");
     assert_eq!(topic(&w, "c1").await.as_deref(), Some("ohio"));
-    assert!(w.in_folder("ana", "topics/rentals/notes/deals.md").is_some());
+    assert!(
+        w.in_folder("ana", "topics/rentals/notes/deals.md")
+            .is_some()
+    );
     assert_eq!(w.in_folder("ana", "topics/ohio/notes/deals.md"), None);
-    assert_eq!(kept(&w).await, vec![pair("c1", "ohio"), pair("c2", "rentals")]);
+    assert_eq!(
+        kept(&w).await,
+        vec![pair("c1", "ohio"), pair("c2", "rentals")]
+    );
     assert_eq!(topic(&w, "c2").await.as_deref(), Some("rentals"));
     assert_eq!(refs(&w).await, vec!["topics/rentals/deals.md"]);
 }
@@ -304,7 +379,14 @@ async fn a_deleted_or_renamed_chat_holds_no_folder_back() {
         named(&w, c, "Rentals");
         topic(&w, c).await;
     }
-    note(&w, "rentals", "deals.md", None, "The duplex on Elm Street.\n").await;
+    note(
+        &w,
+        "rentals",
+        "deals.md",
+        None,
+        "The duplex on Elm Street.\n",
+    )
+    .await;
     w.webui.lock().unwrap().chats.remove("c2");
     rename(&w, "c3", "Boats");
     rename(&w, "c1", "Ohio");
@@ -323,8 +405,22 @@ async fn a_rename_onto_a_folder_with_files_joins_it_and_moves_nothing() {
     named(&w, "c2", "Ohio");
     topic(&w, "c1").await;
     topic(&w, "c2").await;
-    note(&w, "rentals", "deals.md", None, "The duplex on Elm Street.\n").await;
-    note(&w, "ohio", "deals.md", None, "Ohio has no state tax on boats.\n").await;
+    note(
+        &w,
+        "rentals",
+        "deals.md",
+        None,
+        "The duplex on Elm Street.\n",
+    )
+    .await;
+    note(
+        &w,
+        "ohio",
+        "deals.md",
+        None,
+        "Ohio has no state tax on boats.\n",
+    )
+    .await;
     rename(&w, "c1", "Ohio");
     assert_eq!(topic(&w, "c1").await.as_deref(), Some("ohio"));
     assert_eq!(
@@ -332,16 +428,19 @@ async fn a_rename_onto_a_folder_with_files_joins_it_and_moves_nothing() {
         Some("Ohio has no state tax on boats.\n")
     );
     assert_eq!(
-        w.in_folder("ana", "topics/rentals/notes/deals.md").as_deref(),
+        w.in_folder("ana", "topics/rentals/notes/deals.md")
+            .as_deref(),
         Some("The duplex on Elm Street.\n")
     );
     assert_eq!(kept(&w).await, vec![pair("c1", "ohio"), pair("c2", "ohio")]);
-    assert_eq!(refs(&w).await, vec!["topics/ohio/deals.md", "topics/rentals/deals.md"]);
-    let n = w
-        .db
-        .admin_rows("SELECT count(*) AS n FROM folder_changes WHERE action = 'rename'")
-        .await[0]
-        .get::<_, i64>("n");
+    assert_eq!(
+        refs(&w).await,
+        vec!["topics/ohio/deals.md", "topics/rentals/deals.md"]
+    );
+    let n =
+        w.db.admin_rows("SELECT count(*) AS n FROM folder_changes WHERE action = 'rename'")
+            .await[0]
+            .get::<_, i64>("n");
     assert_eq!(n, 0);
 }
 
@@ -354,8 +453,18 @@ async fn a_rename_cut_short_is_set_right_at_start_and_at_the_next_turn() {
     let w = world(REG, |_| {}).await;
     named(&w, "c1", "Rentals");
     topic(&w, "c1").await;
-    let v = note(&w, "rentals", "deals.md", None, "The duplex on Elm Street.\n").await;
-    let (old, new) = ("topics/rentals/notes/deals.md", "topics/ohio/notes/deals.md");
+    let v = note(
+        &w,
+        "rentals",
+        "deals.md",
+        None,
+        "The duplex on Elm Street.\n",
+    )
+    .await;
+    let (old, new) = (
+        "topics/rentals/notes/deals.md",
+        "topics/ohio/notes/deals.md",
+    );
     w.db.admin(&format!(
         "INSERT INTO folder_changes (owner, feature, top, path_digest, from_version, to_version, action, state, at) VALUES \
          ('ana', 'probe', 'notes', '{}', '{v}', NULL, 'rename', 'started', 0), \
@@ -368,8 +477,13 @@ async fn a_rename_cut_short_is_set_right_at_start_and_at_the_next_turn() {
         let vol = w.kernel.seams.folders.volume("ana").unwrap();
         let repo = crate::core::folders::git::Repo::open(&vol).unwrap();
         let tip = repo.tip().unwrap();
-        repo.rename(tip.as_deref(), &[(old.into(), new.into())], "rename by sesh in core", 0)
-            .unwrap();
+        repo.rename(
+            tip.as_deref(),
+            &[(old.into(), new.into())],
+            "rename by sesh in core",
+            0,
+        )
+        .unwrap();
     }
     assert_eq!(folders::recover(&w.kernel).await.unwrap(), (2, 0));
     assert_eq!(refs(&w).await, vec!["topics/ohio/deals.md"]);

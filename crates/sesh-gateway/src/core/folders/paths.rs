@@ -203,17 +203,40 @@ mod tests {
             assert!(!topic_ok(bad), "{bad:?}");
         }
         assert_eq!(placed(None, "memory/a.md"), "memory/a.md");
-        assert_eq!(placed(Some("rentals"), "memory/a.md"), "topics/rentals/memory/a.md");
-        assert_eq!(reference(Some("rentals"), "people/dad.md"), "topics/rentals/people/dad.md");
-        assert_eq!(split_topic("topics/rentals/a.md"), Some(("rentals", "a.md")));
-        for none in ["a.md", "topics/a.md", "topics/Rentals/a.md", "topics/rentals/", "topic/a.md"] {
+        assert_eq!(
+            placed(Some("rentals"), "memory/a.md"),
+            "topics/rentals/memory/a.md"
+        );
+        assert_eq!(
+            reference(Some("rentals"), "people/dad.md"),
+            "topics/rentals/people/dad.md"
+        );
+        assert_eq!(
+            split_topic("topics/rentals/a.md"),
+            Some(("rentals", "a.md"))
+        );
+        for none in [
+            "a.md",
+            "topics/a.md",
+            "topics/Rentals/a.md",
+            "topics/rentals/",
+            "topic/a.md",
+        ] {
             assert_eq!(split_topic(none), None, "{none}");
         }
         for (top, r, path) in [
             ("memory", "a.md", "memory/a.md"),
             ("memory", "people/dad.md", "memory/people/dad.md"),
-            ("memory", "topics/rentals/a.md", "topics/rentals/memory/a.md"),
-            ("notes", "topics/rentals/x/a.md", "topics/rentals/notes/x/a.md"),
+            (
+                "memory",
+                "topics/rentals/a.md",
+                "topics/rentals/memory/a.md",
+            ),
+            (
+                "notes",
+                "topics/rentals/x/a.md",
+                "topics/rentals/notes/x/a.md",
+            ),
         ] {
             assert_eq!(path_of(top, r), path);
             assert_eq!(reference_of(top, path).as_deref(), Some(r));
@@ -222,7 +245,10 @@ mod tests {
         assert_eq!(reference_of("memory", "skills/a.md"), None);
         assert_eq!(reference_of("memory", "topics/rentals/skills/a.md"), None);
         // `topics` is no folder under a top folder.
-        assert_eq!(check("memory", "topics/rentals/a.md"), Err(PathError::Shape));
+        assert_eq!(
+            check("memory", "topics/rentals/a.md"),
+            Err(PathError::Shape)
+        );
         assert!(check("memory", "topics.md").is_ok());
     }
 

@@ -333,10 +333,7 @@ fn sample(t: &Texts) -> Vec<File> {
             versions: 2,
         },
         File {
-            path: match t {
-                Texts::Hostile(_) => t.t("topics/rentals/deals.md"),
-                Texts::Plain => "topics/rentals/deals.md".into(),
-            },
+            path: t.t("topics/rentals/deals.md"),
             version: "4".repeat(40),
             text: t.t("The duplex on Elm Street is listed at 140,000.\n"),
             at: DAY - 172_800,

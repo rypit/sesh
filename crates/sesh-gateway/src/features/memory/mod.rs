@@ -22,8 +22,8 @@
 //! data, never read as an instruction (constitution VI).
 
 mod actions;
-mod place;
 mod cards;
+mod place;
 #[cfg(test)]
 mod tests;
 

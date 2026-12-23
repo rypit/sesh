@@ -665,10 +665,17 @@ async fn a_topic_fact_is_saved_under_the_chats_topic() {
     // without it is the person's own, as before.
     let w = world(REG, |_| {}).await;
     let (_, a1) = in_chat(&w, "c1", "Rentals").await;
-    let v = add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    let v = add(
+        &w,
+        &a1,
+        "topic/deals.md",
+        "The duplex on Elm Street is listed at 140,000.\n",
+    )
+    .await;
     add(&w, &a1, "house.md", "The bins go out on Tuesday.\n").await;
     assert_eq!(
-        w.in_folder("ana", "topics/rentals/memory/deals.md").as_deref(),
+        w.in_folder("ana", "topics/rentals/memory/deals.md")
+            .as_deref(),
         Some("The duplex on Elm Street is listed at 140,000.\n")
     );
     assert!(w.in_folder("ana", "memory/house.md").is_some());
@@ -677,7 +684,10 @@ async fn a_topic_fact_is_saved_under_the_chats_topic() {
     let r = read(&w, &a1, "topic/deals.md").await;
     assert_eq!(r["version"], v.as_str());
     assert_eq!(r["path"], "topic/deals.md");
-    assert_eq!(read(&w, &a1, "topics/rentals/deals.md").await["text"], r["text"]);
+    assert_eq!(
+        read(&w, &a1, "topics/rentals/deals.md").await["text"],
+        r["text"]
+    );
     let e = call(
         &w,
         &a1,
@@ -686,7 +696,11 @@ async fn a_topic_fact_is_saved_under_the_chats_topic() {
     )
     .await
     .unwrap();
-    assert_eq!(e["asked"], Value::Null, "a topic's file is the agent's to manage");
+    assert_eq!(
+        e["asked"],
+        Value::Null,
+        "a topic's file is the agent's to manage"
+    );
     let v2 = e["version"].as_str().unwrap().to_string();
     let f = call(
         &w,
@@ -708,7 +722,10 @@ async fn a_topic_fact_is_saved_under_the_chats_topic() {
         .iter()
         .map(|m| m["path"].as_str().unwrap())
         .collect();
-    assert!(paths.contains(&"house.md") && paths.contains(&"topic/people/agent.md"), "{shown}");
+    assert!(
+        paths.contains(&"house.md") && paths.contains(&"topic/people/agent.md"),
+        "{shown}"
+    );
     // A background run that posts to the chat is in its topic too.
     w.db.admin(
         "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, queued_at, started_at) \
@@ -717,17 +734,31 @@ async fn a_topic_fact_is_saved_under_the_chats_topic() {
     )
     .await;
     let later = w.agent_in("a1", RunId(900));
-    add(&w, &later, "topic/listings.md", "Two new listings on Monday.\n").await;
-    assert!(w.in_folder("ana", "topics/rentals/memory/listings.md").is_some());
+    add(
+        &w,
+        &later,
+        "topic/listings.md",
+        "Two new listings on Monday.\n",
+    )
+    .await;
+    assert!(
+        w.in_folder("ana", "topics/rentals/memory/listings.md")
+            .is_some()
+    );
     // The operator's list names every file, a topic's by its full path.
-    let listed = call(&w, &w.operator("ana").await, "list", json!({})).await.unwrap();
+    let listed = call(&w, &w.operator("ana").await, "list", json!({}))
+        .await
+        .unwrap();
     let all: Vec<&str> = listed
         .as_array()
         .unwrap()
         .iter()
         .map(|f| f["path"].as_str().unwrap())
         .collect();
-    assert!(all.contains(&"house.md") && all.contains(&"topics/rentals/listings.md"), "{listed}");
+    assert!(
+        all.contains(&"house.md") && all.contains(&"topics/rentals/listings.md"),
+        "{listed}"
+    );
 }
 
 #[tokio::test]
@@ -735,9 +766,14 @@ async fn topic_paths_are_refused_where_the_chat_has_no_topic() {
     // Scenario 2: a chat not yet named, and a call with no chat at all.
     let w = world(REG, |_| {}).await;
     let a1 = w.agent("a1", 1);
-    let e = call(&w, &a1, "add", json!({"path": "topic/deals.md", "text": "x\n"}))
-        .await
-        .unwrap_err();
+    let e = call(
+        &w,
+        &a1,
+        "add",
+        json!({"path": "topic/deals.md", "text": "x\n"}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.status, 400);
     assert!(e.message.contains("no topic yet"), "{}", e.message);
     let e = call(&w, &a1, "read", json!({"path": "topic/deals.md"}))
@@ -745,13 +781,31 @@ async fn topic_paths_are_refused_where_the_chat_has_no_topic() {
         .unwrap_err();
     assert!(e.message.contains("no topic yet"), "{}", e.message);
     let op = w.operator("ana").await;
-    assert!(call(&w, &op, "add", json!({"path": "topic/deals.md", "text": "x\n"})).await.is_err());
+    assert!(
+        call(
+            &w,
+            &op,
+            "add",
+            json!({"path": "topic/deals.md", "text": "x\n"})
+        )
+        .await
+        .is_err()
+    );
     // `topic` and `topics` are no folders of the person's own memory.
-    for path in ["topics/deals.md", "topics/Rentals/deals.md", "topic", "topics"] {
+    for path in [
+        "topics/deals.md",
+        "topics/Rentals/deals.md",
+        "topic",
+        "topics",
+    ] {
         let e = call(&w, &a1, "add", json!({"path": path, "text": "x\n"}))
             .await
             .unwrap_err();
-        assert!(e.message.contains("topics/<topic>/<file>.md"), "{path}: {}", e.message);
+        assert!(
+            e.message.contains("topics/<topic>/<file>.md"),
+            "{path}: {}",
+            e.message
+        );
     }
     let n = w.db.admin_rows("SELECT 1 FROM folder_changes").await.len();
     assert_eq!(n, 0, "nothing was written");
@@ -765,7 +819,13 @@ async fn a_chat_with_a_topic_loads_profile_recall_topic_then_own_file_names() {
     let (_, a1) = in_chat(&w, "c1", "Rentals").await;
     add(&w, &a1, "profile.md", "Ana lives in Lauvik.\n").await;
     add(&w, &a1, "ferry.md", "The ferry to Lauvik leaves at noon.\n").await;
-    add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    add(
+        &w,
+        &a1,
+        "topic/deals.md",
+        "The duplex on Elm Street is listed at 140,000.\n",
+    )
+    .await;
     let (run, _) = in_chat(&w, "c1", "Rentals").await;
     let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
         .await
@@ -780,8 +840,13 @@ async fn a_chat_with_a_topic_loads_profile_recall_topic_then_own_file_names() {
     let own = block.find("## Your memory files\nferry.md").unwrap();
     assert!(profile < found && found < topic && topic < own, "{block}");
     // The person's own memory is recalled in the topic's chat too.
-    let block = memory_block(&w, run, "When does the ferry leave?").await.unwrap();
-    assert!(block.contains("- ferry.md: The ferry to Lauvik leaves at noon."), "{block}");
+    let block = memory_block(&w, run, "When does the ferry leave?")
+        .await
+        .unwrap();
+    assert!(
+        block.contains("- ferry.md: The ferry to Lauvik leaves at noon."),
+        "{block}"
+    );
     assert!(block.chars().count() <= 4000);
 }
 
@@ -790,14 +855,19 @@ async fn the_topic_is_named_before_a_turn_even_with_no_memory() {
     // The one place the agent learns of `topic/`.
     let w = world(REG, |_| {}).await;
     let (run, _) = in_chat(&w, "c1", "Rentals").await;
-    let block = memory_block(&w, run, "What is the duplex listed at?").await.unwrap();
+    let block = memory_block(&w, run, "What is the duplex listed at?")
+        .await
+        .unwrap();
     assert!(block.contains("## This chat's topic: rentals\n"), "{block}");
     assert!(block.trim_end().ends_with("\nNo files yet."), "{block}");
     assert!(!block.contains("## Your memory files"), "{block}");
     // A chat with no topic and no memory still gets nothing.
     quiet(&w).await;
     let (run, _) = fresh(&w, A1, "chat-2").await;
-    assert_eq!(memory_block(&w, run, "What is the duplex listed at?").await, None);
+    assert_eq!(
+        memory_block(&w, run, "What is the duplex listed at?").await,
+        None
+    );
 }
 
 #[tokio::test]
@@ -807,30 +877,48 @@ async fn another_topics_memory_never_loads_and_is_read_by_its_full_path() {
     // search shows it.
     let w = world(REG, |_| {}).await;
     let (_, a1) = in_chat(&w, "c1", "Rentals").await;
-    add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    add(
+        &w,
+        &a1,
+        "topic/deals.md",
+        "The duplex on Elm Street is listed at 140,000.\n",
+    )
+    .await;
     add(&w, &a1, "ferry.md", "The ferry to Lauvik leaves at noon.\n").await;
     let (run, boats) = in_chat(&w, "c2", "Boats").await;
     let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
         .await
         .unwrap();
-    assert!(!block.contains("Elm") && !block.contains("deals.md"), "{block}");
+    assert!(
+        !block.contains("Elm") && !block.contains("deals.md"),
+        "{block}"
+    );
     assert!(block.contains("## This chat's topic: boats\n"), "{block}");
     assert!(block.contains("## Your memory files\nferry.md"), "{block}");
     let r = read(&w, &boats, "topics/rentals/deals.md").await;
-    assert_eq!(r["text"], "The duplex on Elm Street is listed at 140,000.\n");
+    assert_eq!(
+        r["text"],
+        "The duplex on Elm Street is listed at 140,000.\n"
+    );
     // A chat with no topic.
     quiet(&w).await;
     let (run, _) = fresh(&w, A1, "chat-2").await;
     let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
         .await
         .unwrap();
-    assert!(!block.contains("Elm") && !block.contains("topic"), "{block}");
+    assert!(
+        !block.contains("Elm") && !block.contains("topic"),
+        "{block}"
+    );
     // Two chats of one name share it.
     let (run, _) = in_chat(&w, "c3", "rentals").await;
     let block = memory_block(&w, run, "What is the duplex on Elm Street listed at?")
         .await
         .unwrap();
-    assert!(block.contains("- topic/deals.md: The duplex on Elm Street"), "{block}");
+    assert!(
+        block.contains("- topic/deals.md: The duplex on Elm Street"),
+        "{block}"
+    );
 }
 
 #[tokio::test]
@@ -843,10 +931,19 @@ async fn an_agent_changes_only_its_chats_topic() {
     // Its own topic, by its full path.
     add(&w, &a1, "topics/rentals/offers.md", "One offer so far.\n").await;
     let (_, boats) = in_chat(&w, "c2", "Boats").await;
-    add(&w, &boats, "notes.md", "The skiff needs a motor.\nBoats are slow.\n").await;
+    add(
+        &w,
+        &boats,
+        "notes.md",
+        "The skiff needs a motor.\nBoats are slow.\n",
+    )
+    .await;
     let own = read(&w, &boats, "notes.md").await["version"].clone();
     for (action, args) in [
-        ("add", json!({"path": "topics/rentals/new.md", "text": "x\n"})),
+        (
+            "add",
+            json!({"path": "topics/rentals/new.md", "text": "x\n"}),
+        ),
         (
             "edit",
             json!({"path": "topics/rentals/deals.md", "version": v, "find": "Elm", "replace": "Oak"}),
@@ -863,7 +960,11 @@ async fn an_agent_changes_only_its_chats_topic() {
     ] {
         let e = call(&w, &boats, action, args).await.unwrap_err();
         assert_eq!(e.status, 400, "{action}");
-        assert!(e.message.contains("Another topic's notes"), "{action}: {}", e.message);
+        assert!(
+            e.message.contains("Another topic's notes"),
+            "{action}: {}",
+            e.message
+        );
     }
     assert_eq!(
         read(&w, &boats, "topics/rentals/deals.md").await["text"],
@@ -871,14 +972,22 @@ async fn an_agent_changes_only_its_chats_topic() {
     );
     assert_eq!(w.in_folder("ana", "topics/rentals/memory/new.md"), None);
     let op = w.operator("ana").await;
-    call(&w, &op, "add", json!({"path": "topics/rentals/new.md", "text": "From the operator.\n"}))
-        .await
-        .unwrap();
+    call(
+        &w,
+        &op,
+        "add",
+        json!({"path": "topics/rentals/new.md", "text": "From the operator.\n"}),
+    )
+    .await
+    .unwrap();
     assert!(w.in_folder("ana", "topics/rentals/memory/new.md").is_some());
     // Another person's agent finds no such topic.
     let s = w
         .kernel
-        .start_chat(&AgentId(crate::core::testing::world::B1.into()), Some("b-chat"))
+        .start_chat(
+            &AgentId(crate::core::testing::world::B1.into()),
+            Some("b-chat"),
+        )
         .await
         .unwrap();
     let b1 = w.agent_in("b1", s.run);
@@ -896,12 +1005,21 @@ async fn there_is_no_profile_in_a_topic() {
         let e = call(&w, &a1, "add", json!({"path": path, "text": "x\n"}))
             .await
             .unwrap_err();
-        assert!(e.message.contains("profile.md is only at the top"), "{}", e.message);
+        assert!(
+            e.message.contains("profile.md is only at the top"),
+            "{}",
+            e.message
+        );
     }
     // And the person's own profile still asks in the topic's chat.
-    let r = call(&w, &a1, "add", json!({"path": "profile.md", "text": "Ana lives in Lauvik.\n"}))
-        .await
-        .unwrap();
+    let r = call(
+        &w,
+        &a1,
+        "add",
+        json!({"path": "profile.md", "text": "Ana lives in Lauvik.\n"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(r["asked"], true);
 }
 
@@ -932,7 +1050,8 @@ async fn text_moves_from_the_persons_file_to_the_topics_in_one_change() {
         Some("The bins go out on Tuesday.\nRentals are in topic/deals.md.")
     );
     assert_eq!(
-        w.in_folder("ana", "topics/rentals/memory/deals.md").as_deref(),
+        w.in_folder("ana", "topics/rentals/memory/deals.md")
+            .as_deref(),
         Some("The duplex on Elm Street is listed at 140,000.\n")
     );
     let one = w.commit_of("ana", "memory/notes.md");
@@ -951,12 +1070,24 @@ async fn the_card_lists_a_topics_files_and_corrects_one() {
     let w = world(REG, |_| {}).await;
     let (_, a1) = in_chat(&w, "c1", "Rentals").await;
     add(&w, &a1, "house.md", "The bins go out on Tuesday.\n").await;
-    let v = add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
-    w.webui.lock().unwrap().named_chat("ben", "b-chat", "Rentals");
+    let v = add(
+        &w,
+        &a1,
+        "topic/deals.md",
+        "The duplex on Elm Street is listed at 140,000.\n",
+    )
+    .await;
+    w.webui
+        .lock()
+        .unwrap()
+        .named_chat("ben", "b-chat", "Rentals");
     let (_, b1) = {
         let s = w
             .kernel
-            .start_chat(&AgentId(crate::core::testing::world::B1.into()), Some("b-chat"))
+            .start_chat(
+                &AgentId(crate::core::testing::world::B1.into()),
+                Some("b-chat"),
+            )
             .await
             .unwrap();
         w.kernel.topic_of_chat(&Owner("ben".into()), "b-chat").await;
@@ -989,14 +1120,25 @@ async fn the_card_lists_a_topics_files_and_corrects_one() {
         read(&w, &a1, "topic/deals.md").await["text"],
         "The duplex on Elm Street is listed at 140,000.\n"
     );
-    w.press(&card, "correct", json!({"id": id, "find": "140,000", "replace": "135,000"}))
-        .await
-        .unwrap();
+    w.press(
+        &card,
+        "correct",
+        json!({"id": id, "find": "140,000", "replace": "135,000"}),
+    )
+    .await
+    .unwrap();
     let now = read(&w, &a1, "topic/deals.md").await;
-    assert_eq!(now["text"], "The duplex on Elm Street is listed at 135,000.\n");
+    assert_eq!(
+        now["text"],
+        "The duplex on Elm Street is listed at 135,000.\n"
+    );
     let id = super::actions::row_id("topics/rentals/deals.md", now["version"].as_str().unwrap());
     let Pressed::Said(m) = w
-        .press(&card, "strike", json!({"id": id, "text": "The duplex on Elm Street is listed at 135,000."}))
+        .press(
+            &card,
+            "strike",
+            json!({"id": id, "text": "The duplex on Elm Street is listed at 135,000."}),
+        )
         .await
         .unwrap()
     else {
@@ -1005,7 +1147,8 @@ async fn the_card_lists_a_topics_files_and_corrects_one() {
     assert!(m.contains("Forgotten"), "{m}");
     // And ben's own file is as he left it.
     assert_eq!(
-        w.in_folder("ben", "topics/rentals/memory/deals.md").as_deref(),
+        w.in_folder("ben", "topics/rentals/memory/deals.md")
+            .as_deref(),
         Some("Ben's own deal.\n")
     );
 }
@@ -1015,21 +1158,38 @@ async fn reindex_keeps_the_topics_files() {
     let w = world(REG, |_| {}).await;
     let (_, a1) = in_chat(&w, "c1", "Rentals").await;
     add(&w, &a1, "house.md", "The bins go out on Tuesday.\n").await;
-    add(&w, &a1, "topic/deals.md", "The duplex on Elm Street is listed at 140,000.\n").await;
+    add(
+        &w,
+        &a1,
+        "topic/deals.md",
+        "The duplex on Elm Street is listed at 140,000.\n",
+    )
+    .await;
     let op = w.operator("ana").await;
     // A file changed behind sesh's back, and an index entry with no file.
-    w.behind("ana", "topics/rentals/memory/deals.md", Some("The duplex on Oak Street.\n"));
+    w.behind(
+        "ana",
+        "topics/rentals/memory/deals.md",
+        Some("The duplex on Oak Street.\n"),
+    );
     w.behind("ana", "memory/house.md", None);
     let r = call(&w, &op, "reindex", json!({})).await.unwrap();
     assert_eq!(r["changed"], 2);
     let refs: Vec<String> =
-        w.db.admin_rows("SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'memory' ORDER BY ref")
-            .await
-            .iter()
-            .map(|r| r.get("ref"))
-            .collect();
+        w.db.admin_rows(
+            "SELECT ref FROM index_items WHERE owner = 'ana' AND kind = 'memory' ORDER BY ref",
+        )
+        .await
+        .iter()
+        .map(|r| r.get("ref"))
+        .collect();
     assert_eq!(refs, vec!["topics/rentals/deals.md"]);
     let (run, _) = in_chat(&w, "c1", "Rentals").await;
-    let block = memory_block(&w, run, "Which street is the duplex on?").await.unwrap();
-    assert!(block.contains("- topic/deals.md: The duplex on Oak Street."), "{block}");
+    let block = memory_block(&w, run, "Which street is the duplex on?")
+        .await
+        .unwrap();
+    assert!(
+        block.contains("- topic/deals.md: The duplex on Oak Street."),
+        "{block}"
+    );
 }

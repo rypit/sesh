@@ -157,8 +157,8 @@ each.
   old folder written at its new path and removed from the old in one
   commit, each recorded before the disk as a file leaving and a file
   arriving, then its versions' records and index references moved in
-  the same transaction that moves the chat. `recover` finishes or
-  fails it like any other change.
+  one transaction, and the chat after. `recover` finishes or fails it
+  like any other change.
 - **D17 Memory says the place in the path**: `topic/<path>` (this
   chat's topic), `topics/<slug>/<path>` (a topic by name) or a plain
   path (the person's own), read by `features/memory/place.rs` alone.

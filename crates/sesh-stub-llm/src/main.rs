@@ -63,6 +63,7 @@ const AGENT_STEPS: &[&str] = &[
     "login",
     "remember",
     "remember-me",
+    "remember-topic",
     "show-memories",
     "forget-shown",
     "show-logins",
@@ -594,6 +595,9 @@ const FOLLOW: &str = "async () => await news.add({ url: \"http://stub-llm:8000/f
 const BROWSE: &str = "async () => { const p = await browser.open({ url: \"http://fake-news.test:8000/article\" }); return p.title; }";
 /// specs/024: two things the person said of themselves, for their profile.
 const REMEMBER_ME: &str = "async () => await memory.add({ path: \"profile.md\", text: \"Is vegetarian.\\nLives in Tromsø.\\n\" })";
+/// A fact about the chat's subject, saved in the chat's topic (specs/108
+/// US8): `topic/` is the folder the chat's name makes.
+const REMEMBER_TOPIC: &str = "async () => await memory.add({ path: \"topic/trip.md\", text: \"The ferry to the island leaves at 07:40.\\n\" })";
 const REMEMBER: &str = "async () => await memory.add({ path: \"house.md\", text: \"The spare key is under the blue flowerpot.\\n\" })";
 // specs/022: the agent proposes a schedule in a chat; the gateway later
 // starts a run with the stored request. A stored request is what a
@@ -1152,6 +1156,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "browse" => Some(BROWSE),
         "remember" => Some(REMEMBER),
         "remember-me" => Some(REMEMBER_ME),
+        "remember-topic" => Some(REMEMBER_TOPIC),
         "show-memories" => Some("async () => await memory.show()"),
         "show-logins" => Some("async () => await browser.logins()"),
         "show-schedules" => Some("async () => await schedule.show()"),
@@ -1203,7 +1208,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "terminal" => "Terminal",
             "browse" => "Browser",
             "login" => "Login",
-            "remember" | "remember-me" => "Remembered",
+            "remember" | "remember-me" | "remember-topic" => "Remembered",
             "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami"
             | "schedule-skill" => "Schedule",
             "brief" => "Brief",

@@ -443,11 +443,19 @@ async fn a_search_finds_another_topics_file_under_its_full_path() {
     );
     let r = w
         .kernel
-        .act(&boats, "memory", "read", json!({"path": "topics/rentals/deals.md"}))
+        .act(
+            &boats,
+            "memory",
+            "read",
+            json!({"path": "topics/rentals/deals.md"}),
+        )
         .await
         .unwrap()
         .result;
-    assert_eq!(r["text"], "The duplex on Elm Street is listed at 140,000.\n");
+    assert_eq!(
+        r["text"],
+        "The duplex on Elm Street is listed at 140,000.\n"
+    );
     // Another person's search finds nothing of it.
     let s = w
         .kernel

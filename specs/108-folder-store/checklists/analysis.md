@@ -198,7 +198,7 @@ the same commit.
 | FR-074 a search covers everything, a topic's hit under its full path | T095 |
 | FR-075 only the chat's topic loads; an agent changes only its own | T094, T095 |
 | FR-076 a rename moves the chat, and the folder when it alone has it | T093, T096 |
-| FR-077 a folder outlives its chats | T093 (`a_deleted_chat_holds_no_folder_back`) |
+| FR-077 a folder outlives its chats | T093 (`a_deleted_or_renamed_chat_holds_no_folder_back`) |
 | FR-078 the card lists topics' files | T095 |
 
 US8's ten scenarios each name a test in T091, T093 or T095.

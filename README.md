@@ -42,7 +42,7 @@ An operator grants each agent the features it may use (`sesh agent add
 
 | Feature | What the agent can do | What waits for your yes |
 | --- | --- | --- |
-| `memory` | keep what it learns about you in Markdown files in your own folder, every version kept, and get them back every turn; you correct or forget a line on a card | a change to your `profile.md` |
+| `memory` | keep what it learns about you in Markdown files in your own folder, every version kept, and get them back every turn; each chat's name is a topic with notes of its own, in a folder that is renamed when you rename the chat; you correct or forget a line on a card | a change to your `profile.md` |
 | `library` | one search over everything sesh keeps of yours, by phrase, by words and by meaning | |
 | `web` | search the web through the install's own SearXNG | |
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
