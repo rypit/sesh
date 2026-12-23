@@ -315,7 +315,13 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     .to_string();
     let pointed = Pointed::default();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending(), &pointed)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending(),
+            &pointed,
+        )
         .await;
     let b = body(&out);
     assert!(!err, "{out}");
@@ -358,7 +364,13 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
         .unwrap();
     let pointed = Pointed::default();
     let (_, out) = s
-        .execute(&a1, None, "[]", std::future::pending(), &pointed)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            "[]",
+            std::future::pending(),
+            &pointed,
+        )
         .await;
     let b = body(&out);
     assert!(
@@ -370,7 +382,13 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     );
     assert!(pointed.1.lock().unwrap().contains(&ask));
     let (_, out) = s
-        .execute(&a1, None, "[]", std::future::pending(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            "[]",
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(body(&out).get("notices").is_none());
 }
@@ -387,8 +405,14 @@ async fn an_ask_past_its_time_is_settled_to_the_chats_courtesy_notice() {
     let a1 = AgentId(A1.into());
     let script = json!([call("probe", "remove", json!({"text": "milk"}))]).to_string();
     let pointed = Pointed::default();
-    s.execute(&a1, None, &script, std::future::pending(), &pointed)
-        .await;
+    s.execute(
+        &a1,
+        newest(&s, &a1).await,
+        &script,
+        std::future::pending(),
+        &pointed,
+    )
+    .await;
     let ask = w.channel.last();
     assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
     assert!(pointed.1.lock().unwrap().is_empty(), "it still waits");
@@ -398,8 +422,14 @@ async fn an_ask_past_its_time_is_settled_to_the_chats_courtesy_notice() {
             .await;
     assert_eq!(rows[0].get::<_, String>("state"), "pending", "no sweep ran");
     let pointed = Pointed::default();
-    s.execute(&a1, None, "[]", std::future::pending(), &pointed)
-        .await;
+    s.execute(
+        &a1,
+        newest(&s, &a1).await,
+        "[]",
+        std::future::pending(),
+        &pointed,
+    )
+    .await;
     assert_eq!(*pointed.1.lock().unwrap(), vec![ask]);
 }
 
@@ -417,7 +447,7 @@ async fn without_a_run_in_progress_nothing_runs() {
     let (err, out) = s
         .execute(
             &AgentId(A2.into()),
-            None,
+            newest(&s, &AgentId(A2.into())).await,
             &script,
             std::future::pending(),
             &Plain,
@@ -437,7 +467,7 @@ async fn a_cancelled_request_stops_waiting_at_once() {
     let (err, out) = s
         .execute(
             &AgentId(A1.into()),
-            None,
+            newest(&s, &AgentId(A1.into())).await,
             "[]",
             tokio::time::sleep(Duration::from_millis(50)),
             &Plain,
@@ -459,7 +489,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_add",
             json!({"text": "milk"}),
             never(),
@@ -468,7 +498,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .await;
     assert!(!err, "{out}");
     let (err, out) = s
-        .direct(&a1, None, "probe_list", json!({}), never(), &Plain)
+        .direct(
+            &a1,
+            newest(&s, &a1).await,
+            "probe_list",
+            json!({}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -478,7 +515,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (_, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_show",
             json!({"card": "items"}),
             never(),
@@ -499,7 +536,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_remove",
             json!({"text": "milk"}),
             never(),
@@ -517,7 +554,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .unwrap();
     let pointed = Pointed::default();
     let (_, out) = s
-        .direct(&a1, None, "probe_list", json!({}), never(), &pointed)
+        .direct(
+            &a1,
+            newest(&s, &a1).await,
+            "probe_list",
+            json!({}),
+            never(),
+            &pointed,
+        )
         .await;
     assert!(
         body(&out)["notices"][0]
@@ -537,7 +581,9 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         ("ghost_list", json!({}), ""),
         ("nounderscore", json!({}), ""),
     ] {
-        let (err, out) = s.direct(&a1, None, name, args, never(), &Plain).await;
+        let (err, out) = s
+            .direct(&a1, newest(&s, &a1).await, name, args, never(), &Plain)
+            .await;
         assert!(err && out.contains(says), "{name}: {out}");
         assert!(!out.starts_with(UNTRUSTED_HEADER));
     }
@@ -552,7 +598,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, _) = s
         .direct(
             &AgentId(A2.into()),
-            None,
+            newest(&s, &AgentId(A2.into())).await,
             "probe_list",
             json!({}),
             never(),
@@ -570,7 +616,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         },
     ));
     let (_, out) = small
-        .direct(&a1, None, "probe_list", json!({}), never(), &Plain)
+        .direct(
+            &a1,
+            newest(&small, &a1).await,
+            "probe_list",
+            json!({}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(out.contains("truncated"), "{out}");
 }
@@ -596,7 +649,7 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_pin",
             json!({"text": "milk"}),
             std::future::pending(),
@@ -621,7 +674,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let (err, out) = s
         .direct(
             &AgentId(A1.into()),
-            None,
+            newest(&s, &AgentId(A1.into())).await,
             "probe_remove",
             json!({"text": "milk"}),
             tokio::time::sleep(Duration::from_millis(100)),
@@ -637,7 +690,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let (err, out) = s
         .direct(
             &AgentId(A2.into()),
-            None,
+            newest(&s, &AgentId(A2.into())).await,
             "probe_list",
             json!({}),
             std::future::pending(),
@@ -657,7 +710,13 @@ async fn scripts_are_a_grant() {
     let a1 = AgentId(A1.into());
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(err && out == super::mcp::NO_SCRIPTS, "{out}");
     // A capability made before the grant was taken away opens nothing.
@@ -691,7 +750,13 @@ async fn scripts_are_a_grant() {
     ])
     .to_string();
     let (err, out) = s
-        .execute(&a1, None, &two, std::future::pending(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &two,
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -1101,7 +1166,7 @@ async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "two_words_read_it",
             json!({}),
             std::future::pending::<()>(),
@@ -1193,6 +1258,112 @@ async fn a_call_runs_only_in_the_run_it_names() {
         .await;
     assert!(!err, "{out}");
     assert_eq!(body(&out)["result"][0]["status"], 200, "{out}");
+}
+
+/// A background run of a1's for `source`, in progress, given its place
+/// as the scheduler's are.
+async fn background_run(w: &World, source: &str) -> i64 {
+    use crate::core::runs::{BY_SOURCE, NewRun};
+    let (k, source) = (w.kernel.clone(), source.to_string());
+    w.kernel
+        .in_tx(&Owner("ana".into()), |rows| {
+            Box::pin(async move {
+                let new = NewRun {
+                    owner: "ana",
+                    agent: A1,
+                    started_by: BY_SOURCE,
+                    source: &source,
+                    feature: Some("probe"),
+                    chat: None,
+                    ask: None,
+                    follows: None,
+                    state: "queued",
+                    now: 1,
+                };
+                k.places.start(&rows, &new).await
+            })
+        })
+        .await
+        .unwrap()
+        .expect("the agent had a place for it")
+        .0
+}
+
+/// A read of a1's that names no run.
+async fn unnamed(s: &Surface) -> (bool, String) {
+    s.direct(
+        &AgentId(A1.into()),
+        None,
+        "probe_list",
+        json!({}),
+        std::future::pending::<()>(),
+        &Plain,
+    )
+    .await
+}
+
+async fn end_run(w: &World, run: i64) {
+    w.db.admin(&format!(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 2 WHERE id = {run}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn with_several_runs_in_progress_a_call_is_the_run_it_names_or_nobodys() {
+    // specs/117 FR-012, US1 scenario 5 (ADR 0111 d6).
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    w.db.admin(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id < 1000",
+    )
+    .await;
+    let (one, two) = (
+        background_run(&w, "s1").await,
+        background_run(&w, "s2").await,
+    );
+    // Each call is counted and recorded in the run it names, also when
+    // both are made at the same moment.
+    let (a, b) = tokio::join!(
+        tool(&s, Some(one), "probe_list", json!({})),
+        tool(&s, Some(two), "probe_list", json!({})),
+    );
+    assert!(!a.0 && !b.0, "{a:?} {b:?}");
+    assert_eq!(
+        (record(&w, one).await.len(), record(&w, two).await.len()),
+        (1, 1)
+    );
+    // A call that names no run is nobody's: refused, nothing run, and
+    // counted in neither. A script's the same.
+    let (err, out) = unnamed(&s).await;
+    assert!(err && out == super::mcp::SEVERAL_RUNS, "{out}");
+    let (err, out) = s
+        .execute(
+            &AgentId(A1.into()),
+            None,
+            "[]",
+            std::future::pending(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out == super::mcp::SEVERAL_RUNS, "{out}");
+    assert_eq!(
+        (record(&w, one).await.len(), record(&w, two).await.len()),
+        (1, 1)
+    );
+    // With one run in progress, it is that run's.
+    end_run(&w, two).await;
+    let (err, out) = unnamed(&s).await;
+    assert!(!err, "{out}");
+    assert_eq!(record(&w, one).await.len(), 2);
+    // A call that names the run that ended is refused, as ever.
+    let (err, out) = tool(&s, Some(two), "probe_list", json!({})).await;
+    assert!(err && out.contains("that run has ended"), "{out}");
+    // With none in progress, there is no run to call in.
+    end_run(&w, one).await;
+    let (err, out) = unnamed(&s).await;
+    assert!(err && out.contains("no run in progress"), "{out}");
 }
 
 #[test]
@@ -1289,17 +1460,22 @@ static TAKING: &[&Feature] = &[&PROBE, &PROBE_WORK, &TAKER];
 const PLAIN_CLOSED: &str = "No more calls this sitting. Reply with what you have.";
 const PLAIN_HAND_OVER: &str = "This is taking more than one sitting. Reply with what you have.";
 
+/// The newest of `agent`'s runs in progress, for a call to name as a
+/// turn names its run: with several in progress, a call that names none
+/// is nobody's (specs/117 FR-012).
+async fn newest(s: &Surface, agent: &AgentId) -> Option<RunId> {
+    s.kernel.run_in_progress(agent).await.map(|r| r.id)
+}
+
 /// One tool call of a1's, in run `run` of its nine (none: the newest).
 async fn tool(s: &Surface, run: Option<i64>, name: &str, args: Value) -> (bool, String) {
-    s.direct(
-        &AgentId(A1.into()),
-        run.map(RunId),
-        name,
-        args,
-        std::future::pending::<()>(),
-        &Plain,
-    )
-    .await
+    let a1 = AgentId(A1.into());
+    let run = match run {
+        Some(run) => Some(RunId(run)),
+        None => newest(s, &a1).await,
+    };
+    s.direct(&a1, run, name, args, std::future::pending::<()>(), &Plain)
+        .await
 }
 
 async fn add(s: &Surface, run: Option<i64>, text: &str) -> (bool, String) {
@@ -1572,7 +1748,13 @@ async fn a_scripts_calls_take_their_places_and_its_reply_says_where_the_sitting_
     ])
     .to_string();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     // The script reads each call's lines in `gate`, beside `ok`.
@@ -1604,7 +1786,13 @@ async fn a_scripts_calls_take_their_places_and_its_reply_says_where_the_sitting_
     assert_eq!(rec[0], (Some("none".to_string()), false));
     // No script starts once calls are closed.
     let (err, out) = s
-        .execute(&a1, None, "[]", std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            "[]",
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(err, "{out}");
     assert_eq!(out, PLAIN_CLOSED);
@@ -1633,7 +1821,13 @@ async fn in_a_jobs_run_a_scripts_calls_take_no_place_in_the_sitting() {
     )
     .to_string();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -1653,7 +1847,13 @@ async fn in_a_jobs_run_a_scripts_calls_take_no_place_in_the_sitting() {
     }
     // Once they are spent, a script's calls are refused as before.
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(err, "{out}");
 }

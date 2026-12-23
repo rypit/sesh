@@ -20,7 +20,8 @@
 //! (`seams::runtime::RUN_HEADER`). A call that names a run runs in it only
 //! while it is this agent's and running, so a timed-out run's late calls
 //! are refused, never counted in the next run. A call that names none
-//! runs in the agent's run in progress.
+//! runs in the agent's run in progress when it has one, and is refused
+//! when it has several ([`SEVERAL_RUNS`], specs/117 FR-012).
 //!
 //! Either way a gated call holds in the kernel (`Settings::hold`);
 //! answered meanwhile it returns the outcome, otherwise the call's result
@@ -55,6 +56,10 @@ pub const RUN_META: &str = "sesh/run";
 pub const RUN_ENDED: &str = "that run has ended; nothing was run";
 
 const NO_RUN: &str = "no run in progress for this agent; nothing was run";
+/// The reply to a call that names no run while its agent has several in
+/// progress: it is nobody's (specs/117 FR-012).
+pub const SEVERAL_RUNS: &str =
+    "this agent has more than one run in progress and the call names none; nothing was run";
 /// The gate's record could not be written: nothing is run unrecorded.
 pub(super) const NO_RECORD: &str = "the run's record is unavailable; nothing was run";
 
@@ -245,12 +250,19 @@ impl Surface {
     }
 
     /// The run a call of `agent`'s runs in: the one it names, while that
-    /// is the agent's and running; with none named, its run in progress.
+    /// is the agent's and running; with none named, its run in progress
+    /// when it has just one. A call that names none while several are in
+    /// progress is nobody's (specs/117 FR-012).
     async fn run_for(&self, agent: &AgentId, named: Option<RunId>) -> Result<Run, &'static str> {
-        match named {
-            Some(id) => self.kernel.running_run(agent, id).await.ok_or(RUN_ENDED),
-            None => self.kernel.run_in_progress(agent).await.ok_or(NO_RUN),
-        }
+        let Some(id) = named else {
+            let mut runs = self.kernel.runs_in_progress(agent).await;
+            return match runs.len() {
+                0 => Err(NO_RUN),
+                1 => Ok(runs.remove(0)),
+                _ => Err(SEVERAL_RUNS),
+            };
+        };
+        self.kernel.running_run(agent, id).await.ok_or(RUN_ENDED)
     }
 
     /// Calls the tool `name` for `agent` in the run it names, or its run
@@ -535,10 +547,11 @@ impl ServerHandler for Tools {
         let Some(record) = s.kernel.directory.agent(&agent.0) else {
             return Ok(ListToolsResult::with_all_items(vec![]));
         };
-        let run = s.kernel.run_in_progress(&agent).await;
-        Ok(ListToolsResult::with_all_items(
-            s.listed(&record, run.as_ref()),
-        ))
+        // A chat's tools when a chat is in progress or no run is; else
+        // a background run's (a turn is sent the names of its own).
+        let runs = s.kernel.runs_in_progress(&agent).await;
+        let run = runs.iter().find(|r| r.is_chat()).or(runs.first());
+        Ok(ListToolsResult::with_all_items(s.listed(&record, run)))
     }
 
     async fn call_tool(

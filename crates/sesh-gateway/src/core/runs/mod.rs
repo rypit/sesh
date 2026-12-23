@@ -513,30 +513,14 @@ impl Kernel {
         Ok(moved)
     }
 
-    /// The run `agent` has in progress, which its calls belong to: the
-    /// core keeps an agent to one run at a time (a chat's run waits for a
-    /// background run to end, the scheduler starts none beside any run,
-    /// and the relay forwards one chat of an agent at a time), so this is
-    /// the one. The newest, should there be more.
-    pub async fn run_in_progress(&self, agent: &AgentId) -> Option<Run> {
-        let a = self.directory.agent(&agent.0)?;
-        let owner = Owner(a.owner);
-        let id = agent.0.clone();
-        self.in_tx(&owner, |rows| {
-            Box::pin(async move {
-                rows.opt(
-                    &format!(
-                        "SELECT {RUN_COLS} FROM runs WHERE agent = $1 AND state = 'running' \
-                         ORDER BY id DESC LIMIT 1"
-                    ),
-                    &[&AgentRef(&id)],
-                )
-                .await
-            })
-        })
-        .await
-        .ok()
-        .flatten()
+    /// The runs `agent` has in progress, newest first: a chat's alone,
+    /// or as many background runs as the install allows (`runs::slot`).
+    /// A call belongs to the one it names.
+    pub async fn runs_in_progress(&self, agent: &AgentId) -> Vec<Run> {
+        let Some(a) = self.directory.agent(&agent.0) else {
+            return vec![];
+        };
+        self.places.in_progress(self, &Owner(a.owner), agent).await
     }
 
     /// `run`, while it is `agent`'s and running: the run a call that

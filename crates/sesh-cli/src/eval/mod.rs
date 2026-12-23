@@ -245,6 +245,11 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
         g.features
             .insert("news".into(), serde_json::json!({"private_feeds": 1}));
     }
+    // One background run at a time for the eval's agent (specs/117
+    // FR-016): the harness plays its runs one after another, the oldest
+    // that waits first, and a run started beside the one it plays would
+    // run down its time limit unplayed.
+    g.schedules.runs_at_once = 1;
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
     // The reply waits 5 s for the person (specs/021 R7): long enough for
     // approve-no-repeat's approval during the call, short for the tasks
@@ -1718,6 +1723,28 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sesh-eval-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn the_evals_gateway_gives_its_agent_one_background_run_at_a_time() {
+        // specs/117 FR-016 (ADR 0111 d8): the harness plays the agent's
+        // runs one at a time, taking the oldest that waits; a run started
+        // beside the one it plays would run down its limit unplayed.
+        let served = Served {
+            features: vec![],
+            tests: vec![],
+            adversarial: vec![],
+            outside: vec![],
+            grants: vec![],
+        };
+        for router in [Router::Household, Router::Own] {
+            let g = eval_gateway(&served, router);
+            assert_eq!(g.schedules.runs_at_once, 1);
+            let file = toml::to_string_pretty(&g).unwrap();
+            assert!(file.contains("runs_at_once = 1"), "{file}");
+        }
+        // An install's own default is three.
+        assert_eq!(GatewaySettings::default().schedules.runs_at_once, 3);
     }
 
     #[test]

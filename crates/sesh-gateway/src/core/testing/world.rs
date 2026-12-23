@@ -555,3 +555,13 @@ impl World {
         }
     }
 }
+
+impl crate::core::kernel::Kernel {
+    /// The newest of `agent`'s runs in progress: a test's own look.
+    pub async fn run_in_progress(
+        &self,
+        agent: &crate::core::cx::AgentId,
+    ) -> Option<crate::core::runs::Run> {
+        self.runs_in_progress(agent).await.into_iter().next()
+    }
+}

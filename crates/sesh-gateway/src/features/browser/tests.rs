@@ -1707,6 +1707,10 @@ async fn a_jobs_sites_are_kept_under_the_job_for_all_its_sittings() {
     let open = |run: i64, action: &'static str, url: &'static str| {
         let w = &w;
         async move {
+            // The runs here are played one after another, though the
+            // world leaves them all in progress: the browser is the
+            // next one's (specs/117 FR-015).
+            w.kernel.session_free_for_test("browser", A1);
             w.kernel
                 .act(&w.agent("a1", run), "browser", action, json!({"url": url}))
                 .await
