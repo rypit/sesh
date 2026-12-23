@@ -46,7 +46,7 @@ No shared code: each story's change is in its own lines.
 **Independent Test**: the pull request's first `stack (household_stack)` job, on the old photo, fails with the photo's line as `contracts/found.md` gives it.
 
 - [x] T006 [US3] `Found` in `crates/sesh-cli/tests/stack/files_corpus.rs` keeps the text's start (200 characters, whitespace runs made one space) and each answer's `matched` for the file; every difference's line ends with the text's start, and a difference of `found` says how many answers the search gave for the file and their ways (plan D4; FR-007; `contracts/found.md`). `Found::toml` is unchanged, so a passing row prints what it printed. A unit test beside T003's, `a_difference_says_how_the_text_starts_and_how_the_search_answered`, holds the lines
-- [ ] T007 [US3] Push T002 to T006 and open the draft pull request. Read its `stack (household_stack)` job: it fails at `photo-of-page` with the line of quickstart.md step 4, which is the step seen failing on the old photo (SC-003) and the cause seen in the real stack (research R2). Record the run in the pull request
+- [x] T007 [US3] Push T002 to T006 and open the draft pull request. Read its `stack (household_stack)` job: it fails at `photo-of-page` with the line of quickstart.md step 4, which is the step seen failing on the old photo (SC-003) and the cause seen in the real stack (research R2). Record the run in the pull request
 
 ## Phase 5: User Story 2 - the photo of a printed page is read, and found by what is printed on it (P1)
 
@@ -54,8 +54,8 @@ No shared code: each story's change is in its own lines.
 
 **Independent Test**: the pull request's `stack (household_stack)` job passes with `photo-of-page: real = { chat = "read", words = ["Invoice 4471"], found = true }` among its steps' lines.
 
-- [ ] T008 [US2] `scripts/file-corpus.py`: `picture` and `page` take `margin` (20 by default), and the photo is `page(PAGE[:3], margin=100)` with a comment saying that text meant to be read stands a printed page's margin from the edge and why (plan D3; FR-004, FR-009; research R4). Run `python3 scripts/file-corpus.py` for every fixture: only `fixtures/files/photo-of-page.jpg` and its `sha256` in `fixtures/files/corpus.toml` change (FR-006); a second run changes nothing
-- [ ] T009 [US2] The row in `fixtures/files/corpus.toml`: `made_by` says "with a page's margin", `real = { chat = "read", words = ["Invoice 4471"], found = true }` (data-model.md; FR-005), and the manifest's opening comment says what `found` means (plan D5). `cargo test --locked -p sesh-gateway --lib corpus` passes (the checksum check among it)
+- [x] T008 [US2] `scripts/file-corpus.py`: `picture` and `page` take `margin` (20 by default), and the photo is `page(PAGE[:3], margin=100)` with a comment saying that text meant to be read stands a printed page's margin from the edge and why (plan D3; FR-004, FR-009; research R4). Run `python3 scripts/file-corpus.py` for every fixture: only `fixtures/files/photo-of-page.jpg` and its `sha256` in `fixtures/files/corpus.toml` change (FR-006); a second run changes nothing
+- [x] T009 [US2] The row in `fixtures/files/corpus.toml`: `made_by` says "with a page's margin", `real = { chat = "read", words = ["Invoice 4471"], found = true }` (data-model.md; FR-005), and the manifest's opening comment says what `found` means (plan D5). `cargo test --locked -p sesh-gateway --lib corpus` passes (the checksum check among it)
 - [ ] T010 [US2] Push, and read the pull request's `stack (household_stack)` job: it passes, with the photo's line as above. If the real services give the new photo anything else than the probe read, the row's `real` records what they give and the pull request explains the difference; the job is never simply run again
 
 ## Phase 6: Polish
