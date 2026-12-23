@@ -1271,6 +1271,7 @@ mod tests {
             context: String::new(),
             tools: None,
             now: String::new(),
+            chat: None,
         };
         assert_eq!(handed.run(&req).await.unwrap().text, "from the runtime");
         assert!(handed.take(A1).is_none());

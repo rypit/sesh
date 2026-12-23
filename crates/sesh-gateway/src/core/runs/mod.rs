@@ -21,6 +21,7 @@ pub mod source;
 pub mod status;
 #[cfg(test)]
 mod tests;
+pub mod turn;
 
 use super::cx::{AgentId, Owner, RunId};
 use super::data::{self, AgentRef, Error, FromRow, Row, Rows};

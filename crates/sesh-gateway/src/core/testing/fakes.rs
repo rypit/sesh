@@ -5,6 +5,8 @@
 use crate::core::cx::RunId;
 use crate::core::runs::post::{Chats, Post, PostFailed, Posted};
 use crate::core::runs::scheduler::{Reply, RunRequest, Runtime, RuntimeFailed};
+use crate::core::seams::runtime::reply::Event;
+use crate::core::seams::runtime::{Cut, Failed, Heard};
 use futures_util::future::BoxFuture;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -14,29 +16,44 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) type Script =
     Box<dyn FnOnce(RunRequest) -> BoxFuture<'static, Result<Reply, RuntimeFailed>> + Send>;
 
-/// Each agent's runtime: plays one script a run of that agent, in order;
-/// with none left it replies with nothing. It keeps every request.
+/// A script that answers a turn with events of its own.
+type Hears = Box<dyn FnOnce(RunRequest) -> BoxFuture<'static, Result<Heard, Failed>> + Send>;
+
+enum Plays {
+    /// A text or a failure: heard as one chunk that carries its finish,
+    /// then the end marker.
+    Says(Script),
+    Hears(Hears),
+}
+
+/// Each agent's runtime: plays one script a turn of that agent, in
+/// order; with none left it replies with nothing. It keeps every
+/// request.
 #[derive(Default)]
 pub(crate) struct FakeRuntime {
-    scripts: Mutex<HashMap<String, VecDeque<Script>>>,
+    scripts: Mutex<HashMap<String, VecDeque<Plays>>>,
     seen: Mutex<Vec<RunRequest>>,
 }
 
 impl FakeRuntime {
-    /// `agent`'s next run plays `script`.
-    pub fn then<F>(&self, agent: &str, script: F)
-    where
-        F: FnOnce(RunRequest) -> BoxFuture<'static, Result<Reply, RuntimeFailed>> + Send + 'static,
-    {
+    fn plays(&self, agent: &str, script: Plays) {
         self.scripts
             .lock()
             .unwrap()
             .entry(agent.to_string())
             .or_default()
-            .push_back(Box::new(script));
+            .push_back(script);
     }
 
-    /// `agent`'s next run replies `text` and calls nothing.
+    /// `agent`'s next turn plays `script`.
+    pub fn then<F>(&self, agent: &str, script: F)
+    where
+        F: FnOnce(RunRequest) -> BoxFuture<'static, Result<Reply, RuntimeFailed>> + Send + 'static,
+    {
+        self.plays(agent, Plays::Says(Box::new(script)));
+    }
+
+    /// `agent`'s next turn replies `text` and calls nothing.
     pub fn reply(&self, agent: &str, text: &'static str) {
         self.then(agent, move |_| {
             Box::pin(async move {
@@ -44,6 +61,22 @@ impl FakeRuntime {
                     text: text.to_string(),
                 })
             })
+        });
+    }
+
+    /// `agent`'s next turn is answered by `script`, with events of its
+    /// own or a failure (specs/114).
+    pub fn hears<F>(&self, agent: &str, script: F)
+    where
+        F: FnOnce(RunRequest) -> BoxFuture<'static, Result<Heard, Failed>> + Send + 'static,
+    {
+        self.plays(agent, Plays::Hears(Box::new(script)));
+    }
+
+    /// `agent`'s next turn hears `events`, as a stream.
+    pub fn hears_events(&self, agent: &str, events: Vec<Result<Event, Cut>>) {
+        self.hears(agent, move |_| {
+            Box::pin(async move { Ok(Heard::of(true, events)) })
         });
     }
 
@@ -60,6 +93,23 @@ impl FakeRuntime {
 
 impl Runtime for FakeRuntime {
     fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Reply, RuntimeFailed>> {
+        Box::pin(async move {
+            let mut heard = self.turn(req).await.map_err(|_| RuntimeFailed)?;
+            let mut text = String::new();
+            while let Some(e) = heard.next().await {
+                match e {
+                    Ok(Event::Chunk(c)) => {
+                        text.push_str(crate::core::seams::runtime::reply::answer(&c).unwrap_or(""))
+                    }
+                    Ok(_) => {}
+                    Err(_) => return Err(RuntimeFailed),
+                }
+            }
+            Ok(Reply { text })
+        })
+    }
+
+    fn turn<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Heard, Failed>> {
         self.seen.lock().unwrap().push(req.clone());
         let next = self
             .scripts
@@ -70,8 +120,12 @@ impl Runtime for FakeRuntime {
         let req = req.clone();
         Box::pin(async move {
             match next {
-                Some(s) => s(req).await,
-                None => Ok(Reply::default()),
+                Some(Plays::Says(s)) => match s(req).await {
+                    Ok(reply) => Ok(Heard::said(&reply.text)),
+                    Err(RuntimeFailed) => Err(Failed::Unreachable),
+                },
+                Some(Plays::Hears(s)) => s(req).await,
+                None => Ok(Heard::said("")),
             }
         })
     }

@@ -216,6 +216,101 @@ fn reduce_choice(c: &Value, inner: &str) -> (Value, Vec<Kind>) {
     (Value::Object(out), kinds)
 }
 
+/// One event of a runtime's reply, reduced (specs/114, ADR 0109 d3):
+/// what the seam gives for every reply, streamed or whole.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// A chat completion chunk rebuilt from the allowlist.
+    Chunk(Value),
+    /// An event of comment lines only (a keep-alive), without its end.
+    Comment(String),
+    /// Something outside the allowlist, by kind; never its content.
+    Dropped(Kind),
+    /// The stream's end marker.
+    Done,
+}
+
+/// One SSE event (as split by `Events`), reduced: what was dropped from
+/// it by kind, then what is left of it, if anything. `data:` lines are
+/// joined and rebuilt, `[DONE]` and comment-only events pass, every
+/// other field (`event:`, `id:`, `retry:`) is dropped.
+pub fn events(ev: &[u8]) -> Vec<Event> {
+    let text = String::from_utf8_lossy(ev);
+    let mut data: Vec<&str> = vec![];
+    let mut comments: Vec<&str> = vec![];
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(d) = line.strip_prefix("data:") {
+            data.push(d.strip_prefix(' ').unwrap_or(d));
+        } else if line.starts_with(':') {
+            // A bare CR ends a line for an SSE reader: a comment is cut
+            // there, so nothing after it reaches Open WebUI unreduced.
+            comments.push(line.split('\r').next().unwrap_or(""));
+        }
+    }
+    if data.is_empty() {
+        if comments.is_empty() {
+            return vec![];
+        }
+        return vec![Event::Comment(comments.join("\n"))];
+    }
+    let payload = data.join("\n");
+    if payload.trim() == "[DONE]" {
+        return vec![Event::Done];
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&payload) else {
+        return vec![Event::Dropped(Kind::Other)];
+    };
+    let (out, kinds) = reduce_object(&v, "delta");
+    kinds
+        .into_iter()
+        .map(Event::Dropped)
+        .chain(out.map(Event::Chunk))
+        .collect()
+}
+
+/// A whole (not streamed) reply, reduced by the same allowlist and given
+/// as one chunk: each choice's `message` is its `delta`. A body that is
+/// no reply gives no chunk.
+pub fn whole(body: &[u8]) -> Vec<Event> {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return vec![Event::Dropped(Kind::Other)];
+    };
+    let (out, kinds) = reduce_object(&v, "message");
+    let chunk = out.map(|mut o| {
+        for c in o
+            .get_mut("choices")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(c) = c.as_object_mut()
+                && let Some(m) = c.remove("message")
+            {
+                c.insert("delta".into(), m);
+            }
+        }
+        Event::Chunk(o)
+    });
+    kinds.into_iter().map(Event::Dropped).chain(chunk).collect()
+}
+
+/// A runtime's error reply, reduced to its message.
+pub fn error(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(error_message))
+        .unwrap_or_else(|| COULD_NOT.into())
+}
+
+/// What is said for a runtime's error that has no message of its own.
+pub const COULD_NOT: &str = "the agent couldn't answer";
+
+/// The answer a reduced chunk adds: choice 0's `content`.
+pub fn answer(chunk: &Value) -> Option<&str> {
+    chunk["choices"][0]["delta"]["content"].as_str()
+}
+
 /// Rebuilds one SSE event (as split by `Events`): `data:` lines are joined
 /// and rebuilt, `[DONE]` and comment-only events pass, every other field
 /// (`event:`, `id:`, `retry:`) is dropped. Returns the event to forward,
@@ -497,5 +592,60 @@ mod tests {
             reduce_error(b"<html>502</html>"),
             json!({"error": {"message": "the agent couldn't answer"}})
         );
+    }
+
+    #[test]
+    fn a_reply_is_reduced_to_typed_events_streamed_or_whole() {
+        // specs/114 contracts/runtime-seam.md: what is dropped first,
+        // by kind, then what is left.
+        let mut c = chunk(json!({"content": "Done.", "tool_calls": [{"id": "t"}]}));
+        c["event"] = json!({"type": "embeds", "data": {"embeds": ["https://sesh/approve/x"]}});
+        let got = events(&event(c));
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(got[..2].contains(&Event::Dropped(Kind::ToolCalls)));
+        assert!(got[..2].contains(&Event::Dropped(Kind::Event("embeds".into()))));
+        let Event::Chunk(kept) = &got[2] else {
+            panic!("{got:?}")
+        };
+        assert_eq!(kept["choices"][0]["delta"], json!({"content": "Done."}));
+        assert_eq!(answer(kept), Some("Done."));
+        assert_eq!(events(b"data: [DONE]\r\n\r\n"), vec![Event::Done]);
+        assert_eq!(
+            events(b": keep-alive\n\n"),
+            vec![Event::Comment(": keep-alive".into())]
+        );
+        assert_eq!(events(b"event: x\n\n"), vec![]);
+        assert_eq!(
+            events(b"data: {not json\n\n"),
+            vec![Event::Dropped(Kind::Other)]
+        );
+        // A comment carries no bare-CR line past the reduction.
+        assert_eq!(
+            events(b":x\rdata: {\"event\":{\"type\":\"embeds\"}}\r\revent: y\n\n"),
+            vec![Event::Comment(":x".into())]
+        );
+        // A whole reply: the same allowlist, as one chunk with a delta.
+        let body = json!({"id": "r", "object": "chat.completion", "model": "ana-bot",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": "Hi",
+                "tool_calls": [{"id": "t", "function": {"name": "create_automation"}}]}}],
+            "event": {"type": "embeds", "data": {}}});
+        let got = whole(body.to_string().as_bytes());
+        let Some(Event::Chunk(kept)) = got.last() else {
+            panic!("{got:?}")
+        };
+        assert_eq!(
+            kept["choices"][0],
+            json!({"index": 0, "finish_reason": "stop",
+                "delta": {"role": "assistant", "content": "Hi"}})
+        );
+        assert!(kept.get("event").is_none());
+        assert_eq!(got.len(), 3);
+        assert_eq!(whole(b"<html>"), vec![Event::Dropped(Kind::Other)]);
+        assert_eq!(
+            error(br#"{"error": {"message": "overloaded", "event": {"type": "embeds"}}}"#),
+            "overloaded"
+        );
+        assert_eq!(error(b"<html>502</html>"), COULD_NOT);
     }
 }

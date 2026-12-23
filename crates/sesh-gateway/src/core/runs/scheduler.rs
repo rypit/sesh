@@ -26,10 +26,11 @@ use super::source::{Background, Due, Ended, Posting, RunSource, Why};
 use super::status::{Status, so_far};
 use super::{End, NewRun, Run, SourceKind, entries, entries_of, get, insert};
 use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
-use crate::core::cx::{Actor, AgentId, Cx, Owner, RunId};
+use crate::core::cx::{Actor, AgentId, Cx, Owner};
 use crate::core::data::{self, Scope};
 use crate::core::declare::{Feature, Words};
 use crate::core::kernel::Kernel;
+use crate::core::seams::runtime::{Failed, Heard};
 use futures_util::future::{BoxFuture, join_all};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -45,33 +46,7 @@ pub const FOLLOW_UP: Words = Words::new(
      Carry on from there, then reply with what your owner should read when they come back.",
 );
 
-/// One run the agent's runtime is asked to do.
-#[derive(Clone, Debug)]
-pub struct RunRequest {
-    pub run: RunId,
-    pub owner: Owner,
-    pub agent: AgentId,
-    /// The gateway's identity block: the first thing the agent reads.
-    pub identity: String,
-    /// The core's or the source's fixed words.
-    pub words: Words,
-    /// The stored request: untrusted content.
-    pub request: String,
-    /// What the agent has done so far, from the record: untrusted, under
-    /// the core's header; empty if nothing.
-    pub so_far: String,
-    /// News since the agent last heard, in the core's words.
-    pub notices: Vec<Words>,
-    /// What the features' before-a-turn hooks returned, under the core's
-    /// untrusted header; empty if nothing.
-    pub context: String,
-    /// The only tools the runtime offers, when named: a job's run names
-    /// its step's (specs/104 FR-005); `None` offers every tool.
-    pub tools: Option<Vec<String>>,
-    /// The gateway's line with the time (`identity::now`), apart from the
-    /// identity block (specs/104 FR-007).
-    pub now: String,
-}
+pub use super::turn::RunRequest;
 
 /// The agent's reply: its own words, posted after the core's status line.
 #[derive(Clone, Debug, Default)]
@@ -87,6 +62,10 @@ pub struct RuntimeFailed;
 /// calls during it reach the kernel as `Actor::Agent` in `req.run`.
 pub trait Runtime: Send + Sync {
     fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Reply, RuntimeFailed>>;
+
+    /// One turn (specs/114, ADR 0109): the runtime asked, its reply
+    /// given as reduced events.
+    fn turn<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Heard, Failed>>;
 }
 
 /// What one pass of the scheduler did.
@@ -706,6 +685,7 @@ impl Scheduler {
                 .await
                 .unwrap_or_default(),
             tools: self.tools(run, &agent).await,
+            chat: None,
         };
         let limit = Duration::from_secs(k.settings.run_secs);
         // A chat with the agent stops the run: its request to the runtime

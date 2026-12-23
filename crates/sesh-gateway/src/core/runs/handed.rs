@@ -13,6 +13,7 @@
 //! only its admin routes reach it (`core/commands.rs`).
 
 use super::scheduler::{Reply, RunRequest, Runtime, RuntimeFailed};
+use crate::core::seams::runtime::{Failed, Heard};
 use futures_util::future::BoxFuture;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -82,5 +83,14 @@ impl Runtime for Handed {
         self.waiting.lock().unwrap().push_back((req.clone(), tx));
         self.came.notify_one();
         Box::pin(async move { rx.await.map_err(|_| RuntimeFailed) })
+    }
+
+    fn turn<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Heard, Failed>> {
+        Box::pin(async move {
+            match self.run(req).await {
+                Ok(reply) => Ok(Heard::said(&reply.text)),
+                Err(RuntimeFailed) => Err(Failed::Unreachable),
+            }
+        })
     }
 }

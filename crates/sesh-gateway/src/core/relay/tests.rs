@@ -961,6 +961,7 @@ async fn a_chat_tells_its_agent_what_came_of_an_ask_once_before_what_the_chat_ap
         context: String::new(),
         tools: None,
         now: String::new(),
+        chat: None,
     };
     let sent = crate::core::seams::runtime::run_messages(&run);
     assert!(
