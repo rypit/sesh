@@ -103,10 +103,11 @@ impl Cx<'_> {
         let Some(ask) = crate::core::asks::get(&self.rows, &on).await? else {
             return Ok(Waits::Settled);
         };
-        Ok(match ask.state.as_str() {
-            "pending" if ask.expires_at > self.now => Waits::Pending,
-            "running" | "done" => Waits::Answered,
-            _ => Waits::Settled,
+        use crate::core::asks::Stands;
+        Ok(match ask.stands(self.now) {
+            Stands::Waiting => Waits::Pending,
+            Stands::Running | Stands::Ended(_) => Waits::Answered,
+            Stands::Denied | Stands::Expired => Waits::Settled,
         })
     }
 
@@ -134,25 +135,10 @@ impl Cx<'_> {
         )
         .await?
         .len() as u64;
-        let asks = self
-            .rows
-            .query(
-                "SELECT a.id FROM asks a JOIN runs r ON r.id = a.run \
-                 WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 \
-                 AND a.state = 'pending'",
-                &[&k, &id, &f],
-            )
-            .await?;
-        for a in asks {
-            let ask: String = a.get("id");
-            crate::core::asks::close(
-                &self.rows,
-                &ask,
-                "denied",
-                Some("what it was for was cancelled"),
-                self.now,
-            )
-            .await?;
+        let asks = crate::core::asks::waiting_of_source(&self.rows, k, id, f).await?;
+        for ask in asks {
+            crate::core::asks::deny(&self.rows, &ask, "what it was for was cancelled", self.now)
+                .await?;
         }
         Ok(n)
     }
@@ -196,30 +182,6 @@ impl Cx<'_> {
             )
             .await?;
         Ok(())
-    }
-
-    /// What every run of this feature's schedule or job `id` came to,
-    /// from their record alone (a job's status line on its card and in
-    /// its status): never from an agent's reply.
-    pub async fn record_status(
-        &self,
-        kind: Background,
-        id: &str,
-    ) -> Result<super::Status, Refusal> {
-        let source_kind = match kind {
-            Background::Schedule => SourceKind::Schedule,
-            Background::Job => SourceKind::Job,
-        };
-        let entries = self
-            .rows
-            .all::<super::Entry>(
-                "SELECT e.run, e.at, e.feature, e.action, e.does, e.outcome, e.confirms, \
-                 e.digest, e.summary, e.ask, e.made FROM run_entries e JOIN runs r ON r.id = e.run \
-                 WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 ORDER BY e.id",
-                &[&source_kind.as_str(), &id, &self.feature().id],
-            )
-            .await?;
-        Ok(super::Status::of(&entries))
     }
 
     /// Whether the owner's results can reach them: they are linked to

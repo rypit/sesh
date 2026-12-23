@@ -44,8 +44,6 @@ use super::declare::{Feature, Words};
 use super::runs::Stands;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// Saved work to begin by its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,15 +111,7 @@ impl Cx<'_> {
         let actor = Actor::Core {
             owner: self.owner.clone(),
         };
-        let mut cx = Cx::new(
-            self.kernel(),
-            f,
-            self.owner,
-            &actor,
-            self.rows,
-            self.now,
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut cx = self.within().cx_as(f, &actor);
         works.unfinished(&mut cx, id).await
     }
 
@@ -157,15 +147,7 @@ impl Cx<'_> {
         let actor = Actor::Core {
             owner: self.owner.clone(),
         };
-        let mut cx = Cx::new(
-            self.kernel(),
-            f,
-            self.owner,
-            &actor,
-            self.rows,
-            self.now,
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut cx = self.within().cx_as(f, &actor);
         works.known(&mut cx, name).await
     }
 
@@ -184,15 +166,7 @@ impl Cx<'_> {
         let actor = Actor::Core {
             owner: self.owner.clone(),
         };
-        let mut cx = Cx::new(
-            k,
-            f,
-            self.owner,
-            &actor,
-            self.rows,
-            self.now,
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut cx = self.within().cx_as(f, &actor);
         works.begin(&mut cx, b).await
     }
 }

@@ -178,10 +178,10 @@ pub async fn require_agent(
     };
     let f = s.logins.failed(&source, Instant::now());
     for (src, n) in f.counts {
-        let _ = s.kernel.audit.write(&failed_row(&src, Some(n), why)).await;
+        s.kernel.audit.note(&failed_row(&src, Some(n), why)).await;
     }
     if f.audit_this {
-        let _ = s.kernel.audit.write(&failed_row(&source, None, why)).await;
+        s.kernel.audit.note(&failed_row(&source, None, why)).await;
     }
     Err(if f.too_many {
         StatusCode::TOO_MANY_REQUESTS
@@ -193,11 +193,7 @@ pub async fn require_agent(
 /// Writes each finished window's count: the supervisor runs it.
 pub async fn sweep(s: &Surface) {
     for (source, n) in s.logins.sweep(Instant::now()) {
-        let _ = s
-            .kernel
-            .audit
-            .write(&failed_row(&source, Some(n), ""))
-            .await;
+        s.kernel.audit.note(&failed_row(&source, Some(n), "")).await;
     }
 }
 

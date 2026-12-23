@@ -116,7 +116,7 @@ async fn no_agent_tokens(State(k): State<Arc<Kernel>>, req: Request, next: Next)
     {
         let mut e = Entry::new(Who::Agent(a.id), Logged::Refused);
         e.reason = Some("an agent's token on the people's port".into());
-        let _ = k.audit.write(&e).await;
+        k.audit.note(&e).await;
         return (StatusCode::FORBIDDEN, "agent tokens aren't accepted here").into_response();
     }
     next.run(req).await

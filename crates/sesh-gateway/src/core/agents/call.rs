@@ -91,7 +91,7 @@ impl Surface {
         if token {
             let why = "an agent's token on the executor port";
             if self.first_refusal(why).await {
-                let _ = k.audit.write(&refused_row(Who::Core, why)).await;
+                k.audit.note(&refused_row(Who::Core, why)).await;
             }
             return refuse(403, "agent tokens aren't accepted here");
         }
@@ -216,7 +216,7 @@ impl Surface {
         let f = self.logins.failed(&key, std::time::Instant::now());
         for (src, n) in f.counts {
             let row = super::auth::failed_row(&src, Some(n), why);
-            let _ = self.kernel.audit.write(&row).await;
+            self.kernel.audit.note(&row).await;
         }
         f.audit_this
     }

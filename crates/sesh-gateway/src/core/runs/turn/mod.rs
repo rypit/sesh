@@ -390,7 +390,8 @@ impl Turn {
             rows.push(self.row(TOO_LONG, json!({})));
         }
         for e in rows {
-            let _ = self.kernel.audit.write(&e).await;
+            // A row nothing waits on: a loss is counted and said.
+            self.kernel.audit.note(&e).await;
         }
     }
 

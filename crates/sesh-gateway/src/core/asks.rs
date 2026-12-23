@@ -14,9 +14,175 @@
 //! An ask's entry in the run that asked (`run_entries`, outcome `asked`)
 //! follows it: denied or expired here, and the stored call's outcome when
 //! it ran.
+//!
+//! An ask's state has this one module (ADR 0107 d1): [`State`] and
+//! [`Ending`] are closed sets, and the words they are stored under
+//! appear nowhere else. A reader asks [`Ask::stands`] where an ask
+//! stands at a time (one still marked pending past its time is
+//! expired), and [`Stands::shown`] and [`Stands::said`] for what its
+//! card shows and its agent is told. Every move is a function here that
+//! runs one compare-and-set and says whether it moved.
 
 use super::data::{self, AgentRef, Error, FromRow, Row, Rows};
 use serde_json::Value;
+
+/// An ask's state, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Pending,
+    Running,
+    Done,
+    Denied,
+    Expired,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Pending => "pending",
+            State::Running => "running",
+            State::Done => "done",
+            State::Denied => "denied",
+            State::Expired => "expired",
+        }
+    }
+
+    fn parse(word: &str) -> Option<State> {
+        [
+            State::Pending,
+            State::Running,
+            State::Done,
+            State::Denied,
+            State::Expired,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == word)
+    }
+}
+
+/// How a stored call ended, once it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    Done,
+    /// A check refused it, or its handler did.
+    Refused,
+    Failed,
+    /// It may have been made: it acted and couldn't be recorded, or a
+    /// restart cut it off.
+    Unknown,
+    /// Answered, not done: the person is asked for something more first.
+    Waiting,
+}
+
+impl Ending {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ending::Done => "done",
+            Ending::Refused => "refused",
+            Ending::Failed => "failed",
+            Ending::Unknown => "unknown",
+            Ending::Waiting => "waiting",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Ending> {
+        [
+            Ending::Done,
+            Ending::Refused,
+            Ending::Failed,
+            Ending::Unknown,
+            Ending::Waiting,
+        ]
+        .into_iter()
+        .find(|e| e.as_str() == word)
+    }
+}
+
+/// Where an ask stands at a time: what every reader acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    /// The person can still answer.
+    Waiting,
+    /// Its time ran out unanswered, whether or not it is marked so yet.
+    Expired,
+    /// The person said yes and its stored call is running.
+    Running,
+    /// The person said no, or what it was for was withdrawn.
+    Denied,
+    /// The person said yes and its stored call ended.
+    Ended(Ending),
+}
+
+/// What an ask's card shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Waiting,
+    /// Approved; not, or not known to be, done.
+    Approved,
+    Done,
+    Declined,
+    Expired,
+}
+
+/// What a settled ask's agent is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said {
+    Done,
+    Unknown,
+    /// Approved, and the person is asked for something more first.
+    Waiting,
+    NotDone,
+    Denied,
+    Expired,
+}
+
+impl Stands {
+    /// The one mapping to the card (FR-003).
+    pub fn shown(self) -> Shown {
+        match self {
+            Stands::Waiting => Shown::Waiting,
+            Stands::Running => Shown::Approved,
+            Stands::Ended(Ending::Done) => Shown::Done,
+            Stands::Ended(Ending::Refused | Ending::Failed | Ending::Unknown | Ending::Waiting) => {
+                Shown::Approved
+            }
+            Stands::Denied => Shown::Declined,
+            Stands::Expired => Shown::Expired,
+        }
+    }
+
+    /// The one mapping to the agent's notice; none while nothing is
+    /// settled.
+    pub fn said(self) -> Option<Said> {
+        match self {
+            Stands::Waiting | Stands::Running => None,
+            Stands::Ended(Ending::Done) => Some(Said::Done),
+            Stands::Ended(Ending::Unknown) => Some(Said::Unknown),
+            Stands::Ended(Ending::Waiting) => Some(Said::Waiting),
+            Stands::Ended(Ending::Refused | Ending::Failed) => Some(Said::NotDone),
+            Stands::Denied => Some(Said::Denied),
+            Stands::Expired => Some(Said::Expired),
+        }
+    }
+
+    /// The person answered it: a yes whose call runs or ran.
+    pub fn answered_yes(self) -> bool {
+        matches!(self, Stands::Running | Stands::Ended(_))
+    }
+}
+
+/// Where a row with this state, outcome and expiry stands at `now`.
+fn stands(state: State, outcome: Option<Ending>, expires_at: i64, now: i64) -> Stands {
+    match state {
+        State::Pending if expires_at > now => Stands::Waiting,
+        State::Pending | State::Expired => Stands::Expired,
+        State::Running => Stands::Running,
+        State::Denied => Stands::Denied,
+        // Done always has an outcome; one without says nothing was
+        // established.
+        State::Done => Stands::Ended(outcome.unwrap_or(Ending::Unknown)),
+    }
+}
 
 /// One ask, as stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,19 +196,71 @@ pub struct Ask {
     pub identity: String,
     pub created_at: i64,
     pub expires_at: i64,
-    /// pending, running, done, denied or expired.
-    pub state: String,
+    pub state: State,
     pub reason: Option<String>,
     pub decided_at: Option<i64>,
     pub args: Option<Value>,
-    /// done, refused, failed or unknown, once it ran.
-    pub outcome: Option<String>,
+    /// How its stored call ended, once it ran.
+    pub outcome: Option<Ending>,
     pub result: Option<Value>,
     pub hold_until: Option<i64>,
     pub delivered_at: Option<i64>,
     /// What the person chose with their yes (`Prompt::choices`), for the
     /// stored call's handler: checked values, never the agent's.
     pub chosen: Option<Value>,
+}
+
+/// A new ask's own facts: everything else starts empty.
+pub(in crate::core) struct New {
+    pub id: String,
+    pub owner: String,
+    pub agent: String,
+    pub run: i64,
+    pub feature: String,
+    pub action: String,
+    pub identity: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub args: Value,
+}
+
+impl Ask {
+    /// A new ask, pending.
+    pub(in crate::core) fn new(n: New) -> Ask {
+        Ask {
+            id: n.id,
+            owner: n.owner,
+            agent: n.agent,
+            run: n.run,
+            feature: n.feature,
+            action: n.action,
+            identity: n.identity,
+            created_at: n.created_at,
+            expires_at: n.expires_at,
+            state: State::Pending,
+            reason: None,
+            decided_at: None,
+            args: Some(n.args),
+            outcome: None,
+            result: None,
+            hold_until: None,
+            delivered_at: None,
+            chosen: None,
+        }
+    }
+
+    /// Where this ask stands at `now`.
+    pub fn stands(&self, now: i64) -> Stands {
+        stands(self.state, self.outcome, self.expires_at, now)
+    }
+
+    /// Whether its outcome can still be collected by an identical call:
+    /// its call ended, nobody has heard, and its hold is not over.
+    pub fn collectable(&self, now: i64) -> bool {
+        self.state == State::Done
+            && self.delivered_at.is_none()
+            && self.hold_until.is_some_and(|h| h > now)
+    }
 }
 
 const COLS: &str = "id, owner, agent, run, feature, action, identity, created_at, \
@@ -69,11 +287,11 @@ impl FromRow for Ask {
             identity: data::col(r, "identity")?,
             created_at: data::col(r, "created_at")?,
             expires_at: data::col(r, "expires_at")?,
-            state: data::col(r, "state")?,
+            state: data::word(r, "state", State::parse)?,
             reason: data::col(r, "reason")?,
             decided_at: data::col(r, "decided_at")?,
             args: json(r, "args")?,
-            outcome: data::col(r, "outcome")?,
+            outcome: data::word_opt(r, "outcome", Ending::parse)?,
             result: json(r, "result")?,
             hold_until: data::col(r, "hold_until")?,
             delivered_at: data::col(r, "delivered_at")?,
@@ -240,36 +458,51 @@ pub(in crate::core) async fn start(
         == 1)
 }
 
-/// `pending → denied` or `pending → expired`, erasing the call.
-pub(in crate::core) async fn close(
+/// `pending → denied`, erasing the call: the person's no, or what it was
+/// for was withdrawn. Whether it moved.
+pub(in crate::core) async fn deny(
     rows: &Rows<'_>,
     id: &str,
-    to: &str,
+    reason: &str,
+    now: i64,
+) -> Result<bool, Error> {
+    close(rows, id, State::Denied, Some(reason), now).await
+}
+
+/// `pending → expired`, erasing the call. Whether it moved: false for one
+/// already marked, or answered meanwhile.
+pub(in crate::core) async fn expire(rows: &Rows<'_>, id: &str, now: i64) -> Result<bool, Error> {
+    close(rows, id, State::Expired, None, now).await
+}
+
+async fn close(
+    rows: &Rows<'_>,
+    id: &str,
+    to: State,
     reason: Option<&str>,
     now: i64,
 ) -> Result<bool, Error> {
-    debug_assert!(matches!(to, "denied" | "expired"));
     let moved = rows
         .execute(
             &format!(
                 "UPDATE asks SET state = $2, reason = COALESCE($3, reason), decided_at = $4, {ERASE} \
                  WHERE id = $1 AND state = 'pending'"
             ),
-            &[&id, &to, &reason, &now],
+            &[&id, &to.as_str(), &reason, &now],
         )
         .await?
         == 1;
     if moved {
         rows.execute(
             "UPDATE run_entries SET outcome = $2 WHERE ask = $1 AND outcome = 'asked'",
-            &[&id, &to],
+            &[&id, &to.as_str()],
         )
         .await?;
         // A list's rows keep nothing of their calls either (specs/100).
-        let rows_to = if to == "denied" {
-            "declined"
+        let rows_to = if to == State::Denied {
+            super::lists::State::Declined
         } else {
-            "expired"
+            super::lists::State::Expired
         };
         super::lists::close_all(rows, id, rows_to, now).await?;
     }
@@ -281,7 +514,7 @@ pub(in crate::core) async fn close(
 pub(in crate::core) async fn finish(
     rows: &Rows<'_>,
     id: &str,
-    outcome: &str,
+    outcome: Ending,
     result: Option<&Value>,
     hold_until: i64,
 ) -> Result<bool, Error> {
@@ -290,7 +523,7 @@ pub(in crate::core) async fn finish(
         .execute(
             "UPDATE asks SET state = 'done', outcome = $2, result = $3::text::jsonb, hold_until = $4 \
              WHERE id = $1 AND state = 'running'",
-            &[&id, &outcome, &result, &hold_until],
+            &[&id, &outcome.as_str(), &result, &hold_until],
         )
         .await?
         == 1)
@@ -329,12 +562,7 @@ pub(in crate::core) async fn sweep(all: &Rows<'_>, now: i64) -> Result<(), Error
         &[],
     )
     .await?;
-    all.execute(
-        "UPDATE list_rows SET state = 'expired', args = NULL, ended_at = $1 \
-         WHERE state = 'listed' AND ask IN (SELECT id FROM asks WHERE state = 'expired')",
-        &[&now],
-    )
-    .await?;
+    super::lists::expire_with_asks(all, now).await?;
     super::lists::sweep(all, now - super::lists::KEEP_SECS).await?;
     all.execute(
         &format!(
@@ -363,14 +591,7 @@ pub(in crate::core) async fn recover(all: &Rows<'_>, now: i64) -> Result<u64, Er
         &[],
     )
     .await?;
-    // A list cut off while it was being made: its rows not yet made are
-    // never made now (specs/100).
-    all.execute(
-        "UPDATE list_rows SET state = 'failed', ended_at = $1 WHERE state = 'listed' \
-         AND ask IN (SELECT id FROM asks WHERE state = 'done' AND outcome = 'unknown')",
-        &[&now],
-    )
-    .await?;
+    super::lists::fail_cut_off(all, now).await?;
     Ok(n)
 }
 
@@ -379,11 +600,83 @@ pub(in crate::core) async fn recover(all: &Rows<'_>, now: i64) -> Result<u64, Er
 pub(in crate::core) struct Settled {
     pub feature: String,
     pub action: String,
-    /// done, denied or expired.
-    pub state: String,
-    /// What the stored call came to, once it ran.
-    pub outcome: Option<String>,
+    /// What its agent is told.
+    pub said: Said,
 }
+
+/// The asks of run `run` the person can still be shown: pending, whatever
+/// the time (a cancel withdraws them all).
+pub(in crate::core) async fn waiting_of_run(
+    rows: &Rows<'_>,
+    run: i64,
+) -> Result<Vec<String>, Error> {
+    rows.query(
+        "SELECT id FROM asks WHERE run = $1 AND state = 'pending'",
+        &[&run],
+    )
+    .await?
+    .iter()
+    .map(|r| data::col(r, "id"))
+    .collect()
+}
+
+/// The pending asks of every run that `feature`'s source `source` of
+/// kind `kind` started.
+pub(in crate::core) async fn waiting_of_source(
+    rows: &Rows<'_>,
+    kind: &str,
+    source: &str,
+    feature: &str,
+) -> Result<Vec<String>, Error> {
+    rows.query(
+        "SELECT a.id FROM asks a JOIN runs r ON r.id = a.run \
+         WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 \
+         AND a.state = 'pending'",
+        &[&kind, &source, &feature],
+    )
+    .await?
+    .iter()
+    .map(|r| data::col(r, "id"))
+    .collect()
+}
+
+/// Whether run `run` holds a pending ask for one of `tools`
+/// (`<feature>_<action>`), whatever the time.
+pub(in crate::core) async fn pending_in_run_for(
+    rows: &Rows<'_>,
+    run: i64,
+    tools: &[String],
+) -> Result<bool, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 FROM asks WHERE run = $1 AND state = 'pending' \
+             AND feature || '_' || action = ANY($2)",
+            &[&run, &tools],
+        )
+        .await?
+        .is_some())
+}
+
+/// The owner's asks that still wait at `now`, oldest first.
+pub(in crate::core) async fn waiting_now(rows: &Rows<'_>, now: i64) -> Result<Vec<String>, Error> {
+    rows.query(
+        "SELECT id FROM asks WHERE state = 'pending' AND expires_at > $1 ORDER BY seq",
+        &[&now],
+    )
+    .await?
+    .iter()
+    .map(|r| data::col(r, "id"))
+    .collect()
+}
+
+/// The ids of the asks marked expired, as a subquery: for what expires
+/// with its ask (a list's rows).
+pub(in crate::core) const EXPIRED_IDS: &str = "SELECT id FROM asks WHERE state = 'expired'";
+
+/// The ids of the asks whose stored call a restart cut off, as a
+/// subquery: for what was being made under them.
+pub(in crate::core) const CUT_OFF_IDS: &str =
+    "SELECT id FROM asks WHERE state = 'done' AND outcome = 'unknown'";
 
 /// An agent's settled asks nobody has heard of yet, now delivered as
 /// notices, oldest first, erasing what is left of each call. Each is
@@ -403,20 +696,26 @@ pub(in crate::core) async fn take_settled(
             &[&AgentRef(agent), &now],
         )
         .await?;
-    let mut out: Vec<(i64, Settled)> = found
-        .iter()
-        .map(|r| {
-            Ok((
-                data::col(r, "seq")?,
-                Settled {
-                    feature: data::col(r, "feature")?,
-                    action: data::col(r, "action")?,
-                    state: data::col(r, "state")?,
-                    outcome: data::col(r, "outcome")?,
-                },
-            ))
-        })
-        .collect::<Result<_, Error>>()?;
+    let mut out: Vec<(i64, Settled)> = vec![];
+    for r in &found {
+        let state = data::word(r, "state", State::parse)?;
+        let outcome = data::word_opt(r, "outcome", Ending::parse)?;
+        // Settled already: its time no longer matters.
+        let Some(said) = stands(state, outcome, 0, now).said() else {
+            continue;
+        };
+        out.push((
+            data::col(r, "seq")?,
+            Settled {
+                feature: data::col(r, "feature")?,
+                action: data::col(r, "action")?,
+                said,
+            },
+        ));
+    }
     out.sort_by_key(|(seq, _)| *seq);
     Ok(out.into_iter().map(|(_, v)| v).collect())
 }
+
+#[cfg(test)]
+mod tests;

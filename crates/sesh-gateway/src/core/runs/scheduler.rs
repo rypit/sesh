@@ -31,7 +31,7 @@ use super::status::{Status, so_far};
 use super::turn::{Asked, Turns};
 use super::{End, NewRun, Run, SourceKind, entries, entries_of, get, insert};
 use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
-use crate::core::cx::{Actor, AgentId, Cx, Owner};
+use crate::core::cx::{Actor, AgentId, Cx, Open, Owner};
 use crate::core::data::{self, Scope};
 use crate::core::declare::{Feature, Words};
 use crate::core::kernel::Kernel;
@@ -39,7 +39,6 @@ use futures_util::future::{BoxFuture, join_all};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// What the core tells the agent at the start of an answer's run that
@@ -354,29 +353,17 @@ impl Scheduler {
     /// transaction bound to `owner`, committed if it succeeds.
     async fn with_source<T, F>(&self, owner: &Owner, f: &'static Feature, call: F) -> Option<T>
     where
-        F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, crate::core::cx::Refusal>>,
+        T: Send,
+        F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, crate::core::cx::Refusal>>
+            + Send,
     {
-        let k = &self.kernel;
-        let mut conn = k.pool.conn().await.ok()?;
-        let tx = conn.begin(Scope::owner(owner.as_str()).ok()?).await.ok()?;
         let actor = Actor::Core {
             owner: owner.clone(),
         };
-        let added = Arc::new(AtomicBool::new(false));
-        let r = {
-            let mut cx = Cx::new(k, f, owner, &actor, tx.rows(), k.now(), added);
-            call(&mut cx).await
-        };
-        match r {
-            Ok(v) => {
-                tx.commit().await.ok()?;
-                Some(v)
-            }
-            Err(_) => {
-                let _ = tx.rollback().await;
-                None
-            }
-        }
+        self.kernel
+            .with_cx(Open::kept(f, owner, &actor), call)
+            .await
+            .ok()
     }
 
     // -- Starting a run -------------------------------------------------------
@@ -851,7 +838,11 @@ impl Scheduler {
             Some(w) => format!("run ended: {}, {}", end.as_str(), w.as_str()),
             None => format!("run ended: {}", end.as_str()),
         };
-        let _ = self.audit(run, outcome, &reason).await;
+        // The run has ended whatever comes of its row.
+        self.kernel
+            .audit
+            .note(&Self::audit_row(run, outcome, &reason))
+            .await;
     }
 
     async fn tell(
@@ -868,7 +859,7 @@ impl Scheduler {
 
     /// A run's audit row: ids only (L-AUD-036, L-CNT-016): never the
     /// request, the reply, a name or a title.
-    async fn audit(&self, run: &Run, outcome: Logged, reason: &str) -> Result<(), ()> {
+    fn audit_row(run: &Run, outcome: Logged, reason: &str) -> Row {
         let mut row = Row::new(Who::Core, outcome);
         row.agent = Some(run.agent.0.clone());
         row.owner = Some(run.owner.0.clone());
@@ -884,7 +875,16 @@ impl Scheduler {
             }
         ));
         row.call = Some(format!("run-{}", run.id.0));
-        self.kernel.audit.write(&row).await.map_err(|_| ())
+        row
+    }
+
+    /// Writes a run's row that what follows waits on (its start).
+    async fn audit(&self, run: &Run, outcome: Logged, reason: &str) -> Result<(), ()> {
+        self.kernel
+            .audit
+            .write(&Self::audit_row(run, outcome, reason))
+            .await
+            .map_err(|_| ())
     }
 
     // -- Start-up ---------------------------------------------------------------

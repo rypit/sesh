@@ -305,38 +305,50 @@ impl Kernel {
                     .await;
             }
         };
-        if self.audit.write(&e).await.is_err() {
-            unuse().await;
-            return Err(refused(
-                503,
-                "The audit log is unavailable; nothing was saved.",
-            ));
-        }
+        let audit_down = || refused(503, "The audit log is unavailable; nothing was saved.");
         let agent = o.agent.clone();
+        // A forget and a save are each their attempt, the step and its
+        // outcome, and neither happens without the first (ADR 0107 d4); a
+        // decline changes nothing and is the one row.
         if verb == "forget" {
-            let gone = self.seams.secrets.delete(&key).await;
             let (fid, h) = (f.id.to_string(), host.as_str().to_string());
-            let row = self
-                .in_tx(&o.owner, |rows| {
-                    Box::pin(async move {
-                        rows.execute(
-                            "DELETE FROM site_logins WHERE feature = $1 AND host = $2",
-                            &[&fid, &h],
-                        )
-                        .await
+            let forget = async {
+                let gone = self.seams.secrets.delete(&key).await.is_ok();
+                let row = self
+                    .in_tx(&o.owner, |rows| {
+                        Box::pin(async move {
+                            rows.execute(
+                                "DELETE FROM site_logins WHERE feature = $1 AND host = $2",
+                                &[&fid, &h],
+                            )
+                            .await
+                        })
                     })
+                    .await
+                    .is_ok();
+                Ok::<_, std::convert::Infallible>((gone, row))
+            };
+            let forgot = self
+                .audit
+                .step(e.clone(), forget, |r| {
+                    let how = if matches!(r, Ok((true, true))) {
+                        Logged::Allowed
+                    } else {
+                        Logged::Failed
+                    };
+                    (how, Some("credential card: forgotten".into()))
                 })
                 .await;
-            e.outcome = if gone.is_ok() && row.is_ok() {
-                Logged::Allowed
-            } else {
-                Logged::Failed
+            let Ok(Ok((gone, _))) = forgot else {
+                unuse().await;
+                return Err(audit_down());
             };
-            e.reason = Some("credential card: forgotten".into());
-            let _ = self.audit.write(&e).await;
-            if gone.is_err() {
+            if !gone {
                 return Err(refused(503, &STORE_DOWN.text()));
             }
+        } else if login.is_none() && self.audit.write(&e).await.is_err() {
+            unuse().await;
+            return Err(audit_down());
         }
         let Some(login) = login else {
             if let Some(a) = &agent {
@@ -357,14 +369,21 @@ impl Kernel {
                 "Nothing was saved.".into()
             });
         };
-        let stored = self.seams.secrets.put(&key, &login.to_value()).await;
-        e.outcome = if stored.is_ok() {
-            Logged::Allowed
-        } else {
-            Logged::Failed
+        let saved = self
+            .audit
+            .step(e, self.seams.secrets.put(&key, &login.to_value()), |r| {
+                let how = if r.is_ok() {
+                    Logged::Allowed
+                } else {
+                    Logged::Failed
+                };
+                (how, Some("credential card: saved".into()))
+            })
+            .await;
+        let Ok(stored) = saved else {
+            unuse().await;
+            return Err(audit_down());
         };
-        e.reason = Some("credential card: saved".into());
-        let _ = self.audit.write(&e).await;
         if stored.is_err() {
             unuse().await;
             return Err(refused(503, &STORE_DOWN.text()));

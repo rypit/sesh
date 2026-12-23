@@ -111,7 +111,15 @@ is two parts:
   before it acts, records a change that reaches outside before it runs
   and settles it after (done, failed or unknown, with the provider's id;
   a restart leaves it unknown and the agent is told; ADR 0101), executes
-  in one transaction bound to the owner and records. Around it: runs (a chat, a schedule, a job or a person's
+  in one transaction bound to the owner and records. Four things each
+  have one place in it (ADR 0107): where an ask, a list row, a service's
+  confirmation or an outside operation stands is its own module's to say
+  and to change; a call that runs later on the person's yes (an approved
+  ask's, a confirmed step's, an approved list row's) runs through one
+  path that makes the checks again; one method opens a feature's context
+  and wakes the deferred worker after its commit; and a core step
+  outside the action path that changes something has its audit row
+  first, or is not made. Around it: runs (a chat, a schedule, a job or a person's
   answer starts one; one background run at a time for each agent, never
   during a chat's: a chat makes its agent's background run make way, and
   the scheduler starts each run on its own and waits on none, ADR 0100)

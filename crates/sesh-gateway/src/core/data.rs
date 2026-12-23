@@ -65,6 +65,12 @@ impl Error {
         Error { kind, code: None }
     }
 
+    /// The database couldn't be written: for a step that was not begun
+    /// because its audit row could not be.
+    pub(in crate::core) fn unreached() -> Error {
+        Error::of(ErrorKind::Connect)
+    }
+
     fn from_pg(e: tokio_postgres::Error) -> Error {
         match e.code() {
             Some(code) => Error {
@@ -518,6 +524,29 @@ pub fn col<'r, T: tokio_postgres::types::FromSql<'r>>(
     name: &str,
 ) -> Result<T, Error> {
     row.try_get(name).map_err(|_| Error::of(ErrorKind::Column))
+}
+
+/// A column that holds one word of a closed set, turned into the set's
+/// value by `parse`: any other word is a column error, never a default
+/// (ADR 0107 d1).
+pub fn word<T>(row: &Row, name: &str, parse: impl Fn(&str) -> Option<T>) -> Result<T, Error> {
+    let w: String = col(row, name)?;
+    parse(&w).ok_or_else(|| Error::of(ErrorKind::Column))
+}
+
+/// As [`word`], for a column that may be null.
+pub fn word_opt<T>(
+    row: &Row,
+    name: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<Option<T>, Error> {
+    let w: Option<String> = col(row, name)?;
+    match w {
+        Some(w) => parse(&w)
+            .map(Some)
+            .ok_or_else(|| Error::of(ErrorKind::Column)),
+        None => Ok(None),
+    }
 }
 
 // ---------------------------------------------------------------------------
