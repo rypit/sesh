@@ -13,13 +13,14 @@
 //!   each account's listing, so it answers every one the same (ADR 0077
 //!   d5). Without a header that verifies it is 404 and reaches nothing.
 //! - **A chat is a run, and its turn is the turn's.** The relay starts
-//!   the run ([`Kernel::start_chat`]) once the person is checked, and
-//!   hands the turn to `runs::turn` (specs/114, ADR 0109): what the
-//!   gateway says first, asking the runtime, reducing and checking its
-//!   reply, the steps after it and the run's end, however it ends. One
-//!   chat of an agent at a time; a chat asks the agent's background run
-//!   to make way and waits for it. So an agent's calls belong to its
-//!   one run in progress.
+//!   the run ([`Kernel::chat`]) once the person is checked, and hands
+//!   the turn to `runs::turn` (specs/114, ADR 0109): what the gateway
+//!   says first, asking the runtime, reducing and checking its reply,
+//!   the steps after it and the run's end, however it ends. A chat has
+//!   its agent to itself: it starts when the agent has no run in
+//!   progress, and while it waits the agent's background runs give way
+//!   (`runs::slot`, specs/117, ADR 0111). The relay keeps no lock of its
+//!   own: the chat's run in progress is what keeps the next chat out.
 //! - **An answer to an ask's card** (`core/answers.rs`, threat model F6):
 //!   a message carrying one is the person's, signed in, and is answered
 //!   by the gateway's own fixed words; it starts no run and never reaches
@@ -55,8 +56,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sesh_core::User;
 use sha2::Sha256;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The header Open WebUI signs its user into.
@@ -318,10 +318,8 @@ pub struct Relay {
     /// The secret Open WebUI signs its user header with; empty refuses
     /// every chat.
     pub jwt_secret: String,
-    /// How long a chat waits for the agent's background run to end.
+    /// How long a chat waits for the agent's background runs to end.
     pub wait_busy: Duration,
-    /// One chat of an agent at a time.
-    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Relay {
@@ -333,13 +331,7 @@ impl Relay {
             runtimes,
             jwt_secret,
             wait_busy,
-            locks: Mutex::default(),
         }
-    }
-
-    fn turn_lock(&self, agent: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut m = self.locks.lock().unwrap_or_else(|p| p.into_inner());
-        m.entry(agent.to_string()).or_default().clone()
     }
 }
 
@@ -474,41 +466,43 @@ async fn chat(
         let card = card.filter(|_| !k.settings.cards_base.is_empty());
         return answer_reply(stream, &agent, &said, card);
     }
-    // One chat of this agent at a time, and none beside its background run.
-    let lock = r.turn_lock(&agent).lock_owned().await;
+    // The agent's place (`runs::slot`): the chat starts when its agent
+    // has no run in progress, and while it waits the agent's background
+    // runs give way. A person who leaves while it waits waits no more.
     let chat = stored_chat(headers.get(CHAT_HEADER).and_then(|v| v.to_str().ok()));
-    let deadline = tokio::time::Instant::now() + r.wait_busy;
     let id = AgentId(agent.clone());
-    let started = loop {
-        match k.start_chat(&id, chat.as_deref()).await {
-            Ok(s) => break s,
-            Err(e) if e.status == 409 && tokio::time::Instant::now() < deadline => {
-                // The agent's background run makes way for its chat; asked
-                // again each time, as it may have started meanwhile
-                // (specs/104 FR-001).
-                k.make_way(&id);
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            Err(e) => {
-                let status =
-                    StatusCode::from_u16(e.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-                return refused(status, &e.message);
-            }
+    let started = match k.chat(&id, chat.as_deref(), r.wait_busy).await {
+        Ok(s) => s,
+        Err(e) => {
+            let status = StatusCode::from_u16(e.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+            return refused(status, &e.message);
         }
     };
     // The turn: what the gateway says first, the runtime asked, its
     // reply checked, the steps after it and the run's end (`runs::turn`).
+    // It is begun in a task of its own, so a person who leaves meanwhile
+    // leaves no run in progress: a turn that was begun ends its run when
+    // it is dropped, and one that could not begin ends it here.
     let asked = Asked::Chat {
         body: clean,
         passed: passed_on(&headers),
         attached,
     };
-    let mut turn = match r.turns.begin(&started.row, asked).await {
-        Ok(t) => t,
-        Err(_) => {
-            let _ = k.end_chat(&started.owner, started.run, true).await;
-            return refused(StatusCode::FORBIDDEN, "agent no longer exists");
-        }
+    let begun = {
+        let (r, k) = (r.clone(), k.clone());
+        let (row, owner, run) = (started.row.clone(), started.owner.clone(), started.run);
+        tokio::spawn(async move {
+            match r.turns.begin(&row, asked).await {
+                Ok(turn) => Some(turn),
+                Err(_) => {
+                    let _ = k.end_chat(&owner, run, true).await;
+                    None
+                }
+            }
+        })
+    };
+    let Ok(Some(mut turn)) = begun.await else {
+        return refused(StatusCode::FORBIDDEN, "agent no longer exists");
     };
     if let Err(failed) = turn.ask().await {
         // The run ends, failed, after the steps every turn ends with.
@@ -531,7 +525,6 @@ async fn chat(
             }
         }
         turn.end().await;
-        drop(lock);
         return (StatusCode::OK, axum::Json(whole.reply())).into_response();
     }
     // The turn's pieces come from a task of its own, which ends the run
@@ -550,7 +543,6 @@ async fn chat(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let base = k.settings.cards_base.clone();
     tokio::spawn(async move {
-        let _lock = lock;
         let owner = started.owner.clone();
         let run = started.run;
         let mut cards = Cards {

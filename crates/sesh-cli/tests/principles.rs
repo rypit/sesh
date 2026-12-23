@@ -812,6 +812,94 @@ fn a_turn_is_put_together_in_one_place() {
     }
 }
 
+/// What only the places do (specs/117 FR-001, FR-002; ADR 0111 d1), each
+/// with the gateway's modules that may name it: taking the agent's lock,
+/// and writing a run's row as running. The chat relay, the test stack's
+/// chat route and the scheduler ask `core/runs/slot.rs`.
+const PLACE_ONLY: &[(&str, &[&str])] = &[
+    ("lock_agent(", &["core/runs/slot.rs"]),
+    ("state: \"running\",", &["core/runs/slot.rs"]),
+    ("UPDATE runs SET state = 'running'", &["core/runs/slot.rs"]),
+];
+
+/// What kept its own note of which agent is running, or carried "make
+/// way" beside the places: gone, and not to come back by name.
+const PLACE_GONE: &[&str] = &[
+    "turn_lock",
+    "way_for(",
+    "make_way(",
+    "busy_background(",
+    "fn busy(",
+];
+
+/// Each of [`PLACE_ONLY`] named outside its module, and each of
+/// [`PLACE_GONE`] named anywhere, in the gateway.
+fn places_elsewhere(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        for (what, may) in PLACE_ONLY {
+            if code.contains(what) && !allowed(file, may) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+        for what in PLACE_GONE {
+            if code.contains(what) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn an_agents_place_in_a_run_is_decided_in_one_place() {
+    // specs/117 FR-001, FR-002 (ADR 0111 d1): the stored runs under the
+    // agent's lock are the only truth, read and written by one module.
+    let gateway = sources("sesh-gateway");
+    let found = places_elsewhere(&gateway);
+    assert!(
+        found.is_empty(),
+        "an agent's place decided outside the places: {found:#?}"
+    );
+    assert!(
+        gateway.iter().any(|(f, _)| f == "core/runs/slot.rs"),
+        "no core/runs/slot.rs"
+    );
+
+    // Each rule fails on a planted violation, and only outside the
+    // places' own module.
+    let planted = |line: &str| -> Sources {
+        vec![
+            ("core/relay/mod.rs".to_string(), line.to_string()),
+            ("core/runs/scheduler.rs".to_string(), line.to_string()),
+            ("core/runs/slot.rs".to_string(), line.to_string()),
+            // A comment may name what the code may not.
+            ("core/ports.rs".to_string(), format!("// {line}")),
+        ]
+    };
+    for (what, _) in PLACE_ONLY {
+        assert_eq!(
+            places_elsewhere(&planted(&format!("    let x = {what} y);\n"))),
+            ["core/relay/mod.rs", "core/runs/scheduler.rs"]
+                .map(|f| format!("{what} in sesh-gateway/src/{f}")),
+            "{what}"
+        );
+    }
+    for what in PLACE_GONE {
+        assert_eq!(
+            places_elsewhere(&planted(&format!("    let x = {what} y);\n"))),
+            [
+                "core/relay/mod.rs",
+                "core/runs/scheduler.rs",
+                "core/runs/slot.rs"
+            ]
+            .map(|f| format!("{what} in sesh-gateway/src/{f}")),
+            "{what}"
+        );
+    }
+}
+
 #[test]
 fn the_context_heading_is_one_text_everywhere() {
     // specs/037: the gateway writes the turn's context under it, and the

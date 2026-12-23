@@ -779,10 +779,11 @@ fn slow(
     }
 }
 
-/// The end of `agent`'s newest run, once it has one.
+/// The end of `agent`'s newest background run, once it has one.
 async fn end_of(w: &World, agent: &str) -> Option<String> {
     w.db.admin_rows(&format!(
-        "SELECT end_state FROM runs WHERE agent = '{agent}' ORDER BY id DESC LIMIT 1"
+        "SELECT end_state FROM runs WHERE agent = '{agent}' AND started_by <> 'chat' \
+         ORDER BY id DESC LIMIT 1"
     ))
     .await
     .first()
@@ -804,12 +805,15 @@ async fn a_chat_makes_its_agents_background_run_make_way() {
         while s.rt.seen().len() < 2 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        // ana's chat with a1 comes: a1's run makes way, and the chat
+        // starts once it has ended (specs/117 FR-004).
         let asked = std::time::Instant::now();
-        w.kernel.make_way(&a1);
-        while end_of(w, A1).await.is_none() {
-            assert!(asked.elapsed().as_secs() < 2, "a1's run made no way");
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        w.a_chat_comes(A1).await;
+        assert!(asked.elapsed().as_secs() < 2, "a1's run made no way");
+        assert!(
+            end_of(w, A1).await.is_some(),
+            "the chat started beside a1's run"
+        );
         // b1's run goes on: nobody chats with b1.
         let b1 = end_of(w, B1).await;
         (end_of(w, A1).await, b1)
@@ -834,7 +838,8 @@ async fn a_chat_makes_its_agents_background_run_make_way() {
 async fn after_steps(w: &World, agent: &str) -> usize {
     let run: i64 =
         w.db.admin_rows(&format!(
-            "SELECT id FROM runs WHERE agent = '{agent}' ORDER BY id DESC LIMIT 1"
+            "SELECT id FROM runs WHERE agent = '{agent}' AND started_by <> 'chat' \
+             ORDER BY id DESC LIMIT 1"
         ))
         .await[0]
             .get("id");
@@ -890,16 +895,61 @@ async fn a_background_runs_after_steps_run_once_however_it_ends() {
             Ok(Reply::default())
         })
     });
-    let a1 = AgentId(A1.into());
     tokio::join!(s.sched.tick(), async {
         while s.rt.seen().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        w.kernel.make_way(&a1);
+        w.a_chat_comes(A1).await;
     });
     assert_eq!(end_of(w, A1).await.as_deref(), Some("made_way"));
     assert_eq!(after_steps(w, A1).await, 1);
+}
+
+#[tokio::test]
+async fn a_pass_starts_nothing_for_an_agent_whose_chat_waits_or_is_in_progress() {
+    // specs/117 US2 scenario 3, FR-006: other agents' work starts
+    // whatever a chat does.
+    let s = s().await;
+    let w = &s.w;
+    let a1 = AgentId(A1.into());
+    let wait = std::time::Duration::from_secs(10);
+    // ana's chat with a1 is in progress.
+    let first = w.kernel.chat(&a1, Some("c1"), wait).await.unwrap();
+    due(w, "ana", "s1", A1, "schedule", "Look.", None, true).await;
+    due(w, "ben", "s2", B1, "schedule", "Look.", None, true).await;
+    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(
+        due_state(w, "s1").await.1,
+        0,
+        "a1's work started beside its chat"
+    );
+    assert_eq!(due_state(w, "s2").await.1, 1);
+    // A second chat waits behind the first: still nothing for a1.
+    let k = w.kernel.clone();
+    let second = tokio::spawn({
+        let a1 = a1.clone();
+        async move { k.chat(&a1, Some("c2"), wait).await }
+    });
+    tokio::time::timeout(wait, w.kernel.places.gives_way(&a1))
+        .await
+        .expect("the second chat came to wait");
+    assert_eq!(s.sched.tick().await.started, 0);
+    // The first ends and the second, woken, has the agent: nothing yet.
+    w.kernel
+        .end_chat(&first.owner, first.run, false)
+        .await
+        .unwrap();
+    let second = second.await.unwrap().unwrap();
+    assert_eq!(s.sched.tick().await.started, 0);
+    assert_eq!(due_state(w, "s1").await.1, 0);
+    // No chat waits or is in progress: a1's work starts at the next pass.
+    w.kernel
+        .end_chat(&second.owner, second.run, false)
+        .await
+        .unwrap();
+    assert_eq!(s.sched.tick().await.started, 1);
+    assert_eq!(due_state(w, "s1").await.1, 1);
 }
 
 #[tokio::test]
@@ -941,7 +991,7 @@ async fn a_pass_starts_another_agents_run_while_one_is_in_progress() {
     assert_eq!(end_of(w, A1).await, None, "a1's run is still in progress");
     // Its settling is awaited by run, not by pass.
     let settled = s.sched.settled(A1);
-    w.kernel.make_way(&AgentId(A1.into()));
+    w.a_chat_comes(A1).await;
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         s.sched.settled_after(A1, settled),
@@ -2392,7 +2442,7 @@ async fn what_a_job_listed_before_it_made_way_is_its_one_ask() {
         while out.lock().unwrap().len() < 2 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        w.kernel.make_way(&AgentId(A1.into()));
+        w.a_chat_comes(A1).await;
     });
     assert_eq!(count(w, "SELECT count(*) FROM asks").await, 1);
     let ask = the_ask(w).await;

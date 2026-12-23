@@ -1278,6 +1278,41 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_test_stacks_chat_is_refused_beside_a_background_run_which_goes_on() {
+        // specs/117 contracts/slot.md (`wait: None`), FR-003: the test
+        // stack's chat takes its place where every chat does, with no
+        // wait, and asks no run to give way.
+        let (w, base, rt) = handed_world(true).await;
+        let a1 = AgentId(A1.into());
+        w.db.admin(&format!(
+            "INSERT INTO runs (owner, agent, started_by, feature, source, state, queued_at, started_at) \
+             VALUES ('ana', '{A1}', 'source', 'probe', 's1', 'running', 1, 1)"
+        ))
+        .await;
+        let start = format!("{base}/admin/test/chat");
+        let (s, v) = post(&start, ADMIN, json!({"agent": A1, "message": "hello"})).await;
+        assert_eq!(s, 409, "{v}");
+        assert_eq!(v["message"], crate::core::runs::BUSY, "{v}");
+        assert!(rt.seen().is_empty());
+        // The run is left alone: in progress, and asked nothing.
+        let now = w.kernel.run_in_progress(&a1).await.unwrap();
+        assert!(!now.is_chat());
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            w.kernel.places.gives_way(&a1),
+        )
+        .await;
+        assert!(asked.is_err(), "the run was asked to give way");
+        // Once it has ended, the chat starts.
+        w.db.admin(
+            "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 2 WHERE source = 's1'",
+        )
+        .await;
+        let (s, v) = post(&start, ADMIN, json!({"agent": A1, "message": "hello"})).await;
+        assert_eq!(s, 200, "{v}");
+    }
+
     /// A test stack's world with a scheduler whose runs can be handed
     /// over, no run in progress, and `id` due for ana's agent.
     async fn handed_world(

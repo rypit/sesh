@@ -13,6 +13,7 @@ use crate::core::testing::world::{START, World, world};
 use axum::Json;
 use axum::extract::Path as P;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use std::sync::Mutex;
 
 static REG: &[&crate::core::declare::Feature] = &[&PROBE];
 const SECRET: &str = "jwt-test-secret";
@@ -47,6 +48,9 @@ enum Mode {
     /// (specs/090); streamed, or whole.
     Links,
     LinksWhole,
+    /// Replies after a moment, having noted how many runs its agent
+    /// had in progress.
+    Slow,
 }
 
 #[derive(Default)]
@@ -56,6 +60,9 @@ struct Seen {
     results: Vec<String>,
     /// How many times the model list was asked for.
     models: usize,
+    /// How many runs the agent had in progress, each time it was asked
+    /// (`Mode::Slow`).
+    at_once: Vec<usize>,
 }
 
 async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) {
@@ -82,6 +89,16 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
                     let mut s = seen.lock().unwrap();
                     s.bodies.push(b);
                     s.headers.push(h.keys().map(|n| n.to_string()).collect());
+                }
+                if mode == Mode::Slow {
+                    let id = AgentId(agent.clone());
+                    let n = k.places.in_progress(&k, &Owner("ana".into()), &id).await.len();
+                    seen.lock().unwrap().at_once.push(n);
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    let ev = |v: Value| format!("data: {v}\n\n");
+                    let mut out = ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hello"}}]}));
+                    out += "data: [DONE]\n\n";
+                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
                 }
                 if mode == Mode::Fail {
                     // What the agent reached before it failed.
@@ -143,7 +160,23 @@ async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) 
     (base, seen)
 }
 
+/// A person's chat has its agent to itself (`runs::slot`): the runs the
+/// world keeps in progress for a test's own calls are over.
+async fn quiet(w: &World) {
+    w.db.admin(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id < 1000",
+    )
+    .await;
+}
+
+/// A relay over a fake runtime, its agents with no run in progress.
 async fn relay(w: &World, mode: Mode, wait: Duration) -> (String, Arc<Mutex<Seen>>) {
+    quiet(w).await;
+    relay_beside(w, mode, wait).await
+}
+
+/// The same, with the world's own runs still in progress.
+async fn relay_beside(w: &World, mode: Mode, wait: Duration) -> (String, Arc<Mutex<Seen>>) {
     let (rt, seen) = fake_runtime(w.kernel.clone(), mode).await;
     let mut r = Relay::new(
         w.kernel.clone(),
@@ -561,6 +594,7 @@ async fn a_chat_whose_runtime_fails_still_has_its_after_steps_run() {
     assert_eq!(egress(&w).await, 1);
     // No runtime answers at all.
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    quiet(&w).await;
     let r = Relay::new(
         w.kernel.clone(),
         Arc::new(Runtimes::new(
@@ -591,6 +625,7 @@ async fn a_person_who_leaves_mid_reply_leaves_no_run_in_progress() {
     // specs/114 User Story 5 scenario 4, FR-010: the run is ended, with
     // the steps every turn ends with, though nobody reads the reply.
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    quiet(&w).await;
     // A runtime that never stops talking.
     let app = Router::new().route(
         "/{agent}/v1/chat/completions",
@@ -673,32 +708,113 @@ async fn a_chat_waits_for_the_agents_background_run() {
     assert_eq!(s, 200);
 }
 
+/// A background run of ana's agent in progress, given its place as the
+/// scheduler's are.
+async fn background_run(w: &World, source: &str) -> RunId {
+    use crate::core::runs::{BY_SOURCE, NewRun};
+    let (k, source) = (w.kernel.clone(), source.to_string());
+    w.kernel
+        .in_tx(&Owner("ana".into()), |rows| {
+            Box::pin(async move {
+                let new = NewRun {
+                    owner: "ana",
+                    agent: A1,
+                    started_by: BY_SOURCE,
+                    source: &source,
+                    feature: Some("probe"),
+                    chat: None,
+                    ask: None,
+                    follows: None,
+                    state: "queued",
+                    now: START,
+                };
+                k.places.start(&rows, &new).await
+            })
+        })
+        .await
+        .unwrap()
+        .expect("the agent had a place for it")
+}
+
 #[tokio::test]
-async fn a_chat_asks_its_agents_background_run_to_make_way() {
-    // specs/104 FR-001: the relay asks the run to make way, and the chat
-    // starts once it has, long before the run's limit.
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    w.db.admin(
-        "INSERT INTO runs (owner, agent, started_by, feature, source, state, queued_at, started_at) \
-         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'source', 'probe', 's1', 'running', 1, 1)",
-    )
+async fn a_chat_starts_when_its_agents_background_run_has_made_way() {
+    // specs/117 US2 scenario 1, FR-004 (specs/104 FR-001): while the
+    // chat waits the agent's run gives way, and the chat is woken when
+    // that run's end is stored, long before it would look again.
+    let w = world(REG, |s| {
+        s.cards_base = CARDS.into();
+        s.look_again = Duration::from_secs(600);
+    })
     .await;
-    // The scheduler's side, played here: the run ends when asked.
-    let way = w.kernel.way_for(&crate::core::cx::AgentId(
-        crate::core::testing::world::A1.into(),
-    ));
-    let made = way.notified();
-    let (base, _) = relay(&w, Mode::Act, Duration::from_secs(30)).await;
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(30)).await;
+    let run = background_run(&w, "s1").await;
+    let k = w.kernel.clone();
+    let a1 = AgentId(A1.into());
     let asked = std::time::Instant::now();
     let ((s, body), ()) = tokio::join!(send(&base, Some("webui-ana"), None, chat_body()), async {
-        made.await;
-        w.db.admin(
-            "UPDATE runs SET state = 'ended', end_state = 'made_way', ended_at = 2 WHERE source = 's1'",
-        )
-        .await;
+        // The scheduler's side, played here: the run ends when a chat
+        // has come to wait for its agent.
+        k.places.gives_way(&a1).await;
+        assert!(
+            seen.lock().unwrap().bodies.is_empty(),
+            "the chat started beside the run"
+        );
+        let k2 = k.clone();
+        let moved = k
+            .in_tx(&Owner("ana".into()), |rows| {
+                Box::pin(async move {
+                    crate::core::runs::ending::end(
+                        &k2.reads,
+                        &k2.places,
+                        &rows,
+                        run,
+                        &crate::core::runs::End::MadeWay,
+                        None,
+                        k2.now(),
+                    )
+                    .await
+                })
+            })
+            .await
+            .unwrap();
+        assert!(moved);
     });
     assert_eq!(s, 200, "{body}");
-    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "the chat was not woken"
+    );
+    // Nobody waits any more: the agent's work may start again.
+    assert_eq!(k.places.free(&k, &Owner("ana".into()), &a1).await, 3);
+}
+
+#[tokio::test]
+async fn two_chats_of_one_agent_sent_together_are_answered_one_after_the_other() {
+    // specs/117 US2 scenario 4, FR-003: the relay keeps no lock of its
+    // own; the first chat's run in progress keeps the second out, which
+    // starts once that run has ended.
+    let w = world(REG, |s| {
+        s.cards_base = CARDS.into();
+        s.look_again = Duration::from_secs(600);
+    })
+    .await;
+    let (base, seen) = relay(&w, Mode::Slow, Duration::from_secs(30)).await;
+    let asked = std::time::Instant::now();
+    let ((s1, b1), (s2, b2)) = tokio::join!(
+        send(&base, Some("webui-ana"), Some("c1"), chat_body()),
+        send(&base, Some("webui-ana"), Some("c2"), chat_body()),
+    );
+    assert_eq!((s1, s2), (200, 200), "{b1} {b2}");
+    assert!(b1.contains("Hello") && b2.contains("Hello"));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "the second chat was not woken"
+    );
+    // Each time the runtime was asked, its agent had that one run.
+    assert_eq!(seen.lock().unwrap().at_once, vec![1, 1]);
+    let runs = new_runs(&w).await;
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|(state, _)| state == "ended"), "{runs:?}");
 }
 
 #[tokio::test]
@@ -706,7 +822,7 @@ async fn an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the
     // Threat model F6: a card's press decides nothing; the words it hands
     // the chat count only from the owner's signed-in session, once.
     let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let (base, seen) = relay_beside(&w, Mode::Act, Duration::from_secs(1)).await;
     let o = w
         .kernel
         .act(
@@ -757,6 +873,7 @@ async fn an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the
     );
     assert!(new_runs(&w).await.is_empty(), "no run");
     // A later message reaches the agent without the answer or its reply.
+    quiet(&w).await;
     let mut later = body(&words);
     later["messages"].as_array_mut().unwrap().extend([
         json!({"role": "assistant", "content": "Approved, and done."}),

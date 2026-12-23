@@ -770,12 +770,11 @@ async fn a_step_that_made_way_is_no_try() {
     let j = j().await;
     let id = started(&j, finds()).await;
     too_slow(&j);
-    let a1 = AgentId(A1.into());
     tokio::join!(j.sched.tick(), async {
         while j.rt.seen().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        j.w.kernel.make_way(&a1);
+        j.w.a_chat_comes(A1).await;
     });
     assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
     assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");

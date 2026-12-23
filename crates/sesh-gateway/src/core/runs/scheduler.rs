@@ -239,7 +239,7 @@ impl Scheduler {
         for run in self.queued().await.unwrap_or_default() {
             if taken.contains(&run.agent.0)
                 || self.is_going(&run.agent.0)
-                || self.busy(&run.owner, &run.agent).await
+                || k.places.free(k, &run.owner, &run.agent).await == 0
             {
                 continue;
             }
@@ -261,7 +261,7 @@ impl Scheduler {
                     if !crate::core::deferred::item_id(&d.id)
                         || taken.contains(&d.agent.0)
                         || self.is_going(&d.agent.0)
-                        || self.busy(&owner, &d.agent).await
+                        || k.places.free(k, &owner, &d.agent).await == 0
                     {
                         continue;
                     }
@@ -323,17 +323,6 @@ impl Scheduler {
     /// Whether the scheduler has a run of `agent` in progress.
     fn is_going(&self, agent: &str) -> bool {
         self.going.borrow().get(agent).is_some_and(|g| g.on)
-    }
-
-    /// Whether `agent` has a run in progress.
-    async fn busy(&self, owner: &Owner, agent: &AgentId) -> bool {
-        let a = agent.0.clone();
-        self.kernel
-            .in_tx(owner, |rows| {
-                Box::pin(async move { super::busy(&rows, &a).await })
-            })
-            .await
-            .unwrap_or(true)
     }
 
     /// The follow-up runs waiting for their agent, oldest first.
@@ -399,32 +388,34 @@ impl Scheduler {
             due.id.clone(),
             due.chat.clone(),
         );
-        let state = if allowed { "running" } else { "queued" };
+        let places = k.places.clone();
         let Ok(run) = k
             .in_tx(&owner, |rows| {
                 Box::pin(async move {
-                    // Nothing beside a run of the same agent.
-                    super::lock_agent(&rows, &a).await?;
-                    if allowed && super::busy(&rows, &a).await? {
-                        return Ok(None);
+                    let new = NewRun {
+                        owner: &o,
+                        agent: &a,
+                        started_by: BY_SOURCE,
+                        source: &id,
+                        feature: Some(f.id),
+                        chat: chat.as_deref(),
+                        ask: None,
+                        follows: None,
+                        state: "queued",
+                        now,
+                    };
+                    // In progress only if its agent has a place for it
+                    // (`runs::slot`); a run that may not start is kept
+                    // only to end failed.
+                    let id = if allowed {
+                        places.start(&rows, &new).await?
+                    } else {
+                        Some(insert(&rows, &new).await?)
+                    };
+                    match id {
+                        Some(id) => get(&rows, id).await,
+                        None => Ok(None),
                     }
-                    let id = insert(
-                        &rows,
-                        &NewRun {
-                            owner: &o,
-                            agent: &a,
-                            started_by: BY_SOURCE,
-                            source: &id,
-                            feature: Some(f.id),
-                            chat: chat.as_deref(),
-                            ask: None,
-                            follows: None,
-                            state,
-                            now,
-                        },
-                    )
-                    .await?;
-                    get(&rows, id).await
                 })
             })
             .await
@@ -523,23 +514,13 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let id = run.id;
-        let agent = run.agent.0.clone();
+        let (places, queued) = (k.places.clone(), run.clone());
         let moved = k
             .in_tx(&run.owner, |rows| {
-                Box::pin(async move {
-                    super::lock_agent(&rows, &agent).await?;
-                    if super::busy(&rows, &agent).await? {
-                        return Ok(0);
-                    }
-                    rows.execute(
-                        "UPDATE runs SET state = 'running', started_at = $2 WHERE id = $1 AND state = 'queued'",
-                        &[&id.0, &now],
-                    )
-                    .await
-                })
+                Box::pin(async move { places.start_queued(&rows, &queued, now).await })
             })
             .await;
-        if moved != Ok(1) {
+        if moved != Ok(true) {
             return;
         }
         let Ok(Some(run)) = k.run_by_id(&run.owner, id).await else {
@@ -642,21 +623,28 @@ impl Scheduler {
             so_far,
             tools: self.tools(run, &agent).await,
         };
+        // A chat that already waits for the agent: the run gives way
+        // before its turn begins, so nothing the agent is told once is
+        // spent on a turn nobody hears (specs/117 FR-005).
+        let gives_way = k.places.gives_way(&run.agent);
+        tokio::pin!(gives_way);
+        if futures_util::poll!(gives_way.as_mut()).is_ready() {
+            return self.finish(run, End::MadeWay, None, "").await;
+        }
         let Ok(mut turn) = self.turns.begin(run, asked).await else {
             return self
                 .finish(run, End::Failed, Some(Why::AgentGone), "")
                 .await;
         };
         let limit = Duration::from_secs(k.settings.run_secs);
-        // A chat with the agent stops the run: its request to the runtime
-        // is dropped, and the runtime's turn with it (specs/104 FR-001).
-        let way = k.way_for(&run.agent);
-        let made_way = way.notified();
-        tokio::pin!(made_way);
-        made_way.as_mut().enable();
+        // A chat that waits for the agent stops the run: its request to
+        // the runtime is dropped, and the runtime's turn with it
+        // (specs/104 FR-001). One that began to wait while the turn was
+        // begun is seen first, and the runtime is not asked.
         let ran = tokio::select! {
+            biased;
+            () = &mut gives_way => None,
             r = tokio::time::timeout(limit, turn.text()) => Some(r),
-            () = &mut made_way => None,
         };
         // After the turn, before it ends: the features' hooks, and what
         // the reply lost, audited.

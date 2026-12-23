@@ -240,39 +240,6 @@ pub(in crate::core) async fn get(rows: &Rows<'_>, run: RunId) -> Result<Option<R
     .await
 }
 
-/// Whether `agent` has a run in progress.
-pub(in crate::core) async fn busy(rows: &Rows<'_>, agent: &str) -> Result<bool, Error> {
-    Ok(rows
-        .query_opt(
-            "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' LIMIT 1",
-            &[&AgentRef(agent)],
-        )
-        .await?
-        .is_some())
-}
-
-/// Holds `agent`'s runs for this transaction: whoever starts a run for it
-/// takes this first, then checks what is in progress.
-pub(in crate::core) async fn lock_agent(rows: &Rows<'_>, agent: &str) -> Result<(), Error> {
-    rows.execute(
-        "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)",
-        &[&agent],
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Whether `agent` has a background run in progress.
-pub(in crate::core) async fn busy_background(rows: &Rows<'_>, agent: &str) -> Result<bool, Error> {
-    Ok(rows
-        .query_opt(
-            "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' AND started_by <> 'chat' LIMIT 1",
-            &[&AgentRef(agent)],
-        )
-        .await?
-        .is_some())
-}
-
 // ---------------------------------------------------------------------------
 // The record
 
@@ -551,23 +518,6 @@ impl Kernel {
     /// background run to end, the scheduler starts none beside any run,
     /// and the relay forwards one chat of an agent at a time), so this is
     /// the one. The newest, should there be more.
-    /// What `agent`'s background run waits on to make way for a chat.
-    pub(in crate::core) fn way_for(&self, agent: &AgentId) -> std::sync::Arc<tokio::sync::Notify> {
-        self.way
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .entry(agent.0.clone())
-            .or_default()
-            .clone()
-    }
-
-    /// A chat with `agent` is waiting: its background run in progress, if
-    /// any, makes way (specs/104 FR-001). Nothing is kept for a run that
-    /// starts later.
-    pub fn make_way(&self, agent: &AgentId) {
-        self.way_for(agent).notify_waiters();
-    }
-
     pub async fn run_in_progress(&self, agent: &AgentId) -> Option<Run> {
         let a = self.directory.agent(&agent.0)?;
         let owner = Owner(a.owner);

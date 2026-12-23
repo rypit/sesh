@@ -341,6 +341,25 @@ impl World {
             .expect("a known agent")
     }
 
+    /// A person's chat with `agent` comes and goes: the agent's
+    /// background runs give way for it (specs/117 FR-004), it starts
+    /// once they have ended, and it ends at once.
+    pub async fn a_chat_comes(&self, agent: &str) {
+        let started = self
+            .kernel
+            .chat(
+                &crate::core::cx::AgentId(agent.to_string()),
+                None,
+                std::time::Duration::from_secs(10),
+            )
+            .await
+            .expect("the agent's background runs made way for the chat");
+        self.kernel
+            .end_chat(&started.owner, started.run, false)
+            .await
+            .expect("the chat ended");
+    }
+
     /// Agent `name` in run `run`, which the core started.
     pub fn agent_in(&self, name: &str, run: RunId) -> Authorised {
         self.kernel

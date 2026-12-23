@@ -561,12 +561,11 @@ async fn a_scheduled_run_that_made_way_posts_nothing_and_waits_for_its_next_time
             Ok(Reply::default())
         })
     });
-    let a1 = crate::core::cx::AgentId(A1.into());
     tokio::join!(s.sched.tick(), async {
         while s.rt.seen().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        w.kernel.make_way(&a1);
+        w.a_chat_comes(A1).await;
     });
     assert!(s.chats.posts().is_empty(), "{:?}", s.chats.posts());
     assert_eq!(col(w, &id, "last_end").await.as_deref(), Some("made_way"));
