@@ -873,13 +873,15 @@ async fn a_denied_or_expired_ask_never_runs_and_keeps_nothing_of_the_call() {
         )
     );
     assert_eq!(ask_state(&w, &id).await, ("expired".into(), false));
+    // An expired ask answers as expired whether or not it was marked yet
+    // (specs/112 FR-003, ADR 0107 d1).
     assert_eq!(
         w.kernel
             .answer(&id, &by, Answer::Yes)
             .await
             .unwrap_err()
             .status,
-        409
+        410
     );
 
     // The sweep expires what nobody asked again about; a late answer is 410.
@@ -912,6 +914,106 @@ async fn a_denied_or_expired_ask_never_runs_and_keeps_nothing_of_the_call() {
     w.clock.set(START + 3000);
     w.kernel.sweep().await.unwrap();
     assert_eq!(ask_state(&w, &id).await, ("expired".into(), false));
+    assert!(items(&w).await.is_empty(), "none ever ran");
+}
+
+#[tokio::test]
+async fn an_ask_past_its_time_is_expired_wherever_it_is_read() {
+    // specs/112 FR-001 to FR-003 (ADR 0107 d1): where an ask stands is
+    // worked out in one place, so an ask past its time is expired to
+    // every reader before any sweep has marked it.
+    let w = world(REG, |s| s.hold = Duration::from_secs(4)).await;
+    let (kernel, a1) = (w.kernel.clone(), w.agent("a1", 1));
+    let held = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let r = kernel
+            .act(
+                &a1,
+                "probe",
+                "send",
+                json!({"url": "https://x.example/", "text": "held"}),
+            )
+            .await;
+        (r, started.elapsed())
+    });
+    // The call holds on its ask; the ask's time passes meanwhile.
+    let id = loop {
+        if let Some(id) = w.channel.all().pop() {
+            break id;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(ask_state(&w, &id).await.0, "pending");
+    w.clock.set(START + 901);
+    let (r, took) = held.await.unwrap();
+    let e = r.unwrap_err();
+    assert_eq!(
+        (e.status, e.message.as_str()),
+        (
+            403,
+            "the ask for probe.send expired; making the call again asks again"
+        ),
+        "the hold says so at once"
+    );
+    assert!(
+        took < Duration::from_secs(3),
+        "{took:?}: before the hold ends"
+    );
+    assert_eq!(ask_state(&w, &id).await, ("expired".into(), false));
+
+    // The answer: 410 while it is late and unmarked, and 410 once marked.
+    let w = self::w().await;
+    let a1 = w.agent("a1", 1);
+    let args = json!({"url": "https://x.example/", "text": "late"});
+    let id = ask_of(
+        &w.kernel
+            .act(&a1, "probe", "send", args.clone())
+            .await
+            .unwrap(),
+    );
+    let by = w.channel.owner(&id);
+    w.clock.set(START + 901);
+    assert_eq!(ask_state(&w, &id).await.0, "pending", "no sweep ran");
+    for marked in ["expired", "expired"] {
+        let e = w.kernel.answer(&id, &by, Answer::Yes).await.unwrap_err();
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (410, "this ask has expired")
+        );
+        assert_eq!(ask_state(&w, &id).await, (marked.into(), false));
+    }
+    assert_eq!(
+        w.kernel
+            .answer(&id, &by, Answer::No)
+            .await
+            .unwrap_err()
+            .status,
+        410,
+        "a no after its time decides nothing either"
+    );
+    // The answer marked it, so the agent's same call is a new ask.
+    let next = ask_of(&w.kernel.act(&a1, "probe", "send", args).await.unwrap());
+    assert_ne!(next, id);
+
+    // The gate: the same call after its time marks it and says so once;
+    // the one after asks anew.
+    let args = json!({"url": "https://x.example/", "text": "gate"});
+    let id = ask_of(
+        &w.kernel
+            .act(&a1, "probe", "send", args.clone())
+            .await
+            .unwrap(),
+    );
+    w.clock.set(START + 2000);
+    let e = w
+        .kernel
+        .act(&a1, "probe", "send", args.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 403);
+    assert_eq!(ask_state(&w, &id).await, ("expired".into(), false));
+    let next = ask_of(&w.kernel.act(&a1, "probe", "send", args).await.unwrap());
+    assert_ne!(next, id);
     assert!(items(&w).await.is_empty(), "none ever ran");
 }
 
@@ -979,6 +1081,140 @@ async fn before_a_stored_call_runs_it_is_checked_again() {
         )
     );
     assert!(!rows.iter().any(|(o, _)| o == "attempted"));
+}
+
+/// The audit rows under stored call `call`: (outcome, reason).
+async fn rows_of_call(w: &World, call: &str) -> Vec<(String, String)> {
+    w.db.audit_rows()
+        .await
+        .iter()
+        .filter(|r| r["call"] == call)
+        .map(|r| {
+            (
+                r["outcome"].as_str().unwrap_or("").to_string(),
+                r["reason"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_stored_call_is_refused_the_same_way_whatever_approved_it() {
+    // specs/112 FR-007 to FR-011 (ADR 0107 d2): an approved ask's call
+    // goes through `Kernel::stored`, as a confirmed step's and a list
+    // row's do (their halves are in `confirm/tests.rs` and
+    // `runs/tests.rs`). Each refusal: not run, one `refused` row under
+    // the call's id that says what let it run and why it didn't, and the
+    // ask's entry says refused.
+    use crate::core::testing::probe::SENDS_STOPPED;
+    type Break = fn(&World) -> BoxFuture<'_, ()>;
+    let cases: [(&str, Break, &str); 5] = [
+        (
+            "the agent is gone",
+            |w| Box::pin(async move { w.dir.change(|a, _| a.agents.retain(|x| x.id != A1)) }),
+            "",
+        ),
+        (
+            "its owner changed",
+            |w| {
+                Box::pin(async move {
+                    w.dir.change(|a, _| {
+                        a.agents.iter_mut().find(|x| x.id == A1).unwrap().owner = "ben".into()
+                    })
+                })
+            },
+            "the agent's owner changed",
+        ),
+        (
+            "its feature was withdrawn",
+            |w| {
+                Box::pin(async move {
+                    w.dir.change(|a, _| {
+                        a.agents.iter_mut().find(|x| x.id == A1).unwrap().features = vec![]
+                    })
+                })
+            },
+            "feature not granted to this agent",
+        ),
+        (
+            "its arguments no longer fit",
+            |w| {
+                Box::pin(async move {
+                    w.db.admin("UPDATE asks SET args = '{\"url\": 5}'::jsonb")
+                        .await
+                })
+            },
+            "",
+        ),
+        (
+            "its check now fails",
+            |w| {
+                Box::pin(async move {
+                    w.db.admin(&format!(
+                        "INSERT INTO probe_items (owner, text) VALUES ('ana', '{SENDS_STOPPED}')"
+                    ))
+                    .await
+                })
+            },
+            "",
+        ),
+    ];
+    for (name, breaks, why) in cases {
+        let w = w().await;
+        let id = ask_of(
+            &w.kernel
+                .act(
+                    &w.agent("a1", 1),
+                    "probe",
+                    "send",
+                    json!({"url": "https://x.example/", "text": "t"}),
+                )
+                .await
+                .unwrap(),
+        );
+        let by = w.channel.owner(&id);
+        breaks(&w).await;
+        assert_eq!(
+            w.kernel.answer(&id, &by, Answer::Yes).await.unwrap(),
+            Answered::Ran("refused"),
+            "{name}"
+        );
+        assert!(
+            w.db.admin_rows("SELECT 1 FROM probe_items WHERE sent_to IS NOT NULL")
+                .await
+                .is_empty(),
+            "{name}: not run"
+        );
+        let rows = rows_of_call(&w, &id).await;
+        let said: Vec<&(String, String)> = rows.iter().filter(|(o, _)| o != "asked").collect();
+        // The yes itself, then the one refusal.
+        let refused: Vec<&&(String, String)> =
+            said.iter().filter(|(o, _)| o == "refused").collect();
+        assert_eq!(refused.len(), 1, "{name}: {rows:?}");
+        let reason = &refused[0].1;
+        assert!(
+            reason.starts_with(&format!("approved {id}, not run: ")),
+            "{name}: {reason}"
+        );
+        assert!(reason.ends_with(why), "{name}: {reason}");
+        assert!(
+            !rows.iter().any(|(o, _)| o == "attempted"),
+            "{name}: {rows:?}"
+        );
+        let entry =
+            w.db.admin_rows("SELECT outcome FROM run_entries WHERE run = 1 AND action = 'send'")
+                .await;
+        assert_eq!(entry.len(), 1, "{name}: the ask's own entry, no other");
+        assert_eq!(entry[0].get::<_, String>("outcome"), "refused", "{name}");
+        assert_eq!(
+            w.db.admin_rows(&format!("SELECT outcome FROM asks WHERE id = '{id}'"))
+                .await[0]
+                .get::<_, Option<String>>("outcome")
+                .as_deref(),
+            Some("refused"),
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -33,6 +33,8 @@ use super::model::{
     ScheduleView, SiteView, Stage, Style, Target, Value as Shown,
 };
 use super::{Opened, bad};
+use crate::core::asks::{self, Stands};
+use crate::core::cx::Open;
 use crate::core::data::AgentRef;
 use crate::core::declare::{CHOICES_MAX, ChoiceKind, Does, Prompt, Shows};
 use crate::core::kernel::{Answer, Kernel, Refused, Standing};
@@ -684,17 +686,14 @@ impl Kernel {
             })?
             .ok_or_else(bad)?;
         let (prompt, change, icon) = self.prompt_of(&ask.feature, &ask.action).ok_or_else(bad)?;
-        let pending = ask.state == "pending" && ask.expires_at > self.now();
-        let state = if pending {
-            Settled::Pending
-        } else {
-            match (ask.state.as_str(), ask.outcome.as_deref()) {
-                ("done", Some("done")) => Settled::Done,
-                ("done", _) | ("running", _) => Settled::Approved,
-                ("denied", _) => Settled::Declined,
-                _ => Settled::Expired,
-            }
+        let state = match ask.stands(self.now()).shown() {
+            asks::Shown::Waiting => Settled::Pending,
+            asks::Shown::Approved => Settled::Approved,
+            asks::Shown::Done => Settled::Done,
+            asks::Shown::Declined => Settled::Declined,
+            asks::Shown::Expired => Settled::Expired,
         };
+        let pending = state == Settled::Pending;
         let who = match self.directory.agent(&ask.agent) {
             Some(a) => Who::Agent {
                 shown: a.name,
@@ -787,25 +786,14 @@ impl Kernel {
         let (f, runs) = self.runs_of(run)?;
         let name = async {
             let src = runs.source;
-            let mut conn = self.pool.conn().await.ok()?;
-            let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
-            let tx = conn.begin(scope).await.ok()?;
             let actor = Self::person_of(o);
-            let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let r = {
-                let mut cx = crate::core::cx::Cx::new(
-                    self,
-                    f,
-                    &o.owner,
-                    &actor,
-                    tx.rows(),
-                    self.now(),
-                    added,
-                );
-                src.named(&mut cx, run.source.clone()).await
-            };
-            let _ = tx.rollback().await;
-            r.ok().flatten()
+            let source = run.source.clone();
+            self.with_cx(Open::read(f, &o.owner, &actor), move |cx| {
+                src.named(cx, source)
+            })
+            .await
+            .ok()
+            .flatten()
         }
         .await;
         Some(During {
@@ -875,24 +863,18 @@ impl Kernel {
             .iter()
             .copied()
             .find(|f| f.id == ask.feature)?;
-        let mut conn = self.pool.conn().await.ok()?;
-        let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
-        let tx = conn.begin(scope).await.ok()?;
         let actor = Self::person_of(o);
-        let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let r = {
-            let mut cx =
-                crate::core::cx::Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added)
-                    .for_agent(Some(&ask.agent));
-            // In the run that asked, so the feature can say what that run
-            // did before it (specs/091).
-            if let Some(r) = run {
-                cx = cx.in_run(r);
-            }
-            about(&mut cx, ask.args.clone().unwrap_or(Value::Null)).await
-        };
-        let _ = tx.rollback().await;
-        r.ok()
+        let args = ask.args.clone().unwrap_or(Value::Null);
+        // In the run that asked, so the feature can say what that run did
+        // before it (specs/091).
+        self.with_cx(
+            Open::read(f, &o.owner, &actor)
+                .for_agent(Some(&ask.agent))
+                .in_run(run),
+            move |cx| about(cx, args),
+        )
+        .await
+        .ok()
     }
 
     /// The stored chat ask `ask` was made in, if it was made in one: its
@@ -1015,17 +997,20 @@ impl Kernel {
                 message: "Approvals are unavailable.".into(),
             })?
             .ok_or_else(bad)?;
-        if ask.state != "pending" {
-            return Err(Refused {
-                status: 409,
-                message: super::USED.into(),
-            });
-        }
-        if ask.expires_at <= self.now() {
-            return Err(Refused {
-                status: 410,
-                message: "This request has expired.".into(),
-            });
+        match ask.stands(self.now()) {
+            Stands::Waiting => {}
+            Stands::Expired => {
+                return Err(Refused {
+                    status: 410,
+                    message: "This request has expired.".into(),
+                });
+            }
+            Stands::Running | Stands::Denied | Stands::Ended(_) => {
+                return Err(Refused {
+                    status: 409,
+                    message: super::USED.into(),
+                });
+            }
         }
         let words = self.offer_answer(&o.owner, &id, ask.expires_at, answer, sent)?;
         Ok(super::Acted::Chat(words))

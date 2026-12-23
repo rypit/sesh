@@ -9,9 +9,64 @@
 //! stands: made, skipped (its "before" changed), failed, refused or
 //! unticked. A list declined or expired keeps nothing of its calls.
 //! Rows are deleted 30 days after their list ended (`sweep`).
+//!
+//! A row's state has this one module (ADR 0107 d1): [`State`] is a
+//! closed set, its words appear nowhere else, and every move from
+//! `listed` is a function here.
 
 use super::data::{self, Error, FromRow, Row, Rows};
 use serde_json::Value;
+
+/// Where a row stands, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Listed, and not made yet.
+    Listed,
+    Made,
+    /// Not made: what it changes was no longer what the person saw.
+    Skipped,
+    /// Not made: a check refused it, its handler failed, or a restart
+    /// cut its list off.
+    Failed,
+    /// Kept by the table; nothing writes it (a row not run is `Failed`).
+    Refused,
+    /// The person left it unticked.
+    Unticked,
+    /// The person declined its list.
+    Declined,
+    /// Its list expired unanswered.
+    Expired,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Listed => "listed",
+            State::Made => "made",
+            State::Skipped => "skipped",
+            State::Failed => "failed",
+            State::Refused => "refused",
+            State::Unticked => "unticked",
+            State::Declined => "declined",
+            State::Expired => "expired",
+        }
+    }
+
+    fn parse(word: &str) -> Option<State> {
+        [
+            State::Listed,
+            State::Made,
+            State::Skipped,
+            State::Failed,
+            State::Refused,
+            State::Unticked,
+            State::Declined,
+            State::Expired,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == word)
+    }
+}
 
 /// How long a list's rows are kept once it ended.
 pub const KEEP_SECS: i64 = 30 * 86_400;
@@ -42,7 +97,7 @@ pub struct ListRow {
     pub action: String,
     pub args: Option<Value>,
     pub before: Option<Value>,
-    pub state: String,
+    pub state: State,
 }
 
 fn json(r: &Row, name: &str) -> Result<Option<Value>, Error> {
@@ -60,7 +115,7 @@ impl FromRow for ListRow {
             action: data::col(r, "action")?,
             args: json(r, "args")?,
             before: json(r, "before")?,
-            state: data::col(r, "state")?,
+            state: data::word(r, "state", State::parse)?,
         })
     }
 }
@@ -159,32 +214,64 @@ pub(in crate::core) async fn close(
     Ok(())
 }
 
-/// Where row `id` ended.
+/// Where row `id` ended: `listed` to `state`. Whether it moved.
 pub(in crate::core) async fn end(
     rows: &Rows<'_>,
     id: i64,
-    state: &str,
+    state: State,
     now: i64,
-) -> Result<(), Error> {
-    rows.execute(
-        "UPDATE list_rows SET state = $2, ended_at = $3 WHERE id = $1 AND state = 'listed'",
-        &[&id, &state, &now],
-    )
-    .await?;
-    Ok(())
+) -> Result<bool, Error> {
+    Ok(rows
+        .execute(
+            "UPDATE list_rows SET state = $2, ended_at = $3 WHERE id = $1 AND state = 'listed'",
+            &[&id, &state.as_str(), &now],
+        )
+        .await?
+        == 1)
 }
 
-/// A list declined or expired: its rows keep nothing of their calls.
+/// A list declined or expired: its rows still listed keep nothing of
+/// their calls.
 pub(in crate::core) async fn close_all(
     rows: &Rows<'_>,
     ask: &str,
-    state: &str,
+    state: State,
     now: i64,
 ) -> Result<(), Error> {
     rows.execute(
         "UPDATE list_rows SET state = $2, args = NULL, ended_at = $3 \
          WHERE ask = $1 AND state = 'listed'",
-        &[&ask, &state, &now],
+        &[&ask, &state.as_str(), &now],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Housekeeping, across owners: the rows still listed of every list
+/// whose ask has expired expire with it.
+pub(in crate::core) async fn expire_with_asks(all: &Rows<'_>, now: i64) -> Result<(), Error> {
+    all.execute(
+        &format!(
+            "UPDATE list_rows SET state = 'expired', args = NULL, ended_at = $1 \
+             WHERE state = 'listed' AND ask IN ({})",
+            super::asks::EXPIRED_IDS
+        ),
+        &[&now],
+    )
+    .await?;
+    Ok(())
+}
+
+/// At start, across owners: a list cut off while it was being made: its
+/// rows not yet made are never made now (specs/100).
+pub(in crate::core) async fn fail_cut_off(all: &Rows<'_>, now: i64) -> Result<(), Error> {
+    all.execute(
+        &format!(
+            "UPDATE list_rows SET state = 'failed', ended_at = $1 WHERE state = 'listed' \
+             AND ask IN ({})",
+            super::asks::CUT_OFF_IDS
+        ),
+        &[&now],
     )
     .await?;
     Ok(())

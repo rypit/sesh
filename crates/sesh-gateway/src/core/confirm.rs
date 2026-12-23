@@ -21,12 +21,18 @@
 //! - Not allowed, nothing is sent to the service: its question lapses.
 //! - The agent is told only that the person allowed it or didn't, and
 //!   whether it was done: never the message, never the state.
+//! - A confirmation's status has this one module (ADR 0107 d1):
+//!   [`Status`] and [`Repeat`] are closed sets whose words appear
+//!   nowhere else, [`Confirmation::stands`] says where one stands at a
+//!   time (still marked waiting past its time, it is expired), and
+//!   [`answer`] and [`ended`] make its moves.
 
+use super::asks::Ending;
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::{AgentId, Owner, Refusal, RunId};
 use super::data::{self, Rows, col};
 use super::declare::{Action, Does, Feature, Words};
-use super::kernel::{Kernel, Refused};
+use super::kernel::{Kernel, Refused, Settles, Stored};
 use super::mcp_out::{Choice, Confirmed, Pending};
 use crate::core::cards::model::words::Slot;
 use serde_json::Value;
@@ -38,6 +44,66 @@ const KEEP_SECS: i64 = 30 * 24 * 3600;
 
 const TOO_MANY: Words =
     Words::new("Too many confirmations are waiting for the person; nothing was asked.");
+
+/// A confirmation's status, as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Pending,
+    Allowed,
+    Denied,
+    Expired,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Pending => "pending",
+            Status::Allowed => "allowed",
+            Status::Denied => "denied",
+            Status::Expired => "expired",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Status> {
+        [
+            Status::Pending,
+            Status::Allowed,
+            Status::Denied,
+            Status::Expired,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == word)
+    }
+}
+
+/// How the repeat of an allowed call ended, as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Done,
+    Refused,
+    Failed,
+}
+
+impl Repeat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Repeat::Done => "done",
+            Repeat::Refused => "refused",
+            Repeat::Failed => "failed",
+        }
+    }
+}
+
+/// Where a confirmation stands at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// The person can still answer.
+    Waiting,
+    /// Its time ran out unanswered, whether or not it is marked so yet.
+    Expired,
+    Allowed,
+    Denied,
+}
 
 /// A stored confirmation.
 #[derive(Clone, Debug)]
@@ -57,12 +123,21 @@ pub struct Confirmation {
     pub always: bool,
     /// The opaque state, until it is answered.
     pub state: Option<String>,
-    /// `pending`, `allowed`, `denied` or `expired`.
-    pub status: String,
+    pub status: Status,
     pub expires_at: i64,
 }
 
 impl Confirmation {
+    /// Where this confirmation stands at `now`.
+    pub fn stands(&self, now: i64) -> Stands {
+        match self.status {
+            Status::Pending if self.expires_at > now => Stands::Waiting,
+            Status::Pending | Status::Expired => Stands::Expired,
+            Status::Allowed => Stands::Allowed,
+            Status::Denied => Stands::Denied,
+        }
+    }
+
     /// What an allow sends: for a read, always, where it is offered.
     pub fn choice(&self) -> Choice {
         if self.reads && self.always {
@@ -194,9 +269,50 @@ pub(in crate::core) async fn get(
         message: col(&r, "message")?,
         always: col(&r, "always")?,
         state: col(&r, "state")?,
-        status: col(&r, "status")?,
+        status: data::word(&r, "status", Status::parse)?,
         expires_at: col(&r, "expires_at")?,
     }))
+}
+
+/// The person's answer: `pending` to allowed or denied, as a
+/// compare-and-set; the service's state is kept only where a read's
+/// allowed answer waits for the agent's next same call ([`take`]).
+/// Whether it moved: one answer wins.
+pub(in crate::core) async fn answer(
+    rows: &Rows<'_>,
+    id: &str,
+    allow: bool,
+    keeps_state: bool,
+    now: i64,
+) -> Result<bool, data::Error> {
+    let to = if allow {
+        Status::Allowed
+    } else {
+        Status::Denied
+    };
+    Ok(rows
+        .execute(
+            "UPDATE confirmations SET status = $2, answered_at = $3, \
+               state = CASE WHEN $4 THEN state ELSE NULL END \
+             WHERE id = $1 AND status = 'pending'",
+            &[&id, &to.as_str(), &now, &keeps_state],
+        )
+        .await?
+        == 1)
+}
+
+/// How the repeat of an allowed call ended.
+pub(in crate::core) async fn ended(
+    rows: &Rows<'_>,
+    id: &str,
+    how: Repeat,
+) -> Result<(), data::Error> {
+    rows.execute(
+        "UPDATE confirmations SET outcome = $2 WHERE id = $1",
+        &[&id, &how.as_str()],
+    )
+    .await?;
+    Ok(())
 }
 
 /// Housekeeping, across owners: a waiting one past its time lapses and
@@ -254,13 +370,16 @@ impl Kernel {
         let Some(c) = self.confirmation(owner, id).await.map_err(down)? else {
             return Err(refused(404, "That is no longer there."));
         };
-        if c.status != "pending" {
-            return Err(refused(409, crate::core::cards::USED));
-        }
         let now = self.now();
-        if c.expires_at <= now {
-            let _ = self.confirm_sweep().await;
-            return Err(refused(410, "This has expired."));
+        match c.stands(now) {
+            Stands::Waiting => {}
+            Stands::Expired => {
+                let _ = self.confirm_sweep().await;
+                return Err(refused(410, "This has expired."));
+            }
+            Stands::Allowed | Stands::Denied => {
+                return Err(refused(409, crate::core::cards::USED));
+            }
         }
         let mut e = Entry::new(Who::Person, Logged::Attempted);
         e.owner = Some(c.owner.clone());
@@ -279,24 +398,12 @@ impl Kernel {
         let mut conn = self.pool.conn().await.map_err(down)?;
         let scope = data::Scope::owner(owner.as_str()).map_err(down)?;
         let tx = conn.begin(scope).await.map_err(down)?;
-        let moved = tx
-            .rows()
-            .execute(
-                "UPDATE confirmations SET status = $2, answered_at = $3, \
-                   state = CASE WHEN $4 THEN state ELSE NULL END \
-                 WHERE id = $1 AND status = 'pending'",
-                &[
-                    &c.id,
-                    &if allow { "allowed" } else { "denied" },
-                    &now,
-                    // A read's allowed answer waits, with its state, for
-                    // the agent's next same call ([`take`]).
-                    &(allow && c.reads),
-                ],
-            )
+        // A read's allowed answer waits, with its state, for the agent's
+        // next same call ([`take`]).
+        let moved = answer(&tx.rows(), &c.id, allow, allow && c.reads, now)
             .await
             .map_err(down)?;
-        if moved != 1 {
+        if !moved {
             return Err(refused(409, crate::core::cards::USED));
         }
         if self.audit.write(&e).await.is_err() {
@@ -350,29 +457,44 @@ impl Kernel {
             state,
             choice: c.choice(),
         };
-        let kind = self.run_confirmed(&c, confirmed).await;
-        let (cid, k) = (c.id.clone(), kind);
-        let _ = self
-            .in_tx(owner, |rows| {
-                Box::pin(async move {
-                    rows.execute(
-                        "UPDATE confirmations SET outcome = $2 WHERE id = $1",
-                        &[&cid, &k],
-                    )
-                    .await
-                })
+        // The same action again, as the agent that called, with the
+        // person's answer for its one tool call. No gate: sesh's own ask,
+        // if the action has one, was answered before the service was
+        // ever called.
+        let ran = self
+            .stored(Stored {
+                owner: &c.owner,
+                agent: &c.agent,
+                run: c.run,
+                feature: &c.feature,
+                action: &c.action,
+                args: c.args.clone(),
+                call: &c.id,
+                note: format!("confirmed {}", c.id),
+                chosen: None,
+                confirmed: Some(confirmed),
+                settles: Settles::New,
             })
             .await;
-        let (told, said) = match (kind, c.reads) {
-            ("done", true) => (
-                "Your owner allowed {}.{} at the service. Make the call again.",
-                "Allowed.",
-            ),
-            ("done", false) => (
+        // The table has no word for unknown or for "connect first": as
+        // found (ADR 0107, left as found).
+        let how = match ran.ending {
+            Ending::Done | Ending::Waiting => Repeat::Done,
+            Ending::Refused => Repeat::Refused,
+            Ending::Failed | Ending::Unknown => Repeat::Failed,
+        };
+        let cid = c.id.clone();
+        let _ = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { ended(&rows, &cid, how).await })
+            })
+            .await;
+        let (told, said) = match how {
+            Repeat::Done => (
                 "Your owner confirmed {}.{} at the service, and it was done.",
                 "Allowed, and done.",
             ),
-            _ => (
+            Repeat::Refused | Repeat::Failed => (
                 "Your owner confirmed {}.{} at the service, but it could not be done.",
                 "Allowed, but it could not be done.",
             ),

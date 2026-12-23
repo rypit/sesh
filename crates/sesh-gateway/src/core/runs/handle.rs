@@ -102,10 +102,11 @@ impl Cx<'_> {
         let Some(ask) = crate::core::asks::get(&self.rows, &on).await? else {
             return Ok(Waits::Settled);
         };
-        Ok(match ask.state.as_str() {
-            "pending" if ask.expires_at > self.now => Waits::Pending,
-            "running" | "done" => Waits::Answered,
-            _ => Waits::Settled,
+        use crate::core::asks::Stands;
+        Ok(match ask.stands(self.now) {
+            Stands::Waiting => Waits::Pending,
+            Stands::Running | Stands::Ended(_) => Waits::Answered,
+            Stands::Denied | Stands::Expired => Waits::Settled,
         })
     }
 
@@ -128,25 +129,10 @@ impl Cx<'_> {
                 &[&id, &f, &self.now],
             )
             .await?;
-        let asks = self
-            .rows
-            .query(
-                "SELECT a.id FROM asks a JOIN runs r ON r.id = a.run \
-                 WHERE r.source = $1 AND r.feature = $2 \
-                 AND a.state = 'pending'",
-                &[&id, &f],
-            )
-            .await?;
-        for a in asks {
-            let ask: String = a.get("id");
-            crate::core::asks::close(
-                &self.rows,
-                &ask,
-                "denied",
-                Some("what it was for was cancelled"),
-                self.now,
-            )
-            .await?;
+        let asks = crate::core::asks::waiting_of_source(&self.rows, id, f).await?;
+        for ask in asks {
+            crate::core::asks::deny(&self.rows, &ask, "what it was for was cancelled", self.now)
+                .await?;
         }
         Ok(n)
     }

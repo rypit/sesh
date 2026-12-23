@@ -26,8 +26,6 @@ use super::kernel::Kernel;
 use super::seams::converter::{Ask as ConvertAsk, Converter, Down, Reading};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// One of a person's own stored files, as the chat app keeps it: its id
 /// there (a UUID), its name, type and size. The name is the person's:
@@ -200,19 +198,14 @@ pub struct Files<'a> {
     actor: &'a Actor,
     rows: Rows<'a>,
     now: i64,
-    added: Arc<AtomicBool>,
+    /// The transaction this handle is in, for the context of the feature
+    /// that keeps a file's bytes.
+    within: super::cx::Within<'a>,
 }
 
 impl<'a> Files<'a> {
-    pub(in crate::core) fn new(
-        k: &'a Kernel,
-        f: &'static Feature,
-        owner: &'a Owner,
-        actor: &'a Actor,
-        rows: Rows<'a>,
-        now: i64,
-        added: Arc<AtomicBool>,
-    ) -> Self {
+    pub(in crate::core) fn new(f: &'static Feature, within: super::cx::Within<'a>) -> Self {
+        let (k, owner, actor, rows, now) = within.parts();
         Files {
             k,
             f,
@@ -220,7 +213,7 @@ impl<'a> Files<'a> {
             actor,
             rows,
             now,
-            added,
+            within,
         }
     }
 
@@ -330,15 +323,7 @@ impl<'a> Files<'a> {
             .find(|f| f.id == feature)
             .ok_or(Refusal::NotFound)?;
         let files = source.keeps.files.ok_or(Refusal::NotFound)?;
-        let mut cx = Cx::new(
-            self.k,
-            source,
-            self.owner,
-            self.actor,
-            self.rows,
-            self.now,
-            self.added.clone(),
-        );
+        let mut cx = self.within.cx(source);
         files.bytes(&mut cx, &key).await
     }
 }

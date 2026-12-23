@@ -51,8 +51,6 @@ use super::declare::{Feature, Words};
 use super::runs::Stands;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// Saved work to begin by its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,15 +148,7 @@ impl RunsOf<'_, '_> {
         let actor = Actor::Core {
             owner: cx.owner.clone(),
         };
-        let mut theirs = Cx::new(
-            cx.kernel(),
-            f,
-            cx.owner,
-            &actor,
-            cx.rows,
-            cx.now,
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut theirs = cx.within().cx_as(f, &actor);
         works.unfinished(&mut theirs, id).await
     }
 
@@ -203,15 +193,7 @@ impl RunsOf<'_, '_> {
         let actor = Actor::Core {
             owner: cx.owner.clone(),
         };
-        let mut theirs = Cx::new(
-            cx.kernel(),
-            f,
-            cx.owner,
-            &actor,
-            cx.rows,
-            cx.now,
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut theirs = cx.within().cx_as(f, &actor);
         works.known(&mut theirs, name).await
     }
 
@@ -231,15 +213,7 @@ impl RunsOf<'_, '_> {
         let actor = Actor::Core {
             owner: cx.owner.clone(),
         };
-        let mut theirs = Cx::new(
-            k,
-            f,
-            cx.owner,
-            &actor,
-            cx.rows,
-            cx.now,
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut theirs = cx.within().cx_as(f, &actor);
         works.begin(&mut theirs, b).await
     }
 }
@@ -544,8 +518,7 @@ mod tests {
     //! that each answer holds only the asking feature's own runs.
 
     use super::*;
-    use crate::core::cx::Owner;
-    use crate::core::data::Scope;
+    use crate::core::cx::{Open, Owner};
     use crate::core::declare::{Background, Runs, Script, Sittings, Takes};
     use crate::core::testing::probe::{PROBE, PROBE_WORK, WORK};
     use crate::core::testing::world::{A1, B1, START, World, world};
@@ -605,11 +578,11 @@ mod tests {
 
     /// A `Cx` of `f` for ana as the core, in run `run` if given, handed
     /// to `ask`; what it wrote is committed.
-    async fn asking<T>(
+    async fn asking<T: Send + 'static>(
         w: &World,
         f: &'static Feature,
         run: Option<i64>,
-        ask: impl for<'a, 'c> FnOnce(&'a Cx<'c>) -> BoxFuture<'a, T>,
+        ask: impl for<'a, 'c> FnOnce(&'a Cx<'c>) -> BoxFuture<'a, T> + Send,
     ) -> T {
         let k = &w.kernel;
         let owner = Owner("ana".into());
@@ -617,32 +590,18 @@ mod tests {
             Some(n) => Some(k.run_by_id(&owner, RunId(n)).await.unwrap().unwrap()),
             None => None,
         };
-        let mut conn = k.pool.conn().await.unwrap();
-        let tx = conn
-            .begin(Scope::owner(owner.as_str()).unwrap())
-            .await
-            .unwrap();
         let actor = Actor::Core {
             owner: owner.clone(),
         };
-        let out = {
-            let cx = Cx::new(
-                k,
-                f,
-                &owner,
-                &actor,
-                tx.rows(),
-                k.now(),
-                Arc::new(AtomicBool::new(false)),
-            );
-            let cx = match &run {
-                Some(r) => cx.in_run(r),
-                None => cx,
-            };
-            ask(&cx).await
-        };
-        tx.commit().await.unwrap();
-        out
+        k.with_cx(
+            Open::kept(f, &owner, &actor).in_run(run.as_ref()),
+            move |cx| {
+                let asked = ask(cx);
+                Box::pin(async move { Ok(asked.await) })
+            },
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the context was lost"))
     }
 
     /// A call the gate kept for `run`, and a change in its record.

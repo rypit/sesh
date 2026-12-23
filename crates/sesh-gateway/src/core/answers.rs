@@ -205,7 +205,7 @@ impl Kernel {
             let mut e = Entry::new(Who::Person, Logged::Refused);
             e.owner = Some(by.0.clone());
             e.reason = Some("an answer in the chat had a lapsed or unknown code".into());
-            let _ = self.audit.write(&e).await;
+            self.audit.note(&e).await;
             return Some(Err(Refused {
                 status: 410,
                 message: LAPSED.into(),
@@ -223,7 +223,7 @@ impl Kernel {
         };
         let r = self.answer_choosing(&ask, by, answer, &sent).await;
         Some(match r {
-            Ok(Answered::Ran("done")) => Ok(InChat {
+            Ok(Answered::Ran(how)) if how == super::asks::Ending::Done.as_str() => Ok(InChat {
                 said: "Approved, and done.",
                 card: None,
             }),

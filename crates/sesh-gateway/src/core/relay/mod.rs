@@ -495,7 +495,7 @@ impl Kernel {
         e.action = Some("relay".into());
         e.reason = Some(reason.to_string());
         e.args = args;
-        let _ = self.audit.write(&e).await;
+        self.audit.note(&e).await;
     }
 
     /// Every person in the users file.

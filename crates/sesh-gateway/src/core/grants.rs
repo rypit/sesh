@@ -216,19 +216,32 @@ impl Kernel {
                 Ok(t.access)
             }
             Err(Failed::Gone) => {
-                // The person took it back, or it lapsed: forgotten here.
-                self.seams
-                    .secrets
-                    .delete(&refresh_at)
-                    .await
-                    .map_err(|_| down())?;
-                lock(&self.grants.access).remove(&key);
-                let mut e = Entry::new(Who::Core, Logged::Allowed);
+                // The person took it back, or it lapsed: forgotten here,
+                // and not without its row first (ADR 0107 d4). Left in
+                // place, the next call finds it gone again.
+                let mut e = Entry::new(Who::Core, Logged::Attempted);
                 e.owner = Some(owner.0.clone());
                 e.feature = Some(f.id.into());
                 e.action = Some("connect".into());
-                e.reason = Some("grant: gone at the authority; forgotten".into());
-                let _ = self.audit.write(&e).await;
+                e.reason = Some("grant: gone at the authority".into());
+                self.audit
+                    .step(e, self.seams.secrets.delete(&refresh_at), |gone| {
+                        if gone.is_ok() {
+                            (
+                                Logged::Allowed,
+                                Some("grant: gone at the authority; forgotten".into()),
+                            )
+                        } else {
+                            (
+                                Logged::Failed,
+                                Some("grant: gone at the authority; not forgotten".into()),
+                            )
+                        }
+                    })
+                    .await
+                    .map_err(|_| Refusal::Unavailable(AUDIT_DOWN))?
+                    .map_err(|_| down())?;
+                lock(&self.grants.access).remove(&key);
                 Err(Refusal::NeedGrant)
             }
             Err(Failed::Down) => Err(Refusal::Outside(Words::fill(UNREACHED, service()))),
@@ -391,7 +404,7 @@ impl Kernel {
             e.feature = Some(consent.feature.into());
             e.action = Some("connect".into());
             e.reason = Some("grant: answered in another browser".into());
-            let _ = self.audit.write(&e).await;
+            self.audit.note(&e).await;
             return Back::Not(ELSEWHERE);
         }
         let owner = consent.owner.clone();
@@ -409,22 +422,28 @@ impl Kernel {
         e.feature = Some(f.id.into());
         e.action = Some("connect".into());
         e.reason = Some("grant: the authority answered".into());
-        if self.audit.write(&e).await.is_err() {
+        // Its attempt, the answer taken, its outcome: nothing is saved
+        // without the first (ADR 0107 d4).
+        let stored = self
+            .audit
+            .step(
+                e,
+                self.grant_take(f, c, g, &consent, code, error),
+                |stored| match stored {
+                    Ok(()) => (Logged::Allowed, Some("grant: connected".into())),
+                    Err(why) => (
+                        Logged::Refused,
+                        Some(format!("grant: not connected: {}", why.0)),
+                    ),
+                },
+            )
+            .await;
+        let Ok(stored) = stored else {
             return Back::Not(Words::new(
                 "The audit log is unavailable; nothing was saved.",
             ));
-        }
-        let stored = self.grant_take(f, c, g, &consent, code, error).await;
-        e.outcome = match stored {
-            Ok(()) => Logged::Allowed,
-            Err(_) => Logged::Refused,
         };
-        e.reason = Some(match &stored {
-            Ok(()) => "grant: connected".into(),
-            Err(why) => format!("grant: not connected: {}", why.0),
-        });
         let stored = stored.map_err(|why| why.1);
-        let _ = self.audit.write(&e).await;
         let said = |template| Words::fill(template, vec![Slot::Words(g.service.clone())]);
         match stored {
             Ok(()) => {
@@ -615,18 +634,16 @@ impl Kernel {
             e.action = Some("connect".into());
             e.reason = Some("grant: forget, with the client".into());
             self.audit
-                .write(&e)
+                .step(e, self.grant_forget(other, owner), |done| {
+                    let how = if done.is_ok() {
+                        Logged::Allowed
+                    } else {
+                        Logged::Failed
+                    };
+                    (how, Some("grant: forget, with the client: done".into()))
+                })
                 .await
-                .map_err(|_| Refusal::Unavailable(AUDIT_DOWN))?;
-            let done = self.grant_forget(other, owner).await;
-            e.outcome = if done.is_ok() {
-                Logged::Allowed
-            } else {
-                Logged::Failed
-            };
-            e.reason = Some("grant: forget, with the client: done".into());
-            let _ = self.audit.write(&e).await;
-            done?;
+                .map_err(|_| Refusal::Unavailable(AUDIT_DOWN))??;
         }
         self.grant_forget(f, owner).await?;
         self.seams

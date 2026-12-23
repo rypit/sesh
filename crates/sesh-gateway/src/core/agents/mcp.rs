@@ -237,11 +237,7 @@ impl Surface {
         };
         out.as_ref()?;
         for d in k.deliveries(&run.owner, run.id).await {
-            if d.kind == DeliveryKind::Ask
-                && k.ask_state(&run.owner, &d.key)
-                    .await
-                    .is_some_and(|s| s != "pending")
-            {
+            if d.kind == DeliveryKind::Ask && k.ask_waits(&run.owner, &d.key).await == Some(false) {
                 courtesy.settled(&d.key);
             }
         }
@@ -491,20 +487,22 @@ impl Surface {
 }
 
 impl crate::core::kernel::Kernel {
-    /// An ask's state, for its owner.
-    pub(in crate::core) async fn ask_state(
+    /// Whether `owner`'s ask `id` still waits on the person; `None` if it
+    /// can't be read or is gone.
+    pub(in crate::core) async fn ask_waits(
         &self,
         owner: &crate::core::cx::Owner,
         id: &str,
-    ) -> Option<String> {
+    ) -> Option<bool> {
         let id = id.to_string();
+        let now = self.now();
         self.in_tx(owner, |rows| {
             Box::pin(async move { crate::core::asks::get(&rows, &id).await })
         })
         .await
         .ok()
         .flatten()
-        .map(|a| a.state)
+        .map(|a| a.stands(now) == crate::core::asks::Stands::Waiting)
     }
 }
 

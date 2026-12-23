@@ -178,6 +178,27 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     }
     assert!(l.w.store.all().is_empty(), "nothing stored yet");
     let sent = json!({"client_id": "cid-1", "client_secret": "cs-secret-1"});
+    // Without its audit row a client is not saved (specs/112 FR-019).
+    l.w.db
+        .admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+    assert_eq!(
+        l.w.press(&c, "save", sent.clone())
+            .await
+            .unwrap_err()
+            .status,
+        503
+    );
+    assert!(l.w.store.all().is_empty(), "nothing stored without its row");
+    l.w.db
+        .admin(&format!(
+            "GRANT INSERT ON audit TO {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
     let Pressed::Said(said) = l.w.press(&c, "save", sent.clone()).await.unwrap() else {
         panic!("words")
     };
@@ -422,6 +443,62 @@ async fn one_refresh_serves_calls_at_once_and_a_rotated_token_replaces_the_old()
     fn l_token() -> String {
         Linked::keys("ana").1
     }
+}
+
+#[tokio::test]
+async fn a_grant_gone_at_its_authority_is_forgotten_only_with_its_audit_rows() {
+    // specs/112 FR-019 (ADR 0107 d4): forgetting a grant changes what the
+    // person has connected, so it has its attempt row first and is not
+    // forgotten without it.
+    use crate::core::cx::Refusal;
+    let l = linked().await;
+    l.connect("ana", "rt-dead");
+    let (_, token_at) = Linked::keys("ana");
+    let ana = Owner("ana".into());
+    l.w.db
+        .admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+    let e = l.w.kernel.grant_token(&LINKED, &ana).await.unwrap_err();
+    assert!(matches!(e, Refusal::Unavailable(_)), "{e:?}");
+    assert!(l.stored(&token_at).is_some(), "kept without its row");
+    l.w.db
+        .admin(&format!(
+            "GRANT INSERT ON audit TO {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+    let e = l.w.kernel.grant_token(&LINKED, &ana).await.unwrap_err();
+    assert!(matches!(e, Refusal::NeedGrant), "{e:?}");
+    assert!(l.stored(&token_at).is_none());
+    let rows: Vec<(String, String)> =
+        l.w.db
+            .audit_rows()
+            .await
+            .iter()
+            .filter(|r| r["action"] == "connect")
+            .map(|r| {
+                (
+                    r["outcome"].as_str().unwrap_or("").to_string(),
+                    r["reason"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "attempted".to_string(),
+                "grant: gone at the authority".to_string()
+            ),
+            (
+                "allowed".to_string(),
+                "grant: gone at the authority; forgotten".to_string()
+            ),
+        ]
+    );
 }
 
 #[tokio::test]

@@ -680,6 +680,50 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
 }
 
 #[tokio::test]
+async fn a_late_asks_card_says_expired_and_takes_no_press_before_any_sweep() {
+    // specs/112 FR-002 (ADR 0107 d1): the card and its press read where
+    // the ask stands from the ask module, so a late ask nobody has
+    // marked yet is expired on both.
+    let w = world(REG, |_| {}).await;
+    let base = serve(&w, &[], None).await;
+    let (id, _) = ask_card(&w, "one tin").await;
+    // A grant that outlasts the ask, as one issued just before its time.
+    let link = w
+        .kernel
+        .grant_card(&ana(), CORE, ASK, Some(&id), None, 3600, false)
+        .await
+        .unwrap();
+    w.clock.set(START + 901);
+    let marked = || async {
+        w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{id}'"))
+            .await[0]
+            .get::<_, String>("state")
+    };
+    assert_eq!(marked().await, "pending", "no sweep ran");
+    let (s, b) = post(
+        &format!("{base}{}/state", link.path),
+        json!({"secret": link.secret}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let html = b["html"].as_str().unwrap();
+    assert!(html.contains("This request expired unanswered."), "{html}");
+    assert!(!html.contains("data-act="), "no button: {html}");
+    for action in ["yes", "no"] {
+        let (s, b) = post(
+            &format!("{base}{}/act", link.path),
+            json!({"secret": link.secret, "action": action}),
+        )
+        .await;
+        assert_eq!(
+            (s, b["message"].as_str()),
+            (410, Some("This request has expired.")),
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere() {
     // L-SEC-014, L-SEC-038, L-SEC-039, L-SEC-040, L-CRD-037 (the core's
     // half), L-CRD-038, L-CRD-039, L-CRD-041, L-RUN-035 (a credential
@@ -830,6 +874,14 @@ async fn declining_a_login_card_is_audited_first_and_stores_nothing() {
         .await;
     let (s, _) = post(&act, json!({"secret": link.secret, "action": "decline"})).await;
     assert_eq!(s, 503);
+    // Nor is a login saved without its row (specs/112 FR-019).
+    let (s, _) = post(
+        &act,
+        json!({"secret": link.secret, "action": "save", "password": "p"}),
+    )
+    .await;
+    assert_eq!(s, 503);
+    assert!(w.store.all().is_empty());
     w.db.admin(&format!("GRANT INSERT ON audit TO {ROLE}"))
         .await;
     let (s, b) = post(&act, json!({"secret": link.secret, "action": "decline"})).await;

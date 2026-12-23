@@ -381,18 +381,6 @@ impl Kernel {
             e.reason = Some(reason.into());
             e
         };
-        if self
-            .audit
-            .write(&entry(Logged::Attempted, "attempt"))
-            .await
-            .is_err()
-        {
-            return Err(Refused {
-                status: 503,
-                message: "the audit log is unavailable; nothing was changed".into(),
-            });
-        }
-        let r = self.install_rotate(f, rotate, value).await;
         let said = |why: &super::cx::Refusal| match why {
             super::cx::Refusal::Invalid(w)
             | super::cx::Refusal::Conflict(w)
@@ -403,16 +391,23 @@ impl Kernel {
             super::cx::Refusal::Confirm(_) => "the service asks the person".to_string(),
             super::cx::Refusal::Data(_) => "the database failed".to_string(),
         };
-        let reason = match &r {
-            Ok(()) => "rotated".to_string(),
-            Err(why) => format!("not rotated: {}", said(why)),
-        };
-        let outcome = if r.is_ok() {
-            Logged::Allowed
-        } else {
-            Logged::Failed
-        };
-        let _ = self.audit.write(&entry(outcome, &reason)).await;
+        // Its attempt, the rotation, its outcome: not rotated without the
+        // first (ADR 0107 d4).
+        let r = self
+            .audit
+            .step(
+                entry(Logged::Attempted, "attempt"),
+                self.install_rotate(f, rotate, value),
+                |r| match r {
+                    Ok(()) => (Logged::Allowed, Some("rotated".to_string())),
+                    Err(why) => (Logged::Failed, Some(format!("not rotated: {}", said(why)))),
+                },
+            )
+            .await
+            .map_err(|_| Refused {
+                status: 503,
+                message: "the audit log is unavailable; nothing was changed".into(),
+            })?;
         r.map_err(|why| Refused {
             status: 502,
             message: format!("{}; nothing was changed", said(&why)),
@@ -918,18 +913,7 @@ async fn test_asks(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
     let ids = a
         .kernel
         .in_tx(&owner, |rows| {
-            Box::pin(async move {
-                let r = rows
-                    .query(
-                        "SELECT id FROM asks WHERE state = 'pending' AND expires_at > $1 \
-                         ORDER BY seq",
-                        &[&now],
-                    )
-                    .await?;
-                Ok(r.iter()
-                    .map(|r| r.get::<_, String>("id"))
-                    .collect::<Vec<_>>())
-            })
+            Box::pin(async move { crate::core::asks::waiting_now(&rows, now).await })
         })
         .await;
     let Ok(ids) = ids else {

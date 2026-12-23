@@ -496,39 +496,44 @@ impl Kernel {
         e.feature = Some(f.id.into());
         e.action = Some("connect".into());
         e.reason = Some(format!("connect card: {verb}"));
-        if self.audit.write(&e).await.is_err() {
-            return Err(refused(
-                503,
-                "The audit log is unavailable; nothing was done.",
-            ));
-        }
-        let done = match (verb, client) {
-            // The page opens in the person's browser, beside the card.
-            ("make" | "clients" | "turn_on", _) => page.map(Acted::Out).ok_or(Refusal::NotFound),
-            ("save", Some((id, secret))) => self
-                .grant_save_client(f, &o.owner, id, secret)
-                .await
-                .map(|()| Acted::Said("Saved.".into())),
-            ("connect", _) => self
-                .grant_begin(f, &o.owner, o.agent.as_deref())
-                .await
-                .map(Acted::Leave),
-            ("forget", _) => self
-                .grant_forget_client(f, &o.owner)
-                .await
-                .map(|()| Acted::Said("Forgotten.".into())),
-            _ => self
-                .grant_forget(f, &o.owner)
-                .await
-                .map(|()| Acted::Said("Disconnected.".into())),
+        let act = async {
+            match (verb, client) {
+                // The page opens in the person's browser, beside the card.
+                ("make" | "clients" | "turn_on", _) => {
+                    page.map(Acted::Out).ok_or(Refusal::NotFound)
+                }
+                ("save", Some((id, secret))) => self
+                    .grant_save_client(f, &o.owner, id, secret)
+                    .await
+                    .map(|()| Acted::Said("Saved.".into())),
+                ("connect", _) => self
+                    .grant_begin(f, &o.owner, o.agent.as_deref())
+                    .await
+                    .map(Acted::Leave),
+                ("forget", _) => self
+                    .grant_forget_client(f, &o.owner)
+                    .await
+                    .map(|()| Acted::Said("Forgotten.".into())),
+                _ => self
+                    .grant_forget(f, &o.owner)
+                    .await
+                    .map(|()| Acted::Said("Disconnected.".into())),
+            }
         };
-        e.outcome = if done.is_ok() {
-            Logged::Allowed
-        } else {
-            Logged::Failed
-        };
-        e.reason = Some(format!("connect card: {verb} done"));
-        let _ = self.audit.write(&e).await;
+        // Its attempt, the press, its outcome: nothing is done without
+        // the first (ADR 0107 d4).
+        let done = self
+            .audit
+            .step(e, act, |done| {
+                let how = if done.is_ok() {
+                    Logged::Allowed
+                } else {
+                    Logged::Failed
+                };
+                (how, Some(format!("connect card: {verb} done")))
+            })
+            .await
+            .map_err(|_| refused(503, "The audit log is unavailable; nothing was done."))?;
         done.map_err(why)
     }
 }

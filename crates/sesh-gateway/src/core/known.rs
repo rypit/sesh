@@ -13,13 +13,10 @@
 //!   connected it, the service is down), the answer is `None`, and the
 //!   asker shows what it would without it.
 
-use super::cx::{Actor, AgentId, Cx, Owner, Refusal};
-use super::data::Scope;
+use super::cx::{Actor, AgentId, Cx, Open, Owner, Refusal};
 use super::declare::Feature;
 use super::kernel::Kernel;
 use futures_util::future::BoxFuture;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// The most addresses one question holds; the rest go unasked.
 pub const KNOWN_MAX: usize = 8;
@@ -56,18 +53,16 @@ impl Kernel {
             .copied()
             .filter(|f| granted.features.iter().any(|g| g == f.id))
             .find_map(|f| f.keeps.knows.map(|k| (f, k)))?;
-        let mut conn = self.pool.conn().await.ok()?;
-        let tx = conn.begin(Scope::owner(owner.as_str()).ok()?).await.ok()?;
         let actor = Actor::Core {
             owner: owner.clone(),
         };
-        let added = Arc::new(AtomicBool::new(false));
-        let r = {
-            let mut cx = Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added);
-            knows.known(&mut cx, addresses).await
-        };
+        let asked = addresses.to_vec();
         // It only reads: nothing it did is kept.
-        let _ = tx.rollback().await;
+        let r = self
+            .with_cx(Open::read(f, owner, &actor), move |cx| {
+                Box::pin(async move { knows.known(cx, &asked).await })
+            })
+            .await;
         r.ok().filter(|v| v.len() == addresses.len())
     }
 }

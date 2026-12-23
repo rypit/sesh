@@ -103,7 +103,8 @@ impl Kernel {
         e.args = json!({"version": purpose.version, "bytes_in": bytes, "images": images,
             "out": out, "ms": started.elapsed().as_millis() as u64});
         e.reason = reason;
-        let _ = self.audit.write(&e).await;
+        // A record of a call already made: it never stops the answer.
+        self.audit.note(&e).await;
         result
     }
 

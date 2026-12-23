@@ -742,6 +742,52 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     drop(view);
 }
 
+#[tokio::test]
+async fn a_takeover_is_not_made_without_its_audit_row_and_a_hand_back_always_is() {
+    // specs/112 FR-019 (ADR 0107 d4, d5): taking over changes who drives,
+    // so it has its row first; handing back is never refused, and a lost
+    // row is counted.
+    let w = bench().await;
+    let base = serve(&w).await;
+    let link = live_link(&w).await;
+    let control = control_link(&base, &link).await;
+    let mut win = socket(&base, &control, &control.secret, false).await;
+    state_is(&mut win, "agent").await;
+    let take = || Ws::Text(json!({"type": "take"}).to_string().into());
+    let audit = |verb: &'static str| {
+        let w = &w;
+        async move {
+            w.db.admin(&format!(
+                "{verb} INSERT ON audit {} {}",
+                if verb == "REVOKE" { "FROM" } else { "TO" },
+                crate::core::testing::ROLE
+            ))
+            .await;
+        }
+    };
+    audit("REVOKE").await;
+    win.send(take()).await.unwrap();
+    assert_eq!(
+        next_mark(&mut win).await,
+        json!({"type": "error", "error": "The audit log is unavailable; you have not taken over."})
+    );
+    state_is(&mut win, "agent").await;
+    assert!(w.kernel.live.now("bench", A1).is_none(), "not taken over");
+    // With its row, it is.
+    audit("GRANT").await;
+    win.send(take()).await.unwrap();
+    state_is(&mut win, "you").await;
+    // Handing back with the log down: handed back, the row counted lost.
+    audit("REVOKE").await;
+    let lost = w.kernel.audit.lost();
+    win.send(Ws::Text(json!({"type": "give"}).to_string().into()))
+        .await
+        .unwrap();
+    state_is(&mut win, "agent").await;
+    assert!(w.kernel.live.now("bench", A1).is_none());
+    assert!(w.kernel.audit.lost() > lost, "the lost row is counted");
+}
+
 #[test]
 fn only_known_keys_pass_and_text_is_bounded_and_plain() {
     // L-OTH-016 (the live view's half): a fixed set of special keys;

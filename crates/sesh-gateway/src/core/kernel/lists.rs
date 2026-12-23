@@ -130,20 +130,18 @@ impl Kernel {
     /// `None` when it can't be read.
     async fn row_now(&self, run: &Run, row: &ListRow) -> Option<Value> {
         let (f, before) = self.before_of(&row.feature, &row.action)?;
-        let mut conn = self.pool.conn().await.ok()?;
-        let tx = conn.begin(scope(&run.owner).ok()?).await.ok()?;
         let actor = Actor::Agent {
             agent: run.agent.clone(),
             run: run.id,
         };
-        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let r = {
-            let cx = Cx::new(self, f, &run.owner, &actor, tx.rows(), self.now(), added);
-            let mut cx = cx.in_run(run);
-            before(&mut cx, row.args.clone().unwrap_or(Value::Null)).await
-        };
-        let _ = tx.rollback().await;
-        r.ok().map(|n| kept(&n))
+        let args = row.args.clone().unwrap_or(Value::Null);
+        self.with_cx(
+            Open::read(f, &run.owner, &actor).in_run(Some(run)),
+            move |cx| before(cx, args),
+        )
+        .await
+        .ok()
+        .map(|n| kept(&n))
     }
 
     /// The action's feature and its listing's reader.
@@ -208,7 +206,7 @@ impl Kernel {
         if self.audit.write(&e).await.is_err() {
             return;
         }
-        let ask = Ask {
+        let ask = Ask::new(asks::New {
             id: ask_id.clone(),
             owner: run.owner.0.clone(),
             agent: run.agent.0.clone(),
@@ -218,16 +216,8 @@ impl Kernel {
             identity: lists::identity(&ask_id),
             created_at: now,
             expires_at: now + self.settings.list_ttl_secs,
-            state: "pending".into(),
-            reason: None,
-            decided_at: None,
-            args: Some(list_args(open.len())),
-            outcome: None,
-            result: None,
-            hold_until: None,
-            delivered_at: None,
-            chosen: None,
-        };
+            args: list_args(open.len()),
+        });
         let waiting = runs::Entry {
             run: run.id,
             at: now,
@@ -270,14 +260,7 @@ impl Kernel {
             let _ = self
                 .in_tx(&run.owner, |rows| {
                     Box::pin(async move {
-                        asks::close(
-                            &rows,
-                            &close_id,
-                            "denied",
-                            Some("approval channel unavailable"),
-                            now,
-                        )
-                        .await
+                        asks::deny(&rows, &close_id, "approval channel unavailable", now).await
                     })
                 })
                 .await;
@@ -320,7 +303,7 @@ impl Kernel {
     /// model. A row whose "before" is not what the person saw is skipped.
     /// The list's entry in the sitting's record is settled `done` when
     /// at least one row was made.
-    pub(super) async fn make_list(&self, ask: &Ask, sent: &Value) -> (&'static str, Option<Value>) {
+    pub(super) async fn make_list(&self, ask: &Ask, sent: &Value) -> (Ending, Option<Value>) {
         let owner = Owner(ask.owner.clone());
         let read = ask.id.clone();
         let rows = self
@@ -336,23 +319,41 @@ impl Kernel {
         let ticked = Self::ticked(&rows, sent);
         let mut tally = Tally::default();
         let mut confirms = false;
-        for row in rows.iter().filter(|r| r.state == "listed") {
+        for row in rows.iter().filter(|r| r.state == lists::State::Listed) {
             let state = if !ticked.contains(&row.place) {
                 tally.unticked += 1;
-                "unticked"
+                lists::State::Unticked
             } else if row.before.is_some() && self.changed(run.as_ref(), row).await {
                 tally.skipped += 1;
-                "skipped"
+                lists::State::Skipped
             } else {
-                match self.make_row(ask, row).await {
-                    Some(c) => {
-                        confirms |= c;
+                let ran = self
+                    .stored(Stored {
+                        owner: &ask.owner,
+                        agent: &ask.agent,
+                        run: ask.run,
+                        feature: &row.feature,
+                        action: &row.action,
+                        args: row.args.clone().unwrap_or(Value::Null),
+                        // Audited as the change it is, under the list's ask.
+                        call: &ask.id,
+                        note: format!("approved {} row {}", ask.id, row.place),
+                        chosen: Some(super::super::cx::Chosen(json!({}))),
+                        confirmed: None,
+                        settles: Settles::Nothing,
+                    })
+                    .await;
+                match ran.ending {
+                    // Answered "connect first" counts as made, as found
+                    // (ADR 0107, left as found).
+                    Ending::Done | Ending::Waiting => {
+                        confirms |= ran.confirms;
                         tally.made += 1;
-                        "made"
+                        lists::State::Made
                     }
-                    None => {
+                    Ending::Refused | Ending::Failed | Ending::Unknown => {
                         tally.failed += 1;
-                        "failed"
+                        lists::State::Failed
                     }
                 }
             };
@@ -363,13 +364,18 @@ impl Kernel {
                 })
                 .await;
         }
-        let outcome = if tally.made > 0 { "done" } else { "refused" };
+        let outcome = if tally.made > 0 {
+            Ending::Done
+        } else {
+            Ending::Refused
+        };
         let line = tally.line();
         let (id, summary) = (ask.id.clone(), line.clone());
         let _ = self
             .in_tx(&owner, |r| {
                 Box::pin(async move {
-                    runs::settle_ask(&r, &id, outcome, confirms, Some(&summary), None).await
+                    runs::settle_ask(&r, &id, outcome.as_str(), confirms, Some(&summary), None)
+                        .await
                 })
             })
             .await;
@@ -391,69 +397,5 @@ impl Kernel {
             Some(r) => self.row_now(r, row).await != row.before,
             None => true,
         }
-    }
-
-    /// Makes one row as the agent that listed it: its arguments and its
-    /// change's own check again, then its handler; audited as the change
-    /// it is, under the list's ask. Whether it was made, and whether its
-    /// change confirms.
-    async fn make_row(&self, ask: &Ask, row: &ListRow) -> Option<bool> {
-        let actor = Actor::Agent {
-            agent: AgentId(ask.agent.clone()),
-            run: RunId(ask.run),
-        };
-        let args = row.args.clone().unwrap_or(Value::Null);
-        let mut entry = Entry::new(who_of(&actor), Logged::Refused);
-        entry.run = Some(ask.run);
-        entry.owner = Some(ask.owner.clone());
-        entry.feature = Some(row.feature.clone());
-        entry.action = Some(row.action.clone());
-        entry.args = summarize(&args);
-        entry.call = Some(ask.id.clone());
-        let checked = async {
-            let d = self.derive(&actor)?;
-            if d.owner.0 != ask.owner {
-                return Err(stop_same(403, "the agent's owner changed"));
-            }
-            let (f, a) = self.find(&actor, &d, &row.feature, &row.action)?;
-            let Does::Change(change) = &a.does else {
-                return Err(stop_same(404, "no such action"));
-            };
-            check_args(a, &args)?;
-            if let Some(check) = change.check {
-                self.check(&actor, &d.owner, f, check, &args, None).await?;
-            }
-            Ok((d.owner, f, a, change.confirms))
-        }
-        .await;
-        let (owner, f, a, confirms) = match checked {
-            Ok(c) => c,
-            Err(Stop::Audit { reason, .. }) => {
-                entry.reason = Some(format!(
-                    "approved {} row {}, not run: {reason}",
-                    ask.id, row.place
-                ));
-                let _ = self.audit.write(&entry).await;
-                return None;
-            }
-            Err(Stop::Recorded(_)) => return None,
-        };
-        let note = Some(format!("approved {} row {}", ask.id, row.place));
-        self.run(
-            &actor,
-            &owner,
-            f,
-            a,
-            args,
-            Some(ask.id.clone()),
-            note,
-            &mut entry,
-            None,
-            Some(super::super::cx::Chosen(json!({}))),
-            None,
-        )
-        .await
-        .ok()
-        .map(|_| confirms)
     }
 }

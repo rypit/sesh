@@ -1591,6 +1591,49 @@ async fn a_job_that_asks_waits_and_its_follow_up_is_its_next_run() {
 }
 
 #[tokio::test]
+async fn a_job_waiting_on_an_ask_past_its_time_no_longer_waits() {
+    // specs/112 FR-002 (ADR 0107 d1): a job's wait reads where its ask
+    // stands from the ask module.
+    use crate::core::cx::{Actor, Open};
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "g1", A1, "job", "Clear x.", None, true).await;
+    let out = results();
+    s.rt.then(
+        A1,
+        script(
+            &w.kernel,
+            A1,
+            vec![("remove", json!({"text": "x"}))],
+            "asked",
+            &out,
+        ),
+    );
+    s.sched.tick().await;
+    let first = runs(w).await[0].0;
+    let owner = Owner("ana".into());
+    let actor = Actor::Core {
+        owner: owner.clone(),
+    };
+    let waits = || async {
+        w.kernel
+            .with_cx(Open::read(&PROBE, &owner, &actor), move |cx| {
+                Box::pin(async move { cx.waiting(RunId(first)).await })
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(waits().await, Waits::Pending);
+    w.clock.set(START + 901);
+    assert_eq!(
+        count(w, "SELECT count(*) FROM asks WHERE state = 'pending'").await,
+        1,
+        "no sweep ran"
+    );
+    assert_eq!(waits().await, Waits::Settled);
+}
+
+#[tokio::test]
 async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started() {
     // L-RUN-032 (d19's guard for a schedule's stale run)
     let s = s().await;
@@ -1978,6 +2021,193 @@ async fn only_the_ticked_rows_are_made_and_the_job_goes_on() {
 }
 
 #[tokio::test]
+async fn deferred_work_added_anywhere_wakes_the_worker() {
+    // specs/112 FR-012 to FR-014 (ADR 0107 d3): every context is opened
+    // by `Kernel::with_cx`, which wakes the deferred worker after a
+    // commit that added work, and only then. (A run source's context did
+    // not, before: its work waited for the worker's next pass.)
+    use crate::core::cx::{Actor, Open, Refusal};
+    use std::time::Duration;
+    let s = s().await;
+    let w = &s.w;
+    let k = &w.kernel;
+    // Whether the worker was woken since the last look.
+    let woken = || async {
+        tokio::time::timeout(Duration::from_millis(100), k.deferred_added.notified())
+            .await
+            .is_ok()
+    };
+    let waiting = |item: &'static str| async move {
+        count(
+            w,
+            &format!("SELECT count(*) FROM deferred WHERE item = '{item}'"),
+        )
+        .await
+    };
+    woken().await;
+    // An action's context.
+    let chat = k.start_chat(&AgentId(A1.into()), None).await.unwrap();
+    let a1 = w.agent_in("a1", chat.run);
+    k.act(&a1, "probe", "later", json!({"item": "from-action"}))
+        .await
+        .unwrap();
+    assert!(woken().await, "an action's work wakes it");
+    assert_eq!(waiting("from-action").await, 1);
+    // Rolled back: nothing kept, nobody woken.
+    k.act(
+        &a1,
+        "probe",
+        "later",
+        json!({"item": "refused", "fail": true}),
+    )
+    .await
+    .unwrap_err();
+    assert!(!woken().await, "a rollback wakes nobody");
+    assert_eq!(waiting("refused").await, 0);
+    // A hook's context.
+    k.act(&a1, "probe", "add", json!({"text": "defer"}))
+        .await
+        .unwrap();
+    woken().await;
+    k.act(&a1, "probe", "pin", json!({"text": "p"}))
+        .await
+        .unwrap();
+    assert_eq!(waiting("from-hook").await, 1);
+    assert!(woken().await, "a hook's work wakes it");
+    k.end_chat(&chat.owner, chat.run, false).await.unwrap();
+    // A run source's context.
+    due(w, "ana", "later1", A1, "schedule", "Do it.", None, false).await;
+    s.rt.reply(A1, "done");
+    woken().await;
+    s.sched.tick().await;
+    assert_eq!(waiting("from-source").await, 1);
+    assert!(woken().await, "a run source's work wakes it");
+    // A context that only reads keeps nothing and wakes nobody.
+    let owner = Owner("ana".into());
+    let actor = Actor::Core {
+        owner: owner.clone(),
+    };
+    k.with_cx(Open::read(&PROBE, &owner, &actor), |cx| {
+        Box::pin(async move { cx.later.add("mark", "from-a-read").await })
+    })
+    .await
+    .unwrap();
+    assert!(!woken().await);
+    assert_eq!(waiting("from-a-read").await, 0);
+    // A context made within another: woken when the outer one is kept.
+    k.with_cx(Open::kept(&PROBE, &owner, &actor), |cx| {
+        Box::pin(async move {
+            let within = cx.within();
+            let inner = within.cx(&PROBE);
+            inner.later.add("mark", "from-within").await
+        })
+    })
+    .await
+    .unwrap();
+    assert!(woken().await, "the outer commit wakes it");
+    assert_eq!(waiting("from-within").await, 1);
+    // A context whose code is dropped part-way keeps nothing and wakes
+    // nobody.
+    let cut = tokio::time::timeout(
+        Duration::from_millis(100),
+        k.with_cx(Open::kept(&PROBE, &owner, &actor), |cx| {
+            Box::pin(async move {
+                cx.later.add("mark", "from-a-cut").await?;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Ok::<(), Refusal>(())
+            })
+        }),
+    )
+    .await;
+    assert!(cut.is_err(), "cut short");
+    assert!(!woken().await);
+    assert_eq!(waiting("from-a-cut").await, 0);
+}
+
+#[tokio::test]
+async fn a_list_row_is_refused_as_any_stored_call_is() {
+    // specs/112 FR-008 to FR-011 (ADR 0107 d2): the list's half of
+    // `a_stored_call_is_refused_the_same_way_whatever_approved_it`. A
+    // row has no entry of its own: its list counts it failed.
+    type Break = fn(&World);
+    let cases: [(&str, Break, &str); 3] = [
+        (
+            "the agent is gone",
+            |w| w.dir.change(|a, _| a.agents.retain(|x| x.id != A1)),
+            "",
+        ),
+        (
+            "its owner changed",
+            |w| {
+                w.dir.change(|a, _| {
+                    a.agents.iter_mut().find(|x| x.id == A1).unwrap().owner = "ben".into()
+                })
+            },
+            "the agent's owner changed",
+        ),
+        (
+            "its feature was withdrawn",
+            |w| {
+                w.dir.change(|a, _| {
+                    a.agents.iter_mut().find(|x| x.id == A1).unwrap().features = vec![]
+                })
+            },
+            "feature not granted to this agent",
+        ),
+    ];
+    for (name, breaks, why) in cases {
+        let s = s().await;
+        let w = &s.w;
+        seed(w, &["a", "b"]).await;
+        let (first, _) = listed_job(&s, &["a", "b"]).await;
+        let ask = the_ask(w).await;
+        let by = w.channel.owner(&ask);
+        breaks(w);
+        w.kernel
+            .answer_choosing(&ask, &by, Answer::Yes, &json!({"rows": ["1", "2"]}))
+            .await
+            .unwrap();
+        assert_eq!(
+            count(w, "SELECT count(*) FROM probe_items").await,
+            2,
+            "{name}: nothing dropped"
+        );
+        let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
+        assert_eq!(states, ["failed", "failed"], "{name}");
+        for place in [1, 2] {
+            let reason = format!("approved {ask} row {place}, not run: ");
+            let rows =
+                w.db.admin_rows(&format!(
+                    "SELECT reason FROM audit WHERE call_id = '{ask}' AND outcome = 'refused' \
+                     AND reason LIKE '{reason}%'"
+                ))
+                .await;
+            assert_eq!(rows.len(), 1, "{name}: row {place}");
+            assert!(rows[0].get::<_, String>(0).ends_with(why), "{name}");
+        }
+        assert_eq!(
+            count(
+                w,
+                "SELECT count(*) FROM audit WHERE action = 'drop' AND outcome = 'attempted'"
+            )
+            .await,
+            0,
+            "{name}"
+        );
+        // No entry of a row's own: the list's one entry.
+        assert_eq!(
+            count(
+                w,
+                &format!("SELECT count(*) FROM run_entries WHERE run = {first}")
+            )
+            .await,
+            1,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_row_whose_before_changed_is_skipped_and_a_no_makes_nothing() {
     // specs/100 FR-006
     let s = s().await;
@@ -2012,6 +2242,46 @@ async fn a_row_whose_before_changed_is_skipped_and_a_no_makes_nothing() {
     let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
     assert_eq!(states, ["declined"]);
     assert_eq!(record(w, first).await[0].outcome, "denied");
+}
+
+#[tokio::test]
+async fn a_lists_rows_are_closed_by_the_list_module_and_a_strange_word_fails_the_read() {
+    // specs/112 FR-005 (ADR 0107 d1): a list row's state is a fixed set
+    // of the list module's, which closes the rows of a list whose ask
+    // ran out.
+    let s = s().await;
+    let w = &s.w;
+    seed(w, &["x", "y"]).await;
+    listed_job(&s, &["x", "y"]).await;
+    let ask = the_ask(w).await;
+    w.clock.set(START + w.kernel.settings.list_ttl_secs + 1);
+    w.kernel.sweep().await.unwrap();
+    let states: Vec<String> = list_rows(w).await.into_iter().map(|r| r.1).collect();
+    assert_eq!(states, ["expired", "expired"]);
+    assert_eq!(count(w, "SELECT count(*) FROM probe_items").await, 2);
+    let owner = Owner("ana".into());
+    let read = || async {
+        let ask = ask.clone();
+        w.kernel
+            .in_tx(&owner, |rows| {
+                Box::pin(async move { crate::core::lists::of_ask(&rows, &ask).await })
+            })
+            .await
+    };
+    let rows = read().await.unwrap();
+    assert!(
+        rows.iter()
+            .all(|r| r.state == crate::core::lists::State::Expired)
+    );
+    w.db.admin(
+        "ALTER TABLE list_rows DROP CONSTRAINT list_rows_state_check; \
+         UPDATE list_rows SET state = 'paused'",
+    )
+    .await;
+    assert!(
+        read().await.is_err(),
+        "a word outside the set fails the read"
+    );
 }
 
 #[tokio::test]

@@ -783,4 +783,23 @@ async fn the_operator_rotates_minifluxs_admin_password_through_this_seam_only() 
             .rotate_credential(ADMIN, "news", "ADMIN_PASSWORD", pw(new))
             .await;
     assert_eq!(r.unwrap_err().status, 502);
+    // Without its audit row nothing is rotated (specs/112 FR-019).
+    s.w.store.set("NEWS__ADMIN_PASSWORD", new);
+    let before = s.changes().len();
+    s.w.db
+        .admin(&format!(
+            "REVOKE INSERT ON audit FROM {}",
+            crate::core::testing::ROLE
+        ))
+        .await;
+    let e =
+        s.w.kernel
+            .rotate_credential(ADMIN, "news", "ADMIN_PASSWORD", pw(new))
+            .await
+            .unwrap_err();
+    assert_eq!(
+        (e.status, e.message.as_str()),
+        (503, "the audit log is unavailable; nothing was changed")
+    );
+    assert_eq!(s.changes().len(), before);
 }

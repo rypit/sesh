@@ -33,7 +33,7 @@ pub mod model;
 pub mod routes;
 
 use super::audit::{Entry, Outcome as Logged, Who};
-use super::cx::{Actor, AgentId, Cx, Grant, Owner, Refusal};
+use super::cx::{Actor, AgentId, Cx, Grant, Lost, Open, Owner, Refusal};
 use super::data::{self, AgentRef, Scope};
 use super::declare::{Feature, Words};
 use super::effects::{Delivery, DeliveryKind};
@@ -43,8 +43,6 @@ use model::Card;
 use model::icon::Icon;
 use model::render;
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// The id that names the core's own cards in an address. No feature may
 /// take it.
@@ -565,7 +563,7 @@ impl Kernel {
             Err(why) => {
                 e.outcome = Logged::Failed;
                 e.reason = Some("card not drawn".into());
-                let _ = self.audit.write(&e).await;
+                self.audit.note(&e).await;
                 return Err(why);
             }
         };
@@ -601,24 +599,20 @@ impl Kernel {
             status: 503,
             message: "This card is unavailable.".into(),
         };
-        let mut conn = self.pool.conn().await.map_err(|_| unavailable())?;
-        let scope = Scope::owner(o.owner.as_str()).map_err(|_| bad())?;
-        let tx = conn.begin(scope).await.map_err(|_| unavailable())?;
         let actor = Self::person_of(o);
-        let added = Arc::new(AtomicBool::new(false));
-        let r = {
-            let mut cx = Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added)
-                .for_agent(o.agent.as_deref());
-            (c.draw)(&mut cx, o.about.clone()).await
-        };
+        let about = o.about.clone();
         // A draw is a read: nothing it wrote is kept.
-        let _ = tx.rollback().await;
-        r.map_err(|why| match why {
-            Refusal::NotFound => Refused {
+        self.with_cx(
+            Open::read(f, &o.owner, &actor).for_agent(o.agent.as_deref()),
+            move |cx| (c.draw)(cx, about),
+        )
+        .await
+        .map_err(|lost| match lost {
+            Lost::Code(Refusal::NotFound) => Refused {
                 status: 404,
                 message: "That is no longer there.".into(),
             },
-            _ => unavailable(),
+            Lost::Open(_) | Lost::Code(_) | Lost::Commit(_) => unavailable(),
         })
     }
 
