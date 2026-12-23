@@ -1022,6 +1022,35 @@ async fn a_chat_tells_its_agent_what_came_of_an_ask_once_before_what_the_chat_ap
         .position(|b| b.starts_with(NOTICES))
         .unwrap_or_else(|| panic!("no message holds the gateway's notices: {blocks:?}"));
     assert_eq!(blocks[at], told);
+    // Letter for letter what a background run is sent for the same
+    // notices (FR-003, SC-002).
+    use crate::core::cards::model::words::Slot;
+    use crate::core::declare::Words;
+    use crate::core::effects::words::{DENIED, DONE};
+    let name = |f, a| vec![Slot::Words(Words::new(f)), Slot::Words(Words::new(a))];
+    let run = crate::core::runs::scheduler::RunRequest {
+        run: RunId(1),
+        owner: ana.clone(),
+        agent: AgentId(A1.into()),
+        identity: String::new(),
+        words: Words::new("Carry on."),
+        request: String::new(),
+        so_far: String::new(),
+        notices: vec![
+            Words::fill(DENIED, name("probe", "remove")),
+            Words::fill(DONE, name("probe", "send")),
+        ],
+        context: String::new(),
+        tools: None,
+        now: String::new(),
+    };
+    let sent = crate::core::seams::runtime::run_messages(&run);
+    assert!(
+        sent.as_array()
+            .unwrap()
+            .contains(&json!({"role": "system", "content": told})),
+        "{sent}"
+    );
     // After the gateway's other blocks, before anything the chat app sent.
     assert!(blocks[1].starts_with(sesh_core::NOW_PREFIX), "{blocks:?}");
     assert!(

@@ -512,7 +512,8 @@ pub const BUSY: &str = "the agent is busy with a background run";
 pub struct Started {
     pub run: RunId,
     pub owner: Owner,
-    /// News since the agent last heard: for the run's request.
+    /// News since the agent last heard, already marked told: for the
+    /// run's request, where the relay puts it (`effects::notices_block`).
     pub notices: Vec<Words>,
 }
 
