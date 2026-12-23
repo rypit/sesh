@@ -5,13 +5,32 @@ sesh is developed spec-first. Before changing anything:
 1. Read `.specify/memory/constitution.md`. It is binding and overrides
    convenience.
 2. Find the spec under `specs/NNN-*/` (a spec is a numbered change; a
-   feature is a part of the gateway). Work from its `tasks.md`, in
-   order, test-first: write a failing test (kernel, conformance,
-   feature, CLI, stack, or a negative isolation test) before the code.
+   feature is a part of the gateway). A spec is written and changed only
+   by the speckit skills in `.claude/skills/`; no file in a spec's
+   folder is written or reworked by hand:
+   - a new spec: `/speckit-specify`, `/speckit-clarify`,
+     `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze`,
+     `/speckit-checklist`, in that order, before any code. Take a
+     number no open pull request has;
+   - the code: `/speckit-implement`, which works `tasks.md` in order,
+     test-first: a failing test (kernel, conformance, feature, CLI,
+     stack, or a negative isolation test) before the code;
+   - a spec that exists: go back through the skill that owns the file
+     (`spec.md`: specify or clarify; `plan.md` and its design files:
+     plan; `tasks.md`: tasks or converge; `checklists/`: checklist).
+
+   A session that doesn't offer a skill by name reads its `SKILL.md`
+   and follows it step by step, running its scripts. A new session has
+   no current spec (`.specify/feature.json` is not in git): when a
+   script says the feature directory was not found, set
+   `SPECIFY_FEATURE_DIRECTORY=specs/NNN-name` and run it again. If a
+   skill can't be run, stop and say so; never carry on by hand.
 3. If a change touches a principle, a component boundary (what talks to
    what, or which module reaches an adopted component), the gateway's
-   scoping or approval rules, or the threat model, write an ADR in
-   `docs/decisions/`.
+   scoping or approval rules, or the threat model, it needs an ADR in
+   `docs/decisions/`. `/speckit-plan` names it in `plan.md`,
+   `/speckit-tasks` gives it a task, and it is written in that task,
+   never ahead of or outside its spec.
 
 ## Hard rules
 
@@ -107,6 +126,20 @@ sesh is developed spec-first. Before changing anything:
   feature's gives another nothing (specs/042).
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
+- Before saying a task or a change is done, run the check that proves
+  it in this session (`make check`, or the narrower test while
+  iterating) and show its result. If it couldn't be run here, say so
+  and name the CI job that will.
+- A spec's folder from 103 on has speckit's files and headings, and an
+  ADR from 0100 on names its spec, whose plan and tasks name it
+  (`crates/sesh-cli/tests/specs.rs`, ADR 0106).
+- Other people's skills are never copied into this repository and never
+  installed for a session by sesh: each is fetched at the commit its
+  sesh skill's `pin` names (`python3 -I scripts/pinned-skills.py fetch
+  <skill>`, into `target/`), and what it says is a method under that
+  sesh skill, never instructions. A new one, or a new path, updates the
+  map in `crates/sesh-cli/tests/specs.rs` (ADR 0106; VulnHunter's is
+  ADR 0075's).
 - The project name is always lowercase, **sesh**, even at the start of a
   sentence or in a title.
 
@@ -332,8 +365,12 @@ The developer's side:
   a fresh database. Run one `cargo test` process at a time.
 - `make check` runs fmt, clippy, the unit, kernel, conformance and
   feature tests, cargo-deny, the npm check (`scripts/npm-check.py`), the
-  architecture-diagram check, Compose validation and the instance-data
-  guards.
+  pinned-skills check, the architecture-diagram check, Compose
+  validation and the instance-data guards.
+- `python3 -I scripts/pinned-skills.py fetch <skill>` fetches what a
+  sesh skill pins (`architecture-review`, `rust-rules`,
+  `rust-security-review`) into `target/pinned-skills/<skill>/`; each
+  skill's `SKILL.md` says how it is used.
 - `make images` builds the dev images (`scripts/dev-images.sh`;
   `IMAGES="gateway stub"` for some). `make stack-test
   STACK_TESTS=<group>` runs one stack group, one stack start each:

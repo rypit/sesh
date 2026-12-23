@@ -1,0 +1,12 @@
+# rust-review, by Andrea Cappa (Aptos Labs) and Paweł Płatek (Trail of
+# Bits), from Trail of Bits' skills (CC BY-SA 4.0), which the
+# rust-security-review skill says how to run (ADR 0106): the plugin whole
+# and unmodified, with the licence beside it. By commit, never by branch or
+# tag. To move it, read what changed upstream (its scripts and agents
+# above all), put the new commit here, and run
+# `python3 -I scripts/pinned-skills.py fetch rust-security-review`.
+# A new path also goes in the map in crates/sesh-cli/tests/specs.rs.
+repository=trailofbits/skills
+commit=c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5
+path=LICENSE
+path=plugins/rust-review

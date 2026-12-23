@@ -1,0 +1,12 @@
+# Leonardo Maldonado's rust-skills (MIT), which the rust-rules skill reads
+# for a Rust review (ADR 0106): the index, the rules and the references,
+# without the upstream's own checking code. By commit, never by branch or
+# tag. To move it, read what changed upstream, put the new commit here, and
+# run `python3 -I scripts/pinned-skills.py fetch rust-rules`.
+# A new path also goes in the map in crates/sesh-cli/tests/specs.rs.
+repository=leonardomso/rust-skills
+commit=0e94a9e517cb2539bfd30694f5d785f610c27374
+path=LICENSE
+path=SKILL.md
+path=rules
+path=references
