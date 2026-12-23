@@ -10,9 +10,10 @@
 //! - The core adds to the result what it did, in its own fixed words
 //!   ([`words`]); a feature supplies none of them.
 //! - A notice is a line the core adds to an agent's next result in a
-//!   run, or to the request that starts its next run: an ask's outcome,
-//!   or that the person took over a session and gave it back. Never what
-//!   the person did.
+//!   run, or to the request that starts its next run, a chat's or a
+//!   background run's ([`notices_block`]): an ask's outcome, a change a
+//!   restart left unknown, or that the person took over a session and
+//!   gave it back. Never what the person did.
 //! - An ask is delivered as an effect (`Effect::Ask`, the card's place on
 //!   the reply) and by a notification ([`NotifyAsks`]) that names who
 //!   asks and that something waits, never an argument.
@@ -165,6 +166,21 @@ pub mod words {
         "Your request for {}.{} expired unanswered; making the call again asks again.";
     /// A session the person took over and gave back.
     pub const TOOK_OVER: &str = "Your owner took over the {} session and has given it back. Look again before you carry on.";
+}
+
+/// The heading of the notices' block.
+pub(in crate::core) const NOTICES: &str = "Notices from the gateway:";
+
+/// The notices' block of the request that starts a run, a chat's or a
+/// background run's: the heading, then a line a notice, in order; none
+/// when there is nothing to tell. The one definition both use
+/// (specs/111 FR-003).
+pub(in crate::core) fn notices_block(notices: &[Words]) -> Option<String> {
+    if notices.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = notices.iter().map(|w| format!("- {}", w.text())).collect();
+    Some(format!("{NOTICES}\n{}", lines.join("\n")))
 }
 
 // ---------------------------------------------------------------------------
@@ -565,5 +581,20 @@ impl Kernel {
                 )
             })
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notices_block_is_a_heading_and_a_line_each_or_nothing() {
+        // specs/111 FR-003, FR-005; data-model.md "The notices' block".
+        assert_eq!(notices_block(&[]), None);
+        assert_eq!(
+            notices_block(&[Words::new("First."), Words::new("Second.")]).as_deref(),
+            Some("Notices from the gateway:\n- First.\n- Second.")
+        );
     }
 }

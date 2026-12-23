@@ -97,7 +97,8 @@ impl Runtimes {
 
 /// The messages a background run's request carries, in order: the
 /// identity block, the time, the features' context, the fixed words, the
-/// notices, then the stored request as the person's message with what was
+/// notices (`effects::notices_block`, as a chat's request has them), then
+/// the stored request as the person's message with what was
 /// done so far after it, under the record's untrusted header. The time
 /// and the record are no instructions: the runtime moves the time into
 /// that message, and the system text stays the same from one sitting to
@@ -111,13 +112,8 @@ pub fn run_messages(req: &RunRequest) -> Value {
         m.push(json!({"role": "system", "content": req.context}));
     }
     m.push(json!({"role": "system", "content": req.words.text()}));
-    if !req.notices.is_empty() {
-        let lines: Vec<String> = req
-            .notices
-            .iter()
-            .map(|w| format!("- {}", w.text()))
-            .collect();
-        m.push(json!({"role": "system", "content": format!("Notices from the gateway:\n{}", lines.join("\n"))}));
+    if let Some(told) = crate::core::effects::notices_block(&req.notices) {
+        m.push(json!({"role": "system", "content": told}));
     }
     let mut asked = if req.request.is_empty() {
         "Carry on.".to_string()
@@ -261,6 +257,46 @@ mod tests {
         };
         assert!(rt.run(&req_b1).await.is_err());
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_background_runs_request_carries_its_notices_under_the_gateways_heading() {
+        // specs/111 FR-003, FR-009: the block a chat's request carries
+        // too, from the one definition (`effects::notices_block`); with
+        // no notice, no such message.
+        let req = RunRequest {
+            run: RunId(1000),
+            owner: Owner("ana".into()),
+            agent: AgentId("a1".into()),
+            identity: "IDENTITY".into(),
+            words: Words::new("Do the schedule's work."),
+            request: "check the ferry".into(),
+            so_far: String::new(),
+            notices: vec![Words::new("First."), Words::new("Second.")],
+            context: "CONTEXT".into(),
+            tools: None,
+            now: "Now: Tuesday.".into(),
+        };
+        let told = crate::core::effects::notices_block(&req.notices).unwrap();
+        assert_eq!(told, "Notices from the gateway:\n- First.\n- Second.");
+        assert_eq!(
+            run_messages(&req),
+            json!([
+                {"role": "system", "content": "IDENTITY"},
+                {"role": "system", "content": "Now: Tuesday."},
+                {"role": "system", "content": "CONTEXT"},
+                {"role": "system", "content": "Do the schedule's work."},
+                {"role": "system", "content": told},
+                {"role": "user", "content": "check the ferry"},
+            ])
+        );
+        let none = RunRequest {
+            notices: vec![],
+            ..req
+        };
+        let m = run_messages(&none);
+        assert_eq!(m.as_array().unwrap().len(), 5);
+        assert!(!m.to_string().contains("Notices from the gateway"), "{m}");
     }
 
     #[tokio::test]

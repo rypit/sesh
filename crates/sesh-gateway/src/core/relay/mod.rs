@@ -27,7 +27,10 @@
 //!   message's cards (their addresses carry secrets), with the identity
 //!   block first (`sesh_core::identity::block`), then the line with the
 //!   time (`identity::now`), then the features' before-a-turn context
-//!   (`Kernel::before_turn`). Only the key, the
+//!   (`Kernel::before_turn`), then the agent's notices
+//!   (`effects::notices_block` of what [`Kernel::start_chat`] took: what
+//!   came of its earlier asks, told once, as a background run is told;
+//!   specs/111). Only the key, the
 //!   body's type and what it accepts are forwarded as headers.
 //! - **What reaches the person**: the runtime's reply as a plain reply
 //!   only ([`reply`]), what was dropped audited by kind and count; the
@@ -675,9 +678,14 @@ async fn chat(
             attached,
         )
         .await;
+    // What came of the agent's earlier asks, and the core's other news
+    // since it last heard: the start took them and marked them told, so
+    // this request is where the agent hears (specs/111).
+    let told = super::effects::notices_block(&started.notices);
     let blocks: Vec<&str> = [identity.as_str(), now.as_str()]
         .into_iter()
         .chain(context.as_deref())
+        .chain(told.as_deref())
         .collect();
     let Some(forward) = forwarded_body(&body, &blocks) else {
         guard.end(true).await;
