@@ -16,8 +16,7 @@
 //!   as it posts a run's result, and a notification if asked. Nothing an
 //!   agent wrote can be in it.
 
-use super::source::Background;
-use super::{End, RunState, SourceKind};
+use super::{End, RunState};
 use crate::core::cx::{Actor, AgentId, CardRef, Cx, Refusal, RunId};
 use crate::core::declare::Words;
 
@@ -111,31 +110,20 @@ impl Cx<'_> {
         })
     }
 
-    /// Cancels every queued or running run of this feature's schedule or
-    /// job `id`, and withdraws every ask its runs still wait on: nothing
+    /// Cancels every queued or running run this feature started for its
+    /// id `id`, and withdraws every ask its runs still wait on: nothing
     /// they did changes anything afterwards, and no run follows them. How
     /// many runs it ended. An agent's call may, only as the stored call of
     /// the person's yes (a schedule cancelled on the person's answer).
-    pub async fn cancel_runs(&self, kind: Background, id: &str) -> Result<u64, Refusal> {
+    pub async fn cancel_runs(&self, id: &str) -> Result<u64, Refusal> {
         if !self.on_yes() {
             self.not_an_agent()?;
         }
-        let source_kind = match kind {
-            Background::Schedule => SourceKind::Schedule,
-            Background::Job => SourceKind::Job,
-        };
-        let (k, f) = (source_kind.as_str(), self.feature().id);
-        let n = super::ending::cancel_of(
-            &self.kernel().reads,
-            &self.rows,
-            source_kind,
-            id,
-            f,
-            self.now,
-        )
-        .await?
-        .len() as u64;
-        let asks = crate::core::asks::waiting_of_source(&self.rows, k, id, f).await?;
+        let f = self.feature().id;
+        let n = super::ending::cancel_of(&self.kernel().reads, &self.rows, id, f, self.now)
+            .await?
+            .len() as u64;
+        let asks = crate::core::asks::waiting_of_source(&self.rows, id, f).await?;
         for ask in asks {
             crate::core::asks::deny(&self.rows, &ask, "what it was for was cancelled", self.now)
                 .await?;
@@ -158,7 +146,7 @@ impl Cx<'_> {
         }
         let f = self.feature();
         let card = match &t.card {
-            Some(c) if f.cards.iter().any(|d| d.id == c.card) => {
+            Some(c) if f.offers.cards.iter().any(|d| d.id == c.card) => {
                 Some(crate::core::effects::card_key(c))
             }
             Some(_) => return Err(Refusal::Invalid(Words::new("No such card."))),

@@ -7,8 +7,7 @@ use super::probe::PROBE;
 use super::world::{START, World, world, world_serving};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Does, Feature, Hooks, Hosts, Outside, Print, Purpose, Schema, Searches, Surfaces,
-    ToolIn, Words,
+    Action, Does, Feature, Hosts, Offers, Outside, Print, Purpose, Reaches, Surfaces, ToolIn, Words,
 };
 use crate::core::input::NoArgs;
 use crate::core::kernel::Settings;
@@ -59,76 +58,69 @@ const BOTH: Surfaces = Surfaces {
 /// credential, a host it didn't declare, a file it can't provide.
 static KIT: Feature = Feature {
     id: "kit",
-    about: Words::new("Tries things."),
-    actions: &[
-        Action {
-            id: "token",
-            about: Words::new("Reads probe's token."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(token),
-        },
-        Action {
-            id: "get",
-            about: Words::new("Gets an address."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(get),
-        },
-        Action {
-            id: "call",
-            about: Words::new("Gets a path of its service."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(call),
-        },
-        Action {
-            id: "send",
-            about: Words::new("Sends to its service with each method and body."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(send),
-        },
-        Action {
-            id: "later",
-            about: Words::new("Runs its background purpose."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(later),
-        },
-        Action {
-            id: "issue",
-            about: Words::new("Issues a file reference it has no source for."),
-            does: Does::Read,
-            surfaces: BOTH,
-            run: crate::typed!(issue),
-        },
-    ],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[Outside {
-        component: "kit-service",
-        hosts: Hosts::At("http://kit-service:8080"),
-        reply_max: 64,
-        secs: 5,
-        gap_ms: 0,
-    }],
-    credentials: &[],
-    purposes: &[&LATER],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
+    about: &Words::new("Tries things."),
+    offers: Offers {
+        actions: &[
+            Action {
+                id: "token",
+                about: Words::new("Reads probe's token."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(token),
+            },
+            Action {
+                id: "get",
+                about: Words::new("Gets an address."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(get),
+            },
+            Action {
+                id: "call",
+                about: Words::new("Gets a path of its service."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(call),
+            },
+            Action {
+                id: "send",
+                about: Words::new("Sends to its service with each method and body."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(send),
+            },
+            Action {
+                id: "later",
+                about: Words::new("Runs its background purpose."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(later),
+            },
+            Action {
+                id: "issue",
+                about: Words::new("Issues a file reference it has no source for."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(issue),
+            },
+        ],
+        ..Offers::NONE
+    },
+    reaches: Reaches {
+        outside: &[Outside {
+            component: "kit-service",
+            hosts: Hosts::At("http://kit-service:8080"),
+            reply_max: 64,
+            secs: 5,
+            gap_ms: 0,
+            tools: &[],
+            services: &[],
+        }],
+        purposes: &[&LATER],
+        ..Reaches::NONE
+    },
     test_only: true,
-    seed: None,
+    ..Feature::NONE
 };
 
 fn token<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {

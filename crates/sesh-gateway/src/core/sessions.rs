@@ -481,7 +481,7 @@ impl SessionHandle<'_> {
     /// The egress port's address as the agent's container reaches it.
     pub fn egress(&self) -> Result<String, Refusal> {
         let a = self.agent()?;
-        if self.f.session.is_none() {
+        if self.f.reaches.session.is_none() {
             return Err(Refusal::Invalid(NOT_A_SESSION));
         }
         Ok(self.k.settings.egress_at.replace("{agent}", &a.0))
@@ -490,7 +490,7 @@ impl SessionHandle<'_> {
     /// The hosts the egress port refused for the agent since they were
     /// last taken (by this or any call).
     pub fn refused(&self) -> Vec<String> {
-        match (&self.agent, self.f.session) {
+        match (&self.agent, self.f.reaches.session) {
             (Some(a), Some(_)) => self.k.egress.take(&a.0),
             _ => vec![],
         }
@@ -500,7 +500,7 @@ impl SessionHandle<'_> {
     /// takeover past `takeover_max` is handed back. Still theirs: refused.
     pub async fn wait(&self) -> Result<(), Refusal> {
         let a = self.agent()?;
-        if self.f.session.is_none() {
+        if self.f.reaches.session.is_none() {
             return Err(Refusal::Invalid(NOT_A_SESSION));
         }
         self.k.session_wait(self.f.id, a).await
@@ -509,7 +509,7 @@ impl SessionHandle<'_> {
     /// The live view, for the run this call is in (an informing effect).
     pub fn opened(&self) -> Result<Effect, Refusal> {
         let a = self.agent()?;
-        if self.f.session.is_none() {
+        if self.f.reaches.session.is_none() {
             return Err(Refusal::Invalid(NOT_A_SESSION));
         }
         Ok(Effect::OpenSession(SessionRef(a.0.clone())))
@@ -523,7 +523,7 @@ impl super::egress::Gate for Kernel {
     fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, Option<Until>> {
         Box::pin(async move {
             for f in self.registry.iter().copied() {
-                let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) else {
+                let (Some(s), Some(at)) = (f.reaches.session, self.session_at(f, agent)) else {
                     continue;
                 };
                 return s.screen.send(&at, host).await;
@@ -541,7 +541,7 @@ impl super::egress::Gate for Kernel {
 impl Kernel {
     /// Feature `f`'s session container for `agent`.
     pub(in crate::core) fn session_at(&self, f: &Feature, agent: &str) -> Option<String> {
-        let s = f.session?;
+        let s = f.reaches.session?;
         let template = self
             .settings
             .sessions
@@ -595,7 +595,7 @@ impl Kernel {
         feature: &str,
     ) -> Option<CardLink> {
         let f = self.registry.iter().find(|f| f.id == feature)?;
-        f.session?;
+        f.reaches.session?;
         let agent = agent?;
         self.grant_card(
             owner,
@@ -619,7 +619,7 @@ impl Kernel {
             .iter()
             .copied()
             .find(|f| Some(f.id) == o.about.as_deref())?;
-        let s = f.session?;
+        let s = f.reaches.session?;
         let agent = o.agent.clone()?;
         let a = self.directory.agent(&agent)?;
         if a.owner != o.owner.0 {
@@ -1213,7 +1213,7 @@ impl Kernel {
         let Some(f) = self.registry.iter().find(|f| f.id == feature) else {
             return;
         };
-        if let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) {
+        if let (Some(s), Some(at)) = (f.reaches.session, self.session_at(f, agent)) {
             s.screen.handed_back(&at).await;
         }
     }

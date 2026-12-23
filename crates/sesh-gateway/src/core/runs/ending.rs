@@ -15,7 +15,7 @@
 //! transaction commits: should the commit fail, the run goes on with
 //! nothing read, which only stops more of its links.
 
-use super::{End, RUN_COLS, Run, SourceKind, Why};
+use super::{End, RUN_COLS, Run, Why};
 use crate::core::cx::RunId;
 use crate::core::data::{Error, Rows, Scope};
 use crate::core::kernel::Kernel;
@@ -54,17 +54,16 @@ pub(in crate::core) async fn end(
 pub(in crate::core) async fn cancel_of(
     reads: &Reads,
     rows: &Rows<'_>,
-    kind: SourceKind,
     source: &str,
     feature: &str,
     now: i64,
 ) -> Result<Vec<RunId>, Error> {
     let ended = rows
         .query(
-            "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $4, \
-             effects = '[]'::jsonb WHERE source_kind = $1 AND source = $2 AND feature = $3 \
+            "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $3, \
+             effects = '[]'::jsonb WHERE source = $1 AND feature = $2 \
              AND state IN ('queued', 'running') RETURNING id",
-            &[&kind.as_str(), &source, &feature, &now],
+            &[&source, &feature, &now],
         )
         .await?;
     let ended: Vec<RunId> = ended.iter().map(|r| RunId(r.get("id"))).collect();
@@ -133,8 +132,7 @@ mod tests {
                         &NewRun {
                             owner: "ana",
                             agent: A1,
-                            started_by: "schedule",
-                            source_kind: SourceKind::Schedule,
+                            started_by: crate::core::runs::BY_SOURCE,
                             source: "s1",
                             feature: Some("probe"),
                             chat: None,
@@ -209,9 +207,7 @@ mod tests {
         let (reads, now) = (k.reads.clone(), k.now());
         let ended = k
             .in_tx(&ana(), |rows| {
-                Box::pin(async move {
-                    cancel_of(&reads, &rows, SourceKind::Schedule, "s1", "probe", now).await
-                })
+                Box::pin(async move { cancel_of(&reads, &rows, "s1", "probe", now).await })
             })
             .await
             .unwrap();

@@ -15,7 +15,6 @@ use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
-use crate::core::runs::SourceKind;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -173,7 +172,7 @@ async fn restated(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<i64>, Re
 /// every turn, so such a run never changes it: it adds facts outside it.
 fn unattended(cx: &Cx<'_>) -> bool {
     matches!(cx.actor, Actor::Agent { .. })
-        && cx.run.as_ref().is_some_and(|r| r.kind != SourceKind::Chat)
+        && cx.run.as_ref().is_some_and(|r| r.started_by.is_some())
 }
 
 const PROFILE_UNATTENDED: Words = Words::new(

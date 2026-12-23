@@ -28,6 +28,8 @@ pub const OSRM: Outside = Outside {
     secs: 20,
     // Its usage policy: at most one request a second (ADR 0094).
     gap_ms: 1000,
+    tools: &[],
+    services: &[],
 };
 
 const FAILED: Words = Words::new("The route service answered with an error; no route.");

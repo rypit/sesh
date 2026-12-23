@@ -317,9 +317,9 @@ impl Chosen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOf {
     pub id: RunId,
-    /// A chat's, a schedule's or a job's (an answer's run has its first
-    /// run's kind).
-    pub kind: super::runs::SourceKind,
+    /// The feature whose source started it (an answer's run has what the
+    /// run it follows had): none for a chat's run.
+    pub started_by: Option<String>,
     /// Whether the person started it with a message: a chat's run, not an
     /// answer's run that follows one.
     pub by_chat: bool,
@@ -327,17 +327,19 @@ pub struct RunOf {
     /// or the one a background run's result goes to.
     pub chat: Option<String>,
     /// What a feature keeps under where the call is made: `chat:<id>` in
-    /// a stored chat, `job:<id>` in every run of one job (specs/093
-    /// FR-067), `run:<id>` in any other run.
+    /// a stored chat, `<feature>:<id>` in every sitting of one piece of
+    /// work (specs/093 FR-067), `run:<id>` in any other run.
     pub under: String,
-    /// The job whose run it is, if it is one's.
-    job: Option<String>,
+    /// The work whose sitting it is, if it is one's: its feature's own id
+    /// for it.
+    work: Option<String>,
 }
 
 impl RunOf {
-    /// The job whose run it is, if it is one's.
-    pub(in crate::core) fn job(&self) -> Option<&str> {
-        self.job.as_deref()
+    /// The work whose sitting it is, if it is one's: the id the feature
+    /// in [`RunOf::started_by`] gave it.
+    pub(in crate::core) fn work(&self) -> Option<&str> {
+        self.work.as_deref()
     }
 }
 
@@ -357,7 +359,15 @@ pub struct Section<'a> {
     set: Option<&'a Value>,
 }
 
-impl Section<'_> {
+impl<'a> Section<'a> {
+    /// `f`'s section of `k`'s settings.
+    pub(in crate::core) fn of(k: &'a Kernel, f: &'static Feature) -> Section<'a> {
+        Section {
+            declared: f.offers.settings,
+            set: k.settings.features.get(f.id),
+        }
+    }
+
     /// Setting `key`: the operator's value if it is within the declared
     /// bounds, else the declared default. A key the feature doesn't
     /// declare is a bug: it reads as 0 (and fails a debug build).
@@ -435,10 +445,7 @@ impl<'a> Cx<'a> {
             now,
             run: None,
             agent,
-            settings: Section {
-                declared: f.settings,
-                set: k.settings.features.get(f.id),
-            },
+            settings: Section::of(k, f),
             rows,
             later: Later::new(rows, f, now, added.clone()),
             outside: Http::new(f, rows, &k.settings.outside),
@@ -514,20 +521,23 @@ impl<'a> Cx<'a> {
     /// This `Cx`, in `run`.
     pub(in crate::core) fn in_run(mut self, run: &super::runs::Run) -> Self {
         let chat = run.chat.clone().filter(|c| !c.is_empty());
-        let job = (run.source_kind == super::runs::SourceKind::Job && !run.source.is_empty())
-            .then(|| run.source.clone());
-        let under = match (&run.source_kind, &chat, &job) {
-            (super::runs::SourceKind::Chat, Some(chat), _) => format!("chat:{chat}"),
-            (_, _, Some(job)) => format!("job:{job}"),
+        let work = self
+            .k
+            .sittings_of(run)
+            .filter(|_| !run.source.is_empty())
+            .map(|(f, _)| (f.id, run.source.clone()));
+        let under = match (&run.feature, &chat, &work) {
+            (None, Some(chat), _) => format!("chat:{chat}"),
+            (_, _, Some((feature, id))) => format!("{feature}:{id}"),
             _ => format!("run:{}", run.id.0),
         };
         self.run = Some(RunOf {
             id: run.id,
-            kind: run.source_kind,
+            started_by: run.feature.clone(),
             by_chat: run.is_chat(),
             chat,
             under,
-            job,
+            work: work.map(|(_, id)| id),
         });
         if self.agent.is_none() {
             self.agent = self.k.agent_of(self.owner, &run.agent.0);

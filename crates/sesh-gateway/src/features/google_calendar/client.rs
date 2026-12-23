@@ -26,12 +26,9 @@ pub const CALENDAR: Outside = Outside {
     reply_max: 2 << 20,
     secs: 30,
     gap_ms: 0,
+    tools: TOOLS,
+    services: &["calendarmcp.googleapis.com", "calendar-json.googleapis.com"],
 };
-
-/// What the project of the person's client must have turned on for this
-/// feature, by Google's ids: its MCP service and the Calendar API (specs/096
-/// FR-002). The connect card offers Google's page that turns them on.
-pub const SERVICES: &[&str] = &["calendarmcp.googleapis.com", "calendar-json.googleapis.com"];
 
 /// The least the mapped tools need: reading and changing are one grant.
 pub const SCOPES: &[&str] = &[
@@ -76,16 +73,6 @@ pub const PEOPLE_MAX: usize = 50;
 pub async fn call(cx: &Cx<'_>, tool: &'static str, arguments: Value) -> Result<Value, Refusal> {
     let r = cx.mcp(CALENDAR.component, tool, arguments).await?;
     Ok(content(&r))
-}
-
-/// The mapped tools the server doesn't list.
-pub async fn missing(cx: &Cx<'_>) -> Result<Vec<&'static str>, Refusal> {
-    let listed = cx.mcp_tools(CALENDAR.component).await?;
-    Ok(TOOLS
-        .iter()
-        .copied()
-        .filter(|t| !listed.iter().any(|l| l == t))
-        .collect())
 }
 
 /// `arguments` without the ones left out: nothing is sent as null.

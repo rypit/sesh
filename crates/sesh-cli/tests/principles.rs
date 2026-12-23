@@ -33,7 +33,7 @@ fn sources(krate: &str) -> Sources {
                 walk(root, &p, out);
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let text = std::fs::read_to_string(&p).unwrap();
-                let code = text.split("#[cfg(test)]").next().unwrap().to_string();
+                let code = before_tests(&text).to_string();
                 let name = p.strip_prefix(root).unwrap().display().to_string();
                 // A file of tests alone (`tests.rs`, the core's test
                 // harness) is test code throughout.
@@ -52,6 +52,70 @@ fn sources(krate: &str) -> Sources {
     walk(&root, &root, &mut out);
     assert!(!out.is_empty(), "no sources for {krate}");
     out
+}
+
+/// `text` up to its own tests: the first `#[cfg(test)]` that opens a
+/// module written in the file (`mod tests {`). A `#[cfg(test)]` on a
+/// module kept in another file (`mod tests;`), on a field or on a
+/// function ends nothing: the code after it is the file's own. (Until
+/// specs/113 a file was read only up to its first `#[cfg(test)]`, so a
+/// file that names its tests' module at the top was not read at all.)
+fn before_tests(text: &str) -> &str {
+    let mark = "#[cfg(test)]";
+    let mut from = 0;
+    while let Some(i) = text[from..].find(mark) {
+        let at = from + i;
+        let mut rest = text[at + mark.len()..].trim_start();
+        // `pub mod`, `pub(crate) mod`.
+        if let Some(r) = rest.strip_prefix("pub") {
+            let r = r.trim_start();
+            rest = match r.strip_prefix('(').and_then(|r| r.split_once(')')) {
+                Some((_, after)) => after.trim_start(),
+                None => r,
+            };
+        }
+        let inline = rest.strip_prefix("mod ").is_some_and(|m| {
+            m.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                .trim_start()
+                .starts_with('{')
+        });
+        if inline {
+            return &text[..at];
+        }
+        from = at + mark.len();
+    }
+    text
+}
+
+#[test]
+fn a_file_is_read_up_to_its_inline_test_module_and_no_sooner() {
+    // specs/113: a `#[cfg(test)]` on a module kept in another file, on
+    // a field or on a function is the file's own code going on.
+    for (text, read) in [
+        (
+            "fn a() {}\n#[cfg(test)]\nmod tests {\n let x = \"job\";\n}",
+            "fn a() {}\n",
+        ),
+        (
+            "fn a() {}\n#[cfg(test)]\npub(crate) mod tests {\n}\nfn b() {}",
+            "fn a() {}\n",
+        ),
+        ("#[cfg(test)]\npub mod fakes {\n}", ""),
+        (
+            "#[cfg(test)]\nmod tests;\nfn a() { let x = \"job\"; }",
+            "#[cfg(test)]\nmod tests;\nfn a() { let x = \"job\"; }",
+        ),
+        (
+            "struct S {\n #[cfg(test)]\n seen: u8,\n}\n#[cfg(test)]\nfn only() {}\nfn b() {}",
+            "struct S {\n #[cfg(test)]\n seen: u8,\n}\n#[cfg(test)]\nfn only() {}\nfn b() {}",
+        ),
+        (
+            "#[cfg(test)]\nmod tests;\nfn a() {}\n#[cfg(test)]\nmod more {\n}",
+            "#[cfg(test)]\nmod tests;\nfn a() {}\n",
+        ),
+    ] {
+        assert_eq!(before_tests(text), read, "{text}");
+    }
 }
 
 /// An adopted component: what shows sesh's code reaching it, and the one
@@ -1150,12 +1214,13 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
 /// - the chat app's own words: Open WebUI names a message's attached
 ///   files, and the event that shows them, `files` (the seam to Open WebUI
 ///   and the chat relay, which sends that event);
-/// - what starts a run (ADR 0043 d7: a chat, a schedule or a job), the
-///   core's own vocabulary for its runs, in `core/runs/`;
 /// - the icon font's own name for an icon (`schedule`, a clock;
 ///   `directions`, a road sign).
 ///
-/// Each may appear, as a string only, in the files listed.
+/// Each may appear, as a string only, in the files listed. What starts a
+/// run is no longer among them: a run's kind is the feature that started
+/// it, and the core holds neither `schedule` nor `job` (specs/113, ADR
+/// 0108).
 const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
     (
         "\"files\"",
@@ -1165,22 +1230,15 @@ const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
             "core/seams/webui/fake.rs",
         ],
     ),
-    (
-        "\"schedule\"",
-        &[
-            "core/runs/mod.rs",
-            "core/runs/source.rs",
-            "core/cards/model/icon.rs",
-        ],
-    ),
-    ("\"job\"", &["core/runs/mod.rs", "core/runs/source.rs"]),
+    ("\"schedule\"", &["core/cards/model/icon.rs"]),
     ("\"directions\"", &["core/cards/model/icon.rs"]),
 ];
 
 /// Every break of the gateway's layers (ADR 0043 d1, d17):
 ///
 /// - a file under `core/` that names a feature: the `features` module, a
-///   feature's folder, or a feature's id as a module or a string;
+///   feature's folder, or a feature's id as a module, a string or a
+///   query's literal (`'job'`);
 /// - a file under `features/<a>/` that names `features/<b>/`;
 /// - a file outside `core/data.rs` that connects to Postgres;
 /// - a file outside `core/audit.rs` that writes the audit log.
@@ -1196,6 +1254,7 @@ fn layer_breaks(srcs: &Sources) -> Vec<String> {
             for id in &ids {
                 names.push(format!("{id}::"));
                 names.push(format!("\"{id}\""));
+                names.push(format!("'{id}'"));
             }
             for n in &names {
                 let theirs = CHAT_APP_WORDS
@@ -1282,6 +1341,13 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
         // Open WebUI's own word, in its seam: not the feature.
         ("core/seams/webui.rs".into(), "m[\"files\"] = items;".into()),
         ("core/effects.rs".into(), "if f.id == \"files\" {}".into()),
+        // A run's kind is no word of the core's (specs/113): neither as a
+        // string nor in a query.
+        (
+            "core/runs/mod.rs".into(),
+            "\"news\" => Kind::News,\nrows.query(\"SELECT 1 FROM runs WHERE kind = 'news'\", &[])"
+                .into(),
+        ),
     ];
     assert_eq!(
         layer_breaks(&planted),
@@ -1294,6 +1360,8 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
             "a connection to Postgres (NoTls) in features/memory/store.rs",
             "a write to the audit log (INSERT INTO audit) in core/kernel/mod.rs",
             "core names a feature (\"files\") in core/effects.rs",
+            "core names a feature (\"news\") in core/runs/mod.rs",
+            "core names a feature ('news') in core/runs/mod.rs",
         ]
     );
 }

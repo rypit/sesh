@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::core::cx::Effect;
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
+use crate::core::declare::Reaches;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::{A1, A2, B1};
 use crate::core::testing::world::{START, World, world};
@@ -1806,7 +1807,7 @@ async fn only_a_person_or_the_operator_makes_a_rule() {
     assert_eq!(rows.len(), 4, "each refusal audited");
     assert_eq!(rows[0]["agent"], A1);
     // And no table a handler can reach holds them: they are the core's.
-    assert!(!PROBE.schema.owner_tables.contains(&"standing_rules"));
+    assert!(!PROBE.keeps.schema.owner_tables.contains(&"standing_rules"));
     w.kernel.make_rule(&w.person("ana"), req()).await.unwrap();
     w.kernel
         .make_rule(&w.operator("ana").await, req())
@@ -2041,8 +2042,7 @@ mod reading {
     use super::*;
     use crate::core::cx::{Cx, Outcome};
     use crate::core::declare::{
-        Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Schema, Searches, Surfaces,
-        ToolIn, Words,
+        Action, Ask, Change, Does, Feature, KeyField, Offers, Prompt, Surfaces, ToolIn, Words,
     };
     use futures_util::future::BoxFuture;
     use std::sync::atomic::AtomicUsize;
@@ -2075,62 +2075,48 @@ mod reading {
 
     static GATE: Feature = Feature {
         id: "gate",
-        about: Words::new("A change that asks when its read says so."),
-        actions: &[Action {
-            id: "act",
-            about: Words::new("Acts."),
-            does: Does::Change(Change {
-                scope: &[],
-                ask: Ask::Reading(
-                    Prompt {
-                        question: Words::new("Act?"),
-                        note: None,
-                        yes: Words::new("Act"),
-                        no: Words::new("Don't"),
-                        fields: &[KeyField {
-                            arg: "how",
-                            label: Words::new("How"),
-                            kind: crate::core::declare::Shows::Line,
-                        }],
-                        choices: &[],
-                        about: None,
-                        samples: &[],
-                    },
-                    crate::asks!(asks),
-                ),
-                standing: false,
-                repeat_safe: false,
-                confirms: false,
-                done: Words::new("acted"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: Surfaces {
-                tool: Some(ToolIn::AnyRun),
-                command: Some(crate::core::declare::Print::Json),
-            },
-            run: crate::typed!(act),
-        }],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema::NONE,
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        runs: None,
-        empties: &[],
-        takes: None,
-        settings: &[],
-        session: None,
+        about: &Words::new("A change that asks when its read says so."),
+        offers: Offers {
+            actions: &[Action {
+                id: "act",
+                about: Words::new("Acts."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Reading(
+                        Prompt {
+                            question: Words::new("Act?"),
+                            note: None,
+                            yes: Words::new("Act"),
+                            no: Words::new("Don't"),
+                            fields: &[KeyField {
+                                arg: "how",
+                                label: Words::new("How"),
+                                kind: crate::core::declare::Shows::Line,
+                            }],
+                            choices: &[],
+                            about: None,
+                            samples: &[],
+                        },
+                        crate::asks!(asks),
+                    ),
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: false,
+                    done: Words::new("acted"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: Some(crate::core::declare::Print::Json),
+                },
+                run: crate::typed!(act),
+            }],
+            ..Offers::NONE
+        },
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
 
     static GATED: &[&Feature] = &[&GATE];
@@ -2275,9 +2261,9 @@ mod rule_if {
     //! attached; specs/071 FR-006).
     use super::*;
     use crate::core::cx::{Cx, Outcome};
+    use crate::core::declare::Offers;
     use crate::core::declare::{
-        Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Schema, Searches, Shows,
-        Surfaces, ToolIn, Words,
+        Action, Ask, Change, Does, Feature, KeyField, Prompt, Shows, Surfaces, ToolIn, Words,
     };
     use crate::core::policy::{Kind, ScopeField, Source};
     use futures_util::future::BoxFuture;
@@ -2303,66 +2289,52 @@ mod rule_if {
 
     static KEEP: Feature = Feature {
         id: "keep",
-        about: Words::new("A change a rule answers only sometimes."),
-        actions: &[Action {
-            id: "post",
-            about: Words::new("Posts."),
-            does: Does::Change(Change {
-                scope: &[ScopeField {
-                    name: "site",
-                    kind: Kind::Host,
-                    source: Source::UrlHost("url"),
-                }],
-                ask: Ask::RuleIf(
-                    Prompt {
-                        question: Words::new("Post?"),
-                        note: None,
-                        yes: Words::new("Post"),
-                        no: Words::new("Don't"),
-                        fields: &[KeyField {
-                            arg: "url",
-                            label: Words::new("To"),
-                            kind: Shows::Site,
-                        }],
-                        choices: &[],
-                        about: None,
-                        samples: &[],
-                    },
-                    rule_may,
-                ),
-                standing: true,
-                repeat_safe: false,
-                confirms: false,
-                done: Words::new("posted"),
-                check: None,
-                counts: true,
-                in_job: InJob::Bound,
-            }),
-            surfaces: Surfaces {
-                tool: Some(ToolIn::AnyRun),
-                command: Some(crate::core::declare::Print::Json),
-            },
-            run: crate::typed!(post),
-        }],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema::NONE,
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        runs: None,
-        empties: &[],
-        takes: None,
-        settings: &[],
-        session: None,
+        about: &Words::new("A change a rule answers only sometimes."),
+        offers: Offers {
+            actions: &[Action {
+                id: "post",
+                about: Words::new("Posts."),
+                does: Does::Change(Change {
+                    scope: &[ScopeField {
+                        name: "site",
+                        kind: Kind::Host,
+                        source: Source::UrlHost("url"),
+                    }],
+                    ask: Ask::RuleIf(
+                        Prompt {
+                            question: Words::new("Post?"),
+                            note: None,
+                            yes: Words::new("Post"),
+                            no: Words::new("Don't"),
+                            fields: &[KeyField {
+                                arg: "url",
+                                label: Words::new("To"),
+                                kind: Shows::Site,
+                            }],
+                            choices: &[],
+                            about: None,
+                            samples: &[],
+                        },
+                        rule_may,
+                    ),
+                    standing: true,
+                    repeat_safe: false,
+                    confirms: false,
+                    done: Words::new("posted"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: Some(crate::core::declare::Print::Json),
+                },
+                run: crate::typed!(post),
+            }],
+            ..Offers::NONE
+        },
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
 
     static KEPT: &[&Feature] = &[&KEEP];
@@ -2488,10 +2460,12 @@ fn a_feature_reaches_outside_by_what_it_declares() {
     // specs/102 FR-003
     assert!(reaches_outside(&PROBE));
     let local = Feature {
-        outside: &[],
-        credentials: &[],
-        session: None,
-        about: PROBE.about.clone(),
+        reaches: Reaches {
+            outside: &[],
+            credentials: &[],
+            session: None,
+            ..PROBE.reaches
+        },
         ..PROBE
     };
     assert!(!reaches_outside(&local));
@@ -2587,14 +2561,21 @@ async fn an_outside_change_is_recorded_before_it_runs_and_settled_after() {
     );
     // A local feature's change gets none: its rows go with the change.
     let local = Feature {
-        outside: &[],
-        credentials: &[],
-        session: None,
-        about: PROBE.about.clone(),
+        reaches: Reaches {
+            outside: &[],
+            credentials: &[],
+            session: None,
+            ..PROBE.reaches
+        },
         ..PROBE
     };
-    let add = PROBE.actions.iter().find(|a| a.id == "add").unwrap();
-    let list = PROBE.actions.iter().find(|a| a.id == "list").unwrap();
+    let add = PROBE.offers.actions.iter().find(|a| a.id == "add").unwrap();
+    let list = PROBE
+        .offers
+        .actions
+        .iter()
+        .find(|a| a.id == "list")
+        .unwrap();
     assert!(crate::core::operations::recorded(&PROBE, add));
     assert!(!crate::core::operations::recorded(&PROBE, list));
     assert!(!crate::core::operations::recorded(&local, add));

@@ -8,7 +8,7 @@
 use super::client;
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
-use crate::core::input::{Cell, NoArgs};
+use crate::core::input::Cell;
 use crate::core::seams::google_drive;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -234,24 +234,6 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: InRange) -> BoxFuture<'a, Result<Outcome,
             "range": client::named(&r["range"]),
             "rows": rows,
             "cut": cut,
-        })))
-    })
-}
-
-pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
-    Box::pin(async move {
-        let s = cx.grant().status().await?;
-        // The server lists its tools to anyone; when it can't be asked,
-        // the rest is still said.
-        let (listed, missing) = match client::missing(cx).await {
-            Ok(m) => (true, m),
-            Err(_) => (false, vec![]),
-        };
-        Ok(Outcome::result(json!({
-            "client": s.client,
-            "connected": s.connected,
-            "server": listed,
-            "missing": missing,
         })))
     })
 }

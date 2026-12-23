@@ -407,7 +407,11 @@ impl Surface {
         };
         let features = self.offered(&record, Some(&run));
         let execution = new_execution_id();
-        let (own, max_calls) = self.settings.budget(run.source_kind);
+        // A sitting whose feature declares a script budget of its own
+        // may do its whole step in one script (specs/100 FR-008).
+        let (own, max_calls) = k
+            .script_budget(&run)
+            .unwrap_or((self.settings.deadline, self.settings.max_calls));
         let deadline = own + k.settings.hold;
         let cap = self
             .caps

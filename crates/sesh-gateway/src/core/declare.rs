@@ -23,20 +23,66 @@ pub use super::refs::FileSource;
 pub use super::seams::model::Purpose;
 pub use super::sessions::{Screen, Session};
 
-/// One feature: one folder, one declaration.
+/// One feature: one folder, one declaration, made of parts (specs/113,
+/// ADR 0108). A feature names its `id`, its `about` and the parts it
+/// has, each over that part's `NONE`, and nothing else:
+///
+/// ```ignore
+/// pub static NOTES: Feature = Feature {
+///     id: "notes",
+///     about: &Words::new("Short notes the person keeps."),
+///     offers: Offers {
+///         actions: &[/* … */],
+///         ..Offers::NONE
+///     },
+///     keeps: Keeps {
+///         schema: Schema { /* … */ },
+///         ..Keeps::NONE
+///     },
+///     ..Feature::NONE
+/// };
+/// ```
+#[derive(Clone, Copy)]
 pub struct Feature {
     /// Its folder, its tools' namespace and its command: `"memory"`.
     pub id: &'static str,
     /// What agents are told its tools are for.
-    pub about: Words,
+    pub about: &'static Words,
+    /// What it offers: actions, cards, settings.
+    pub offers: Offers,
+    /// What it reaches outside itself.
+    pub reaches: Reaches,
+    /// What it keeps: tables, the index, files.
+    pub keeps: Keeps,
+    /// What it does with nobody asking: deferred work, runs.
+    pub background: Background,
+    pub hooks: Hooks,
+    /// Only test stacks have it.
+    pub test_only: bool,
+    /// Test builds only: how the conformance walk seeds one owner's data
+    /// and which ids to use (contract §13). A feature with an action that
+    /// takes an id must have one.
+    #[cfg(test)]
+    pub seed: Option<&'static dyn Seed>,
+}
+
+/// What a feature offers agents, the operator and the person.
+#[derive(Clone, Copy)]
+pub struct Offers {
     pub actions: &'static [Action],
     pub cards: &'static [CardDecl],
-    pub hooks: Hooks,
-    /// It keeps the person's contacts and says, for the core, which
-    /// addresses are among them (`core/known.rs`; ADR 0084).
-    pub knows: Option<&'static dyn Knows>,
-    /// Its tables: numbered SQL steps and the owner-scoped tables.
-    pub schema: Schema,
+    /// Its own settings, which the operator may set within their bounds
+    /// (`[gateway.features.<id>]`); `cx.settings` reads them.
+    pub settings: &'static [Setting],
+    /// Its reads whose results the gate's own rule for "nothing found"
+    /// reads wrongly (specs/093 FR-004): each says when one is empty.
+    pub empties: &'static [Empty],
+}
+
+/// What a feature reaches outside itself: the only things its handles
+/// reach for it.
+#[derive(Clone, Copy)]
+pub struct Reaches {
     /// Each outside service it reaches, through its own seam: the only
     /// hosts `cx.outside` reaches for it.
     pub outside: &'static [Outside],
@@ -44,6 +90,17 @@ pub struct Feature {
     pub credentials: &'static [Credential],
     /// Its purposes on the model channel: the only ones `cx.model` runs.
     pub purposes: &'static [&'static Purpose],
+    /// The session it opens for an agent, if any (ADR 0043 d12): its
+    /// container's address and its screen, which the core's live view
+    /// shows (`cx.session`; `core/sessions.rs`).
+    pub session: Option<&'static Session>,
+}
+
+/// What a feature keeps.
+#[derive(Clone, Copy)]
+pub struct Keeps {
+    /// Its tables: numbered SQL steps and the owner-scoped tables.
+    pub schema: Schema,
     /// The kinds it puts in the index: the only ones `cx.index` writes.
     pub searchable: &'static [Kind],
     /// Which kinds `cx.index.search` reads for it.
@@ -53,31 +110,79 @@ pub struct Feature {
     /// It reaches the person's own files where the core keeps them (their
     /// chat app), as the person: `cx.files.stored()` and the rest.
     pub shelf: bool,
+    /// It keeps the person's contacts and says, for the core, which
+    /// addresses are among them (`core/known.rs`; ADR 0084).
+    pub knows: Option<&'static dyn Knows>,
+}
+
+/// What a feature does with nobody asking.
+#[derive(Clone, Copy)]
+pub struct Background {
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
-    /// What it makes due for the scheduler: a schedule's or a job's runs
-    /// (contract §6).
-    pub runs: Option<&'static dyn RunSource>,
-    /// Its reads whose results the gate's own rule for "nothing found"
-    /// reads wrongly (specs/093 FR-004): each says when one is empty.
-    pub empties: &'static [Empty],
+    /// The runs it starts, and how they stand (contract §6; specs/113).
+    pub runs: Option<&'static Runs>,
     /// It takes long work (specs/093 FR-052, ADR 0089 d6): the gate's
     /// lines name its tool, and nothing else of the core's names it.
     pub takes: Option<&'static Takes>,
-    /// Its own settings, which the operator may set within their bounds
-    /// (`[gateway.features.<id>]`); `cx.settings` reads them.
-    pub settings: &'static [Setting],
-    /// The session it opens for an agent, if any (ADR 0043 d12): its
-    /// container's address and its screen, which the core's live view
-    /// shows (`cx.session`; `core/sessions.rs`).
-    pub session: Option<&'static Session>,
-    /// Only test stacks have it.
-    pub test_only: bool,
-    /// Test builds only: how the conformance walk seeds one owner's data
-    /// and which ids to use (contract §13). A feature with an action that
-    /// takes an id must have one.
-    #[cfg(test)]
-    pub seed: Option<&'static dyn Seed>,
+}
+
+impl Offers {
+    pub const NONE: Offers = Offers {
+        actions: &[],
+        cards: &[],
+        settings: &[],
+        empties: &[],
+    };
+}
+
+impl Reaches {
+    pub const NONE: Reaches = Reaches {
+        outside: &[],
+        credentials: &[],
+        purposes: &[],
+        session: None,
+    };
+}
+
+impl Keeps {
+    pub const NONE: Keeps = Keeps {
+        schema: Schema::NONE,
+        searchable: &[],
+        searches: Searches::Own,
+        files: None,
+        shelf: false,
+        knows: None,
+    };
+}
+
+impl Background {
+    pub const NONE: Background = Background {
+        deferred: &[],
+        runs: None,
+        takes: None,
+    };
+}
+
+/// What [`Feature::NONE`] is told of, which every feature replaces.
+const NO_WORDS: Words = Words::new("");
+
+impl Feature {
+    /// A feature with nothing: what a declaration is written over. Its
+    /// `id` and `about` are empty, which the conformance walk refuses,
+    /// so a feature always names both.
+    pub const NONE: Feature = Feature {
+        id: "",
+        about: &NO_WORDS,
+        offers: Offers::NONE,
+        reaches: Reaches::NONE,
+        keeps: Keeps::NONE,
+        background: Background::NONE,
+        hooks: Hooks::NONE,
+        test_only: false,
+        #[cfg(test)]
+        seed: None,
+    };
 }
 
 impl Feature {
@@ -91,16 +196,17 @@ impl Feature {
     /// `contracts/feature.md` §7). A test stack's own features have none.
     pub fn returns_content(&self) -> bool {
         let reads = self
+            .offers
             .actions
             .iter()
             .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some())
-            || self.takes.is_some();
-        let content = !self.outside.is_empty()
-            || self.session.is_some()
-            || self.shelf
-            || !self.schema.steps.is_empty()
-            || !self.searchable.is_empty()
-            || self.searches == Searches::Every;
+            || self.background.takes.is_some();
+        let content = !self.reaches.outside.is_empty()
+            || self.reaches.session.is_some()
+            || self.keeps.shelf
+            || !self.keeps.schema.steps.is_empty()
+            || !self.keeps.searchable.is_empty()
+            || self.keeps.searches == Searches::Every;
         !self.test_only && reads && content
     }
 }
@@ -188,7 +294,7 @@ pub fn check_settings(
             return Err(format!("{id}'s settings are not a table"));
         };
         for (k, v) in o {
-            let Some(d) = f.settings.iter().find(|d| d.key == k) else {
+            let Some(d) = f.offers.settings.iter().find(|d| d.key == k) else {
                 return Err(format!("{id} has no setting {k}"));
             };
             match v.as_f64() {
@@ -217,7 +323,7 @@ pub fn check_addresses(
     for (component, address) in set {
         let declared = registry
             .iter()
-            .flat_map(|f| f.outside)
+            .flat_map(|f| f.reaches.outside)
             .any(|o| o.component == component.as_str() && matches!(o.hosts, Hosts::At(_)))
             // Or an authority some feature's grant is at.
             || registry
@@ -316,13 +422,49 @@ pub struct Change {
     /// report"): its entry is kept as a read, and it is never "already
     /// made".
     pub counts: bool,
-    /// Its standing in a job's run (specs/093 FR-066).
-    pub in_job: InJob,
+    /// Its standing in a run held to its step (specs/093 FR-066).
+    pub in_step: InStep,
 }
 
-/// A change's standing in a job's run (specs/093 FR-059, FR-066).
+/// The change that always asks: no scope, no standing rule, its reply
+/// confirms it, it counts, and it is bound to its step. `done` is the
+/// word an approved run's outcome uses; `check` is what a call is checked
+/// against before anyone is asked. A fifth argument says how it stands
+/// in a run held to its step, where that is not `InStep::Bound`
+/// (`InStep::Listed(&LISTING)`, specs/100).
+///
+/// A macro, as [`typed!`](crate::typed) is: a prompt's lists are
+/// written in place, which only a literal in a `static` allows.
+#[macro_export]
+macro_rules! asked {
+    ($prompt:expr, $done:expr, $repeat_safe:expr, $check:expr $(,)?) => {
+        $crate::asked!(
+            $prompt,
+            $done,
+            $repeat_safe,
+            $check,
+            $crate::core::declare::InStep::Bound
+        )
+    };
+    ($prompt:expr, $done:expr, $repeat_safe:expr, $check:expr, $in_step:expr $(,)?) => {
+        $crate::core::declare::Does::Change($crate::core::declare::Change {
+            scope: &[],
+            ask: $crate::core::declare::Ask::Always($prompt),
+            standing: false,
+            repeat_safe: $repeat_safe,
+            confirms: true,
+            done: $crate::core::declare::Words::new($done),
+            check: Some($check),
+            counts: true,
+            in_step: $in_step,
+        })
+    };
+}
+
+/// A change's standing in a run held to its step: a sitting of a feature
+/// that declares `Sittings::steps` (specs/093 FR-059, FR-066).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum InJob {
+pub enum InStep {
     /// Made only in the `do` step that names its tool.
     Bound,
     /// It only reads (a page opened and read): made in any step, counted
@@ -335,7 +477,8 @@ pub enum InJob {
     /// Bound to its step as `Bound` is, and there, where it would ask,
     /// listed and not made: the person approves the sitting's list on
     /// one card, and the core makes the rows they leave ticked
-    /// (specs/100, ADR 0098). Outside a job it asks as any change.
+    /// (specs/100, ADR 0098), in a sitting of a feature that declares
+    /// `Sittings::lists`. Anywhere else it asks as any change.
     Listed(&'static Listing),
 }
 
@@ -625,6 +768,29 @@ pub struct Surfaces {
     pub command: Option<Print>,
 }
 
+impl Surfaces {
+    /// A tool in any run, and no command.
+    pub const TOOL: Surfaces = Surfaces {
+        tool: Some(ToolIn::AnyRun),
+        command: None,
+    };
+    /// A tool in any run, and a command printed as JSON.
+    pub const TOOL_AND_COMMAND: Surfaces = Surfaces {
+        tool: Some(ToolIn::AnyRun),
+        command: Some(Print::Json),
+    };
+    /// A command printed as JSON, and no tool.
+    pub const COMMAND: Surfaces = Surfaces {
+        tool: None,
+        command: Some(Print::Json),
+    };
+    /// Neither: a card's button, or the core, runs it.
+    pub const CARD: Surfaces = Surfaces {
+        tool: None,
+        command: None,
+    };
+}
+
 /// The runs a tool is offered in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolIn {
@@ -708,6 +874,15 @@ pub struct Outside {
     /// OSRM's one a second; ADR 0094). Kept only at its declared
     /// default address; `0` for none.
     pub gap_ms: u64,
+    /// Every tool the feature calls on it, where it is a tool server
+    /// (`cx.mcp`): a call of any other is refused before anything is
+    /// sent (specs/113, ADR 0108). Empty for any other service.
+    pub tools: &'static [&'static str],
+    /// What the project of the person's client must have turned on to
+    /// reach it, by the authority's own ids for them. The connect card
+    /// offers the authority's page that turns them on (specs/096
+    /// FR-002). Empty: nothing.
+    pub services: &'static [&'static str],
 }
 
 /// Which hosts an outside service is.
@@ -768,18 +943,14 @@ pub enum CredentialKind {
 }
 
 /// What a feature asks a person to grant it at an authority: the least
-/// scopes its actions need, the service's name as the core's cards say
-/// it, and what must be turned on for it at the authority.
+/// scopes its actions need and the service's name as the core's cards
+/// say it. What must be turned on for it at the authority is declared
+/// with each service it reaches ([`Outside::services`]).
 #[derive(Debug)]
 pub struct Grant {
     pub authority: &'static Authority,
     pub scopes: &'static [&'static str],
     pub service: Words,
-    /// What the project the person's client belongs to must have turned
-    /// on for this feature, by the authority's own ids for them. The
-    /// connect card offers the authority's page that turns them on
-    /// (specs/096 FR-002). Empty: nothing.
-    pub services: &'static [&'static str],
 }
 
 impl PartialEq for Grant {
@@ -868,10 +1039,23 @@ pub enum Redirects {
 impl Feature {
     /// The grant this feature declares, with its credential.
     pub fn grant(&self) -> Option<(&'static Credential, &'static Grant)> {
-        self.credentials.iter().find_map(|c| match c.kind {
+        self.reaches.credentials.iter().find_map(|c| match c.kind {
             CredentialKind::Grant(g) => Some((c, g)),
             _ => None,
         })
+    }
+
+    /// What the project of the person's client must have turned on for
+    /// this feature at its authority: the services its outside list
+    /// declares, in that order, each once.
+    pub fn services(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = vec![];
+        for id in self.reaches.outside.iter().flat_map(|o| o.services) {
+            if !out.contains(id) {
+                out.push(id);
+            }
+        }
+        out
     }
 }
 
@@ -1040,7 +1224,7 @@ pub struct Deferred {
 /// It holds the item's id only; what the id names it reads from its rows.
 pub type DeferredFn = for<'a, 'c> fn(&'a mut Cx<'c>, String) -> BoxFuture<'a, Result<(), Refusal>>;
 
-pub use super::runs::source::RunSource;
+pub use super::runs::source::{RunSource, Runs, Script, Sittings};
 
 /// The statements that give `role` exactly a schema's rights, once its
 /// steps are applied: each owner table under the owner policy, each grant,
@@ -1097,7 +1281,7 @@ pub fn schema_json(core: &Schema, registry: &[&Feature], role: &str) -> Result<V
         "core": one("core", core, role)?,
         "features": registry
             .iter()
-            .map(|f| one(f.id, &f.schema, role))
+            .map(|f| one(f.id, &f.keeps.schema, role))
             .collect::<Result<Vec<_>, _>>()?,
     }))
 }
@@ -1124,97 +1308,167 @@ mod tests {
 
     static NOTES: Feature = Feature {
         id: "notes",
-        about: Words::new("Notes the person keeps."),
-        actions: &[
-            Action {
-                id: "list",
-                about: Words::new("Lists the notes."),
-                does: Does::Read,
-                surfaces: Surfaces {
-                    tool: Some(ToolIn::AnyRun),
-                    command: Some(Print::Lines),
+        about: &Words::new("Notes the person keeps."),
+        offers: Offers {
+            actions: &[
+                Action {
+                    id: "list",
+                    about: Words::new("Lists the notes."),
+                    does: Does::Read,
+                    surfaces: Surfaces {
+                        tool: Some(ToolIn::AnyRun),
+                        command: Some(Print::Lines),
+                    },
+                    run: crate::typed!(read),
                 },
-                run: crate::typed!(read),
-            },
-            Action {
-                id: "add",
-                about: Words::new("Adds a note."),
-                // Every field of a change is required: leave one out and
-                // this doesn't compile.
-                does: Does::Change(Change {
-                    scope: &[],
-                    ask: Ask::Always(Prompt {
-                        question: Words::new("Add this note?"),
-                        note: None,
-                        yes: Words::new("Add"),
-                        no: Words::new("Don't add"),
-                        fields: &[KeyField {
-                            arg: "text",
-                            label: Words::new("Note"),
-                            kind: crate::core::declare::Shows::Quote,
-                        }],
-                        choices: &[],
-                        about: None,
-                        samples: &[Sample {
-                            name: "note",
-                            args: || json!({"text": "Buy stamps"}),
-                            about: &[],
-                            here: false,
-                            files: &[],
-                        }],
+                Action {
+                    id: "add",
+                    about: Words::new("Adds a note."),
+                    // Every field of a change is required: leave one out and
+                    // this doesn't compile.
+                    does: Does::Change(Change {
+                        scope: &[],
+                        ask: Ask::Always(Prompt {
+                            question: Words::new("Add this note?"),
+                            note: None,
+                            yes: Words::new("Add"),
+                            no: Words::new("Don't add"),
+                            fields: &[KeyField {
+                                arg: "text",
+                                label: Words::new("Note"),
+                                kind: crate::core::declare::Shows::Quote,
+                            }],
+                            choices: &[],
+                            about: None,
+                            samples: &[Sample {
+                                name: "note",
+                                args: || json!({"text": "Buy stamps"}),
+                                about: &[],
+                                here: false,
+                                files: &[],
+                            }],
+                        }),
+                        standing: true,
+                        repeat_safe: false,
+                        confirms: true,
+                        done: Words::new("added"),
+                        check: None,
+                        counts: true,
+                        in_step: InStep::Bound,
                     }),
-                    standing: true,
-                    repeat_safe: false,
-                    confirms: true,
-                    done: Words::new("added"),
-                    check: None,
-                    counts: true,
-                    in_job: InJob::Bound,
-                }),
-                surfaces: Surfaces {
-                    tool: Some(ToolIn::AnyRun),
-                    command: None,
-                },
-                run: crate::typed!(add),
-            },
-        ],
-        cards: &[],
-        hooks: Hooks::NONE,
-        knows: None,
-        schema: Schema {
-            steps: &[
-                SchemaStep {
-                    n: 1,
-                    sql: "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);",
-                },
-                SchemaStep {
-                    n: 2,
-                    sql: "ALTER TABLE notes ADD COLUMN at bigint;",
+                    surfaces: Surfaces {
+                        tool: Some(ToolIn::AnyRun),
+                        command: None,
+                    },
+                    run: crate::typed!(add),
                 },
             ],
-            owner_tables: &["notes"],
-            grants: &[Rights::all("TABLE notes")],
+            ..Offers::NONE
         },
-        outside: &[],
-        credentials: &[],
-        purposes: &[],
-        searchable: &[],
-        searches: Searches::Own,
-        files: None,
-        shelf: false,
-        deferred: &[],
-        runs: None,
-        empties: &[],
-        takes: None,
-        settings: &[],
-        session: None,
+        keeps: Keeps {
+            schema: Schema {
+                steps: &[
+                    SchemaStep {
+                        n: 1,
+                        sql: "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);",
+                    },
+                    SchemaStep {
+                        n: 2,
+                        sql: "ALTER TABLE notes ADD COLUMN at bigint;",
+                    },
+                ],
+                owner_tables: &["notes"],
+                grants: &[Rights::all("TABLE notes")],
+            },
+            ..Keeps::NONE
+        },
         test_only: true,
-        seed: None,
+        ..Feature::NONE
     };
+
+    fn check_add<'a>(_: &'a mut Cx<'_>, _: Note) -> BoxFuture<'a, Result<(), Refusal>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// The change that always asks, as the core's macro writes it.
+    static ASKED: Does = crate::asked!(
+        Prompt {
+            question: Words::new("Add this note?"),
+            note: None,
+            yes: Words::new("Add"),
+            no: Words::new("Don't add"),
+            fields: &[KeyField {
+                arg: "text",
+                label: Words::new("Note"),
+                kind: crate::core::declare::Shows::Quote,
+            }],
+            choices: &[],
+            about: None,
+            samples: &[],
+        },
+        "added",
+        true,
+        crate::checked!(check_add),
+    );
+
+    #[test]
+    fn a_declaration_names_only_the_parts_it_uses() {
+        // specs/113 FR-020 to FR-022: `NOTES` names its id, its words,
+        // what it offers and what it keeps; everything else is `NONE`'s.
+        let n = &NOTES;
+        assert_eq!(
+            (n.id, n.about.text().as_str()),
+            ("notes", "Notes the person keeps.")
+        );
+        assert!(n.offers.cards.is_empty() && n.offers.settings.is_empty());
+        assert!(n.offers.empties.is_empty());
+        let r = &n.reaches;
+        assert!(r.outside.is_empty() && r.credentials.is_empty() && r.purposes.is_empty());
+        assert!(r.session.is_none());
+        let k = &n.keeps;
+        assert!(k.searchable.is_empty() && k.searches == Searches::Own);
+        assert!(k.files.is_none() && !k.shelf && k.knows.is_none());
+        let b = &n.background;
+        assert!(b.deferred.is_empty() && b.runs.is_none() && b.takes.is_none());
+        assert!(n.hooks.before_turn.is_none() && n.hooks.housekeeping.is_none());
+        assert!(n.seed.is_none());
+        // `NONE` alone is no feature: the walk refuses its empty id and
+        // words (`a_feature_must_name_itself_and_say_what_it_is_for`).
+        assert!(Feature::NONE.id.is_empty() && Feature::NONE.about.text().is_empty());
+        assert!(!Feature::NONE.test_only && Feature::NONE.offers.actions.is_empty());
+        // A part is a value: one feature written over another's.
+        let bare = Feature {
+            offers: Offers::NONE,
+            ..NOTES
+        };
+        assert!(bare.offers.actions.is_empty() && bare.keeps.schema.steps.len() == 2);
+    }
+
+    #[test]
+    fn the_cores_common_surfaces_and_the_change_that_always_asks() {
+        // specs/113 contracts/declaration.md "What the core provides"
+        for (s, tool, command) in [
+            (Surfaces::TOOL, true, false),
+            (Surfaces::TOOL_AND_COMMAND, true, true),
+            (Surfaces::COMMAND, false, true),
+            (Surfaces::CARD, false, false),
+        ] {
+            assert_eq!(s.tool == Some(ToolIn::AnyRun), tool);
+            assert_eq!(matches!(s.command, Some(Print::Json)), command);
+            assert!(s.tool != Some(ToolIn::ChatRun));
+        }
+        let Does::Change(c) = &ASKED else {
+            panic!("a change")
+        };
+        assert!(matches!(c.ask, Ask::Always(_)) && c.scope.is_empty());
+        assert!(!c.standing && c.confirms && c.counts && c.repeat_safe);
+        assert_eq!(c.done.text(), "added");
+        assert!(c.check.is_some() && c.in_step == InStep::Bound);
+    }
 
     #[test]
     fn a_change_cannot_be_declared_without_its_rules() {
-        let [list, add] = NOTES.actions else {
+        let [list, add] = NOTES.offers.actions else {
             panic!("two actions")
         };
         assert!(matches!(list.does, Does::Read));
@@ -1224,7 +1478,7 @@ mod tests {
         assert!(matches!(change.ask, Ask::Always(_)));
         assert!(change.standing && change.confirms && !change.repeat_safe);
         assert!(change.scope.is_empty());
-        for a in NOTES.actions {
+        for a in NOTES.offers.actions {
             assert!(a.run.input().is_ok(), "{}'s input is in the subset", a.id);
         }
         assert_eq!(

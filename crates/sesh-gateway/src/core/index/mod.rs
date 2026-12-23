@@ -25,7 +25,7 @@ pub mod query;
 
 use super::cx::{Cx, Refusal};
 use super::data::{self, Rows, Scope};
-use super::declare::{Deferred, Feature, Hooks, Schema, Searches, Words};
+use super::declare::{Background, Deferred, Feature, Reaches, Searches, Words};
 use super::deferred::Later;
 use super::kernel::Kernel;
 use super::seams::model::{Content, EMBED, EMBED_QUERY, RERANK, Reply, Untrusted};
@@ -157,32 +157,20 @@ const BAD_REF: Words = Words::new("An item's reference is 1 to 200 characters.")
 /// Not a feature: no registry lists it, and its id is the core's.
 pub(in crate::core) static WORK: Feature = Feature {
     id: "core",
-    about: Words::new("The core's own work."),
-    actions: &[],
-    cards: &[],
-    hooks: Hooks::NONE,
-    knows: None,
-    schema: Schema::NONE,
-    outside: &[],
-    credentials: &[],
-    purposes: &[&EMBED],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[Deferred {
-        kind: "embed",
-        at_most: 1,
-        handler: embed,
-    }],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[],
-    session: None,
-    test_only: false,
-    #[cfg(test)]
-    seed: None,
+    about: &Words::new("The core's own work."),
+    reaches: Reaches {
+        purposes: &[&EMBED],
+        ..Reaches::NONE
+    },
+    background: Background {
+        deferred: &[Deferred {
+            kind: "embed",
+            at_most: 1,
+            handler: embed,
+        }],
+        ..Background::NONE
+    },
+    ..Feature::NONE
 };
 
 /// The deferred item that stands for "this owner's passages wait".
@@ -291,6 +279,7 @@ impl<'a> Index<'a> {
 
     fn own(&self, kind: &str) -> Result<&'static Kind, Refusal> {
         self.f
+            .keeps
             .searchable
             .iter()
             .find(|k| k.id == kind)
@@ -300,8 +289,8 @@ impl<'a> Index<'a> {
     /// The kinds this feature's search reads: its own, or every
     /// registered feature's, of those the calling agent may use.
     fn readable(&self) -> Vec<&'static Kind> {
-        match self.f.searches {
-            Searches::Own => self.f.searchable.iter().collect(),
+        match self.f.keeps.searches {
+            Searches::Own => self.f.keeps.searchable.iter().collect(),
             Searches::Every => self
                 .k
                 .registry
@@ -313,7 +302,7 @@ impl<'a> Index<'a> {
                             .as_ref()
                             .is_none_or(|g| g.iter().any(|x| x == f.id))
                 })
-                .flat_map(|f| f.searchable.iter())
+                .flat_map(|f| f.keeps.searchable.iter())
                 .collect(),
         }
     }
@@ -401,7 +390,7 @@ impl<'a> Index<'a> {
     pub async fn remove_all(&self, kind: Option<&str>) -> Result<u64, Refusal> {
         let kinds: Vec<&str> = match kind {
             Some(k) => vec![self.own(k)?.id],
-            None => self.f.searchable.iter().map(|k| k.id).collect(),
+            None => self.f.keeps.searchable.iter().map(|k| k.id).collect(),
         };
         Ok(self
             .rows

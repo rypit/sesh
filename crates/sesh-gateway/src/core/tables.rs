@@ -215,9 +215,14 @@ CREATE TABLE runs (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner       text NOT NULL,
   agent       uuid NOT NULL,
-  started_by  text NOT NULL CHECK (started_by IN ('chat', 'schedule', 'job', 'answer')),
-  source_kind text NOT NULL CHECK (source_kind IN ('chat', 'schedule', 'job')),
+  -- A person's message, a feature's source, or the person's answer to
+  -- an ask a run ended waiting on.
+  started_by  text NOT NULL CHECK (started_by IN ('chat', 'source', 'answer')),
+  -- The chat's id, or the feature's own id for what the run is about.
   source      text NOT NULL,
+  -- The feature whose source made it due: the run's kind (specs/113,
+  -- ADR 0108). Null for a chat's run; an answer's run has what the run
+  -- it follows had.
   feature     text,
   chat        text,
   ask         text,
@@ -237,16 +242,18 @@ CREATE TABLE runs (
   -- own choice): never content.
   rings       boolean NOT NULL DEFAULT false,
   effects     jsonb NOT NULL DEFAULT '[]'::jsonb,
-  -- The job that took this run's work over (specs/093 FR-034): its
-  -- record counts as the job's from then on. Never content.
+  -- The work that took this run's work over (specs/093 FR-034), by the
+  -- id its feature gave it: the run's record counts as that work's from
+  -- then on. Never content.
   taken_by    text,
   CHECK ((state = 'ended') = (end_state IS NOT NULL)),
   CHECK (posted_at IS NULL OR result IS NULL),
   CHECK (started_by = 'answer' OR (ask IS NULL AND follows IS NULL)),
-  CHECK (started_by = 'answer' OR started_by = source_kind)
+  CHECK (started_by <> 'chat' OR feature IS NULL),
+  CHECK (started_by <> 'source' OR feature IS NOT NULL)
 );
 CREATE INDEX runs_agent_state ON runs (agent, state);
-CREATE INDEX runs_source ON runs (source_kind, source, id);
+CREATE INDEX runs_source ON runs (feature, source, id);
 CREATE UNIQUE INDEX runs_one_follow_up ON runs (follows) WHERE follows IS NOT NULL;
 REVOKE ALL ON runs FROM PUBLIC;
 

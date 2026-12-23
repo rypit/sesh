@@ -9,7 +9,6 @@
 use super::client::{self, Kind};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Shows, Words};
-use crate::core::input::NoArgs;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -186,24 +185,6 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Read) -> BoxFuture<'a, Result<Outcome, Re
             }
             _ => Err(Refusal::Outside(NO_TEXT_IN_FILE)),
         }
-    })
-}
-
-pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
-    Box::pin(async move {
-        let s = cx.grant().status().await?;
-        // The servers list their tools to anyone; when they can't be
-        // asked, the rest is still said.
-        let (listed, missing) = match client::missing(cx).await {
-            Ok(m) => (true, m),
-            Err(_) => (false, vec![]),
-        };
-        Ok(Outcome::result(json!({
-            "client": s.client,
-            "connected": s.connected,
-            "servers": listed,
-            "missing": missing,
-        })))
     })
 }
 

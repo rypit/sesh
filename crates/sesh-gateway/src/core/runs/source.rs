@@ -1,37 +1,71 @@
-//! What a feature declares for the scheduler (specs/037 contract §6): a
-//! source of runs no message starts. A schedule and a job are features;
-//! the core asks each feature that declares a source, once per owner,
-//! what is due, starts the runs, and tells the source how each ended.
+//! What a feature declares for the scheduler (specs/037 contract §6;
+//! specs/113, ADR 0108): a source of runs no message starts, and how
+//! those runs stand. The core asks each feature that declares a source,
+//! once per owner, what is due, starts the runs, and tells the source how
+//! each ended. A run's kind is the feature that started it: the core
+//! knows no other, and does for its runs what [`Runs`] declares.
 
 use super::End;
 use crate::core::cx::{AgentId, Cx, Refusal, RunId};
 use crate::core::declare::Words;
 use futures_util::future::BoxFuture;
 
-/// What kind of background work a source makes due.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Background {
-    /// One run of a schedule, for the time it was due.
-    Schedule,
-    /// The next run of a job.
-    Job,
+/// What a feature declares of the runs it starts
+/// (`specs/113-features-group/contracts/runs.md`).
+pub struct Runs {
+    /// What is due, and what each run's end means.
+    pub source: &'static dyn RunSource,
+    /// On an ask's card, which of its things asked, before the name
+    /// [`RunSource::named`] gives: "Your schedule".
+    pub called: Words,
+    /// The identity block's line for one of its runs, in place of "This
+    /// is a live chat with …".
+    pub turn: &'static str,
+    /// Every run for one of its ids is a sitting of the same piece of
+    /// work: a change an earlier sitting made is answered as already
+    /// made, one status covers them all, an answer's follow-up carries
+    /// no record of the run before, what features keep "under" a run is
+    /// shared by them (`<feature>:<id>`), and none is offered the
+    /// hand-over. `None`: each run stands alone.
+    pub sittings: Option<Sittings>,
+    /// An answer's follow-up run is dropped once a later run for the
+    /// same id has started (ADR 0043 d19's guard).
+    pub latest_only: bool,
 }
 
-impl Background {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Background::Schedule => "schedule",
-            Background::Job => "job",
-        }
-    }
+/// What a feature whose runs are sittings of one piece of work may
+/// further declare of them, each on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sittings {
+    /// A script's own time and calls in a sitting; its calls then take
+    /// no place among the sitting's (specs/100 FR-008, specs/102
+    /// FR-001). `None`: a script's usual budget, its calls counted.
+    pub script: Option<Script>,
+    /// The source is asked before each call of a sitting whether the
+    /// step it is at may make it ([`RunSource::allows`]; specs/093
+    /// FR-059).
+    pub steps: bool,
+    /// A change declared `InStep::Listed` is listed where it would ask,
+    /// and the sitting's list is put to the person as one ask when the
+    /// run ends (specs/100, ADR 0098).
+    pub lists: bool,
+}
+
+/// A script's budget in a sitting, as two of the feature's own settings
+/// (`Offers::settings`): the operator sets them within their bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Script {
+    /// The setting that holds its deadline, in seconds.
+    pub secs: &'static str,
+    /// The setting that holds the calls one execution may make.
+    pub calls: &'static str,
 }
 
 /// One run a source wants started.
 #[derive(Clone, Debug)]
 pub struct Due {
-    pub kind: Background,
-    /// The schedule's or the job's id, the source's own: at most 128
-    /// characters of letters, digits and `_.:-`.
+    /// The source's own id for what the run is about (a schedule's, a
+    /// job's): at most 128 characters of letters, digits and `_.:-`.
     pub id: String,
     /// The agent that does it; the core checks it is the owner's and
     /// still granted the feature before anything starts.
@@ -93,7 +127,6 @@ impl Why {
 #[derive(Clone, Debug)]
 pub struct Ended {
     pub run: RunId,
-    pub kind: Background,
     pub id: String,
     pub end: End,
     pub why: Option<Why>,
@@ -117,7 +150,8 @@ pub struct Own {
     pub card: Option<crate::core::cx::CardRef>,
 }
 
-/// How an action stands in a job's run (specs/093 FR-059, FR-066).
+/// How an action stands in a run held to its step (specs/093 FR-059,
+/// FR-066).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
     /// A read.
@@ -132,20 +166,20 @@ pub enum Stands {
 
 impl Stands {
     pub fn of(a: &crate::core::declare::Action) -> Stands {
-        use crate::core::declare::{Does, InJob};
+        use crate::core::declare::{Does, InStep};
         match &a.does {
             Does::Read => Stands::Read,
-            Does::Change(c) => match c.in_job {
-                InJob::Bound | InJob::Listed(_) => Stands::Bound,
-                InJob::Reads => Stands::Reads,
-                InJob::Note => Stands::Note,
+            Does::Change(c) => match c.in_step {
+                InStep::Bound | InStep::Listed(_) => Stands::Bound,
+                InStep::Reads => Stands::Reads,
+                InStep::Note => Stands::Note,
             },
         }
     }
 }
 
-/// A call an agent makes in a job's run, as the job's source is asked
-/// about it ([`RunSource::allows`]).
+/// A call an agent makes in a sitting, as its source is asked about it
+/// ([`RunSource::allows`]).
 #[derive(Clone, Debug)]
 pub struct Called {
     /// The tool's name.
@@ -188,7 +222,6 @@ pub trait RunSource: Sync {
     fn resume<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<Due>, Refusal>>;
 
@@ -198,7 +231,6 @@ pub trait RunSource: Sync {
     fn named<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
-        kind: Background,
         id: String,
     ) -> BoxFuture<'a, Result<Option<String>, Refusal>>;
 
@@ -210,10 +242,11 @@ pub trait RunSource: Sync {
         ended: Ended,
     ) -> BoxFuture<'a, Result<Posting, Refusal>>;
 
-    /// Whether the step job `id` is at may make `call`, asked before
-    /// every call an agent makes in one of the job's runs: `None` lets
-    /// it through to the kernel's own checks, words refuse it (specs/093
-    /// FR-059). Nothing it writes is kept.
+    /// Whether the step `id` is at may make `call`, asked before every
+    /// call an agent makes in one of its sittings, for a source that
+    /// declares `Sittings::steps`: `None` lets it through to the
+    /// kernel's own checks, words refuse it (specs/093 FR-059). Nothing
+    /// it writes is kept.
     fn allows<'a>(
         &'a self,
         _cx: &'a mut Cx<'_>,
@@ -223,7 +256,7 @@ pub trait RunSource: Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// Which tools a run of job `id` is offered where it stands (specs/104
+    /// Which tools a run of `id` is offered where it stands (specs/104
     /// FR-005): asked before each of its runs. Nothing it writes is kept.
     fn tools<'a>(
         &'a self,

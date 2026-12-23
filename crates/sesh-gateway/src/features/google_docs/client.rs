@@ -21,8 +21,12 @@ use crate::core::seams::google_drive;
 use crate::core::text::{cut, strip_tags};
 use serde_json::{Value, json};
 
-/// Google's hosted MCP server for Drive: the core's shared seam's.
-pub use crate::core::seams::google_drive::DRIVE;
+/// Google's hosted MCP server for Drive: the core's shared seam's, with
+/// the tools this feature maps there.
+pub const DRIVE: Outside = Outside {
+    tools: DRIVE_TOOLS,
+    ..google_drive::DRIVE
+};
 
 /// Google's hosted MCP server for Docs.
 pub const DOCS: Outside = Outside {
@@ -31,17 +35,9 @@ pub const DOCS: Outside = Outside {
     reply_max: 2 << 20,
     secs: 30,
     gap_ms: 0,
+    tools: DOCS_TOOLS,
+    services: &["docsmcp.googleapis.com", "docs.googleapis.com"],
 };
-
-/// What the project of the person's client must have turned on for this
-/// feature, by Google's ids: Drive's and Docs' MCP services and APIs (specs/096
-/// FR-002). The connect card offers Google's page that turns them on.
-pub const SERVICES: &[&str] = &[
-    google_drive::MCP_SERVICE,
-    google_drive::API_SERVICE,
-    "docsmcp.googleapis.com",
-    "docs.googleapis.com",
-];
 
 /// The least the mapped tools need: reading any file the person can,
 /// editing a Google Doc, creating a file.
@@ -86,21 +82,6 @@ pub async fn drive(cx: &Cx<'_>, tool: &'static str, arguments: Value) -> Result<
 /// One Docs tool call with the person's grant: the result's content.
 pub async fn docs(cx: &Cx<'_>, tool: &'static str, arguments: Value) -> Result<Value, Refusal> {
     Ok(content(&cx.mcp(DOCS.component, tool, arguments).await?))
-}
-
-/// The mapped tools either server doesn't list.
-pub async fn missing(cx: &Cx<'_>) -> Result<Vec<&'static str>, Refusal> {
-    let mut out = vec![];
-    for (server, tools) in [(&DRIVE, DRIVE_TOOLS), (&DOCS, DOCS_TOOLS)] {
-        let listed = cx.mcp_tools(server.component).await?;
-        out.extend(
-            tools
-                .iter()
-                .copied()
-                .filter(|t| !listed.iter().any(|l| l == t)),
-        );
-    }
-    Ok(out)
 }
 
 /// The kinds of file a search may be narrowed to.

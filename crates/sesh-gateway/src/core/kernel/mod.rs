@@ -48,7 +48,7 @@ use super::effects::{Notifier, Sessions};
 use super::input;
 use super::operations::Settled;
 use super::policy::{self, Decision, Effect as RuleEffect, MadeBy, NewRule, Rule};
-use super::runs::{self, Run, SourceKind};
+use super::runs::{self, Run};
 use super::seams::model::Channel;
 use super::seams::secrets::{NoStore, SecretStore};
 use futures_util::future::BoxFuture;
@@ -598,7 +598,9 @@ pub(in crate::core) const UNKNOWN_REASON: &str =
 /// Whether a feature may act outside the gateway: it declares an outside
 /// service, a credential or a session (specs/102 FR-003).
 pub(in crate::core) fn reaches_outside(f: &Feature) -> bool {
-    !f.outside.is_empty() || !f.credentials.is_empty() || f.session.is_some()
+    !f.reaches.outside.is_empty()
+        || !f.reaches.credentials.is_empty()
+        || f.reaches.session.is_some()
 }
 
 pub const ALREADY_MADE: &str = "This change was already made in this job. It was not made again.";
@@ -864,9 +866,9 @@ impl Kernel {
                     "only in a chat's run",
                 ));
             }
-            // In a job's run, the job says what its step may call
-            // (specs/093 FR-059).
-            if r.run.source_kind == SourceKind::Job {
+            // In a sitting of a feature that declares steps, that
+            // feature says what its step may call (specs/093 FR-059).
+            if self.sittings_of(&r.run).is_some_and(|(_, s)| s.steps) {
                 self.allowed(&d.owner, f, a, &r.run).await?;
             }
             // Before a call: a hook may say it is already done, and
@@ -970,7 +972,7 @@ impl Kernel {
         }
     }
 
-    /// Asks the source of a job's run whether its step may make this
+    /// Asks the source of a sitting whether its step may make this
     /// call. A call it does not allow is neither asked nor run, with one
     /// audit row; the source's words are the answer.
     async fn allowed(
@@ -980,12 +982,7 @@ impl Kernel {
         a: &'static Action,
         run: &Run,
     ) -> Result<(), Stop> {
-        let source = run
-            .feature
-            .as_deref()
-            .and_then(|id| self.registry.iter().copied().find(|x| x.id == id))
-            .and_then(|jf| jf.runs.map(|s| (jf, s)));
-        let Some((jf, src)) = source else {
+        let Some((jf, src)) = self.runs_of(run).map(|(jf, r)| (jf, r.source)) else {
             return Ok(());
         };
         let call = runs::Called {
@@ -1013,8 +1010,8 @@ impl Kernel {
         }
     }
 
-    /// A change an earlier run of the same job already made: answered
-    /// as already done, with one audit row, never run again (L-RUN-027).
+    /// A change an earlier sitting of the same work already made:
+    /// answered as already done, with one audit row, never run again (L-RUN-027).
     async fn repeated(
         &self,
         a: &'static Action,
@@ -1024,7 +1021,10 @@ impl Kernel {
         let Does::Change(change) = &a.does else {
             return Ok(None);
         };
-        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Job {
+        let Some((of, _)) = self.sittings_of(&rec.run) else {
+            return Ok(None);
+        };
+        if change.repeat_safe || !change.counts {
             return Ok(None);
         }
         let (job, digest, run) = (
@@ -1035,7 +1035,7 @@ impl Kernel {
         let owner = rec.run.owner.clone();
         let made = self
             .in_tx(&owner, |rows| {
-                Box::pin(async move { runs::already_made(&rows, &job, &digest, run).await })
+                Box::pin(async move { runs::already_made(&rows, of.id, &job, &digest, run).await })
             })
             .await
             .map_err(db)?;
@@ -1104,7 +1104,12 @@ impl Kernel {
             .copied()
             .find(|f| f.id == feature)
             .ok_or_else(none)?;
-        let a = f.actions.iter().find(|a| a.id == action).ok_or_else(none)?;
+        let a = f
+            .offers
+            .actions
+            .iter()
+            .find(|a| a.id == action)
+            .ok_or_else(none)?;
         // Offered on the actor's surface: a tool to an agent, a command to
         // the operator; a person's card and the core may name any.
         let offered = match actor {
@@ -1151,7 +1156,7 @@ impl Kernel {
         let unavailable = |_| stop(503, APPROVALS_DOWN, "approvals unavailable");
         // In a job's `do` step, a change that lists is listed where it
         // would ask (specs/100): no ask of its own answers it.
-        let listing = Self::lists(change, rec.as_ref());
+        let listing = self.lists(change, rec.as_ref());
 
         let mut conn = self.pool.conn().await.map_err(unavailable)?;
         let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
@@ -1645,7 +1650,8 @@ impl Kernel {
         // question, not a repeat.
         let confirmed = match (&confirmed, actor, &a.does) {
             (None, Actor::Agent { agent, .. }, Does::Read)
-                if f.credentials
+                if f.reaches
+                    .credentials
                     .iter()
                     .any(|c| matches!(c.kind, super::declare::CredentialKind::Grant(_))) =>
             {
@@ -2137,10 +2143,9 @@ impl Kernel {
         // Work handed over is put to the person every time (specs/093
         // FR-014, FR-047): its outcome is the held call's alone, and a
         // later call in the same words is a new ask, never a collection.
-        let handed = self
-            .registry
-            .iter()
-            .any(|f| f.id == ask.feature && f.takes.is_some_and(|t| t.hands(&ask.action)));
+        let handed = self.registry.iter().any(|f| {
+            f.id == ask.feature && f.background.takes.is_some_and(|t| t.hands(&ask.action))
+        });
         let held = if handed {
             0
         } else {
@@ -2235,7 +2240,7 @@ impl Kernel {
         action: &str,
     ) -> Option<&'static Change> {
         let f = self.registry.iter().find(|f| f.id == feature)?;
-        let a = f.actions.iter().find(|a| a.id == action)?;
+        let a = f.offers.actions.iter().find(|a| a.id == action)?;
         match &a.does {
             Does::Change(c) => Some(c),
             Does::Read => None,

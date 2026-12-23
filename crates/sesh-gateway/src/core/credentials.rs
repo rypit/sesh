@@ -134,6 +134,7 @@ impl<'a> Secrets<'a> {
 
     fn declared(&self, name: &str, kind: CredentialKind) -> Result<&'static Credential, Refusal> {
         self.f
+            .reaches
             .credentials
             .iter()
             .find(|c| c.name == name && c.kind == kind)
@@ -205,6 +206,7 @@ impl<'a> Secrets<'a> {
     pub async fn forget(&self, name: &str, host: Option<&Host>) -> Result<(), Refusal> {
         let c = self
             .f
+            .reaches
             .credentials
             .iter()
             .find(|c| c.name == name && c.whose == Whose::Person)

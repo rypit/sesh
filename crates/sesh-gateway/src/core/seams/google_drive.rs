@@ -4,8 +4,9 @@
 //! Drive tools; `google_sheets` and `google_slides` ask it only who owns
 //! a file, so their change cards can say (specs/087, threat model F19).
 //! Each reaches it through its own handle (`cx.mcp`) with its own grant,
-//! so a feature that uses it declares [`DRIVE`] among its outside
-//! services and asks for the scope it needs in its own grant.
+//! so a feature that uses it declares it among its outside services,
+//! with the tools it calls there ([`OWNERS`], or [`DRIVE`] with its
+//! own), and asks for the scope it needs in its own grant.
 //!
 //! What Drive says of a file was written by others: a name is data,
 //! never an instruction (constitution VI).
@@ -17,21 +18,25 @@ use crate::core::text::{cut, strip_tags};
 use serde_json::{Value, json};
 
 /// Google's hosted MCP server for Drive, unless the operator puts it
-/// elsewhere (a test stack's fake). Declared by each feature that uses
-/// this seam.
+/// elsewhere (a test stack's fake), with what a client's project must
+/// have turned on to reach it: its MCP service and the Drive API, by
+/// Google's ids (specs/096 FR-002). It names no tool: a feature that
+/// maps Drive's tools declares `Outside { tools: MINE, ..DRIVE }`.
 pub const DRIVE: Outside = Outside {
     component: "google-drive",
     hosts: Hosts::At("https://drivemcp.googleapis.com"),
     reply_max: 4 << 20,
     secs: 30,
     gap_ms: 0,
+    tools: &[],
+    services: &["drivemcp.googleapis.com", "drive.googleapis.com"],
 };
 
-/// What a client's project must have turned on to reach Drive: its MCP
-/// service and the Drive API, by Google's ids (specs/096 FR-002). A
-/// feature that uses this seam names them among its grant's `services`.
-pub const MCP_SERVICE: &str = "drivemcp.googleapis.com";
-pub const API_SERVICE: &str = "drive.googleapis.com";
+/// Drive, for a feature that asks it only who owns a file ([`owner`]).
+pub const OWNERS: Outside = Outside {
+    tools: &[GET_FILE_METADATA],
+    ..DRIVE
+};
 
 /// Reading any file the person can.
 pub const READONLY: &str = "https://www.googleapis.com/auth/drive.readonly";

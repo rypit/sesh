@@ -6,7 +6,7 @@ use super::routes::{Site, router};
 use super::*;
 use crate::core::cx::RunId;
 use crate::core::declare::Does;
-use crate::core::declare::InJob;
+use crate::core::declare::InStep;
 use crate::core::testing::ROLE;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::A1;
@@ -1071,7 +1071,7 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
     unique.dedup();
     assert_eq!(unique.len(), stems.len(), "a stem twice: {stems:?}");
     for f in crate::features::REGISTRY {
-        for c in f.cards {
+        for c in f.offers.cards {
             assert!(
                 stems
                     .iter()
@@ -1080,7 +1080,7 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         }
         // Every action that may ask has its own ask drawn, in its own
         // words, for each of its samples.
-        for a in f.actions {
+        for a in f.offers.actions {
             let Does::Change(c) = &a.does else { continue };
             let Some(p) = c.ask.prompt() else { continue };
             assert!(!p.samples.is_empty(), "{}.{}", f.id, a.id);
@@ -1179,7 +1179,7 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
     assert!(feed.contains("Expires <time datetime=2026-01-15T10:00:00Z>in 1 hour</time>"));
     // Every argument of every sample is on its card.
     for f in crate::features::REGISTRY {
-        for a in f.actions {
+        for a in f.offers.actions {
             let Does::Change(c) = &a.does else { continue };
             let Some(p) = c.ask.prompt() else { continue };
             for s in p.samples {
@@ -1359,7 +1359,7 @@ static ABOUT_CHANGE: crate::core::declare::Change = crate::core::declare::Change
     done: Words::new("cancelled"),
     check: None,
     counts: true,
-    in_job: InJob::Bound,
+    in_step: InStep::Bound,
 };
 
 #[test]
@@ -1417,10 +1417,11 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
 #[test]
 fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
     // specs/091 FR-001 to FR-003 (#193): an ask a job's or a schedule's
-    // run made says so, and names it as outside text; one whose job or
-    // schedule is gone says that; a chat's ask says neither.
+    // run made says so, in the words its feature declares for what its
+    // runs are about (specs/113 FR-004), and names it as outside text;
+    // one whose job or schedule is gone says that; a chat's ask says
+    // neither.
     use crate::core::cards::model::icon::Icon;
-    use crate::core::runs::Background;
     static ASK: crate::core::declare::Prompt = crate::core::declare::Prompt {
         question: Words::new("Cancel this?"),
         note: None,
@@ -1454,7 +1455,7 @@ fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
         html
     };
     let job = draw(Some(ask::During {
-        kind: Background::Job,
+        called: Words::new("Your job"),
         name: Some(hostile.into()),
     }));
     assert!(job.contains("Your job"), "{job}");
@@ -1464,7 +1465,7 @@ fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
         "{job}"
     );
     let schedule = draw(Some(ask::During {
-        kind: Background::Schedule,
+        called: Words::new("Your schedule"),
         name: Some("Ferry".into()),
     }));
     assert!(
@@ -1472,7 +1473,7 @@ fn an_ask_made_outside_a_chat_says_which_job_or_schedule_asked() {
         "{schedule}"
     );
     let gone = draw(Some(ask::During {
-        kind: Background::Job,
+        called: Words::new("Your job"),
         name: None,
     }));
     assert!(

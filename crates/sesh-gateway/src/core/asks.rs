@@ -620,19 +620,18 @@ pub(in crate::core) async fn waiting_of_run(
     .collect()
 }
 
-/// The pending asks of every run that `feature`'s source `source` of
-/// kind `kind` started.
+/// The pending asks of every run that `feature`'s source `source`
+/// started.
 pub(in crate::core) async fn waiting_of_source(
     rows: &Rows<'_>,
-    kind: &str,
     source: &str,
     feature: &str,
 ) -> Result<Vec<String>, Error> {
     rows.query(
         "SELECT a.id FROM asks a JOIN runs r ON r.id = a.run \
-         WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 \
+         WHERE r.source = $1 AND r.feature = $2 \
          AND a.state = 'pending'",
-        &[&kind, &source, &feature],
+        &[&source, &feature],
     )
     .await?
     .iter()

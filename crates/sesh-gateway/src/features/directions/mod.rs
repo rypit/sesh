@@ -32,8 +32,8 @@ mod tests;
 use crate::core::cards::{CardDecl, Lifetime};
 use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Does, Feature, Hooks, Housekeeping, Icon, Rights, Schema, SchemaStep, Searches,
-    Setting, Surfaces, ToolIn, Words,
+    Action, Does, Feature, Hooks, Housekeeping, Icon, Keeps, Offers, Reaches, Rights, Schema,
+    SchemaStep, Setting, Surfaces, ToolIn, Words,
 };
 use crate::core::seams::geocode::{self, Place};
 use futures_util::future::BoxFuture;
@@ -43,51 +43,90 @@ use serde_json::{Value, json};
 
 pub static DIRECTIONS: Feature = Feature {
     id: "directions",
-    about: Words::new(
+    about: &Words::new(
         "Directions: directions.route gives a route by car or on foot between two places, \
 from OpenStreetMap, with its distance, minutes and steps.",
     ),
-    actions: &[
-        Action {
-            id: "route",
-            about: Words::new(
-                "A route by car or on foot between two places, from OpenStreetMap: places found, \
+    offers: Offers {
+        actions: &[
+            Action {
+                id: "route",
+                about: Words::new(
+                    "A route by car or on foot between two places, from OpenStreetMap: places found, \
 distance, minutes (no traffic), steps.",
-            ),
-            does: Does::Read,
-            surfaces: Surfaces {
-                tool: Some(ToolIn::AnyRun),
-                command: None,
+                ),
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
+                },
+                run: crate::typed!(route),
             },
-            run: crate::typed!(route),
-        },
-        Action {
-            id: "open",
-            about: Words::new(
-                "The address that opens a shown route in Apple Maps, Google Maps or Waze.",
-            ),
-            does: Does::Read,
-            // The card's buttons alone.
-            surfaces: Surfaces {
-                tool: None,
-                command: None,
+            Action {
+                id: "open",
+                about: Words::new(
+                    "The address that opens a shown route in Apple Maps, Google Maps or Waze.",
+                ),
+                does: Does::Read,
+                // The card's buttons alone.
+                surfaces: Surfaces {
+                    tool: None,
+                    command: None,
+                },
+                run: crate::typed!(open),
             },
-            run: crate::typed!(open),
+        ],
+        cards: &[CardDecl {
+            id: cards::ROUTE,
+            icon: Icon::Directions,
+            label: cards::LABEL,
+            lifetime: Lifetime(store::KEPT),
+            draw: cards::draw,
+            buttons: &[],
+            opens: &[],
+            fixtures: cards::fixtures,
+            forecast: false,
+            map: true,
+            outs: cards::OUTS,
+        }],
+        settings: &[
+            Setting {
+                key: UNITS,
+                about: Words::new(
+                    "The units of a route asked with none: 0 for metric (km), 1 for imperial (miles).",
+                ),
+                default: 0.0,
+                min: 0.0,
+                max: 1.0,
+            },
+            Setting {
+                key: PER_DAY,
+                about: Words::new("The most routes a person may ask for in a day."),
+                default: 50.0,
+                min: 1.0,
+                max: 1000.0,
+            },
+        ],
+        ..Offers::NONE
+    },
+    reaches: Reaches {
+        outside: &[client::OSRM, geocode::NOMINATIM],
+        ..Reaches::NONE
+    },
+    keeps: Keeps {
+        schema: Schema {
+            steps: &[SchemaStep {
+                n: 1,
+                sql: include_str!("schema.sql"),
+            }],
+            owner_tables: &["directions_shown", "directions_asked"],
+            grants: &[
+                Rights::all("TABLE directions_shown"),
+                Rights::all("TABLE directions_asked"),
+            ],
         },
-    ],
-    cards: &[CardDecl {
-        id: cards::ROUTE,
-        icon: Icon::Directions,
-        label: cards::LABEL,
-        lifetime: Lifetime(store::KEPT),
-        draw: cards::draw,
-        buttons: &[],
-        opens: &[],
-        fixtures: cards::fixtures,
-        forecast: false,
-        map: true,
-        outs: cards::OUTS,
-    }],
+        ..Keeps::NONE
+    },
     hooks: Hooks {
         housekeeping: Some(Housekeeping {
             every_secs: 3600,
@@ -95,51 +134,7 @@ distance, minutes (no traffic), steps.",
         }),
         ..Hooks::NONE
     },
-    knows: None,
-    schema: Schema {
-        steps: &[SchemaStep {
-            n: 1,
-            sql: include_str!("schema.sql"),
-        }],
-        owner_tables: &["directions_shown", "directions_asked"],
-        grants: &[
-            Rights::all("TABLE directions_shown"),
-            Rights::all("TABLE directions_asked"),
-        ],
-    },
-    outside: &[client::OSRM, geocode::NOMINATIM],
-    credentials: &[],
-    purposes: &[],
-    searchable: &[],
-    searches: Searches::Own,
-    files: None,
-    shelf: false,
-    deferred: &[],
-    runs: None,
-    empties: &[],
-    takes: None,
-    settings: &[
-        Setting {
-            key: UNITS,
-            about: Words::new(
-                "The units of a route asked with none: 0 for metric (km), 1 for imperial (miles).",
-            ),
-            default: 0.0,
-            min: 0.0,
-            max: 1.0,
-        },
-        Setting {
-            key: PER_DAY,
-            about: Words::new("The most routes a person may ask for in a day."),
-            default: 50.0,
-            min: 1.0,
-            max: 1000.0,
-        },
-    ],
-    session: None,
-    test_only: false,
-    #[cfg(test)]
-    seed: None,
+    ..Feature::NONE
 };
 
 const UNITS: &str = "units";

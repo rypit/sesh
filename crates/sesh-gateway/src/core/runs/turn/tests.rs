@@ -6,17 +6,17 @@ use super::*;
 use crate::core::cx::{AgentId, Owner};
 use crate::core::declare::{Feature, Words};
 use crate::core::kernel::Answer;
-use crate::core::runs::{NewRun, SourceKind, insert};
+use crate::core::runs::{BY_SOURCE, NewRun, insert};
 use crate::core::seams::runtime::reply::{Event, Kind};
 use crate::core::seams::runtime::{Cut, Failed, Heard, RUN_TEXT_MAX};
 use crate::core::testing::fakes::FakeRuntime;
-use crate::core::testing::probe::PROBE;
+use crate::core::testing::probe::{PROBE, PROBE_WORK};
 use crate::core::testing::world::{A1, World, token, world};
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-static REG: &[&Feature] = &[&PROBE];
+static REG: &[&Feature] = &[&PROBE, &PROBE_WORK];
 const CARDS: &str = "http://people.test";
 const NOTICES: &str = "Notices from the gateway:";
 
@@ -64,8 +64,9 @@ async fn chat_run(t: &T) -> Run {
         .row
 }
 
-/// A background run of a1's in progress, as the scheduler starts one.
-async fn background(t: &T, kind: SourceKind) -> Run {
+/// A background run of a1's in progress, as the scheduler starts one
+/// for `feature`'s source.
+async fn background(t: &T, feature: &'static str) -> Run {
     let k = &t.w.kernel;
     let now = k.now();
     let id = k
@@ -76,10 +77,9 @@ async fn background(t: &T, kind: SourceKind) -> Run {
                     &NewRun {
                         owner: "ana",
                         agent: A1,
-                        started_by: kind.as_str(),
-                        source_kind: kind,
+                        started_by: BY_SOURCE,
                         source: "s1",
-                        feature: Some("probe"),
+                        feature: Some(feature),
                         chat: None,
                         ask: None,
                         follows: None,
@@ -220,7 +220,7 @@ async fn begin_takes_the_notices_once_and_makes_the_gateways_lines() {
     assert!(!turn.request().messages().to_string().contains(NOTICES));
     assert_eq!(turn.end().await, End::Finished);
     // A background run's: its words and tools, no message of a person's.
-    let bg = background(&t, SourceKind::Schedule).await;
+    let bg = background(&t, PROBE.id).await;
     let turn = t.turns.begin(&bg, work()).await.unwrap();
     let b = turn.request();
     assert_eq!(b.words.text(), "Do the schedule's work.");
@@ -232,9 +232,10 @@ async fn begin_takes_the_notices_once_and_makes_the_gateways_lines() {
         "{}",
         b.context
     );
-    // Who is talking differs by the kind of run (the identity block).
+    // Who is talking differs by the feature that started the run (the
+    // identity block's line is the one it declares; specs/113 FR-004).
     assert_ne!(b.identity, req.identity);
-    let job = background(&t, SourceKind::Job).await;
+    let job = background(&t, PROBE_WORK.id).await;
     let turn = t.turns.begin(&job, work()).await.unwrap();
     assert_ne!(turn.request().identity, b.identity);
 }
@@ -369,7 +370,7 @@ async fn text_keeps_the_answer_only_and_checks_it_as_a_chats() {
     // the model's thinking is dropped before it, so it makes no page.
     let t = t().await;
     let k = &t.w.kernel;
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     k.reads
         .note(run.id.0, "the page https://read.example/a says so");
     t.rt.hears_events(
@@ -402,13 +403,13 @@ async fn text_keeps_the_answer_only_and_checks_it_as_a_chats() {
     assert!(!turn.failed());
     turn.close().await;
     // A runtime that fails, and a reply past what is kept: no text.
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     t.rt.hears(A1, |_| Box::pin(async { Err(Failed::Unreachable) }));
     let mut turn = t.turns.begin(&run, work()).await.unwrap();
     assert_eq!(turn.text().await, Err(Failed::Unreachable));
     assert!(turn.failed());
     turn.close().await;
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     let long = "x".repeat(RUN_TEXT_MAX / 2 + 1);
     t.rt.hears_events(A1, vec![text(&long), text(&long), Ok(Event::Done)]);
     let mut turn = t.turns.begin(&run, work()).await.unwrap();
@@ -416,7 +417,7 @@ async fn text_keeps_the_answer_only_and_checks_it_as_a_chats() {
     assert!(turn.failed());
     turn.close().await;
     // A reply that broke.
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     t.rt.hears_events(A1, vec![text("Half a"), Err(Cut::Broke)]);
     let mut turn = t.turns.begin(&run, work()).await.unwrap();
     assert_eq!(turn.text().await, Err(Failed::Cut));
@@ -478,7 +479,7 @@ async fn what_was_dropped_and_a_cut_are_audited_once_with_the_run() {
     );
     // A background run's dropped content is audited the same, under its
     // own feature.
-    let bg = background(&t, SourceKind::Schedule).await;
+    let bg = background(&t, PROBE.id).await;
     t.rt.hears_events(
         A1,
         vec![
@@ -538,7 +539,7 @@ async fn the_after_steps_run_once_however_the_turn_goes() {
         assert_eq!(rows_of(&t, &run, "egress").await.len(), 1);
     }
     // The caller closes before the reply is read: nothing more is read.
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     t.rt.hears_events(A1, vec![text("Never read"), Ok(Event::Done)]);
     let mut turn = t.turns.begin(&run, work()).await.unwrap();
     turn.ask().await.unwrap();
@@ -547,7 +548,7 @@ async fn the_after_steps_run_once_however_the_turn_goes() {
     assert_eq!(rows_of(&t, &run, "egress").await.len(), 1);
     assert_eq!(turn.next().await, None);
     // Closed before it was ever asked: the runtime isn't.
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     let asked = t.rt.seen().len();
     let mut turn = t.turns.begin(&run, work()).await.unwrap();
     reach();
@@ -620,7 +621,7 @@ async fn a_chats_end_is_failed_waiting_or_finished_from_its_record() {
     }
     assert_eq!(state, ("ended".into(), Some("failed".into())));
     // A background run's is its scheduler's to end.
-    let run = background(&t, SourceKind::Schedule).await;
+    let run = background(&t, PROBE.id).await;
     let turn = t.turns.begin(&run, work()).await.unwrap();
     drop(turn);
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -683,11 +684,11 @@ async fn a_chat_and_a_background_run_are_told_the_same_news_the_same_way_once() 
             let first = t.turns.begin(&c, said("hello")).await.unwrap();
             let told = (opening(first.request()), first.request().identity.clone());
             assert_eq!(first.end().await, End::Finished);
-            let b = background(&t, SourceKind::Schedule).await;
+            let b = background(&t, PROBE.id).await;
             let second = t.turns.begin(&b, work()).await.unwrap();
             (told.0, told.1, opening(second.request()))
         } else {
-            let b = background(&t, SourceKind::Schedule).await;
+            let b = background(&t, PROBE.id).await;
             let mut first = t.turns.begin(&b, work()).await.unwrap();
             let told = (opening(first.request()), first.request().identity.clone());
             first.close().await;
@@ -797,7 +798,7 @@ async fn a_reply_is_checked_one_way_streamed_whole_or_kept() {
         assert_eq!(turn.end().await, End::Finished);
         assert_eq!(paged(&got), want);
         // Kept: a background run's, read to its end.
-        let run = background(&t, SourceKind::Schedule).await;
+        let run = background(&t, PROBE.id).await;
         k.reads.note(run.id.0, reads);
         k.reads.note(run.id.0, person);
         let mut events: Vec<_> = parts.iter().map(|p| self::text(p)).collect();

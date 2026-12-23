@@ -1631,7 +1631,7 @@ mod tests {
             .iter()
             .chain(sesh_gateway::features::TESTS)
         {
-            for a in f.actions {
+            for a in f.offers.actions {
                 let Does::Change(c) = &a.does else { continue };
                 for k in c.ask.prompt().map(|p| p.fields).unwrap_or_default() {
                     if k.kind == Shows::Site {

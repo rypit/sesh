@@ -10,7 +10,6 @@
 use super::client::{self, Fields};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{Described, Knows, Now, Shows, Words};
-use crate::core::input::NoArgs;
 use crate::core::policy::address;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -264,15 +263,6 @@ pub fn get<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<Outcome, Ref
         client::whole(&p)
             .map(Outcome::result)
             .ok_or(Refusal::Outside(UNREADABLE))
-    })
-}
-
-pub fn status<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
-    Box::pin(async move {
-        let s = cx.grant().status().await?;
-        Ok(Outcome::result(
-            json!({"client": s.client, "connected": s.connected}),
-        ))
     })
 }
 

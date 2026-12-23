@@ -206,7 +206,7 @@ pub(crate) async fn world_serving(
     aliases: &[&str],
 ) -> World {
     let mut schemas = vec![&tables::SCHEMA];
-    schemas.extend(registry.iter().map(|f| &f.schema));
+    schemas.extend(registry.iter().map(|f| &f.keeps.schema));
     let db = with_schemas(&schemas).await;
     let all: Vec<&str> = registry.iter().map(|f| f.id).collect();
     let dir = Arc::new(Fixed::new(
@@ -230,7 +230,7 @@ pub(crate) async fn world_serving(
     };
     // No test reaches a service's declared address (the real one): each
     // is a closed port until the test puts its fake there.
-    for o in registry.iter().flat_map(|f| f.outside) {
+    for o in registry.iter().flat_map(|f| f.reaches.outside) {
         if matches!(o.hosts, crate::core::declare::Hosts::At(_)) {
             settings.outside.insert(o.component.into(), CLOSED.into());
         }
@@ -291,9 +291,9 @@ pub(crate) async fn world_serving(
     );
     // Each agent's chat runs, in progress.
     db.admin(&format!(
-        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, \
+        "INSERT INTO runs (id, owner, agent, started_by, source, chat, state, \
            queued_at, started_at) OVERRIDING SYSTEM VALUE \
-         SELECT base + n, owner, agent, 'chat', 'chat', 'chat-' || short || '-' || n, \
+         SELECT base + n, owner, agent, 'chat', 'chat-' || short || '-' || n, \
            'chat-' || short || '-' || n, 'running', {START}, {START} \
          FROM (VALUES (0, 'ana', 'a1', '{A1}'::uuid), (100, 'ana', 'a2', '{A2}'::uuid), \
            (200, 'ben', 'b1', '{B1}'::uuid)) AS a(base, owner, short, agent), \

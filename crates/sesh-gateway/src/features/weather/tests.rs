@@ -179,19 +179,24 @@ fn the_declaration_is_what_it_should_be() {
     // L-EGR-039 (weather reaches Open-Meteo, and Nominatim only by the
     // core's shared map lookup, ADR 0051), d14
     assert_eq!(WEATHER.id, "weather");
-    let a = &WEATHER.actions[0];
-    assert_eq!((WEATHER.actions.len(), a.id), (1, "forecast"));
+    let a = &WEATHER.offers.actions[0];
+    assert_eq!((WEATHER.offers.actions.len(), a.id), (1, "forecast"));
     assert!(matches!(a.does, Does::Read));
     assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
-    let outside: Vec<&str> = WEATHER.outside.iter().map(|o| o.component).collect();
+    let outside: Vec<&str> = WEATHER
+        .reaches
+        .outside
+        .iter()
+        .map(|o| o.component)
+        .collect();
     assert_eq!(outside, ["open-meteo", "nominatim"]);
     // specs/097: one card, which draws a forecast and has no button; one
     // table, the owner's; and the hourly sweep.
-    let c = &WEATHER.cards[0];
-    assert_eq!((WEATHER.cards.len(), c.id), (1, "forecast"));
+    let c = &WEATHER.offers.cards[0];
+    assert_eq!((WEATHER.offers.cards.len(), c.id), (1, "forecast"));
     assert!(c.forecast && c.buttons.is_empty() && c.opens.is_empty());
     assert_eq!(c.lifetime.0, 86_400);
-    assert_eq!(WEATHER.schema.owner_tables, ["weather_shown"]);
+    assert_eq!(WEATHER.keeps.schema.owner_tables, ["weather_shown"]);
     assert_eq!(WEATHER.hooks.housekeeping.map(|h| h.every_secs), Some(3600));
 }
 
@@ -336,7 +341,7 @@ async fn a_forecast_finds_a_named_place_in_the_same_call_and_says_what_it_found(
 fn the_operator_has_no_home_to_set() {
     // L-MDL-028 (specs/053: a place's coordinates are not a setting; an
     // install that still sets one is refused at start)
-    let keys: Vec<&str> = WEATHER.settings.iter().map(|s| s.key).collect();
+    let keys: Vec<&str> = WEATHER.offers.settings.iter().map(|s| s.key).collect();
     assert_eq!(keys, ["units"]);
     for key in ["latitude", "longitude"] {
         let set = [("weather".to_string(), json!({key: 59.9}))].into();
