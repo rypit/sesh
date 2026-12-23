@@ -472,6 +472,49 @@ async fn state_is(ws: &mut Socket, state: &str) {
 }
 
 #[tokio::test]
+async fn a_flood_of_refused_hellos_is_audited_once_a_minute_and_counted() {
+    // #256 (CWE-770), L-AUD-032: a hello with a wrong secret, or for no
+    // grant at all, needs nothing to send, and each one wrote an audit
+    // row. A minute's first is audited on its own and the rest as one
+    // count, as the agent port's failed logins are; each is still
+    // refused with the fixed answer.
+    let w = bench().await;
+    let base = serve(&w).await;
+    let link = live_link(&w).await;
+    let none = CardLink {
+        path: format!("{}x", link.path),
+        secret: link.secret.clone(),
+    };
+    for n in 0..40 {
+        let l = if n % 2 == 0 { &link } else { &none };
+        let mut bad = socket(&base, l, "wrong", false).await;
+        assert_eq!(
+            next_text(&mut bad).await,
+            json!({"type": "error", "error": "This live view has expired"})
+        );
+    }
+    let refused = |rows: &[Value]| -> Vec<Value> {
+        rows.iter()
+            .filter(|r| r["action"] == "live.view" && r["outcome"] == "refused")
+            .cloned()
+            .collect()
+    };
+    let rows = refused(&w.db.audit_rows().await);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0]["reason"], HELLO_REFUSED);
+    // The minute ends: its others are one row, with their count.
+    let later = std::time::Instant::now() + Duration::from_secs(61);
+    w.kernel.live_sweep(later).await;
+    w.kernel.live_sweep(later).await;
+    let rows = refused(&w.db.audit_rows().await);
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    assert_eq!(rows[1]["args"]["count"], 39, "{rows:#?}");
+    // The right secret still opens it, and is audited as before.
+    let mut view = socket(&base, &link, &link.secret, false).await;
+    assert_eq!(next_text(&mut view).await["type"], "name");
+}
+
+#[tokio::test]
 async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() {
     // L-CRD-045 (input only from the larger window, only while in
     // control), L-CRD-044 (the gateway's half: pictures reach the window),

@@ -182,7 +182,10 @@ pub async fn serve(g: Gateway, l: Listeners, periods: Periods) -> Served {
         let s = g.surface.clone();
         supervisor.every("logins", Duration::from_secs(60), move || {
             let s = s.clone();
-            Box::pin(async move { agents::auth::sweep(&s).await })
+            Box::pin(async move {
+                agents::auth::sweep(&s).await;
+                s.kernel.live_sweep(std::time::Instant::now()).await;
+            })
         });
     }
     if let Some(n) = g.notifier.clone() {
