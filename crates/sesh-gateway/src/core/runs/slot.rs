@@ -381,7 +381,8 @@ impl Places {
     }
 
     /// How many more background runs `agent` could be given now: none
-    /// while a chat waits or is in progress.
+    /// while a chat waits or is in progress (a test's own look).
+    #[cfg(test)]
     pub(in crate::core) async fn free(&self, k: &Kernel, owner: &Owner, agent: &AgentId) -> usize {
         self.room(k, owner, agent).await.free
     }
