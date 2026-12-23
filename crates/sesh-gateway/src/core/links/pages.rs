@@ -18,16 +18,14 @@ pub(in crate::core) const PAGES_MAX: usize = 64;
 pub(in crate::core) struct Pages {
     owner: Owner,
     agent: Option<AgentId>,
-    run: RunId,
     made: HashMap<(String, String), Option<String>>,
 }
 
 impl Pages {
-    pub(in crate::core) fn new(owner: Owner, agent: Option<AgentId>, run: RunId) -> Pages {
+    pub(in crate::core) fn new(owner: Owner, agent: Option<AgentId>) -> Pages {
         Pages {
             owner,
             agent,
-            run,
             made: HashMap::new(),
         }
     }
@@ -80,16 +78,6 @@ impl Kernel {
         }
         out
     }
-
-    /// A whole reply, checked and written (a background run's result, a
-    /// chat's reply that wasn't streamed).
-    pub(in crate::core) async fn checked_reply(&self, pages: &mut Pages, text: &str) -> String {
-        if text.is_empty() {
-            return String::new();
-        }
-        let pieces = self.with_judge(pages.run, |j| super::check(text, j));
-        self.write_pieces(pages, pieces).await
-    }
 }
 
 /// A streamed reply's fields, each checked as it streams: by choice and
@@ -125,6 +113,24 @@ impl Streams {
         }
         let s = self.each.entry((index, field)).or_default();
         Some(k.with_judge(run, |j| s.push(chunk, j)))
+    }
+
+    /// `chunk` of `field` of choice `index` as its last: what was held
+    /// and it, released as the end. None as for [`push`](Self::push).
+    pub(in crate::core) fn end(
+        &mut self,
+        k: &Kernel,
+        run: RunId,
+        index: i64,
+        field: &'static str,
+        chunk: &str,
+    ) -> Option<Vec<Piece>> {
+        let known = self.each.contains_key(&(index, field));
+        if !known && self.each.len() >= CHOICES_MAX * FIELDS.len() {
+            return None;
+        }
+        let s = self.each.entry((index, field)).or_default();
+        Some(k.with_judge(run, |j| s.end(chunk, j)))
     }
 
     /// Everything held for choice `index` (all choices: `None`), as the

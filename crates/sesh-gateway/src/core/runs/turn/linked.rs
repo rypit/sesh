@@ -1,53 +1,43 @@
-//! The links in a reply, checked on their way to the chat (specs/090,
-//! ADR 0086): each field of each choice streams through its own
-//! [`Stream`](crate::core::links::Stream), which holds back only a word
-//! that may still become an address. Whatever is held goes out at the
-//! choice's finish, or before the reply's end.
+//! The links in a reply, checked on their way out of the turn
+//! (specs/090, ADR 0086; specs/114, ADR 0109 d4): each field of each
+//! choice goes through its own [`Stream`](crate::core::links::Stream),
+//! which holds back only a word that may still become an address.
+//! Whatever is held goes out at the choice's finish, or as a last chunk
+//! before the turn's end. Every reply is checked here and nowhere else:
+//! streamed or whole, shown or kept.
 
-use crate::core::cx::{AgentId, Owner, RunId};
+use crate::core::cx::RunId;
 use crate::core::kernel::Kernel;
 use crate::core::links::pages::{FIELDS, Pages, Streams};
+use crate::core::runs::Run;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-/// One streamed reply's check.
+/// One reply's check.
 pub(super) struct Linked {
     kernel: Arc<Kernel>,
     run: RunId,
     pages: Pages,
     streams: Streams,
     /// The reply's own fields (`id`, `object`, `model`, `created`), for
-    /// an event that only releases what was held.
+    /// a chunk that only releases what was held.
     head: Map<String, Value>,
 }
 
 impl Linked {
-    pub(super) fn new(kernel: Arc<Kernel>, owner: Owner, agent: AgentId, run: RunId) -> Linked {
+    pub(super) fn new(kernel: Arc<Kernel>, run: &Run) -> Linked {
         Linked {
             kernel,
-            run,
-            pages: Pages::new(owner, Some(agent), run),
+            run: run.id,
+            pages: Pages::new(run.owner.clone(), Some(run.agent.clone())),
             streams: Streams::default(),
             head: Map::new(),
         }
     }
 
-    /// One reduced event, checked: what to send in its place (none, or
-    /// one; before `[DONE]`, what was held comes first).
-    pub(super) async fn event(&mut self, ev: Vec<u8>) -> Vec<Vec<u8>> {
-        let text = String::from_utf8_lossy(&ev);
-        let Some(payload) = text.strip_prefix("data: ") else {
-            return vec![ev];
-        };
-        let payload = payload.trim_end();
-        if payload == "[DONE]" {
-            let mut out: Vec<Vec<u8>> = self.flush().await.into_iter().collect();
-            out.push(ev);
-            return out;
-        }
-        let Ok(Value::Object(mut v)) = serde_json::from_str::<Value>(payload) else {
-            return vec![ev];
-        };
+    /// One reduced chunk, checked: the same chunk, each choice's text
+    /// replaced by what may go now.
+    pub(super) async fn chunk(&mut self, mut v: Value) -> Value {
         for k in ["id", "object", "model", "created"] {
             if let Some(x) = v.get(k) {
                 self.head.insert(k.into(), x.clone());
@@ -58,7 +48,7 @@ impl Linked {
                 self.choice(c).await;
             }
         }
-        vec![format!("data: {}\n\n", Value::Object(v)).into_bytes()]
+        v
     }
 
     async fn choice(&mut self, c: &mut Value) {
@@ -72,14 +62,23 @@ impl Linked {
             let Some(Value::String(chunk)) = delta.get(field) else {
                 continue;
             };
+            // A piece that carries its choice's finish is the text's
+            // end: judged with what was held, in one step, so a whole
+            // reply is judged as a whole text is.
+            let pieces = if finished {
+                self.streams.end(&k, self.run, index, field, chunk)
+            } else {
+                self.streams.push(&k, self.run, index, field, chunk)
+            };
             // A choice past the most that are checked says nothing.
-            let written = match self.streams.push(&k, self.run, index, field, chunk) {
+            let written = match pieces {
                 Some(pieces) => k.write_pieces(&mut self.pages, pieces).await,
                 None => String::new(),
             };
             delta.insert(field.into(), json!(written));
         }
         if finished {
+            // What a field this piece doesn't carry still held.
             for (_, field, pieces) in self.streams.finish(&k, self.run, Some(index)) {
                 let rest = k.write_pieces(&mut self.pages, pieces).await;
                 let had = delta
@@ -92,9 +91,9 @@ impl Linked {
         }
     }
 
-    /// Whatever is still held, as one event of its own: at `[DONE]`, or
-    /// where the reply ends without one.
-    pub(super) async fn flush(&mut self) -> Option<Vec<u8>> {
+    /// Whatever is still held, as one chunk of its own: where the reply
+    /// ends, with its marker or without.
+    pub(super) async fn flush(&mut self) -> Option<Value> {
         let k = self.kernel.clone();
         let mut choices: Vec<(i64, Map<String, Value>)> = Vec::new();
         for (index, field, pieces) in self.streams.finish(&k, self.run, None) {
@@ -123,45 +122,6 @@ impl Linked {
                     .collect(),
             ),
         );
-        Some(format!("data: {}\n\n", Value::Object(v)).into_bytes())
-    }
-}
-
-/// A whole reply (not streamed), checked: each choice's message.
-pub(super) async fn whole(
-    k: &Kernel,
-    owner: &Owner,
-    agent: &AgentId,
-    run: RunId,
-    mut out: Value,
-) -> Value {
-    let mut pages = Pages::new(owner.clone(), Some(agent.clone()), run);
-    if let Some(Value::Array(choices)) = out.get_mut("choices") {
-        for c in choices.iter_mut() {
-            let Some(m) = c.get_mut("message").and_then(Value::as_object_mut) else {
-                continue;
-            };
-            for field in FIELDS {
-                if let Some(Value::String(t)) = m.get(field) {
-                    let t = t.clone();
-                    let checked = k.checked_reply(&mut pages, &t).await;
-                    m.insert(field.into(), json!(checked));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The person's own messages in a chat's request: the addresses they
-/// wrote pass (FR-003).
-pub(super) fn note_person(k: &Kernel, run: RunId, body: &[u8]) {
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return;
-    };
-    for m in v["messages"].as_array().into_iter().flatten() {
-        if m["role"] == "user" {
-            k.reads.note(run.0, &super::text_of(m));
-        }
+        Some(Value::Object(v))
     }
 }

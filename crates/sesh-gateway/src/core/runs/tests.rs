@@ -829,6 +829,79 @@ async fn a_chat_makes_its_agents_background_run_make_way() {
     w.kernel.start_chat(&a1, Some("c1")).await.unwrap();
 }
 
+/// How many times the after-turn steps ran for `agent`'s newest run:
+/// the rows of the hosts it reached in the turn.
+async fn after_steps(w: &World, agent: &str) -> usize {
+    let run: i64 =
+        w.db.admin_rows(&format!(
+            "SELECT id FROM runs WHERE agent = '{agent}' ORDER BY id DESC LIMIT 1"
+        ))
+        .await[0]
+            .get("id");
+    w.db.audit_rows()
+        .await
+        .iter()
+        .filter(|r| r["run"] == run && r["action"] == "egress")
+        .count()
+}
+
+#[tokio::test]
+async fn a_background_runs_after_steps_run_once_however_it_ends() {
+    // specs/114 FR-008, User Story 2: a runtime that can't be reached,
+    // a run past its limit and one that made way.
+    let s = s_with(|s| s.run_secs = 1).await;
+    let w = &s.w;
+    let k = w.kernel.clone();
+    due(w, "ana", "s1", A1, "schedule", "Fail.", None, true).await;
+    let k2 = k.clone();
+    s.rt.then(A1, move |_| {
+        Box::pin(async move {
+            k2.contacts.note(A1, Some("reached.example"));
+            Err(RuntimeFailed)
+        })
+    });
+    s.sched.tick().await;
+    let (_, _, end, why) = due_state(w, "s1").await;
+    assert_eq!(
+        (end.as_deref(), why.as_deref()),
+        (Some("failed"), Some("runtime failed"))
+    );
+    assert_eq!(after_steps(w, A1).await, 1);
+    due(w, "ana", "s2", A1, "schedule", "Slow.", None, true).await;
+    let k2 = k.clone();
+    s.rt.then(A1, move |_| {
+        Box::pin(async move {
+            k2.contacts.note(A1, Some("reached.example"));
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            Ok(Reply::default())
+        })
+    });
+    s.sched.tick().await;
+    assert_eq!(due_state(w, "s2").await.2.as_deref(), Some("limit"));
+    assert_eq!(after_steps(w, A1).await, 1);
+    let s = s_with(|_| {}).await;
+    let w = &s.w;
+    due(w, "ana", "s3", A1, "schedule", "Slow.", None, true).await;
+    let k2 = w.kernel.clone();
+    s.rt.then(A1, move |_| {
+        Box::pin(async move {
+            k2.contacts.note(A1, Some("reached.example"));
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            Ok(Reply::default())
+        })
+    });
+    let a1 = AgentId(A1.into());
+    tokio::join!(s.sched.tick(), async {
+        while s.rt.seen().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        w.kernel.make_way(&a1);
+    });
+    assert_eq!(end_of(w, A1).await.as_deref(), Some("made_way"));
+    assert_eq!(after_steps(w, A1).await, 1);
+}
+
 #[tokio::test]
 async fn a_schedules_run_names_no_tools() {
     // specs/104 FR-005: any run but a job's offers every tool, as today.
@@ -1450,7 +1523,12 @@ async fn a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat() {
         .start_chat(&AgentId(A1.into()), None)
         .await
         .unwrap();
-    assert!(next.notices.is_empty());
+    assert!(
+        w.kernel
+            .notices(&next.owner, &AgentId(A1.into()))
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -1471,7 +1549,7 @@ async fn a_declined_or_expired_ask_starts_nothing_and_its_notice_waits() {
         .unwrap();
     // The declined one's notice waits for the next run.
     assert_eq!(
-        texts(&chat.notices),
+        texts(&w.kernel.notices(&chat.owner, &AgentId(A1.into())).await),
         ["Your owner declined probe.remove; don't retry it."]
     );
     let o = w
@@ -1504,7 +1582,7 @@ async fn a_declined_or_expired_ask_starts_nothing_and_its_notice_waits() {
         .await
         .unwrap();
     assert_eq!(
-        texts(&next.notices),
+        texts(&w.kernel.notices(&next.owner, &AgentId(A1.into())).await),
         ["Your request for probe.remove expired unanswered; making the call again asks again."]
     );
 }
