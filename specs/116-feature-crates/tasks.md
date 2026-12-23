@@ -69,7 +69,7 @@ move that makes them pass. Every story needs both.
 
 **Independent Test**: a line in one feature that uses another fails that feature's build; the manifest checks pass
 
-- [ ] T011 [US1] Make `crates/sesh-cli/tests/principles.rs`' readers (`sources`, `sources_to_tests`) gather the four places under today's short names (contracts/short-names.md); change the rows that name a moved root's `mod.rs` to `lib.rs` and the messages' "in sesh-gateway/src/"; T006 passes and every existing principle check passes with its planted case still failing
+- [ ] T011 [US1] Make `crates/sesh-cli/tests/principles.rs`' readers (`sources`, `sources_to_tests`) gather the four places under today's short names (contracts/short-names.md); change the rows that name a moved root's `mod.rs` to `lib.rs` and the messages' "in sesh-gateway/src/"; T006 passes and every existing principle check passes with its planted case still failing; the number of files the readers return is T001's count less only the test modules that moved out of the core, checked by hand
 - [ ] T012 [US1] Try the story's test by hand and keep the compiler's message for the pull request: `use sesh_feature_memory::MEMORY;` in `crates/features/web/src/actions.rs` fails `cargo check -p sesh-feature-web`; take it out (quickstart.md, SC-001)
 - [ ] T013 [US1] See T003's two checks pass on the real manifests and that `the_core_names_no_feature_and_a_feature_names_no_other` still reads the core and every feature (its count of features is main's twenty)
 
@@ -153,10 +153,11 @@ move that makes them pass. Every story needs both.
 ## Phase 8: Polish & Cross-Cutting Concerns
 
 - [ ] T037 Compare every test's name by crate with T001's list (research R8): none dropped, none newly ignored; write the counts by crate, before and after, for the pull request (FR-016, SC-004)
-- [ ] T038 `make check` passes here (fmt, clippy with `-D warnings`, every test, npm, vulnhunter, pinned skills, diagram, compose, the guards; cargo-deny in CI if it is not installed here)
-- [ ] T039 `make screenshots-check`: no picture differs (FR-019, SC-003)
-- [ ] T040 Hand the script and a note on merging to the runs group's thread (research R10); open the draft pull request with "Choices for the owner" (the five clarifications, the seed's switch, the image's manifests stage, each with its alternatives), the evidence of T012, T014, T016, T036 and T037, and what the folder store's branch, PR 226 and PR 266 do when they are next brought up to main
-- [ ] T041 Every check on the pull request's last commit passes in CI, each stack group and the card pictures included; a failure's cause is found, not only re-run (SC-008)
+- [ ] T038 List every item of the core whose visibility or `cfg` condition differs from main (`git diff -M main -- crates/sesh-gateway-core | grep -E '^[-+].*(pub|cfg\()'`), each with the test in another crate that uses it; none is public in an ordinary build that was not public on main (FR-011, contracts/test-kit.md); the list goes in the pull request
+- [ ] T039 `make check` passes here (fmt, clippy with `-D warnings`, every test, npm, vulnhunter, pinned skills, diagram, compose, the guards; cargo-deny in CI if it is not installed here)
+- [ ] T040 `make screenshots-check`: no picture differs (FR-019, SC-003)
+- [ ] T041 Hand the script and a note on merging to the runs group's thread (research R10); open the draft pull request with "Choices for the owner" (the five clarifications, the seed's switch, the image's manifests stage, each with its alternatives), the evidence of T012, T014, T016, T036, T037 and T038, and what the folder store's branch, PR 226 and PR 266 do when they are next brought up to main
+- [ ] T042 Every check on the pull request's last commit passes in CI, each stack group and the card pictures included; a failure's cause is found, not only re-run (SC-008)
 
 ---
 

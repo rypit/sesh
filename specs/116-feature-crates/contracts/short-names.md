@@ -30,7 +30,9 @@ So every row of the component map and of the other checks keeps its
 text, except a row that named `mod.rs` of the core, of a feature or of
 the features' folder, which names `lib.rs`. Test code is left out as
 today: a file ending `tests.rs`, anything under `core/testing/`, and
-now `features/together/` and a feature's `seed.rs`.
+now `features/together/`, which holds only tests. A feature's
+`seed.rs` is read as code: it is not in the program, but the checks
+cost it nothing.
 
 A reader that finds nothing fails, as today. A new test,
 `the_checks_read_every_file_of_the_gateway`, holds that the readers

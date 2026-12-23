@@ -73,6 +73,15 @@ overturn any.
   history. The component map and the other principle checks keep the
   short names, so their rows do not change, and find each file in its
   new place.
+- Q: The walk over every registered feature seeds each feature's data
+  with a seed the feature provides, which exists only when that
+  feature's own tests are built; how does the crate that lists the
+  features get it? (asked after the plan's trial found it) → A: Each
+  feature offers its seed behind a switch of its own, off by default,
+  which also turns the core's test kit on; only the tests of the crate
+  that lists the features turn it on. A gateway built to run has no
+  seed in it, and the walk fails, as today, on a feature that needs a
+  seed and has none.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -299,6 +308,10 @@ is made from it, and neither the core nor any other feature.
   folder store, voice, the on-and-off failure's fix): after this is
   merged each has to be brought up to main. The move is made so that
   git follows each file to its new place.
+- A feature's seed for the walk over every feature is test code
+  inside the feature. Built as an ordinary library for the list's
+  tests it would be missing, and the walk would check less without
+  failing. The seed has to be there for those tests and nowhere else.
 - Something the core kept private to the gateway's crate but a
   feature uses: it is now either offered to features on purpose or the
   feature stops using it. Nothing is made public only because the
@@ -375,7 +388,11 @@ is made from it, and neither the core nor any other feature.
   turn it on. A check MUST fail when any crate turns it on for its
   ordinary build.
 - **FR-014**: The gateway built as its image builds it MUST NOT
-  contain the core's test kit.
+  contain the core's test kit or any feature's seed. A feature's seed
+  for the walk over every feature MUST be behind a switch of the
+  feature's own, off by default, that only tests turn on, and the walk
+  in the crate that lists the features MUST seed every feature that
+  was seeded on main.
 - **FR-015**: Each feature's tests MUST stay with the feature and
   pass, using the test kit as today. The core's own tests MUST pass
   with no feature present.
@@ -464,7 +481,8 @@ is made from it, and neither the core nor any other feature.
   builds at most that feature, the list of features and the programs
   made from them, and neither the core nor any of the other features.
 - **SC-006**: The gateway built as its image builds it contains 0
-  parts of the test kit.
+  parts of the test kit and 0 seeds; the walk over every feature seeds
+  as many features as on main.
 - **SC-007**: Outside past specs, past decisions and research notes,
   0 references to the core's or the features' old place remain in
   anything a build, a check, a script or a reader follows.
