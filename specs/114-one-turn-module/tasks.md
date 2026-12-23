@@ -184,7 +184,7 @@ place.
 - [x] T035 [P] `docs/architecture/solutions-architecture.md`: where it says what the relay or the scheduler does in a turn, say the turn; the diagram only if it shows these parts (`diagram.jsx` and `docs/architecture.svg` stay identical)
 - [x] T036 `make check`; fix what it finds; quote its result
 - [x] T037 Walk quickstart.md's steps 1 to 5 and note each result; count the lines of `core/relay/mod.rs` and `core/runs/scheduler.rs` before their tests against T001 (SC-007)
-- [ ] T038 Open the pull request into main with "Choices for the owner" (the spec's Clarifications) and what behaviour differs; wait for CI (`ci-ok`: every stack group, `eval_stack` and `eval_failing_stack` among them); fix in one push what a group finds
+- [x] T038 Open the pull request into main with "Choices for the owner" (the spec's Clarifications) and what behaviour differs; wait for CI (`ci-ok`: every stack group, `eval_stack` and `eval_failing_stack` among them); fix in one push what a group finds
 
 ---
 
