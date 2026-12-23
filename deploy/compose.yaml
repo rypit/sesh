@@ -406,7 +406,7 @@ services:
   # loopback port, which `infisical-port` holds only while the CLI talks
   # to Infisical (specs/067): Infisical itself has no way out (specs/054).
   infisical:
-    image: infisical/infisical:v0.167.28@sha256:05737a6b2b5893f153bd7c627abf9c3b318da0ab9dbad7352572fa3b838edf7a
+    image: infisical/infisical:v0.167.29@sha256:f734ecff139662a9fe37af530706fda2cbef8510ddd35a360ef427a71385542a
     environment:
       ENCRYPTION_KEY: ${INFISICAL_ENCRYPTION_KEY:?run sesh init}
       AUTH_SECRET: ${INFISICAL_AUTH_SECRET:?run sesh init}
@@ -585,7 +585,7 @@ services:
   # internal); it reaches search engines only through `searxng-out`
   # (settings.yml's `outgoing.proxies`, specs/073).
   searxng:
-    image: searxng/searxng:2026.12.6-760026281@sha256:834fdc3d76da13e1a8e37a76209d327051d0a222ceed5a96d5e55de25fd173fa
+    image: searxng/searxng:2026.12.18-f1f69fe65@sha256:992e08bf38881bbde050de6520b4f0c3bb766264e455b2629e2c202cd2fa3e44
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?run sesh init}
       # IPv4: sesh's networks have no IPv6, and hosts without it refuse "::".
