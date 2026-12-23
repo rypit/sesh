@@ -119,17 +119,19 @@ fn sub(i: &Item) -> Line {
     }
 }
 
-/// A live schedule's next three times, none past its end.
+/// A live schedule's next three times, none past its end: their days
+/// alone where it runs at one time of day, which its line already says.
 fn next_times(i: &Item, now: i64) -> Option<Fact> {
     let def = i.def.as_ref().filter(|_| i.row.state == "active")?;
-    let times: Vec<i64> = def
-        .upcoming(now, 3)
-        .into_iter()
-        .filter(|t| *t <= i.row.ends_at)
-        .collect();
+    let times = actions::next_three(def, now, i.row.ends_at);
     if times.is_empty() {
         return None;
     }
+    let style = if actions::one_clock(def, &times) {
+        TimeStyle::Date
+    } else {
+        TimeStyle::DateTime
+    };
     let mut line = Line::default();
     for (n, t) in times.iter().enumerate() {
         if n > 0 {
@@ -137,7 +139,7 @@ fn next_times(i: &Item, now: i64) -> Option<Fact> {
         }
         line = line.and(Line::from(Words::fill(
             "{}",
-            vec![Slot::Time(Time::new(*t, TimeStyle::DateTime))],
+            vec![Slot::Time(Time::new(*t, style))],
         )));
     }
     Some(Fact::new("Next times", Value::Line(line)))

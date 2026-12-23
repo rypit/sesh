@@ -1095,19 +1095,23 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
     let weekly = html("schedule/ask-propose-weekly");
     let m = main(&weekly);
     assert!(
-        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small><bdi dir=auto>Every Friday at 07:30</bdi> · until 31 December 2026</small>"),
+        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small><bdi dir=auto>Every Friday at 07:30</bdi> · until 31 December 2026</small><small>Next: <time"),
         "{m}"
     );
-    // Its next three times, each said against the card's clock.
-    assert!(m.contains("<dt>Next</dt>"), "{m}");
-    assert_eq!(m.matches("at 07:30</time>").count(), 3, "{m}");
+    // Its next three times, said against the card's clock: the days
+    // alone, since its words say the time.
+    assert!(
+        m.contains(">tomorrow</time>, <time") && m.contains(">30 January 2026</time></small>"),
+        "{m}"
+    );
     for raw in ["Fri 07:30", "2026-12-31", "1768545000", "dl class=call"] {
         assert!(!m.contains(raw), "{raw} in {m}");
     }
     assert!(weekly.contains("2026-12-31") && weekly.contains(">Fri 07:30<"));
     let watch = main(&html("schedule/ask-propose-watch"));
     assert!(
-        watch.contains("<small><bdi dir=auto>Every 6 hours</bdi></small>"),
+        watch.contains("<small><bdi dir=auto>Every 6 hours</bdi></small><small>Next: <time")
+            && watch.contains(">today at 12:00</time>"),
         "{watch}"
     );
     assert!(watch.contains("<b>town-pool.example</b>"), "{watch}");

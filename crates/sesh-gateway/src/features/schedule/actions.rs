@@ -241,19 +241,29 @@ pub(super) async fn file_goes(cx: &Cx<'_>, s: &Schedule, action: &str) -> Result
     Ok(())
 }
 
-/// The next three times of `def` after now, none past `ends_at`, as
-/// `Shows::Times` reads them.
-fn next_three(cx: &Cx<'_>, def: &Def, ends_at: i64) -> String {
-    def.upcoming(cx.now, 3)
+/// The next three times of `def` after `from`, none past `ends_at`.
+pub(super) fn next_three(def: &Def, from: i64, ends_at: i64) -> Vec<i64> {
+    def.upcoming(from, 3)
         .into_iter()
         .filter(|t| *t <= ends_at)
-        .map(|t| t.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
+        .collect()
+}
+
+/// Whether `times` are two or more at one time of day in `def`'s zone:
+/// then the words for when it runs say the time, and a card needs only
+/// the days.
+pub(super) fn one_clock(def: &Def, times: &[i64]) -> bool {
+    let clock = |t: i64| {
+        jiff::Timestamp::from_second(t)
+            .ok()
+            .map(|ts| ts.to_zoned_datetime(def.tz.clone()).datetime().time())
+    };
+    times.len() > 1 && times.windows(2).all(|w| clock(w[0]) == clock(w[1]))
 }
 
 /// When a schedule runs, and its next three times: what its cards say.
 fn runs(cx: &Cx<'_>, def: &Def, ends_at: i64) -> Vec<Described> {
+    let next = next_three(def, cx.now, ends_at);
     vec![
         Described {
             label: Words::new("Runs"),
@@ -262,8 +272,16 @@ fn runs(cx: &Cx<'_>, def: &Def, ends_at: i64) -> Vec<Described> {
         },
         Described {
             label: Words::new("Next"),
-            value: next_three(cx, def, ends_at),
-            kind: Shows::Times,
+            value: next
+                .iter()
+                .map(|t| t.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            kind: if one_clock(def, &next) {
+                Shows::Days
+            } else {
+                Shows::Times
+            },
         },
     ]
 }

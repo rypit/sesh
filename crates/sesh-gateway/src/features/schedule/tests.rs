@@ -1492,14 +1492,14 @@ fn the_schedule_question_is_short_with_the_rest_quietly_under_it() {
         panic!("always asks")
     };
     assert_eq!(p.question.text(), "Start this schedule?");
+    // Under it, the schedule as one thing: its name, when it runs and its
+    // next times, in small words.
     let html = shot(&format!("schedule/ask-propose-{}", p.samples[0].name));
     assert!(
-        html.contains(
-            "<h1>Start this schedule?</h1><p class=note>It runs again each time, while you are \
-away, until it ends or you cancel it.</p>"
-        ),
+        html.contains("<h1>Start this schedule?</h1><dl class=fields><div><dd><div class=thing>"),
         "{html}"
     );
+    assert!(html.contains("</small><small>Next: <time"), "{html}");
 }
 
 // -- specs/093: a schedule's run and long work ----------------------------------
@@ -1941,7 +1941,9 @@ async fn the_card_shows_the_next_three_times() {
         main.contains("<b><bdi dir=auto>Ferry</bdi></b><small><bdi dir=auto>Every weekday at 07:00</bdi></small>"),
         "{main}"
     );
-    assert!(main.contains("<dt>Next</dt>"), "{main}");
+    // It runs at one time of day, which its words say: the days alone.
+    assert!(main.contains("<small>Next: <time"), "{main}");
+    assert_eq!(main.matches("data-style=date>").count(), 3, "{main}");
     for day in [18, 19, 20] {
         let at = START - 3600 + (day - 15) * 86_400;
         assert!(
@@ -2356,7 +2358,7 @@ async fn making_or_changing_a_schedule_file_asks() {
         main.contains("<b><bdi dir=auto>Ferry</bdi></b><small><bdi dir=auto>Every weekday at 07:00</bdi></small>"),
         "{main}"
     );
-    assert_eq!(main.matches("data-style=datetime").count(), 3, "{main}");
+    assert_eq!(main.matches("data-style=date>").count(), 3, "{main}");
     // Nothing has changed until the yes.
     assert_eq!(file_of(w, "ana", "Ferry").unwrap(), before);
     assert_eq!(col(w, &id, "version").await, Some(v.clone()));
@@ -2461,10 +2463,11 @@ async fn the_propose_and_edit_asks_samples_are_what_their_cards_read() {
             .iter()
             .find(|d| d.kind == crate::core::declare::Shows::Runs)
             .unwrap();
+        use crate::core::declare::Shows;
         let times = sample
             .about
             .iter()
-            .find(|d| d.kind == crate::core::declare::Shows::Times)
+            .find(|d| matches!(d.kind, Shows::Times | Shows::Days))
             .unwrap();
         let args = (sample.args)();
         let line = match action {
@@ -2480,5 +2483,11 @@ async fn the_propose_and_edit_asks_samples_are_what_their_cards_read() {
             .map(|t| t.to_string())
             .collect();
         assert_eq!(next.join(","), times.value, "{action} {name}");
+        // Days alone where it runs at one time of day.
+        assert_eq!(
+            times.kind == Shows::Days,
+            when.words().contains(" at "),
+            "{action} {name}"
+        );
     }
 }

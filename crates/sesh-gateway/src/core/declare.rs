@@ -592,7 +592,7 @@ pub enum Shows {
     /// draws the file (its name, type and size), never the reference.
     File,
     /// The name of the schedule the call makes or is about: with the
-    /// `Until` and `Runs` fields, one schedule.
+    /// `Until`, `Runs`, `Times` and `Days` fields, one schedule.
     Name,
     /// Its last day, `YYYY-MM-DD`.
     Until,
@@ -600,8 +600,12 @@ pub enum Shows {
     /// schedule's file says).
     Runs,
     /// Instants, as seconds since 1970 with commas between: a schedule's
-    /// next times, each said against the card's clock.
+    /// next times, each said against the card's clock as a day and a
+    /// time of day.
     Times,
+    /// The same, said as days alone: for a schedule whose words already
+    /// say its one time of day.
+    Days,
     /// A plan's steps, one a line, as they will run (a job's start):
     /// on a line a step's title, what it is for and a note under it,
     /// with a tab between. Drawn as a job's steps are, none begun.
@@ -623,7 +627,10 @@ impl Shows {
 
     /// Part of a schedule.
     pub fn schedule(self) -> bool {
-        matches!(self, Shows::Name | Shows::Until | Shows::Runs)
+        matches!(
+            self,
+            Shows::Name | Shows::Until | Shows::Runs | Shows::Times | Shows::Days
+        )
     }
 }
 

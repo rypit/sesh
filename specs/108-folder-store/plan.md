@@ -196,6 +196,19 @@ working; the spec's clarifications of that session say why):
    run that day. Other way: sesh's old rule (run just after the gap),
    which needs a parser of our own.
 10. **Topics as pull request 3b**, not in this one.
+11. **The Start card lost its note** ("It runs again each time, while
+    you are away, until it ends or you cancel it"): with the next three
+    times on it the card was 659 pixels tall on a phone, and the limit
+    is 600 (specs/101). The times sit under the schedule's name, as
+    days alone where its words already say the time. Other ways: keep
+    the note and fold the next times away, or raise the limit to 640.
+12. **An agent may change a schedule's file**, with the person's yes
+    each time (`schedule.edit`). Other way: only cancel and propose
+    again, as before.
+13. **The tool list is 8 bytes under its bound** (41,976 of 41,984)
+    after shortening the job's and the schedule's words for the three
+    new tools. The next new tool needs words cut elsewhere, or the
+    bound raised.
 
 ## Project Structure
 

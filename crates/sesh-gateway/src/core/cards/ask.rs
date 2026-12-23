@@ -185,10 +185,15 @@ pub(in crate::core) fn file_refs(v: &Value) -> Vec<Option<&str>> {
     }
 }
 
-/// Instants with commas between, as a line of times; `None` if any
-/// part isn't one.
-fn times_of(v: &str) -> Option<Line> {
-    let mut l = Line::new();
+/// Instants with commas between, as a schedule's next times: "Next:
+/// tomorrow at 07:30, Monday at 07:30", or by `kind` their days alone;
+/// `None` if any part isn't an instant.
+fn times_of(kind: Shows, v: &str) -> Option<Line> {
+    let style = match kind {
+        Shows::Days => TimeStyle::Date,
+        _ => TimeStyle::DateTime,
+    };
+    let mut l = Line::from("Next: ");
     for (i, t) in v.split(',').enumerate() {
         let t: i64 = t.trim().parse().ok()?;
         if i > 0 {
@@ -196,7 +201,7 @@ fn times_of(v: &str) -> Option<Line> {
         }
         l = l.and(Line::from(Words::fill(
             "{}",
-            vec![Slot::Time(Time::new(t, TimeStyle::DateTime))],
+            vec![Slot::Time(Time::new(t, style))],
         )));
     }
     Some(l)
@@ -206,18 +211,24 @@ fn times_of(v: &str) -> Option<Line> {
 #[derive(Default)]
 struct When<'v> {
     name: Option<Outside>,
+    /// Its next times, by the kind they came as.
+    next: Option<(Shows, String)>,
     until: Option<&'v Value>,
     runs: Option<String>,
 }
 
 impl When<'_> {
     fn any(&self) -> bool {
-        self.name.is_some() || self.until.is_some() || self.runs.is_some()
+        self.name.is_some() || self.until.is_some() || self.runs.is_some() || self.next.is_some()
     }
 
-    /// The schedule in words, or `None` if a part isn't one a card can
-    /// say (then each part is shown as it came).
-    fn said(&self) -> Option<Line> {
+    /// The schedule in words and its next times, or `None` if a part
+    /// isn't one a card can say (then each part is shown as it came).
+    fn said(&self) -> Option<(Line, Option<Line>)> {
+        let next = match &self.next {
+            Some((kind, v)) => Some(times_of(*kind, v)?),
+            None => None,
+        };
         let mut parts: Vec<Line> = vec![];
         if let Some(r) = &self.runs {
             let mut c = r.chars();
@@ -238,7 +249,7 @@ impl When<'_> {
             }
             l = l.and(p);
         }
-        Some(l)
+        Some((l, next))
     }
 }
 
@@ -249,10 +260,6 @@ pub(super) fn shown_as(kind: Shows, v: &Value) -> Shown {
         (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
         (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
         (Shows::Steps, Value::String(s)) => Shown::Track(s.lines().map(planned).collect()),
-        (Shows::Times, Value::String(s)) => match times_of(s) {
-            Some(l) => Shown::Line(l),
-            None => Shown::Lines(value_lines(v, kind.escape())),
-        },
         _ => Shown::Lines(value_lines(v, kind.escape())),
     }
 }
@@ -335,6 +342,7 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
             when_at.get_or_insert(facts.len());
             match d.kind {
                 Shows::Name => when.name = Some(Outside::whole(&d.value, FieldKind::Other)),
+                Shows::Times | Shows::Days => when.next = Some((d.kind, d.value.clone())),
                 _ => when.runs = Some(d.value.clone()),
             }
             when_raw.push(Fact::new(
@@ -400,6 +408,9 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
                         })
                     }
                     Shows::Until => when.until = Some(a),
+                    Shows::Times | Shows::Days => {
+                        when.next = a.as_str().map(|s| (kind, s.to_string()))
+                    }
                     _ => when.runs = a.as_str().map(str::to_string),
                 }
                 when_raw.push(Fact::new(
@@ -413,11 +424,12 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     if when.any() {
         let at = when_at.unwrap_or(0).min(facts.len());
         match when.said() {
-            Some(said) => facts.insert(
+            Some((said, next)) => facts.insert(
                 at,
                 Fact::bare(Shown::Schedule(ScheduleView {
                     name: when.name,
                     when: said,
+                    next,
                 })),
             ),
             // A part a card can't say: each as it came.
