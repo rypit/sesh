@@ -83,8 +83,8 @@ US4 to US6 stand on the fetch of Phase 2.
 ## Phase 9: Polish
 
 - [x] T015 `AGENTS.md`: the hard rule on other people's skills, the fetch in the developer's commands, "the pinned-skills check" in `make check`'s line (FR-018)
-- [ ] T016 `quickstart.md` steps 1 to 5: `cargo test -p sesh-cli --test specs`, the self-test, the three fetches with `git status` clean after (SC-005, SC-008), `make check`, the three `SKILL.md` files read against `contracts/skills.md`; and SC-004: the shape check's headings looked for in specs 108 (on `feature/folder-store`) and 109 (on its branch), read with `git show`
-- [ ] T017 `cargo fmt --all --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on `crates/sesh-cli/tests/specs.rs`
+- [x] T016 `quickstart.md` steps 1 to 5: `cargo test -p sesh-cli --test specs`, the self-test, the three fetches with `git status` clean after (SC-005, SC-008), `make check`, the three `SKILL.md` files read against `contracts/skills.md`; and SC-004: the shape check's headings looked for in specs 108 (on `feature/folder-store`) and 109 (on its branch), read with `git show`
+- [x] T017 `cargo fmt --all --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on `crates/sesh-cli/tests/specs.rs`
 
 ## Dependencies & Execution Order
 
@@ -114,3 +114,6 @@ Nothing here is worth running in parallel: the tasks share three files
 - A task is ticked here as it is done, by `/speckit-implement`.
 - ADR 0106 is written in T002 and nowhere else.
 - `rust-review` is fetched in T016 to prove the pin; it is never run.
+- T016, 2026-12-23: every target of `make check` ran and passed in the
+  session but `cargo deny check` (cargo-deny is not installed there);
+  CI's `make check` step runs it. This change adds no dependency.
