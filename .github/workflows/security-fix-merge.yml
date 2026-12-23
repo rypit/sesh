@@ -27,6 +27,11 @@ name: security-fix-merge
 #     commit failed, was cancelled or is still running.
 # The merge names that commit, and then starts main's `ci`, since a merge
 # by the workflow's own token starts no run.
+#
+# Its token may write issues for one reason: GitHub closes the issue a
+# fix names (`Fixes #N`) only when whoever merges it may close an issue,
+# and says nothing when it may not (#249 stayed open after #258 merged).
+# No step here writes an issue itself.
 on:
   workflow_run:
     workflows: [ci, security-fix-review]
@@ -56,6 +61,7 @@ jobs:
     permissions:
       contents: write # merge
       pull-requests: write # merge
+      issues: write # close the issue a fix names
       actions: write # read ci's runs; start main's ci after a merge
       checks: read
       statuses: read

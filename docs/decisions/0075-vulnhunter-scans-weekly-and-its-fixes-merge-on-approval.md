@@ -75,6 +75,11 @@ the hole open, so a person decides each merge.
    holds no token, secret or Action (a review runs the pull request's
    copy of it), and the merge runs when that ends, when `ci` ends on a
    `vulnhunter/` branch, and daily.
+   Its token may also write issues, so that the merge closes the issue
+   the fix names: GitHub closes a linked issue only when whoever merges
+   may close one, and says nothing when it may not, which left #249 open
+   after #258 merged. No step writes an issue itself, and the job still
+   runs no model and no code from a pull request.
 7. **The bot's pushes get CI.** A push by the workflow's token starts no
    workflow, so `pr` starts `ci` on the branch by hand
    (`workflow_dispatch`), which runs every job.
