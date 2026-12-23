@@ -13,8 +13,13 @@ $ARGUMENTS
 ```
 
 Work top to bottom, test-first (AGENTS.md): each step names the file to
-touch and the test that fails until it is done. `gw/` is
-`crates/sesh-gateway/src/`. The worked examples are `gw/features/memory/`
+touch and the test that fails until it is done. A feature is a crate of
+its own (specs/116, ADR 0110): `gw/features/<id>/` is
+`crates/features/<id>/src/`, `gw/core/` is the core's crate,
+`crates/sesh-gateway-core/src/`, and `list/` is the crate that lists
+the features, `crates/sesh-features/`. The crate's shape is
+`specs/116-feature-crates/contracts/feature-crate.md`. The worked
+examples are `gw/features/memory/`
 (tables, a card, hooks, the index) and `gw/features/news/` (an outside
 service with an install credential, asks with standing rules, operator
 commands). The full guide is
@@ -36,31 +41,48 @@ registry line: if the core lacks something you need, change the core
   adopted component, changes what talks to what, the gateway's scoping
   or approval rules, or the threat model.
 
-## 2. The folder and its one line
+## 2. The crate and its lines
 
-- `gw/features/<id>/mod.rs`: one `pub static <ID>: Feature`, written
+- `crates/features/<id>/Cargo.toml`: the package `sesh-feature-<id>`
+  (the id's `_` written `-`), `[features] testing =
+  ["sesh-gateway-core/testing"]`, `sesh-gateway-core` under
+  `[dependencies]` (with `sesh-core` and the third-party crates its
+  code names, nothing else of sesh's: the compiler then refuses a
+  feature that names another) and again, with `features =
+  ["testing"]`, under `[dev-dependencies]`. Copy
+  `crates/features/web/Cargo.toml`.
+- `gw/features/<id>/lib.rs`: `#![forbid(unsafe_code)]`, the core named
+  as `sesh_gateway_core::…`, and one `pub static <ID>: Feature`, written
   in parts over `Feature::NONE`: `id`, `about: &Words::new(..)`, then
   only the parts it has, each over its own `NONE` (`offers: Offers {
   actions, cards, settings, .. }`, `reaches: Reaches { outside,
   credentials, purposes, session }`, `keeps: Keeps { schema,
   searchable, files, .. }`, `background: Background { deferred, runs,
   takes }`, `hooks`). A part or a field it doesn't use isn't written
-  (`gw/features/web/mod.rs` is the shortest). The id is
+  (`gw/features/web/lib.rs` is the shortest). The id is
   what it does (`news`, `weather`), never the service behind it and
   never `core`. Its tools, command, fake and eval task carry the id:
   an agent's tool is `<id>_<action>`, so the id holds no underscore and
   is not `execute` (ADR 0044; the conformance walk checks).
-- `gw/features/mod.rs`: `pub mod <id>;` and `&<id>::<ID>` in `REGISTRY`
-  (a test-only feature goes in `TESTS`). No other list may name it.
+- Its lines: one in the root `Cargo.toml`'s `[workspace.dependencies]`
+  (`sesh-feature-<id> = { path = "crates/features/<id>", … }`); in
+  `list/Cargo.toml` one under `[dependencies]` and one, with `features
+  = ["testing"]`, under `[dev-dependencies]`; in `list/src/lib.rs`
+  `&sesh_feature_<id>::<ID>` in `REGISTRY` (a test-only feature goes in
+  `TESTS`). No other list may name it. Removing a feature is deleting
+  its folder, these lines, its fake and its eval task.
 - Checks: `the_list_the_cli_reads_is_the_registrys`
-  (`gw/features/mod.rs`), `the_core_names_no_feature_and_a_feature_names_no_other`
+  (`list/src/lib.rs`), `the_core_names_no_feature_and_a_feature_names_no_other`,
+  `a_feature_is_built_from_the_core_alone`,
+  `the_folders_the_workspace_and_the_list_name_the_same_features`,
+  `the_test_kit_is_switched_on_only_for_tests`
   and `the_cli_learns_the_features_from_the_gateway`
   (`crates/sesh-cli/tests/principles.rs`).
 
 ## 3. Actions
 
 One `Action` per read or change, whatever surface reaches it
-(`news/mod.rs`: `list`, `latest`, `add`, `remove`):
+(`news/lib.rs`: `list`, `latest`, `add`, `remove`):
 
 - Arguments are a type, `#[derive(Deserialize, JsonSchema)]` with
   `#[serde(deny_unknown_fields)]` (`NoArgs` for none), every string,
@@ -99,14 +121,14 @@ One `Action` per read or change, whatever surface reaches it
   command printed as lines). Offer no surface no one may use, and test
   that it is absent.
 - A change that always asks, with no scope and no standing rule, is
-  `crate::asked!(Prompt { .. }, "done word", repeat_safe, checked!(..))`
+  `sesh_gateway_core::asked!(Prompt { .. }, "done word", repeat_safe, checked!(..))`
   (a fifth argument, `InStep::Listed(&LISTING)`, where a job lists it).
 - In a handler: never put `cx.owner` in a statement; make every outside
   or model call before the first write; return `Outcome::result(json)`
   with effects; refuse with `Invalid(Words)`, `NotFound`,
   `Conflict(Words)`, `Unavailable` or `Outside(Words)`.
 - Checks: `every_change_says_whether_its_reply_confirms_it`
-  (`gw/features/mod.rs`) and the conformance walk (step 11).
+  (`list/src/lib.rs`) and the conformance walk (step 11).
 
 ## 4. Tables
 
@@ -133,7 +155,7 @@ One `Action` per read or change, whatever surface reaches it
   tool server; `services`: what a person's client must have turned on
   to reach it; both `&[]` for any other service). Reach it
   only with `cx.outside.call(..)`; map only the fields you give the
-  agent; plain-text any markup (`crate::core::text::strip_tags`).
+  agent; plain-text any markup (`sesh_gateway_core::text::strip_tags`).
 - The component map in `crates/sesh-cli/tests/principles.rs`
   (`COMPONENTS`): a marker only your `client.rs` holds. Check:
   `each_adopted_component_is_reached_through_one_module`.
@@ -162,7 +184,7 @@ One `Action` per read or change, whatever surface reaches it
   `client.rs` beside the host; the connect card offers the page that
   turns them on, and says how the client is made from the authority's
   own `setup`; specs/096). A feature with a grant lists the core's
-  `crate::core::grants::STATUS` among its actions and writes no status
+  `sesh_gateway_core::grants::STATUS` among its actions and writes no status
   of its own (the walk checks). One grant, even when the feature reaches two of
   the service's servers (`google_docs`: Drive and Docs, each a declared
   outside service with the tools it maps there, both held by its one
@@ -213,12 +235,12 @@ One `Action` per read or change, whatever surface reaches it
   drawn `Style::Danger`); a button is the person acting, never an
   approval of something else. `opens` puts another of your cards in its
   place.
-- A show action returns `crate::core::shown::summary(..)` and
+- A show action returns `sesh_gateway_core::shown::summary(..)` and
   `Effect::Show(CardRef::of("<card>"))`.
 - `fixtures`: fixed, invented data for each state, every outside text
   through the `Texts` it is given. Checks:
   `every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network`
-  (`gw/core/cards/tests.rs`) and the walk's hostile draw.
+  (`list/src/together/cards.rs`) and the walk's hostile draw.
 - `make screenshots` (Docker) draws them into `docs/screenshots/cards/`;
   the person commits the PNGs, and CI's `card-screenshots` job fails on
   a difference.
@@ -262,19 +284,26 @@ One `Action` per read or change, whatever surface reaches it
 
 ## 10. Feature tests
 
-`gw/features/<id>/tests.rs` (`#[cfg(test)] mod tests;`), against a real
-Postgres: `core::testing::world::world(REG, tune)`, its outside service
+`gw/features/<id>/tests.rs` (`#[cfg(test)] mod tests;`), run alone with
+`cargo test -p sesh-feature-<id>`, against a real
+Postgres: `sesh_gateway_core::testing::world::world(REG, tune)` (the
+core's test kit, which the crate's `[dev-dependencies]` switch on), its outside service
 faked with `FakeService::start(..)` and `s.outside.insert(..)` in
 `tune` (as `web/tests.rs`; a stateful fake keeps its state in a `Mutex`, as `news/tests.rs`). Each test names the ledger lines it
 checks.
 
 ## 11. The conformance walk
 
-`every_registered_feature_conforms` (`gw/core/testing/conformance.rs`)
+`every_registered_feature_conforms` (`list/src/together/conforms.rs`;
+the walk itself is the core's, `gw/core/testing/conformance.rs`)
 walks `REGISTRY` with yours in it and must pass untouched: every action
 from every surface refuses another owner, audits a change before it
 acts, leaks no content, draws hostile text safely, and every asking
-action has its sample.
+action has its sample. A feature with an action that takes an id gives
+the walk a seed: `gw/features/<id>/seed.rs`, compiled and set in the
+declaration under `#[cfg(any(test, feature = "testing"))]` (as
+`memory`'s), and its id added to `the_walk_has_every_features_seed`.
+Run it with `cargo test -p sesh-features`.
 
 ## 12. Ledger and docs
 

@@ -69,9 +69,9 @@ move that makes them pass. Every story needs both.
 
 **Independent Test**: a line in one feature that uses another fails that feature's build; the manifest checks pass
 
-- [ ] T011 [US1] Make `crates/sesh-cli/tests/principles.rs`' readers (`sources`, `sources_to_tests`) gather the four places under today's short names (contracts/short-names.md); change the rows that name a moved root's `mod.rs` to `lib.rs` and the messages' "in sesh-gateway/src/"; T006 passes and every existing principle check passes with its planted case still failing; the number of files the readers return is T001's count less only the test modules that moved out of the core, checked by hand
-- [ ] T012 [US1] Try the story's test by hand and keep the compiler's message for the pull request: `use sesh_feature_memory::MEMORY;` in `crates/features/web/src/actions.rs` fails `cargo check -p sesh-feature-web`; take it out (quickstart.md, SC-001)
-- [ ] T013 [US1] See T003's two checks pass on the real manifests and that `the_core_names_no_feature_and_a_feature_names_no_other` still reads the core and every feature (its count of features is main's twenty)
+- [x] T011 [US1] Make `crates/sesh-cli/tests/principles.rs`' readers (`sources`, `sources_to_tests`) gather the four places under today's short names (contracts/short-names.md); change the rows that name a moved root's `mod.rs` to `lib.rs` and the messages' "in sesh-gateway/src/"; T006 passes and every existing principle check passes with its planted case still failing; the number of files the readers return is T001's count less only the test modules that moved out of the core, checked by hand
+- [x] T012 [US1] Try the story's test by hand and keep the compiler's message for the pull request: `use sesh_feature_memory::MEMORY;` in `crates/features/web/src/client.rs` fails `cargo check -p sesh-feature-web`; take it out (quickstart.md, SC-001)
+- [x] T013 [US1] See T003's two checks pass on the real manifests and that `the_core_names_no_feature_and_a_feature_names_no_other` still reads the core and every feature (its count of features is main's twenty)
 
 **Checkpoint**: story 1 holds for code; tests come with story 3
 
@@ -99,25 +99,25 @@ move that makes them pass. Every story needs both.
 
 ### The test kit's switch
 
-- [ ] T017 [US3] Put `core/testing/` behind `#[cfg(any(test, feature = "testing"))]` in `crates/sesh-gateway-core/src/lib.rs` and make the kit's `pub(crate)` items `pub`; gate the test-only items research R3 lists (`core/declare.rs`, `core/credentials.rs`, `core/cards/model/mod.rs`, `core/cards/model/render.rs`, `core/cards/mod.rs`, `core/runs/scheduler.rs`, `core/seams/webui.rs`, `core/data.rs`, `core/sessions.rs`) the same way; fix the two `include_str!` paths that are one folder shallower (`core/cards/model/mod.rs`, `core/testing/mod.rs`); `cargo check -p sesh-gateway-core --features testing` passes without warnings
-- [ ] T018 [US3] Move each feature's conformance seed out of its `tests.rs` into `crates/features/<id>/src/seed.rs` behind `#[cfg(any(test, feature = "testing"))]`, and set `seed` under the same condition in its `lib.rs` (contracts/feature-crate.md): browser, files, google_calendar, google_contacts, google_docs, google_mail, google_sheets, google_slides, job, memory, schedule
+- [x] T017 [US3] Put `core/testing/` behind `#[cfg(any(test, feature = "testing"))]` in `crates/sesh-gateway-core/src/lib.rs` and make the kit's `pub(crate)` items `pub`; gate the test-only items research R3 lists (`core/declare.rs`, `core/credentials.rs`, `core/cards/model/mod.rs`, `core/cards/model/render.rs`, `core/cards/mod.rs`, `core/runs/scheduler.rs`, `core/seams/webui.rs`, `core/data.rs`, `core/sessions.rs`) the same way; fix the two `include_str!` paths that are one folder shallower (`core/cards/model/mod.rs`, `core/testing/mod.rs`); `cargo check -p sesh-gateway-core --features testing` passes without warnings
+- [x] T018 [US3] Move each feature's conformance seed out of its `tests.rs` into `crates/features/<id>/src/seed.rs` behind `#[cfg(any(test, feature = "testing"))]`, and set `seed` under the same condition in its `lib.rs` (contracts/feature-crate.md): browser, files, google_calendar, google_contacts, google_docs, google_mail, google_sheets, google_slides, job, memory, schedule
 
 ### The tests that name real features
 
-- [ ] T019 [US3] Create `crates/sesh-features/src/together/mod.rs` (`#[cfg(test)] mod together;` in `lib.rs`) and move `every_registered_feature_conforms` from `core/testing/conformance.rs` to `together/conforms.rs`, with an assertion that the eleven features of T018 have a seed in this build (research R5)
-- [ ] T020 [P] [US3] Move `every_schema_part_can_be_recorded` (`core/testing/mod.rs`), `every_agent_column_of_the_core_and_the_features_is_a_uuid` (`core/data.rs`) and the real-registry half of the schema test in `core/declare.rs` to `crates/sesh-features/src/together/tables.rs`; the half on a made-up feature stays in `core/declare.rs` (research R4)
-- [ ] T021 [P] [US3] Move the assertion that no feature takes the core's command id from `core/commands.rs` to a test of its own in `crates/sesh-features/src/together/commands.rs`
-- [ ] T022 [US3] Move the seven gallery tests and `a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it` from `core/cards/tests.rs`, and `every_card_fits_one_phone_screen` from `core/cards/model/mod.rs`, to `crates/sesh-features/src/together/cards.rs`; offer what they call in the core behind `testing` at its own place, nothing wider (contracts/test-kit.md)
-- [ ] T023 [P] [US3] Move the list card's tests that use `GOOGLE_CONTACTS` from `core/cards/list.rs` to `crates/sesh-features/src/together/lists.rs`; a test there that uses only the test feature stays
-- [ ] T024 [P] [US3] Move the four tests of the tool list over `REGISTRY` from `core/agents/tests.rs` to `crates/sesh-features/src/together/tools.rs`
-- [ ] T025 [US3] `cargo test -p sesh-gateway-core` passes with no `sesh-feature-…` crate built (read cargo's "Compiling" lines); `rg -n "sesh_feature_|sesh_features|crate::features" crates/sesh-gateway-core` finds nothing
+- [x] T019 [US3] Create `crates/sesh-features/src/together/mod.rs` (`#[cfg(test)] mod together;` in `lib.rs`) and move `every_registered_feature_conforms` from `core/testing/conformance.rs` to `together/conforms.rs`, with an assertion that the eleven features of T018 have a seed in this build (research R5)
+- [x] T020 [P] [US3] Move `every_schema_part_can_be_recorded` (`core/testing/mod.rs`), `every_agent_column_of_the_core_and_the_features_is_a_uuid` (`core/data.rs`) and the real-registry half of the schema test in `core/declare.rs` to `crates/sesh-features/src/together/tables.rs`; the half on a made-up feature stays in `core/declare.rs` (research R4)
+- [x] T021 [P] [US3] Move the assertion that no feature takes the core's command id from `core/commands.rs` to a test of its own in `crates/sesh-features/src/together/commands.rs`
+- [x] T022 [US3] Move the seven gallery tests and `a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it` from `core/cards/tests.rs`, and `every_card_fits_one_phone_screen` from `core/cards/model/mod.rs`, to `crates/sesh-features/src/together/cards.rs`; offer what they call in the core behind `testing` at its own place, nothing wider (contracts/test-kit.md)
+- [x] T023 [P] [US3] Move the list card's tests that use `GOOGLE_CONTACTS` from `core/cards/list.rs` to `crates/sesh-features/src/together/lists.rs`; a test there that uses only the test feature stays
+- [x] T024 [P] [US3] Move the four tests of the tool list over `REGISTRY` from `core/agents/tests.rs` to `crates/sesh-features/src/together/tools.rs`
+- [x] T025 [US3] `cargo test -p sesh-gateway-core` passes with no `sesh-feature-…` crate built (read cargo's "Compiling" lines); `rg -n "sesh_feature_|sesh_features|crate::features" crates/sesh-gateway-core` finds nothing
 
 ### The features' own tests and what else is built for tests
 
-- [ ] T026 [US3] Make each feature's tests build and pass in its crate: the dev-dependencies of `crates/features/library` (memory), `crates/features/files` (library) and `crates/features/schedule` (job); whatever else of the core a feature's tests call that the trial found private, offered behind `testing`; `cargo test -p sesh-feature-<id>` for all twenty
-- [ ] T027 [P] [US3] Move the browser's Chrome test's paths: `crates/features/browser/tests/browser_chrome.rs` names `sesh_gateway_core` and `sesh_feature_browser`, its dev-dependencies are in `crates/features/browser/Cargo.toml`; `crates/sesh-cli/tests/stack/main.rs` and `stack/browser.rs` name its new path and package (FR-022); `cargo test -p sesh-feature-browser --test browser_chrome --no-run` builds
-- [ ] T028 [P] [US3] Point the CLI's tests at the new crates: `crates/sesh-cli/Cargo.toml` dev-dependencies (`sesh-features`, `sesh-gateway-core`, `sesh-gateway`), `crates/sesh-cli/src/eval/suite.rs`; and the gallery's example `crates/sesh-features/examples/card-gallery.rs` with its font from `crates/features/files/assets/`
-- [ ] T029 [US3] Add the guard `no-test-kit-in-the-program` to `Makefile` and to `check` (contracts/layout.md); T004's check passes on the real manifests; see the guard fail with `testing` planted in `crates/sesh-gateway/Cargo.toml`'s `[dependencies]`, then take it out
+- [x] T026 [US3] Make each feature's tests build and pass in its crate: the dev-dependencies of `crates/features/library` (memory), `crates/features/files` (library) and `crates/features/schedule` (job); whatever else of the core a feature's tests call that the trial found private, offered behind `testing`; `cargo test -p sesh-feature-<id>` for all twenty
+- [x] T027 [P] [US3] Move the browser's Chrome test's paths: `crates/features/browser/tests/browser_chrome.rs` names `sesh_gateway_core` and `sesh_feature_browser`, its dev-dependencies are in `crates/features/browser/Cargo.toml`; `crates/sesh-cli/tests/stack/main.rs` and `stack/browser.rs` name its new path and package (FR-022); `cargo test -p sesh-feature-browser --test browser_chrome --no-run` builds
+- [x] T028 [P] [US3] Point the CLI's tests at the new crates: `crates/sesh-cli/Cargo.toml` dev-dependencies (`sesh-features`, `sesh-gateway-core`, `sesh-gateway`), `crates/sesh-cli/src/eval/suite.rs`; and the gallery's example `crates/sesh-features/examples/card-gallery.rs` with its font from `crates/features/files/assets/`
+- [x] T029 [US3] Add the guard `no-test-kit-in-the-program` to `Makefile` and to `check` (contracts/layout.md); T004's check passes on the real manifests; see the guard fail with `testing` planted in `crates/sesh-gateway/Cargo.toml`'s `[dependencies]`, then take it out
 
 **Checkpoint**: `cargo test --locked --workspace` passes; the test count matches T001's list (T037 writes it up)
 
@@ -129,11 +129,11 @@ move that makes them pass. Every story needs both.
 
 **Independent Test**: quickstart.md's search finds nothing; the skill's steps name places that exist
 
-- [ ] T030 [P] [US4] `Makefile`: `screenshots` runs `-p sesh-features --example card-gallery`; `.github/workflows/ci.yml`: the cards' path filter names the new places and the Chrome test builds `-p sesh-feature-browser`; check `.github/workflows/badges.yml` needs nothing (research R7)
-- [ ] T031 [P] [US4] `scripts/vendor-maplibre.sh` and `scripts/subset-icons.py` write to `crates/sesh-gateway-core/assets/`; `scripts/vulnhunter.py`'s sample paths and `.github/vulnhunter/scan.md`'s account of what is test code name the new places; `NOTICE` names the new paths of the link-cleaning rules and the fonts; `make vulnhunter-check` passes
-- [ ] T032 [US4] Write ADR 0110, `docs/decisions/0110-the-gateways-core-each-feature-and-the-list-are-crates.md`, naming specs/116, amending ADR 0043 d1; add it to `docs/decisions/README.md` and an "Amended by" line to `docs/decisions/0043-features-and-a-core.md` (FR-026)
-- [ ] T033 [US4] `AGENTS.md`: the map's rows for the core, the features and the list's crate, with the short names said once; "Features" and the hard rules where they say how a feature is listed, added and removed and where the conformance walk and the test kit are; the commands (`cargo test -p …`, the screenshots); `README.md`'s link to the features (FR-023, FR-025)
-- [ ] T034 [P] [US4] `.claude/skills/create-feature/SKILL.md` says where a feature's crate goes and its four lines (contracts/feature-crate.md); `.claude/skills/architecture-review/SKILL.md`'s example path; `docs/architecture/solutions-architecture.md` where it names the core's and the features' place (the diagram does not change: research R7)
+- [x] T030 [P] [US4] `Makefile`: `screenshots` runs `-p sesh-features --example card-gallery`; `.github/workflows/ci.yml`: the cards' path filter names the new places and the Chrome test builds `-p sesh-feature-browser`; check `.github/workflows/badges.yml` needs nothing (research R7)
+- [x] T031 [P] [US4] `scripts/vendor-maplibre.sh` and `scripts/subset-icons.py` write to `crates/sesh-gateway-core/assets/`; `scripts/vulnhunter.py`'s sample paths and `.github/vulnhunter/scan.md`'s account of what is test code name the new places; `NOTICE` names the new paths of the link-cleaning rules and the fonts; `make vulnhunter-check` passes
+- [x] T032 [US4] Write ADR 0110, `docs/decisions/0110-the-gateways-core-each-feature-and-the-list-are-crates.md`, naming specs/116, amending ADR 0043 d1; add it to `docs/decisions/README.md` and an "Amended by" line to `docs/decisions/0043-features-and-a-core.md` (FR-026)
+- [x] T033 [US4] `AGENTS.md`: the map's rows for the core, the features and the list's crate, with the short names said once; "Features" and the hard rules where they say how a feature is listed, added and removed and where the conformance walk and the test kit are; the commands (`cargo test -p …`, the screenshots); `README.md`'s link to the features (FR-023, FR-025)
+- [x] T034 [P] [US4] `.claude/skills/create-feature/SKILL.md` says where a feature's crate goes and its four lines (contracts/feature-crate.md); `.claude/skills/architecture-review/SKILL.md`'s example path; `docs/architecture/solutions-architecture.md` where it names the core's and the features' place (the diagram does not change: research R7)
 - [ ] T035 [US4] Search for what still names the old place (quickstart.md, story 4) and fix what a build, a check, a script or a reader follows, comments in moved code that give a full path included; past specs, ADRs before 0110 and `docs/research/` stay (SC-007)
 
 **Checkpoint**: nothing current points at `crates/sesh-gateway/src/core` or `…/features`
@@ -146,13 +146,13 @@ move that makes them pass. Every story needs both.
 
 **Independent Test**: quickstart.md, story 5
 
-- [ ] T036 [US5] After a full build, touch `crates/features/weather/src/lib.rs`, build again and keep cargo's "Compiling" lines for the pull request: `sesh-feature-weather`, `sesh-features`, `sesh-gateway` and none of the core or another feature; `cargo test -p sesh-feature-weather` runs only its tests (SC-005)
+- [x] T036 [US5] After a full build, touch `crates/features/weather/src/lib.rs`, build again and keep cargo's "Compiling" lines for the pull request: `sesh-feature-weather`, `sesh-features`, `sesh-gateway` and none of the core or another feature; `cargo test -p sesh-feature-weather` runs only its tests (SC-005)
 
 ---
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T037 Compare every test's name by crate with T001's list (research R8): none dropped, none newly ignored; write the counts by crate, before and after, for the pull request (FR-016, SC-004)
+- [x] T037 Compare every test's name by crate with T001's list (research R8): none dropped, none newly ignored; write the counts by crate, before and after, for the pull request (FR-016, SC-004)
 - [ ] T038 List every item of the core whose visibility or `cfg` condition differs from main (`git diff -M main -- crates/sesh-gateway-core | grep -E '^[-+].*(pub|cfg\()'`), each with the test in another crate that uses it; none is public in an ordinary build that was not public on main (FR-011, contracts/test-kit.md); the list goes in the pull request
 - [ ] T039 `make check` passes here (fmt, clippy with `-D warnings`, every test, npm, vulnhunter, pinned skills, diagram, compose, the guards; cargo-deny in CI if it is not installed here)
 - [ ] T040 `make screenshots-check`: no picture differs (FR-019, SC-003)

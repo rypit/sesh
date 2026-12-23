@@ -3,7 +3,7 @@
 #
 # Fetches the pinned release from the npm registry, checks the tarball's
 # SHA-256, and copies the three files a card's map needs, with the
-# licence, into crates/sesh-gateway/assets/maplibre/, and writes SOURCE
+# licence, into crates/sesh-gateway-core/assets/maplibre/, and writes SOURCE
 # with each file's SHA-256 (the gateway's tests check them).
 #
 # Run by hand, never in CI or a build; the files are committed and
@@ -17,7 +17,7 @@ URL="https://registry.npmjs.org/maplibre-gl/-/maplibre-gl-$VERSION.tgz"
 FILES="maplibre-gl.mjs maplibre-gl-worker.mjs maplibre-gl.css"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-out="$root/crates/sesh-gateway/assets/maplibre"
+out="$root/crates/sesh-gateway-core/assets/maplibre"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 

@@ -150,6 +150,20 @@ sesh is developed spec-first. Before changing anything:
   feature's gives another nothing (specs/042).
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
+- The gateway is four kinds of crate (specs/116, ADR 0110): its core
+  (`sesh-gateway-core`), one crate a feature (`crates/features/<id>`),
+  the list of features (`sesh-features`) and the program
+  (`sesh-gateway`). Of sesh's own crates a feature's `[dependencies]`
+  name only the core's (and `sesh-core`), so the compiler refuses a
+  feature that names another; its tests may take another feature's
+  crate for its declaration, never the list or the program. The core's
+  manifest names no feature, the list or the program, for its tests
+  either. The core's test kit (`core/testing/`) and a feature's seed
+  (`seed.rs`) are behind a cargo feature `testing` that only
+  `[dev-dependencies]` switch on, so no program is built with them
+  (`crates/sesh-cli/tests/principles.rs`; `make
+  no-test-kit-in-the-program`). No crate re-exports another to keep an
+  old path alive.
 - Before saying a task or a change is done, run the check that proves
   it in this session (`make check`, or the narrower test while
   iterating) and show its result. If it couldn't be run here, say so
@@ -171,8 +185,10 @@ sesh is developed spec-first. Before changing anything:
 
 | Path | What it is |
 | --- | --- |
-| `crates/sesh-gateway/src/core/` | the core: names no feature, owns what features declare into |
-| `crates/sesh-gateway/src/features/` | the features, one folder each, listed once in `features::REGISTRY` |
+| `crates/sesh-gateway-core/` | the core, a crate of its own (`sesh_gateway_core`): names no feature, owns what features declare into. `core/…` in this file and in the checks is its `src/…` (`core/lib.rs` its root) |
+| `crates/features/<id>/` | the features, one crate each (`sesh-feature-<id>`), built from the core alone. `features/<id>/…` is its `src/…` (`features/<id>/lib.rs` its root, with its one declaration) |
+| `crates/sesh-features/` | the list of features (`sesh_features::REGISTRY`, and `TESTS`), each listed once; the tests over every feature (`src/together/`); the card gallery's example |
+| `crates/sesh-gateway/` | the program: `main.rs`, and the forwarder and the proxy it runs as its other commands |
 | `crates/sesh-core/` | types the CLI and the gateway share: the agents and users files, settings, the network layout (`layout.rs`), the identity block (`identity.rs`) |
 | `crates/sesh-cli/` | `sesh`, the operator's CLI: `sesh up`, the doctor, secrets, backups, the eval |
 | `crates/sesh-stub-llm/` | the stub model server and every feature's fake (`src/fakes/<feature>.rs`) |
@@ -265,8 +281,9 @@ a feature that declares runs or `takes`, `cx.runs()` (`core/takes.rs`).
 `news`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
-`testgate` and `testcred` (`features::TESTS`). A feature is one folder
-with one declaration (`pub static <ID>: Feature` in its `mod.rs`),
+`testgate` and `testcred` (`sesh_features::TESTS`). A feature is one crate,
+`crates/features/<id>/`,
+with one declaration (`pub static <ID>: Feature` in its `src/lib.rs`),
 written in parts over `Feature::NONE`, naming only what it has
 (specs/113, ADR 0108): `offers` (its actions with typed arguments,
 cards, settings), `reaches` (the outside services it reaches, its seam
@@ -277,20 +294,26 @@ Its id is lowercase words joined by single
 underscores (`sesh_core::valid_feature_id`); a tool's name is looked
 up, never split. Its tools, command, fake and eval task carry
 its name. It names no other feature except through what that one
-declares, and it is removed by deleting its folder, its registry line,
-its fake and its eval task.
+declares: its crate is built from the core's alone, so one that does
+fails to build. It is removed by deleting its crate's folder, its line
+in the workspace (`[workspace.dependencies]`), its lines in
+`crates/sesh-features` (two in `Cargo.toml`, one in the list), its
+fake and its eval task.
 
 To add one, follow `specs/037-features-and-core/contracts/feature.md`
 (memory is the worked example), `specs/113-features-group/contracts/`
-for the declaration's shape, runs and a tool server's tools, and the
+for the declaration's shape, runs and a tool server's tools,
+`specs/116-feature-crates/contracts/feature-crate.md` for its crate,
+and the
 `create-feature` skill (`.claude/skills/create-feature/SKILL.md`). The
 core provides `Surfaces::TOOL` and its siblings and `asked!`, the
 change that always asks. A tool's words (an
 action's `about`, its arguments' doc comments) are carried on every
 turn: write them by
 `specs/047-shorter-tool-list/contracts/tool-words.md`. The conformance walk
-(`core/testing/conformance.rs`, `every_registered_feature_conforms`)
-runs over the registry and must pass untouched: each action from each
+(`core/testing/conformance.rs`; `every_registered_feature_conforms` in
+`crates/sesh-features/src/together/`, with the other tests over every
+feature) runs over the registry and must pass untouched: each action from each
 surface refuses another owner, audits a change and leaks no content,
 every card draws hostile text safely, every asking action has its
 sample. A feature whose results can carry words it didn't write needs an
@@ -409,11 +432,16 @@ The developer's side:
 
 - `make test-db` starts the tests' Postgres (the stack's pinned
   pgvector image on `127.0.0.1:55432`); `core::testing` gives each test
-  a fresh database. Run one `cargo test` process at a time.
+  a fresh database. Run one `cargo test` process at a time: `cargo
+  test -p sesh-gateway-core` for the core alone, `-p
+  sesh-feature-<id>` for one feature (the id's `_` written `-`), `-p
+  sesh-features` for the conformance walk and the other tests over
+  every feature.
 - `make check` runs fmt, clippy, the unit, kernel, conformance and
   feature tests, cargo-deny, the npm check (`scripts/npm-check.py`), the
   pinned-skills check, the architecture-diagram check, Compose
-  validation and the instance-data guards.
+  validation, the instance-data guards and the guard that the gateway's
+  program is built without the test kit.
 - `python3 -I scripts/pinned-skills.py fetch <skill>` fetches what a
   sesh skill pins (`architecture-review`, `rust-rules`,
   `rust-security-review`) into `target/pinned-skills/<skill>/`; each

@@ -757,7 +757,7 @@ class Tests(unittest.TestCase):
         "title": "SSRF through a redirect",
         "cwe": "CWE-918",
         "severity": "High",
-        "file": "crates/sesh-gateway/src/features/browser/actions.rs",
+        "file": "crates/features/browser/src/actions.rs",
         "line": 42,
         "symbol": "open",
         "summary": "s",
@@ -1014,8 +1014,8 @@ class Tests(unittest.TestCase):
         self.assertNotIn(DECLINED, comments["4"])
 
     def test_a_fix_is_small_and_inside_seshs_code(self):
-        ok = "3\t1\tcrates/sesh-gateway/src/core/outside.rs\n12\t0\tcrates/sesh-gateway/tests/outside.rs\n"
-        self.assertEqual(patch_problems(ok, " create mode 100644 crates/sesh-gateway/tests/outside.rs\n"), [])
+        ok = "3\t1\tcrates/sesh-gateway-core/src/outside.rs\n12\t0\tcrates/sesh-gateway-core/tests/outside.rs\n"
+        self.assertEqual(patch_problems(ok, " create mode 100644 crates/sesh-gateway-core/tests/outside.rs\n"), [])
         self.assertEqual(patch_problems("", ""), ["no change"])
         for numstat, summary_lines, why in [
             ("1\t0\t.github/workflows/ci.yml\n", "", "outside"),

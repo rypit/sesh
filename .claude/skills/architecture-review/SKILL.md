@@ -1,7 +1,7 @@
 ---
 name: "architecture-review"
 description: "Find tightly coupled or shallow modules in sesh and rank what to deepen, by following Matt Pocock's improve-codebase-architecture method, fetched at the commit sesh pins, under sesh's own vocabulary, ADRs, hard rules and speckit flow. Use when asked to review sesh's architecture, to find coupling, or to decide what should move out of a module."
-argument-hint: "Optional: the area to look at, e.g. \"crates/sesh-gateway/src/core/kernel\""
+argument-hint: "Optional: the area to look at, e.g. \"crates/sesh-gateway-core/src/kernel\""
 user-invocable: true
 disable-model-invocation: false
 ---
@@ -71,7 +71,7 @@ $ARGUMENTS
    friction is worth it. A candidate that needs a new dependency says
    so.
 6. **Scope.** Leave out tests and what only tests use
-   (`crates/*/tests/`, `core/testing/`, `features::TESTS`,
+   (`crates/*/tests/`, `core/testing/`, `sesh_features::TESTS`,
    `crates/sesh-stub-llm`) unless asked. A file's length alone is never
    a finding.
 7. **The report.** On the person's own machine, the method's HTML

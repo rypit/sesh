@@ -39,7 +39,7 @@ others (research R4, R8). The pull request gives the counts by crate
 
 | Story | Check |
 | --- | --- |
-| 1 | In `crates/features/web/src/actions.rs` add `use sesh_feature_memory::MEMORY;`: `cargo check -p sesh-feature-web` fails with an unresolved crate; take it out. `cargo test -p sesh-cli --test principles` passes, with `a_feature_is_built_from_the_core_alone`, `the_core_is_built_from_no_feature` and `the_folders_the_workspace_and_the_list_name_the_same_features` |
+| 1 | In `crates/features/web/src/client.rs` add `use sesh_feature_memory::MEMORY;`: `cargo check -p sesh-feature-web` fails with an unresolved crate; take it out. `cargo test -p sesh-cli --test principles` passes, with `a_feature_is_built_from_the_core_alone`, `the_core_is_built_from_no_feature` and `the_folders_the_workspace_and_the_list_name_the_same_features` |
 | 2 | the three `diff`s above; `make screenshots-check`; `git diff -M --stat main -- crates/sesh-gateway-core/src/runs crates/sesh-gateway-core/src/relay crates/sesh-gateway-core/src/agents` shows renames whose changed lines are paths only |
 | 3 | `cargo test -p sesh-gateway-core` passes with no feature built; `cargo test -p sesh-features` runs `every_registered_feature_conforms` and the gallery's tests; `make no-test-kit-in-the-program` |
 | 4 | `rg -n "sesh-gateway/src/(core|features)" --glob '!specs/**' --glob '!docs/decisions/0[0-9][0-9][0-9]-*' --glob '!docs/research/**' .` finds nothing but ADR 0110's own account of the move; `the_checks_read_every_file_of_the_gateway` passes |
