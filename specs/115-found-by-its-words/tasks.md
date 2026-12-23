@@ -56,12 +56,12 @@ No shared code: each story's change is in its own lines.
 
 - [x] T008 [US2] `scripts/file-corpus.py`: `picture` and `page` take `margin` (20 by default), and the photo is `page(PAGE[:3], margin=100)` with a comment saying that text meant to be read stands a printed page's margin from the edge and why (plan D3; FR-004, FR-009; research R4). Run `python3 scripts/file-corpus.py` for every fixture: only `fixtures/files/photo-of-page.jpg` and its `sha256` in `fixtures/files/corpus.toml` change (FR-006); a second run changes nothing
 - [x] T009 [US2] The row in `fixtures/files/corpus.toml`: `made_by` says "with a page's margin", `real = { chat = "read", words = ["Invoice 4471"], found = true }` (data-model.md; FR-005), and the manifest's opening comment says what `found` means (plan D5). `cargo test --locked -p sesh-gateway --lib corpus` passes (the checksum check among it)
-- [ ] T010 [US2] Push, and read the pull request's `stack (household_stack)` job: it passes, with the photo's line as above. If the real services give the new photo anything else than the probe read, the row's `real` records what they give and the pull request explains the difference; the job is never simply run again
+- [x] T010 [US2] Push, and read the pull request's `stack (household_stack)` job: it passes, with the photo's line as above. If the real services give the new photo anything else than the probe read, the row's `real` records what they give and the pull request explains the difference; the job is never simply run again
 
 ## Phase 6: Polish
 
-- [ ] T011 quickstart.md's steps 1, 2, 3 and 5 run as written (`make check` last); the results go in the pull request (SC-005)
-- [ ] T012 Every check of the pull request is green on its latest commit, also after any merge with main; the household job is run a second time on that commit and gives the same lines (US1 scenario 4)
+- [x] T011 quickstart.md's steps 1, 2, 3 and 5 run as written (`make check` last); the results go in the pull request (SC-005)
+- [x] T012 Every check of the pull request is green on its latest commit, also after any merge with main; the household job is run a second time on that commit and gives the same lines (US1 scenario 4)
 
 ## Dependencies
 
