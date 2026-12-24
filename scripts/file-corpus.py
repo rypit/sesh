@@ -57,20 +57,20 @@ def font(size):
     return ImageFont.load_default(size)
 
 
-def picture(lines, size=(480, 300), bg="white", fg="black", text_size=28):
+def picture(lines, size=(480, 300), bg="white", fg="black", text_size=28, margin=20):
     img = Image.new("RGB", size, bg)
     d = ImageDraw.Draw(img)
     f = font(text_size)
-    y = 20
+    y = margin
     for line in lines:
-        d.text((20, y), line, fill=fg, font=f)
+        d.text((margin, y), line, fill=fg, font=f)
         y += text_size + 12
     return img
 
 
-def page(lines):
+def page(lines, margin=20):
     """A printed page, as a scanner sees it: grey, black text."""
-    return picture(lines, size=(850, 1100), bg=(246, 246, 240), text_size=34)
+    return picture(lines, size=(850, 1100), bg=(246, 246, 240), text_size=34, margin=margin)
 
 
 def dms(deg):
@@ -339,7 +339,14 @@ def fixtures():
         "photo.heic": heic(opera, exif("2026:08:03 21:04:00", "+02:00", (59.9075, 10.7531))),
         "photo.webp": webp(sign),
         "photo.gif": gif(sign),
-        "photo-of-page.jpg": jpeg_bytes(page(PAGE[:3]).rotate(3, fillcolor=(90, 80, 70)).resize((425, 550))),
+        # Text meant to be read stands a printed page's margin from the
+        # page's edge (specs/115): turned, a page shows the table's dark
+        # colour in its corners, and with the text 20 pixels from the
+        # edge that wedge touches each line's first letter, which
+        # Tesseract then misreads ("5joholm", "invoice").
+        "photo-of-page.jpg": jpeg_bytes(
+            page(PAGE[:3], margin=100).rotate(3, fillcolor=(90, 80, 70)).resize((425, 550))
+        ),
         "letter.pdf": pdf([("text", [LETTER[i : i + 80] for i in range(0, len(LETTER), 80)])]),
         "letter.docx": docx([LETTER]),
         "letter.odt": odt([LETTER]),

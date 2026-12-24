@@ -2,7 +2,9 @@
 # directory, and what sesh does with it. See
 # specs/106-one-upload-path/data-model.md. `sha256` is written by
 # scripts/file-corpus.py; `real` from household_stack's log; everything
-# else by hand.
+# else by hand. A row is found when a search for its `found_by`, within
+# the file, answers with it matched by its words or a quoted phrase; an
+# answer matched by meaning alone doesn't count (specs/115).
 
 [[file]]
 id = "photo-png"
@@ -88,13 +90,13 @@ id = "photo-of-page"
 file = "photo-of-page.jpg"
 group = "picture"
 kind = "image/jpeg"
-sha256 = "0579d130cd09b0f82428c7c4bf7b0235a4e50d8a77bc0c9c22cfe9078745dc02"
-made_by = "Pillow: a printed invoice's first lines, slightly turned, as a phone photo"
+sha256 = "f91ebe9ab6a5e832422baca4c5524484697d295f067085f0517847caa93c8494"
+made_by = "Pillow: a printed invoice's first lines with a page's margin, slightly turned, as a phone photo"
 reading = "TEXT: Sjoholm Marine Service Invoice 4471 Engine service, sjark Terna\nDESCRIPTION: A photo of an invoice.\nSUBJECTS: invoice, engine service"
 converter = { is = "picture", ocr_text = "Sjoholm Marine Service\nInvoice 4471\nEngine service, sjark Terna\nOil and filter change: 1,180 kr\nTotal due: 2,640 kr" }
 today = { chat = "read", words = ["Invoice 4471"], found_by = "Sjoholm" }
 later = "done (specs/106)"
-real = { chat = "read", words = [], found = true }
+real = { chat = "read", words = ["Invoice 4471"], found = true }
 
 [[file]]
 id = "letter-pdf"

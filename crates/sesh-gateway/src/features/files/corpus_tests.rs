@@ -212,7 +212,9 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
                 );
             }
         }
-        // 5. Found by its words or its name, within the file.
+        // 5. Found by its words or its name, within the file: an answer
+        // for it matched by `words` or `phrase`, never by meaning alone,
+        // as the stack tier counts it (specs/115 FR-003).
         let found = act(
             &w,
             &ana,
@@ -222,9 +224,14 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
         )
         .await
         .map(|v| {
-            v["results"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|h| h["ref"] == json!(id)))
+            v["results"].as_array().is_some_and(|a| {
+                a.iter().any(|h| {
+                    h["ref"] == json!(id)
+                        && h["matched"]
+                            .as_array()
+                            .is_some_and(|ways| ways.iter().any(|w| w == "words" || w == "phrase"))
+                })
+            })
         })
         .unwrap_or(false);
         d.holds(

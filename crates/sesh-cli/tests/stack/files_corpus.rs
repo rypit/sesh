@@ -6,6 +6,14 @@
 //! is printed, so a first run (or one with `SESH_CORPUS_RECORD=1`) says
 //! what to write. The feature tier's test proves the rest of the path with
 //! the fake converter.
+//!
+//! Found means found by its words (specs/115): a search for the row's
+//! `found_by`, within the file, answers with it matched by `words` or
+//! `phrase`. An answer by `meaning` alone doesn't count: it needs the
+//! passage's embedding, which is made after the file is read and may not
+//! be there yet, and the stand-in models score unrelated words alike
+//! (they hash "sjoholm" and "photo" into one bucket). A difference says
+//! how the file's text starts and how the search answered.
 
 use super::*;
 
@@ -41,6 +49,45 @@ fn result(out: &str) -> Value {
         })
         .map(|v| v.get("result").cloned().unwrap_or(v))
         .unwrap_or(Value::Null)
+}
+
+/// How a search answered for `file`: the ways each of its `results` for
+/// that file matched.
+fn answers_for(results: &Value, file: &str) -> Vec<Vec<String>> {
+    results
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|h| h["ref"] == json!(file))
+        .map(|h| {
+            h["matched"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.as_str().map(String::from))
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether a search's `results` find `file` by its words: an answer for
+/// it matched by its words as written or by a quoted phrase, never by
+/// meaning alone (specs/115 FR-001).
+fn found_by_its_words(results: &Value, file: &str) -> bool {
+    answers_for(results, file)
+        .iter()
+        .any(|ways| ways.iter().any(|w| w == "words" || w == "phrase"))
+}
+
+/// How a file's text starts, for a difference's line: at most 200
+/// characters, on one line.
+fn start_of(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect()
 }
 
 /// The names `files.list` may show for a file sent as `name`, cleaned as
@@ -93,6 +140,11 @@ struct Found {
     chat: String,
     words: Vec<String>,
     found: Option<bool>,
+    /// How the file's text starts; said only in a difference.
+    starts: String,
+    /// The ways each of the search's answers for the file matched; said
+    /// only in a difference.
+    answers: Vec<Vec<String>>,
 }
 
 impl Found {
@@ -110,6 +162,58 @@ impl Found {
             self.chat,
             words.join(", ")
         )
+    }
+
+    /// What differs between row `id`'s `real` and this, a line each
+    /// (specs/115 FR-007): each says how the file's text starts, and a
+    /// difference of `found` how the search answered.
+    fn differences(&self, id: &str, real: &toml::Table) -> Vec<String> {
+        if (text(real, "upload") == "refused") != self.refused {
+            return vec![format!("{id}: Open WebUI refused it: {}", self.refused)];
+        }
+        if self.refused {
+            return vec![];
+        }
+        let starts = format!("its text starts {:?}", self.starts);
+        let mut out = vec![];
+        if text(real, "chat") != self.chat {
+            out.push(format!(
+                "{id}: read: {} where {}; {starts}",
+                self.chat,
+                text(real, "chat")
+            ));
+        }
+        for w in real
+            .get("words")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+        {
+            if !self.words.iter().any(|x| x == w) {
+                out.push(format!("{id}: its text lacks {w:?}; {starts}"));
+            }
+        }
+        let want = real.get("found").and_then(toml::Value::as_bool);
+        if want.is_some() && want != self.found {
+            let ways: String = self
+                .answers
+                .iter()
+                .map(|a| format!("{a:?}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let matched = if ways.is_empty() {
+                String::new()
+            } else {
+                format!(", matched {ways}")
+            };
+            out.push(format!(
+                "{id}: found {:?} where {want:?}; the search gave {} for the file{matched}; {starts}",
+                self.found,
+                self.answers.len()
+            ));
+        }
+        out
     }
 }
 
@@ -203,6 +307,7 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
             Found {
                 chat,
                 words,
+                starts: start_of(body),
                 ..Found::default()
             },
         ));
@@ -223,11 +328,10 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
             "library_search",
             json!({"query": q, "kind": "file", "in": file}),
         );
-        let hit = result(&out)["results"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|h| h["ref"] == json!(file)));
+        let results = &result(&out)["results"];
         if let Some((_, f)) = found.iter_mut().find(|(i, _)| i == id) {
-            f.found = Some(hit);
+            f.found = Some(found_by_its_words(results, file));
+            f.answers = answers_for(results, file);
         }
     }
 
@@ -243,39 +347,120 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
         if record {
             continue;
         }
-        if (text(real, "upload") == "refused") != f.refused {
-            differences.push(format!("{id}: Open WebUI refused it: {}", f.refused));
-            continue;
-        }
-        if f.refused {
-            continue;
-        }
-        if text(real, "chat") != f.chat {
-            differences.push(format!(
-                "{id}: read: {} where {}",
-                f.chat,
-                text(real, "chat")
-            ));
-        }
-        for w in real
-            .get("words")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(toml::Value::as_str)
-        {
-            if !f.words.iter().any(|x| x == w) {
-                differences.push(format!("{id}: its text lacks {w:?}"));
-            }
-        }
-        let want = real.get("found").and_then(toml::Value::as_bool);
-        if want.is_some() && want != f.found {
-            differences.push(format!("{id}: found {:?} where {want:?}", f.found));
-        }
+        differences.extend(f.differences(id, real));
     }
     assert!(
         differences.is_empty(),
         "specs/106: the real services differ from the corpus manifest's `real`:\n{}",
         differences.join("\n")
+    );
+}
+
+#[test]
+fn a_file_is_found_by_its_words_or_a_phrase_never_by_meaning_alone() {
+    // specs/115 FR-001, FR-002 (contracts/found.md)
+    let hit = |r#ref: &str, matched: &[&str]| json!({"ref": r#ref, "matched": matched});
+    for (results, found) in [
+        (json!([hit("f_1", &["words"])]), true),
+        (json!([hit("f_1", &["phrase", "words"])]), true),
+        (json!([hit("f_1", &["words", "meaning"])]), true),
+        (json!([hit("f_1", &["phrase"])]), true),
+        // Two unrelated words a stand-in model hashes alike, or any model
+        // scores alike, are not the file's words.
+        (json!([hit("f_1", &["meaning"])]), false),
+        (
+            json!([hit("f_1", &["meaning"]), hit("f_1", &["meaning"])]),
+            false,
+        ),
+        // Another file's words aren't this one's.
+        (json!([hit("f_2", &["words"])]), false),
+        (
+            json!([hit("f_2", &["words"]), hit("f_1", &["meaning"])]),
+            false,
+        ),
+        // A later result by its words counts, whatever stands before it.
+        (
+            json!([hit("f_1", &["meaning"]), hit("f_1", &["words"])]),
+            true,
+        ),
+        (json!([]), false),
+        (Value::Null, false),
+    ] {
+        assert_eq!(
+            found_by_its_words(&results, "f_1"),
+            found,
+            "specs/115: {results}"
+        );
+    }
+}
+
+#[test]
+fn a_difference_says_how_the_text_starts_and_how_the_search_answered() {
+    // specs/115 FR-007 (contracts/found.md)
+    let real = |t: &str| -> toml::Table { toml::from_str(t).expect("a row's real") };
+    let read = Found {
+        chat: "read".into(),
+        starts: start_of("Et\u{201c} eC\n5joholm  Marine Service\ninvoice 4471\n\nEngine service"),
+        found: Some(false),
+        ..Found::default()
+    };
+    // The text's start is one line, its runs of space one space.
+    assert_eq!(
+        read.starts,
+        "Et\u{201c} eC 5joholm Marine Service invoice 4471 Engine service"
+    );
+    assert_eq!(start_of(&"word ".repeat(100)).chars().count(), 200);
+    let want = real(
+        r#"chat = "read"
+words = ["Invoice 4471"]
+found = true"#,
+    );
+    // Not found, and the search gave nothing.
+    assert_eq!(
+        read.differences("photo-of-page", &want),
+        [
+            "photo-of-page: its text lacks \"Invoice 4471\"; its text starts \"Et\u{201c} eC 5joholm Marine Service invoice 4471 Engine service\"",
+            "photo-of-page: found Some(false) where Some(true); the search gave 0 for the file; its text starts \"Et\u{201c} eC 5joholm Marine Service invoice 4471 Engine service\"",
+        ]
+    );
+    // Not found, though the search answered, by meaning alone.
+    let by_meaning = Found {
+        answers: vec![vec!["meaning".into()], vec!["meaning".into()]],
+        words: vec!["Invoice 4471".into()],
+        starts: "A page".into(),
+        ..read
+    };
+    assert_eq!(
+        by_meaning.differences("photo-of-page", &want),
+        [
+            "photo-of-page: found Some(false) where Some(true); the search gave 2 for the file, matched [\"meaning\"], [\"meaning\"]; its text starts \"A page\""
+        ]
+    );
+    // Read where the record says it can't be.
+    let unread = real(r#"chat = "unread: It has no text.""#);
+    assert_eq!(
+        by_meaning.differences("scan", &unread),
+        ["scan: read: read where unread: It has no text.; its text starts \"A page\""]
+    );
+    // A row as its record has it differs in nothing.
+    let same = Found {
+        found: Some(true),
+        answers: vec![vec!["words".into()]],
+        ..by_meaning
+    };
+    assert!(same.differences("photo-of-page", &want).is_empty());
+    // A refused upload is said alone, and a recorded one differs in nothing.
+    let refused = Found {
+        refused: true,
+        ..Found::default()
+    };
+    assert_eq!(
+        refused.differences("empty", &want),
+        ["empty: Open WebUI refused it: true"]
+    );
+    assert!(
+        refused
+            .differences("empty", &real(r#"upload = "refused""#))
+            .is_empty()
     );
 }
