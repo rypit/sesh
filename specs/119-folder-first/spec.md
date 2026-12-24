@@ -96,7 +96,7 @@ the comparison against specs/108, and he can overturn any.
 ### User Story 1 - What sesh knows about a person is files in their folder (Priority: P1)
 
 A person tells their agent that they keep Friday afternoons free, that
-their father's birthday is in March, and that the plumber said he would
+their sister's birthday is in March, and that the plumber said he would
 call back next week. Today each of these becomes a short row in a
 table the person can see only through one card. With this change each
 becomes a line in a file in the person's own folder.
@@ -259,8 +259,8 @@ it said.
 
 ### User Story 3 - A schedule is a file: a time and a brief (Priority: P1)
 
-A person asks their agent to check a parcel's tracking page four times
-a day until it arrives. The agent proposes a schedule. The person sees
+A person asks their agent to check the repair shop's status page for
+their bike four times a day until it is ready. The agent proposes a schedule. The person sees
 a card with its name, when it runs, and its brief set out in parts:
 what to do each time, what to keep from one time to the next, what
 counts as a change worth telling, what is not a finding, and when the
@@ -341,17 +341,17 @@ scheduled run try to change a schedule: it is refused.
 
 ### User Story 4 - A run reads its schedule's state first, updates it after, and leaves a line in the log (Priority: P2)
 
-The parcel check runs at noon. It starts fresh, as every scheduled run
+The repair check runs at noon. It starts fresh, as every scheduled run
 does: it has the brief, the person's long-term file and the lists of
 pages, and no conversation. With this change it also has what the last
 run left: the schedule's state file (`state.md`), which holds the few
-things the brief said to keep, such as the newest event, the count of
-events and the estimate, and the newest lines of the schedule's log.
+things the brief said to keep, such as the status line and its date,
+and the newest lines of the schedule's log.
 The gateway hands these to the run in its first message, so the run
 does not have to remember to open them and never has to read a long
 file.
 
-The run reads the tracking page with the agent's browser and ends in
+The run reads the status page with the agent's browser and ends in
 exactly one of four ways:
 
 - **Nothing changed**: it says so, and nothing is posted.
@@ -360,7 +360,7 @@ exactly one of four ways:
 - **Could not check**: the page would not load or a read failed. This
   is not a finding. The state is left as it was, and stale data is
   never reported as current.
-- **Finished**: the parcel arrived. It tells the person, and says the
+- **Finished**: the bike is ready. It tells the person, and says the
   schedule's work is done.
 
 Whatever the outcome, the gateway itself adds a line to the schedule's
@@ -377,9 +377,9 @@ page, a schedule's brief, another schedule's state, or any log.
 
 **Why this priority**: this is the gap ADR 0112 left open when the
 page watcher was removed: "a run starts fresh and keeps nothing". In
-Muse's two-week parcel case, 43 of 60 checks found nothing, 15 found
-something and 2 failed, and what made that work was one small file
-read first and updated after. It comes after the first three stories
+the one two-week watch of Muse's that was studied, 43 of 60 checks
+found nothing, 15 found something and 2 failed, and what made that
+work was one small file read first and updated after. It comes after the first three stories
 because it needs the folder and the schedule file to exist.
 
 **Independent Test**: approve a schedule that checks a page the test
@@ -506,7 +506,7 @@ that day: it answers from the note.
   stands, and the log line says how the run ended; the next run reads
   both.
 - **A schedule and a chat about the same thing.** The person tells the
-  agent in a chat that the parcel arrived before any run saw it: the
+  agent in a chat that the bike is ready before any run saw it: the
   agent, with the person's yes, ends the schedule; nothing waits for a
   run to notice.
 - **Forgetting an entry a schedule's state repeats.** Forgetting an
@@ -515,8 +515,9 @@ that day: it answers from the note.
 - **A folder page opened by somebody else.** Only the person whose
   folder it is, signed in, can open it; the operator reaches the
   files on the server.
-- **A person is removed.** Their folder is removed with them, as their
-  memory is today.
+- **A person leaves the household.** The operator removes their
+  folder with one command, as they remove a person's memory today;
+  nothing of it stays in a version or in search.
 
 ## Requirements *(mandatory)*
 
@@ -548,8 +549,9 @@ that day: it answers from the note.
   a file holds its old text or its new, and two writers at once lose
   nothing.
 - **FR-007**: A person's folder, with its versions, MUST be in sesh's
-  backup and come back with a restore, and MUST be removed when the
-  person is.
+  backup and come back with a restore, and the operator MUST be able
+  to remove it whole, versions and search with it, as a person's
+  memory can be removed today.
 - **FR-008**: The files MUST stay out of this repository and out of
   every log; a test uses made-up people only.
 
@@ -562,7 +564,10 @@ that day: it answers from the note.
   from an older install.
 - **FR-010**: An entry MUST be one line of text within a length the
   operator sets, stamped by the gateway with its day and where it came
-  from. In a day's note it carries its time as well.
+  from. In a day's note it carries its time as well. How many entries a
+  person's memory may hold is the operator's setting, as the number of
+  facts is today; at the limit a new entry is refused with words that
+  say so.
 - **FR-011**: In a chat, an agent MUST be able to add an entry to the
   day's note, to a person's page or to a subject's page without an
   ask, to correct an entry in place, and to make a page that does not
@@ -761,10 +766,10 @@ that day: it answers from the note.
   exactly 5 times about a change and at most once about the failed
   reads, never reports a failed read as no change, and leaves 20 lines
   in the log.
-- **SC-006**: A schedule's run on the smallest model sesh supports
-  starts with the brief, the state and the newest log lines and still
-  has room for its tools and its reply, whatever the age of the
-  schedule.
+- **SC-006**: A schedule's run on the smallest model sesh is tested
+  with (the test stack's own) starts with the brief, the state and the
+  newest log lines and still has room for its tools and its reply,
+  whatever the age of the schedule.
 - **SC-007**: A person can change a schedule's time in under a minute
   without ending it and making another.
 - **SC-008**: No agent can read or write a file in another person's
@@ -774,7 +779,7 @@ that day: it answers from the note.
 - **SC-009**: A person can see what any file said before each of its
   last ten changes and put any of them back in two taps.
 - **SC-010**: The words every agent is given for its tools still fit a
-  turn on the smallest model sesh supports.
+  turn on the smallest model sesh is tested with.
 
 ## Assumptions
 
@@ -843,6 +848,8 @@ that day: it answers from the note.
   operator may edit files on the server; sesh notices at its next
   check, and a schedule changed that way waits for the person's yes
   (FR-028).
+- **Nothing is pruned.** Notes, pages, logs and ended schedules stay
+  until the person removes them. Only earlier versions age out.
 - **Text only.** Memory, schedules, state and logs are text. Files a
   person sends are not part of this change.
 - **Decisions this needs.** A person's folder is a new store beside
