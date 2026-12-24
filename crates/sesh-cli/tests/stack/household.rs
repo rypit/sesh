@@ -1213,7 +1213,7 @@ fn two_runs_of_one_agent_at_once(h: &H) {
             "SELECT end_state || ' ' || (posted_at IS NOT NULL) FROM runs WHERE id = {run}"
         ));
         assert!(
-            (row.starts_with("finished ") || row.starts_with("waiting ")) && row.ends_with(" t"),
+            (row.starts_with("finished ") || row.starts_with("waiting ")) && row.ends_with(" true"),
             "FR-013: {name} run: {row}"
         );
     }
