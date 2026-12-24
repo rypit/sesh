@@ -51,7 +51,8 @@ other: text on one line
 Lines of `key: value` between two `---` lines at the top of a file.
 Keys are lower-case words; a value is one line of text. In a memory
 page unknown keys are kept as written and ignored; in a schedule's
-file an unknown or repeated key is a file that does not read.
+file an unknown key, or a repeated one other than `when`, is a file
+that does not read.
 
 ### Memory files
 
@@ -99,10 +100,20 @@ The status line and the date beside it.
 | Header key | Value |
 |------------|-------|
 | `name` | the title the person approved, 1 to 60 characters |
-| `when` | one line of systemd's calendar format, naming no time zone; its next times no closer together than `min_minutes`; a line with one time only is a one-off |
+| `when` | a line of systemd's calendar format, naming no time zone; one to six such lines, each its own `when:`; the schedule runs at every time any of them names, a time two name once; the times over all the lines no closer together than `min_minutes`; lines with one time each only make a one-off |
 | `tz` | an IANA time zone; the household's (`gateway.time_zone`) when the schedule is made |
 
-Exactly these three keys, each once. The body is either `Recipe:
+Exactly these three keys: `name` and `tz` once, `when` one to six
+times. For times one line cannot hold together:
+
+```text
+when: 05:30
+when: 09:45
+when: 12,15:00
+when: 18:12
+```
+
+The body is either `Recipe:
 <name>` or the brief under these headings, the first required:
 
 ```text
@@ -149,7 +160,7 @@ read from git. Never a file's text and never a path.
 
 Gone: `request`, `recipe`, `trigger`. New: `folder` (the directory's
 name), `approved` (the version of `schedule.md` as approved),
-`when_line` and `tz` (a copy from the approved version, set only when
+`when_lines` and `tz` (a copy from the approved version, set only when
 it is approved), `unread` (runs in a row that could not check),
 `unread_told`, `finished_at`. Kept as today, the person's choices and
 the running state: `name`, `ends_at`, `chat`, `rings`, `agent`, `job`,

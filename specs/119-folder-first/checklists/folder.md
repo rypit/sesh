@@ -92,8 +92,12 @@
 - [x] CHK059 Is SC-002 stated as a measurement with no bar, with whose choice that is? [Clarity, Spec SC-002]
 - [x] CHK060 Is each of the owner's answers recorded with his words and when he gave them, apart from the answers given in his absence? [Traceability, Spec Clarifications]
 
+- [x] CHK061 Is it stated that a schedule with several calendar lines is still one schedule, with what happens to a time two lines name, how many lines it may have, and how its shortest interval and its being a one-off are judged? [Completeness, Spec FR-022, FR-023, Clarifications]
+
 ## Notes
 
+- CHK061 was added and reviewed after the owner's answer on User
+  Story 3 ("Several lines", 2026-12-24).
 - Revision of 2026-12-24: CHK001 to CHK045 were reviewed again
   against the revised spec, and CHK046 to CHK060 were added and
   reviewed. No earlier item changed state. Three read differently

@@ -84,6 +84,7 @@ The owner's answers of 2026-12-24 and where each landed:
 | A forget is a plain edit (2026-12-22) | FR-017, SC-004 | D7 | T033 |
 | "systemd calendar" (2026-12-22) | FR-022 to FR-024 | D10, research R9 | T038, T039, T043 |
 | No bar on the benchmark (2026-12-22) | SC-002 | research R13 | T002, T062, T068 |
+| "Several lines" (3:58 PM, on User Story 3) | FR-022 to FR-024, US3 scenario 3 | D10, research R9 | T038, T039, T042, T046 |
 
 Constrained fields (data-model.md) and the tasks that cite them:
 `folder_changes.path_digest`, `folder_changes.kind`,
@@ -124,6 +125,14 @@ it):
    file (T024); an `INDEX.md` cannot be edited (T033); the person can
    forget a line of a schedule's state or log (T056); a long-term
    file past its limit says so on its view (T034).
+
+A third run followed the owner's answer on User Story 3 ("Several
+lines"): spec.md FR-022 to FR-024, data-model.md, contracts/schedule.md,
+research R9, plan D10 and tasks T038, T039, T042 and T046 were
+changed together, and the search for "one line" and `when_line` across
+the folder finds none left that means a schedule's time. One finding,
+fixed: a seventh line had no outcome; the spec's edge cases, the
+contract and T039 now refuse it.
 
 Findings of the first run that the revision removed: a backup taken
 after a forget (the forget is now a plain edit, and SC-004 says what

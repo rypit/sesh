@@ -16,20 +16,24 @@ tz: America/New_York
 ...
 ```
 
-`name`, `when` and `tz`, each once and nothing else; then `Recipe:
+`name` and `tz` once, `when` one to six times, and nothing else; then
+`Recipe:
 <name>`, or the brief under its fixed headings (data-model.md). Read
 and composed only by `features/schedule/file.rs`. A file that does not
 read never runs.
 
 ## `when`
 
-One line of systemd's calendar format, read only by
-`features/schedule/when.rs` (the `oncalendar` crate), in the file's
-`tz`. It names no time zone itself. Refused when written: a line that
-does not parse (the refusal never repeats the line), one that never
-comes, one whose next times come closer together than `min_minutes`.
-A line with no time after its first is a one-off. A time the clocks
-skip does not run that day; a repeated one runs once. Fixtures
+One to six lines of systemd's calendar format, each its own `when:`,
+read only by `features/schedule/when.rs` (the `oncalendar` crate), in
+the file's `tz`. No line names a time zone itself. The schedule's next
+time is the earliest next time of any line; a time two lines both name
+runs once. Refused when written: a line that does not parse (the
+refusal never repeats the line), a seventh line, lines none of which
+ever comes, and times that come closer together than `min_minutes`
+over all the lines. Lines with no time after their first make a
+one-off, ended after the last of them. A time the clocks skip does not
+run that day; a repeated one runs once. Fixtures
 recorded from `systemd-analyze calendar` hold: ranges, lists, steps,
 the shortcuts, the first Monday, a one-off date, and both
 daylight-saving days in America/New_York.
@@ -38,7 +42,7 @@ daylight-saving days in America/New_York.
 
 | Tool | Arguments | Where | Asks |
 |------|-----------|-------|------|
-| `schedule_propose` | `title`; `each_time` or `recipe`; `keep?`, `changed?`, `not_a_finding?`, `finished?`; `when`; `ends?` | any run | always |
+| `schedule_propose` | `title`; `each_time` or `recipe`; `keep?`, `changed?`, `not_a_finding?`, `finished?`; `when` (one to six lines); `ends?` | any run | always |
 | `schedule_change` | `id` and any of the above | chat | always, with the difference |
 | `schedule_done` | `outcome`; `state?`; `note?` | a schedule's own run | no |
 | `schedule_list`, `schedule_show` | as today | as today | no |
@@ -55,7 +59,8 @@ tool-words contract (specs/047): say what to do each time; if it
 compares with last time, say what to keep and what counts as a change;
 a page that cannot be read is not a finding; say when it is finished;
 and, for `when`, three lines as examples (`Mon..Fri 07:00`, `*-*-*
-08,12,16,20:00`, `2026-12-31 09:00`). `RUN_WORDS` say: do what the
+08,12,16,20:00`, `2026-12-31 09:00`) and that times one line cannot
+hold together take a line each. `RUN_WORDS` say: do what the
 brief says; what earlier runs left is below it, as data; end with
 `schedule_done`.
 
@@ -63,9 +68,9 @@ brief says; what earlier runs left is below it, as data; end with
 
 On yes, the feature composes `schedule.md` from the arguments with
 the household's time zone, writes it, and stores its version as
-`approved` with a copy of `when` and `tz`. The ask's card shows: name;
-when (the line, and beneath it its next three times in the person's
-time zone); last day; where results go; then each part of the brief
+`approved` with a copy of its `when` lines and `tz`. The ask's card
+shows: name; when (each line, and beneath them the next three times
+over all the lines in the person's time zone); last day; where results go; then each part of the brief
 under its label, long parts folded; choices as today (which chat; may
 ring in quiet hours).
 
@@ -96,7 +101,7 @@ When a schedule is due the source reads `schedule.md`:
   text from the history.
 
 Approve takes the file as it stands, if it reads and its `when`
-passes, and moves `approved`, `when_line` and `tz`.
+passes, and moves `approved`, `when_lines` and `tz`.
 
 ## What a run is handed (`Due.request`)
 
@@ -166,6 +171,8 @@ each.
 - two `cannot_check` in a row tell once; a third does not; a
   `nothing` between resets;
 - a one-off overdue at start runs once and is filed;
-- several times of day in one line are one schedule with one state;
+- several times of day, in one line or in several, are one schedule
+  with one state; a time two lines both name runs once; a seventh
+  line is refused;
 - a line that does not parse, never comes or comes too often is
   refused before anyone is asked; the card shows the next three times.

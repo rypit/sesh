@@ -254,7 +254,7 @@ Nothing was built or run from that branch for this file.
   lists, steps, the shortcuts, the first Monday, a one-off date, and
   both daylight-saving days in America/New_York. Its parse errors
   never repeat the input.
-- **Decision** (owner, 2026-12-22: "systemd calendar"): `when:` is one
+- **Decision** (owner, 2026-12-22: "systemd calendar"): `when:` is a
   line of systemd's calendar format (`OnCalendar=`) and `tz:` an IANA
   time zone, read with `jiff` as today. Examples: `Mon..Fri 07:00`;
   `*-*-* 08,12,16,20:00` (four times a day); `*:0/30` (every half
@@ -267,14 +267,24 @@ Nothing was built or run from that branch for this file.
   (`ended_by: once`) and filed. A time the clocks skip does not run
   that day and a repeated one runs once, as systemd does. The parser
   and its fixtures are ported from the branch; `trigger.rs` goes.
-- **Rationale**: one line says everything the three plain lines of
-  this file's first decision said, and "the first Monday" besides;
-  several times of day in one line keeps one watch one schedule with
-  one state, which is what made Muse need four jobs for one watch.
-  The card's next three times make the yes a yes to what will happen.
+- **Several lines** (owner, 2026-12-24, asked how "5:30 am, 9;45 am,
+  noon, 3pm and 6:12pm" would be handled: "Several lines"): a file
+  may hold one to six `when:` lines, as a systemd timer may hold
+  several `OnCalendar=` lines. The schedule's next time is the
+  earliest next time of any line, so a time two lines both name runs
+  once. `min_minutes` and "never comes" are checked over all the
+  lines together. The row keeps a copy of all the lines. A schedule
+  is a one-off when no line has a time after its first; it is ended
+  after the last of them. Six is a cap for the card and the tool's
+  words, not a limit of the format.
+- **Rationale**: a calendar line says everything the three plain
+  lines of this file's first decision said, and "the first Monday"
+  besides; several times of day in one schedule keep one watch one
+  schedule with one state, which is what made Muse need four jobs for
+  one watch. The card's next three times make the yes a yes to what
+  will happen.
 - **Lost**: an interval that does not divide the hour or the day
-  (`*:0/45` runs at :00 and :45), and several times of a day at
-  different minutes in one schedule.
+  (`*:0/45` runs at :00 and :45).
 - **Alternatives considered**: `at`, `every` and `once` lines: plainer
   to read, but not what the owner chose and cannot say "the first
   Monday". A cron line: easy to get subtly wrong. sesh's own parser of

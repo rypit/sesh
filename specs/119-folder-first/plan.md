@@ -54,7 +54,7 @@ kernel with the test kit; the conformance walk untouched.
 
 **Primary Dependencies**: two new crates, each reached through one module. `gix` (gitoxide, pure Rust, `default-features = false, features = ["sha1"]`) by `core/folders/git.rs`: no C library and no `git` program in the gateway's image (research R2). `oncalendar` (`default-features = false, features = ["jiff"]`; no `unsafe`, depends only on `jiff`, which sesh has) by `features/schedule/when.rs` (research R9). Both get a row in the component map of `principles.rs` and their licences pass `cargo deny`. Otherwise `tokio` (`task::spawn_blocking`, as `core/blobs.rs` uses), `tokio-postgres`, `serde`, `jiff` as today. No YAML or TOML library; no process is spawned.
 
-**Storage**: plain text files on the `gateway-data` volume under `/var/lib/sesh/folders/<owner folder>/`, each such directory a git repository (`.git/` beside the files; research R1, R2). Postgres: one new core table, `folder_changes`, under forced row-level security; `memories` and `memory_changes` go; `schedules` loses `request`, `recipe` and `trigger` and gains `folder`, `approved`, `when_line`, `tz`, `unread`, `unread_told`, `finished_at`; `schedule_quiet_runs` becomes `schedule_run_ends`. No migration (ADR 0043 d30).
+**Storage**: plain text files on the `gateway-data` volume under `/var/lib/sesh/folders/<owner folder>/`, each such directory a git repository (`.git/` beside the files; research R1, R2). Postgres: one new core table, `folder_changes`, under forced row-level security; `memories` and `memory_changes` go; `schedules` loses `request`, `recipe` and `trigger` and gains `folder`, `approved`, `when_lines`, `tz`, `unread`, `unread_told`, `finished_at`; `schedule_quiet_runs` becomes `schedule_run_ends`. No migration (ADR 0043 d30).
 
 **Testing**: `cargo test -p sesh-gateway-core` for `folders` (paths, git, the change record and its recovery, a cut-off write, the check, history, put back) and the new hook; `-p sesh-feature-memory`, `-p sesh-feature-schedule` for the features; `-p sesh-features` for the conformance walk, cards on one phone and the tool list in a turn; `-p sesh-cli --test principles` and `--test specs` for the structure checks; `-p sesh-stub-llm`; `make check`. Stack groups in CI: `household_stack`, `household_work_stack`, `restore_stack`, `eval_stack`.
 
@@ -260,15 +260,16 @@ R7. Each found entry is given with its file and its stamp.
 
 `features/schedule` writes `schedules/<name>/schedule.md` on the
 person's yes and stores its version as `approved`, with a copy of its
-calendar line and time zone so a scheduler pass opens no file.
-`file.rs` composes and reads the file; `when.rs` reads a calendar line
-and gives its next times. `propose` takes the brief's parts as
-arguments (`each_time`, `keep`, `changed`, `not_a_finding`,
-`finished`) or a recipe's name, and `when`, a calendar line; the time
-zone is the household's. A line that does not parse, never comes, or
-whose next times come closer than `min_minutes` is refused before
-anyone is asked. The ask's card shows the line and its next three
-times. `change {id, ...}` is a chat-only tool that asks with the
+calendar lines and time zone so a scheduler pass opens no file.
+`file.rs` composes and reads the file; `when.rs` reads calendar lines
+and gives the next times over all of them. `propose` takes the brief's
+parts as arguments (`each_time`, `keep`, `changed`, `not_a_finding`,
+`finished`) or a recipe's name, and `when`, one to six calendar lines
+(the owner, 2026-12-24: "Several lines"); the time zone is the
+household's. A line that does not parse, lines that never come, or
+times that come closer than `min_minutes` over all the lines are
+refused before anyone is asked. The ask's card shows each line and the
+next three times. `change {id, ...}` is a chat-only tool that asks with the
 difference and carries the version it was made against; a card button
 does the same for the person without an ask. `due` compares the
 file's version with `approved` before each run (research R8). The

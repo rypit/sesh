@@ -149,10 +149,12 @@ them, and did not ask otherwise.
   so no agent is given them or finds them again; earlier versions and
   backups keep them (FR-017, SC-004).
 - Q: How does a schedule's file say when it runs? → A: "systemd
-  calendar" (owner, 2026-12-22): one line in systemd's calendar format
-  with the time zone on a line of its own, in place of the three plain
-  lines the first draft had. A line that names one moment is a
-  one-off (FR-022, FR-023).
+  calendar" (owner, 2026-12-22): systemd's calendar format, with the
+  time zone on a line of its own, in place of the three plain lines
+  the first draft had. This spec first allowed one such line a
+  schedule; the owner then chose several (the last session below). A
+  schedule whose lines name single moments only is a one-off (FR-022,
+  FR-023).
 - Q: Must recall be at least as good as today's for this to be done? →
   A: No bar. "I don't need checks for now, just the ability to
   measure" (owner, 2026-12-22). The benchmark is run on main and on
@@ -190,6 +192,23 @@ can overturn any.
   run? → A: Yes, its next three times in the person's time zone, as
   specs/108 has it, so the yes is to what will happen and not to a
   line of calendar format (FR-024, FR-027).
+
+### Session 2026-12-24, the owner on User Story 3
+
+Asked by the owner on reading the revised spec, and answered by him
+(3:55 and 3:58 PM, US Eastern).
+
+- Q: A person asks for times a single calendar line cannot hold
+  together, "like 5:30 am, 9;45 am, noon, 3pm and 6:12pm" (the
+  owner's example): is that one schedule or several? → A: "Several
+  lines". A schedule's file may say when in more than one calendar
+  line, as a systemd timer may; it is still one schedule, with one
+  brief, one state and one log, and it runs at every time any of its
+  lines names. His example is four lines: `05:30`, `09:45`,
+  `12,15:00` and `18:12`. One line stays the usual case ("if the
+  schedule can be represented easily on one line, it can be"). The
+  card shows every line and the next three times over all of them
+  (FR-022 to FR-024, User Story 3 scenario 3).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -389,14 +408,18 @@ their folder (`schedules/<name>/schedule.md`): a header that says its
 name and when, and the brief as its body, word for word what they
 approved.
 
-The header says when in one line of systemd's calendar format, with
-the time zone on a line of its own: `Mon..Fri 07:00` for weekday
-mornings, `*-*-* 08,12,16,20:00` for four times a day, `*:0/30` for
-every half hour, `2026-12-31 09:00` for one moment. A line that names
-one moment is a one-off, a reminder or a check-in: it fires once and
-is then filed with the ended schedules. Because a calendar line is not
-something a person reads at a glance, the card shows under it the next
-three times the schedule will run, in the person's time zone.
+The header says when in systemd's calendar format, with the time zone
+on a line of its own: `Mon..Fri 07:00` for weekday mornings, `*-*-*
+08,12,16,20:00` for four times a day, `*:0/30` for every half hour,
+`2026-12-31 09:00` for one moment. One line is the usual case. Times
+that one line cannot hold together, such as 5:30, 9:45, noon, 3 PM and
+6:12 PM, take a line each (`05:30`, `09:45`, `12,15:00`, `18:12`), and
+are still one schedule: it runs at every time any of its lines names.
+A schedule whose lines name single moments only is a one-off, a
+reminder or a check-in: it fires at each and is then filed with the
+ended schedules. Because a calendar line is not something a person
+reads at a glance, the card shows under the lines the next three times
+the schedule will run, in the person's time zone.
 
 The brief is the whole of what a run is told to do, so the agent is
 taught how to write one. sesh gives it a short guide: say what is
@@ -432,18 +455,23 @@ schedule: it is refused.
 
 1. **Given** an agent in a chat, **When** it proposes a schedule,
    **Then** the person is asked on a card that shows its name, when it
-   runs (the calendar line and its next three times in their time
-   zone) and until when, where results go, and the brief whole with
-   its parts under their own labels, and the card fits one phone
-   screen with the long parts folded. A proposal whose line is not a
-   calendar line, never comes, or comes more often than the operator's
-   shortest interval is refused before anyone is asked.
+   runs (each calendar line, and the next three times over all of
+   them in their time zone) and until when, where results go, and the
+   brief whole with its parts under their own labels, and the card
+   fits one phone screen with the long parts folded. A proposal with a
+   line that is not a calendar line, whose lines never come, or whose
+   times come more often than the operator's shortest interval is
+   refused before anyone is asked.
 2. **Given** the person's yes, **When** the schedule is made, **Then**
    a file exists in their folder whose body is the brief as shown, and
    the schedule runs at its times.
 3. **Given** a proposal for several times of day, **When** it is
-   approved, **Then** it is one schedule with one calendar line, one
-   brief and one state, not one schedule for each time.
+   approved, **Then** it is one schedule with one brief and one state,
+   not one schedule for each time: one calendar line where one line
+   can say the times (`*-*-* 08,12,16,20:00`), and a line for each
+   where it cannot (5:30, 9:45, noon, 3 PM and 6:12 PM are `05:30`,
+   `09:45`, `12,15:00` and `18:12`). A time two lines both name runs
+   once.
 4. **Given** a proposal whose line names one moment, **When** that
    moment comes, **Then** it runs once; if sesh was not running then,
    it runs late, once; afterwards it is filed under ended schedules.
@@ -654,7 +682,10 @@ that day: it answers from the note.
 - **A time a calendar line cannot say.** "Every 45 minutes" has no
   line: `*:0/45` runs at :00 and :45 of each hour. The card's next
   three times show what the line does, and the person says yes to
-  that or not at all.
+  that or not at all. Times of day at different minutes are not such
+  a case: they take a line each.
+- **More lines than a schedule may have.** A proposal with a seventh
+  line is refused with words that say six is the most.
 - **A save over a newer file.** The person edits a file on their page
   while their agent adds an entry to it: the person's save is refused
   and shows the file as it now stands, and nothing of the agent's is
@@ -779,23 +810,27 @@ that day: it answers from the note.
   results go, whether it is paused) and what belongs to running it
   (the next time, which version was approved, counts of failures and
   skipped times).
-- **FR-022**: A schedule's file MUST say when in one line of systemd's
-  calendar format, with its time zone on a line of its own; the line
-  names no time zone itself. A line may name several times of a day,
-  chosen days, a step ("every half hour") or one moment. Its times
+- **FR-022**: A schedule's file MUST say when in one or more lines of
+  systemd's calendar format (at most six), with its time zone on a
+  line of its own; no line names a time zone itself. A line may name
+  several times of a day, chosen days, a step ("every half hour") or
+  one moment. The schedule runs at every time any of its lines names,
+  once for a time two lines both name, and stays one schedule with one
+  brief, one state and one log. Its times, taken over all its lines,
   MUST NOT come closer together than the operator allows. A time the
   clocks skip does not run that day and a time they repeat runs once.
   A schedule starts on a time and on nothing else (ADR 0112).
-- **FR-023**: A schedule whose line names one moment is a one-off and
-  MUST run once; if its moment passed while sesh was not running, it
-  runs late, once. Missed times of a repeating schedule are not made
-  up one by one, as today.
+- **FR-023**: A schedule whose lines name single moments only is a
+  one-off and MUST run once at each; if a moment passed while sesh was
+  not running, it runs late, once; after the last it is ended. Missed
+  times of a repeating schedule are not made up one by one, as today.
 - **FR-024**: Making a schedule MUST wait for the person's yes on a
   card, every time and with no standing rule, showing its name, when
-  it runs (its calendar line and its next three times in the person's
-  time zone), its last day, where results go and the brief whole, with
-  the brief's parts under fixed labels. A line that is not a calendar
-  line, never comes, or comes more often than the operator allows MUST
+  it runs (each calendar line, and the next three times over all of
+  them in the person's time zone), its last day, where results go and
+  the brief whole, with the brief's parts under fixed labels. A
+  proposal with a line that is not a calendar line, whose lines never
+  come, or whose times come more often than the operator allows MUST
   be refused before anyone is asked.
 - **FR-025**: A brief MUST be able to say, each as its own part: what
   to do each time; what to keep from one run to the next; what counts
@@ -900,8 +935,8 @@ that day: it answers from the note.
 - **Version**: a file's text at one commit of the folder's history,
   with when the change was made and where it came from. A version has
   an id an edit can name.
-- **Schedule file**: a header (name, when as a calendar line, time
-  zone) and a brief.
+- **Schedule file**: a header (name, when as one or more calendar
+  lines, time zone) and a brief.
 - **Brief**: what a run is told to do, word for word. Parts: what to
   do; what to keep; what counts as a change; what is not a finding;
   when it is finished.
@@ -1007,8 +1042,9 @@ that day: it answers from the note.
   here, with its state and log); a schedule that watches a page (the
   watcher left main with ADR 0112).
 - **Lost with a calendar line.** An interval that does not divide the
-  hour or the day ("every 45 minutes"), and several times of a day at
-  different minutes past the hour in one schedule.
+  hour or the day ("every 45 minutes"). Several times of a day at
+  different minutes are not lost: the owner chose several lines for
+  one schedule (2026-12-24).
 - **Not in this spec, each a choice for the owner.**
   - *Chat history.* The owner, 2026-12-24: "effectively sesh will need
     access to chat history for this to be effective". Here the agent
