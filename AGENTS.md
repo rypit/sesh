@@ -76,6 +76,29 @@ sesh is developed spec-first. Before changing anything:
   differ only in what they hand it. A run is ended, and what it read
   forgotten, only in `core/runs/ending.rs`
   (`a_turn_is_put_together_in_one_place`, `principles.rs`).
+- Which runs an agent is in is decided only in `core/runs/slot.rs`
+  (ADR 0111, specs/117): the stored runs under the agent's lock are the
+  only truth, and nothing else takes that lock, reads the runs to start
+  one or writes a run as running. A chat has its agent to itself; while
+  it waits the agent's background runs give way and none starts. An
+  agent has at most `[gateway.schedules] runs_at_once` background runs
+  in progress (1 to 8, default 3), one for each piece of work (a run's
+  feature and source). A run's end wakes whoever waits when its
+  transaction commits (`Rows::wake`); a wait looks again on its own only
+  as a guard, no more often than every two seconds
+  (`an_agents_place_in_a_run_is_decided_in_one_place`,
+  `a_wait_is_woken_and_looks_again_slowly`, `principles.rs`).
+- The scheduler has one pass (`Scheduler::pass`), which the gateway's
+  loop and every test make: it claims each due run's place, then starts
+  it on its own. A run whose own task broke ends failed alone
+  (`the_scheduler_has_one_pass`, `principles.rs`).
+- Every tool call an agent makes, however it is made (an action's tool,
+  `execute`, the executor's `/call`, a run's look), passes
+  `Kernel::gated` in `core/agents/observe.rs`, which takes the call's
+  place, makes it and labels what came back by one rule; the gate's
+  steps are private to that module. A call names its run: one that names
+  none is refused while its agent has several in progress
+  (`every_tool_result_passes_one_gate_call`, `principles.rs`).
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs` or one core seam, and its OAuth endpoints only
   by `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
@@ -208,11 +231,13 @@ a run, and a run's kind is the feature that started it: the core names
 no schedule and no job, and what differs between their runs is what
 each declares in `Runs` (its words, `latest_only`, and `Sittings` with
 a step's tools, a list of changes and a script's own budget; ADR 0108);
-one background run at a time for each agent and never during a
-chat's: a chat makes its agent's background run make way, and the
-scheduler waits on no run; ADR 0100; the scheduler keeps only what is a
-background run's: its time limit, making way, a job's list, which end
-its record means), the turn (`core/runs/turn/`: every request to an
+which runs an agent is in is decided in `core/runs/slot.rs`: a chat has
+its agent to itself and its background runs give way to it, and an
+agent has up to `runs_at_once` background runs in progress (default 3),
+one for each piece of work; the scheduler's one pass claims each due
+run's place and waits on no run; ADR 0100, ADR 0111; the scheduler
+keeps only what is a background run's: its time limit, giving way, a
+job's list, which end its record means), the turn (`core/runs/turn/`: every request to an
 agent's runtime, from the gateway's opening lines to the steps after
 the reply, with the reply given as checked pieces; ADR 0109) and the
 one place a run ends (`core/runs/ending.rs`), the
@@ -221,8 +246,9 @@ signed in, an ask's answer, the cards under a reply, files), the agent's surface
 per offered action, named `<feature>_<action>`, and, for an agent
 granted scripts, `execute` and the executor's `/call`; ADR 0044),
 the gate every result passes on its way to the agent
-(`core/agents/observe.rs`: a label, the gateway's fixed lines, the
-count of calls in a sitting, the record; ADR 0089), the hand-over of
+(`core/agents/observe.rs`: one call, `Kernel::gated`, around every tool
+call: a label, the gateway's fixed lines, the count of calls in a
+sitting, the record; ADR 0089, ADR 0111), the hand-over of
 long work and a feature's questions about runs (`core/takes.rs`:
 `cx.runs()`, for a feature that declares runs or `takes`; it reads only
 that feature's own runs, and the core asks the feature that takes work

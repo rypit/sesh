@@ -125,7 +125,7 @@ enum Claim {
     NoPlace,
     /// Started and ended at once: its agent may not do it.
     Ended,
-    Run(Claimed),
+    Run(Box<Claimed>),
 }
 
 pub struct Scheduler {
@@ -222,7 +222,7 @@ impl Scheduler {
                 Claim::Ended => started += 1,
                 Claim::Run(c) => {
                     started += 1;
-                    claimed.push(c);
+                    claimed.push(*c);
                 }
             }
         }
@@ -484,7 +484,7 @@ impl Scheduler {
                 .await;
             return Claim::Ended;
         }
-        Claim::Run(Claimed::Due(run, due))
+        Claim::Run(Box::new(Claimed::Due(run, due)))
     }
 
     /// A run with no model (specs/093 FR-025): its one call, made as
@@ -557,7 +557,7 @@ impl Scheduler {
             return Claim::NoPlace;
         }
         match k.run_by_id(&run.owner, id).await {
-            Ok(Some(run)) => Claim::Run(Claimed::Queued(run)),
+            Ok(Some(run)) => Claim::Run(Box::new(Claimed::Queued(run))),
             // In progress with nobody to do it: as a restart finds one.
             _ => Claim::NoPlace,
         }

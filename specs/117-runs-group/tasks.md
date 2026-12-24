@@ -183,7 +183,7 @@ without a timer.
 
 ## Phase 8: Polish & cross-cutting
 
-- [ ] T036 [P] `AGENTS.md`: a hard rule for the agent's place (`core/runs/slot.rs`, the wake-up at commit, the limit, one run for each piece of work) and for the gate's one call, each naming its check in `principles.rs`; the core's map says several background runs an agent and where the places are; `docs/architecture/solutions-architecture.md`'s line on runs says the same (`python3 scripts/render-architecture.py --check` still passes: no component or arrow changes)
+- [x] T036 [P] `AGENTS.md`: a hard rule for the agent's place (`core/runs/slot.rs`, the wake-up at commit, the limit, one run for each piece of work) and for the gate's one call, each naming its check in `principles.rs`; the core's map says several background runs an agent and where the places are; `docs/architecture/solutions-architecture.md`'s line on runs says the same (`python3 scripts/render-architecture.py --check` still passes: no component or arrow changes)
 - [ ] T037 `make check` (fmt, clippy, every test tier that needs no stack, cargo-deny, the npm check, the diagram check, Compose validation); fix what it finds
 - [ ] T038 Walk `specs/117-runs-group/quickstart.md` and note each result in the pull request's notes, with T001's counts beside the counts now
 - [ ] T039 Push; open the pull request as a draft with "Choices for the owner" (the five of spec.md's Clarifications, the two waits left as they are and the calls-at-once bound from research R5 and R6, each with its alternatives); every check green on the latest commit, the stack groups among them; a failure of `household_stack`'s photo of a printed page is PR 275's and is said so, any other is found and fixed
