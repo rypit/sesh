@@ -110,6 +110,10 @@ no-test-kit-in-the-program:
 no-instance-data:
 	@if git ls-files | grep -E '(^|/)(secrets\.env|litellm\.yaml|sesh\.toml)$$'; then \
 	  echo "instance data is tracked in git; remove it" >&2; exit 1; fi
+	@# specs/119 (ADR 0113, ADR 0003): a person's folder lives under the
+	@# folders root on the gateway's volume, never in this repository.
+	@if git ls-files | grep -E '(^|/)(memory/MEMORY\.md|memory/(people|subjects|daily-notes)/[^/]+\.md|schedules/[^/]+/(schedule|state|log)\.md|skills/[^/]+\.md)$$'; then \
+	  echo "a person's folder is tracked in git; remove it" >&2; exit 1; fi
 
 # The dev images the stack tests use (stub, gateway, executor, runtime, browser),
 # or some of them: make images IMAGES="gateway stub".

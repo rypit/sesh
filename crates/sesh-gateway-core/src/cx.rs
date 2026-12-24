@@ -208,6 +208,26 @@ impl<'a> Within<'a> {
         )
     }
 
+    /// A transaction of the core's own, for `owner`: what the folder
+    /// store's housekeeping runs in.
+    fn core(
+        k: &'a Kernel,
+        owner: &'a Owner,
+        actor: &'a Actor,
+        rows: Rows<'a>,
+        now: i64,
+        added: Arc<AtomicBool>,
+    ) -> Within<'a> {
+        Within {
+            k,
+            owner,
+            actor,
+            rows,
+            now,
+            added,
+        }
+    }
+
     /// What a handle bound to this transaction holds of it.
     pub(crate) fn parts(&self) -> (&'a Kernel, &'a Owner, &'a Actor, Rows<'a>, i64) {
         (self.k, self.owner, self.actor, self.rows, self.now)
@@ -273,6 +293,49 @@ impl Kernel {
             Ok(v) => {
                 // It only read: nothing it did is kept.
                 let _ = tx.rollback().await;
+                Ok(v)
+            }
+            Err(why) => {
+                let _ = tx.rollback().await;
+                Err(Lost::Code(why))
+            }
+        }
+    }
+}
+
+impl Kernel {
+    /// Runs `code` as the core in a transaction of its own bound to
+    /// `owner`, committed when it succeeds; the deferred worker is woken
+    /// if it added work. For the core's own steps that tell features
+    /// (the folder store's recovery and check): a feature's context in
+    /// it comes from [`Within::cx_as`].
+    pub(crate) async fn with_core<T, F>(&self, owner: &Owner, code: F) -> Result<T, Lost>
+    where
+        T: Send,
+        F: for<'a> FnOnce(Within<'a>) -> BoxFuture<'a, Result<T, Refusal>> + Send,
+    {
+        let mut conn = self.pool.conn().await.map_err(Lost::Open)?;
+        let scope = Scope::owner(owner.as_str()).map_err(Lost::Open)?;
+        let tx = conn.begin(scope).await.map_err(Lost::Open)?;
+        let added = Arc::new(AtomicBool::new(false));
+        let actor = Actor::Core {
+            owner: owner.clone(),
+        };
+        let r = code(Within::core(
+            self,
+            owner,
+            &actor,
+            tx.rows(),
+            self.now(),
+            added.clone(),
+        ))
+        .await;
+        match r {
+            Ok(v) => {
+                tx.commit().await.map_err(Lost::Commit)?;
+                if added.load(Ordering::SeqCst) {
+                    self.deferred_added.notify_one();
+                }
                 Ok(v)
             }
             Err(why) => {
@@ -496,6 +559,13 @@ impl<'a> Cx<'a> {
             now: self.now,
             added: self.added.clone(),
         }
+    }
+
+    /// The person's folder, for this feature's declared places
+    /// (specs/119 contracts/folder.md): refused for a feature that
+    /// declares none.
+    pub fn folder(&self) -> Result<super::folders::Folder<'a>, Refusal> {
+        super::folders::Folder::new(self.within(), self.feature, self.run.clone())
     }
 
     /// The feature's grant, for this owner (contracts/grant.md).

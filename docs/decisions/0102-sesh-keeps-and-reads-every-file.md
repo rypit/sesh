@@ -8,6 +8,7 @@
   copy the person sees, and is never asked for a file's text) and ADR
   0008 (Paperless is no longer part of sesh: the `docs` feature, its
   service, database, Redis, credential and secrets go)
+- **Amended by**: ADR 0113 (the gateway's volume is mounted at `/var/lib/sesh` and also holds each person's folder, a directory named by the same rule under `folders/`; the files a person sends stay under `files/`)
 
 ## Context
 

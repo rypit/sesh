@@ -9,6 +9,7 @@ fn no_feature_takes_the_cores_commands_id() {
         crate::REGISTRY
             .iter()
             .chain(crate::TESTS)
-            .all(|f| f.id != sesh_gateway_core::commands::RULES)
+            .all(|f| f.id != sesh_gateway_core::commands::RULES
+                && f.id != sesh_gateway_core::commands::FOLDER)
     );
 }

@@ -284,6 +284,8 @@ pub struct Seams {
     pub converter: Arc<dyn super::seams::converter::Converter>,
     /// The gateway's volume, where files' bytes are kept (ADR 0102).
     pub blobs: Arc<super::blobs::Blobs>,
+    /// Each person's folder on that volume (specs/119, ADR 0113).
+    pub folders: Arc<super::folders::Folders>,
 }
 
 impl Default for Seams {
@@ -296,6 +298,7 @@ impl Default for Seams {
             shelf: Arc::new(super::refs::NoShelf),
             converter: Arc::new(super::seams::converter::NoConverter),
             blobs: Arc::new(super::blobs::Blobs::none()),
+            folders: Arc::new(super::folders::Folders::none()),
         }
     }
 }
@@ -2501,6 +2504,12 @@ pub(crate) const CHECKED: &str = "refused before anyone was asked: ";
 /// The owner the install's own work runs as: no person's (the model
 /// channel's self-checks say the same).
 pub(crate) const INSTALL: &str = sesh_core::INSTALL_OWNER;
+
+/// A refusal as its caller reads it: for the core's own commands, which
+/// audit for themselves.
+pub(crate) fn refused_of(why: Refusal) -> Refused {
+    failure(why).refused
+}
 
 fn failure(why: Refusal) -> Failure {
     match why {

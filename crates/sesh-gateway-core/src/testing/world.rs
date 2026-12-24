@@ -117,6 +117,26 @@ pub struct World {
     pub converter: Arc<super::fakes::FakeConverter>,
     /// The folder standing for the gateway's volume (ADR 0102).
     pub files_dir: std::path::PathBuf,
+    /// The root every person's folder is under, for this world alone:
+    /// made as it is first written and removed when the world ends
+    /// (specs/119 T017), so no test writes outside it.
+    pub folders_dir: TempRoot,
+}
+
+/// A directory under the system's temporary one that is removed, with
+/// all it holds, when dropped.
+pub struct TempRoot(std::path::PathBuf);
+
+impl TempRoot {
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The id of agent `name`'s chat run `n`.
@@ -254,6 +274,10 @@ pub async fn world_serving(
         "sesh-files-{}",
         sesh_core::util::random_hex(8).expect("random")
     ));
+    let folders_dir = TempRoot(std::env::temp_dir().join(format!(
+        "sesh-folders-{}",
+        sesh_core::util::random_hex(8).expect("random")
+    )));
     let model = Channel::new(
         &sesh_core::ChannelSettings {
             router_url: url,
@@ -285,6 +309,7 @@ pub async fn world_serving(
             )),
             converter: converter.clone(),
             blobs: Arc::new(crate::blobs::Blobs::at(&files_dir)),
+            folders: Arc::new(crate::folders::Folders::at(folders_dir.path())),
         }),
     );
     // Each agent's chat runs, in progress.
@@ -310,10 +335,19 @@ pub async fn world_serving(
         webui,
         converter,
         files_dir,
+        folders_dir,
     }
 }
 
 impl World {
+    /// `owner`'s folder on this world's disk, as the operator would find
+    /// it (specs/119): for a test that reads or changes a file by hand.
+    pub fn folder_of(&self, owner: &str) -> std::path::PathBuf {
+        self.folders_dir
+            .path()
+            .join(crate::blobs::owner_folder(owner))
+    }
+
     /// The bytes kept on the volume for file `id`, read from its owner's
     /// folder as the admin sees the entry's owner (specs/106).
     pub async fn kept_bytes(&self, id: &str) -> Option<Vec<u8>> {

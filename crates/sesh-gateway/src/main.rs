@@ -31,6 +31,8 @@
 //!   (default `http://converter:8000`; specs/106)
 //! - `SESH_FILES_DIR`: the volume where files' bytes are kept (default
 //!   `/var/lib/sesh/files`; specs/106, ADR 0102)
+//! - `SESH_FOLDERS_DIR`: where each person's folder is kept on that
+//!   volume (default `/var/lib/sesh/folders`; specs/119, ADR 0113)
 //! - `SESH_EXECUTOR_LISTEN`: the executor port's address when
 //!   `gateway.toml` lists no `executor_listen` aliases (unset, and none
 //!   listed: no executor port, since no agent has an executor)
@@ -328,6 +330,9 @@ async fn main() -> anyhow::Result<()> {
             )),
             blobs: Arc::new(sesh_gateway_core::blobs::Blobs::at(
                 env("SESH_FILES_DIR").unwrap_or_else(|| "/var/lib/sesh/files".into()),
+            )),
+            folders: Arc::new(sesh_gateway_core::folders::Folders::at(
+                env("SESH_FOLDERS_DIR").unwrap_or_else(|| "/var/lib/sesh/folders".into()),
             )),
         }),
     );

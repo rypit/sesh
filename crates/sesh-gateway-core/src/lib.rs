@@ -35,6 +35,7 @@ pub mod deferred;
 pub mod directory;
 pub mod effects;
 pub mod egress;
+pub mod folders;
 pub mod grants;
 pub mod hooks;
 pub mod index;

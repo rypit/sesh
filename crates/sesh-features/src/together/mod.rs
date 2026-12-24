@@ -10,6 +10,7 @@ mod cards;
 mod commands;
 mod conforms;
 mod lists;
+mod places;
 mod reach;
 mod tables;
 mod tools;

@@ -113,7 +113,31 @@ pub struct Keeps {
     /// It keeps the person's contacts and says, for the core, which
     /// addresses are among them (`core/known.rs`; ADR 0084).
     pub knows: Option<&'static dyn Knows>,
+    /// Its places in the person's folder (specs/119, ADR 0113): the only
+    /// ones `cx.folder()` reaches for it. No two features' overlap.
+    pub folder: &'static [Place],
 }
+
+/// A place in a person's folder that a feature keeps its files in
+/// (contracts/folder.md "A place").
+pub struct Place {
+    /// A directory prefix ending `/`: `"memory/"`.
+    pub at: &'static str,
+    /// What the folder card calls it.
+    pub label: Words,
+    /// The feature's action the person's Save runs, if a file of it can
+    /// be edited.
+    pub edit: Option<&'static str>,
+    /// What the feature does when files of this place changed without
+    /// it (changed outside sesh, or finished by recovery): it is given
+    /// their paths and brings its search items and its records in step.
+    pub changed: Option<ChangedFn>,
+}
+
+/// `async fn(&mut Cx, paths) -> Result<(), Refusal>`: called as the core,
+/// in a transaction bound to the folder's owner.
+pub type ChangedFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Vec<String>) -> BoxFuture<'a, Result<(), Refusal>>;
 
 /// What a feature does with nobody asking.
 #[derive(Clone, Copy)]
@@ -153,6 +177,7 @@ impl Keeps {
         files: None,
         shelf: false,
         knows: None,
+        folder: &[],
     };
 }
 
@@ -1524,7 +1549,8 @@ mod tests {
                 "notes",
                 "notify_prefs",
                 "site_logins",
-                "confirmations"
+                "confirmations",
+                "folder_changes"
             ])
         );
     }
