@@ -146,7 +146,7 @@ One `Action` per read or change, whatever surface reaches it
 ## 5. An outside service
 
 - `gw/features/<id>/client.rs` is the one module that reaches it: `pub
-  const X: Outside { component, hosts: Hosts::At("http://svc:port"),
+  const X: Outside { component, at: "http://svc:port",
   reply_max, secs, gap_ms, tools, services }`, named in the
   declaration's `reaches.outside`
   (`gap_ms`: a public service's own least time between two requests,

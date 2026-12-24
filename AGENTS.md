@@ -99,6 +99,16 @@ sesh is developed spec-first. Before changing anything:
   steps are private to that module. A call names its run: one that names
   none is refused while its agent has several in progress
   (`every_tool_result_passes_one_gate_call`, `principles.rs`).
+- A feature reaches only the outside services it declares, each one
+  component at one address (`Outside::at`), and asks the core by
+  component and path (`cx.outside.call`), a declared server's tools
+  (`cx.mcp`) or a declared REST service (`cx.rest`). There is no "any
+  public host" to declare, and the core takes no whole address from a
+  feature and fetches none: the only way from sesh to an arbitrary web
+  page is the agent's browser through the egress port. `schedule`
+  starts on a time only and reaches nothing outside sesh, as `job`,
+  `library` and `memory` reach nothing (ADR 0112;
+  `a_feature_reaches_only_services_at_one_address`, `principles.rs`).
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs` or one core seam, and its OAuth endpoints only
   by `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,

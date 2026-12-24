@@ -11,7 +11,7 @@ use super::store::{self, Schedule};
 use futures_util::future::BoxFuture;
 use sesh_gateway_core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
 use sesh_gateway_core::cards::model::{
-    Action, Block, Card, Fact, Field, Input, Row, RowId, SiteView, Style, Target, Value,
+    Action, Block, Card, Fact, Field, Input, Row, RowId, Style, Target, Value,
 };
 use sesh_gateway_core::cx::{Cx, Refusal};
 use sesh_gateway_core::declare::{Fixture, Icon, Texts, Words};
@@ -128,9 +128,6 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
             })),
         ),
     ];
-    if let Some(url) = s.trigger.as_ref().and_then(|t| t.watched()) {
-        details.push(Fact::new("Watches", Value::Site(SiteView::of(url))));
-    }
     if s.skipped > 0 {
         details.push(Fact::new(
             "Skipped",
@@ -351,8 +348,6 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
         extend_offered: false,
         failures: 0,
         skipped: 0,
-        page_digest: String::new(),
-        seen_digest: String::new(),
         last_run_at: None,
         last_end: None,
         run_now: false,
@@ -369,10 +364,7 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
         1,
     )
     .expect("a trigger");
-    let parcel = Trigger::Watch {
-        url: t.t("https://parcels.example/track/1"),
-        minutes: 240,
-    };
+    let parcel = Trigger::Every { minutes: 240 };
     vec![
         one(
             "0123456789abcdef0123456789abcdef",
@@ -384,7 +376,7 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
         one(
             "fedcba9876543210fedcba9876543210",
             t.t("Parcel"),
-            t.t("Tell me when the parcel's status changes."),
+            t.t("Read the parcel's tracking page and tell me where it is."),
             parcel,
             "paused",
         ),

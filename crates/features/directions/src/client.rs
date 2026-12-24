@@ -16,14 +16,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sesh_gateway_core::cards::model::words::Slot;
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Icon, Outside, Words};
+use sesh_gateway_core::declare::{Icon, Outside, Words};
 use sesh_gateway_core::outside::Req;
 
 /// FOSSGIS's OSRM, unless the operator puts it elsewhere (a test stack's
 /// fakes, or their own server).
 pub const OSRM: Outside = Outside {
     component: "osrm",
-    hosts: Hosts::At("https://routing.openstreetmap.de"),
+    at: "https://routing.openstreetmap.de",
     reply_max: 4 << 20,
     secs: 20,
     // Its usage policy: at most one request a second (ADR 0094).

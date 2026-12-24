@@ -12,7 +12,7 @@
 //! instruction (constitution VI).
 
 use crate::cx::{Cx, Refusal};
-use crate::declare::{Hosts, Outside, Words};
+use crate::declare::{Outside, Words};
 use crate::outside::Req;
 use serde_json::Value;
 
@@ -20,7 +20,7 @@ use serde_json::Value;
 /// stack's fakes). Declared by each feature that uses this seam.
 pub const NOMINATIM: Outside = Outside {
     component: "nominatim",
-    hosts: Hosts::At("https://nominatim.openstreetmap.org"),
+    at: "https://nominatim.openstreetmap.org",
     reply_max: 2 << 20,
     secs: 15,
     // Its usage policy: at most one request a second (ADR 0094).

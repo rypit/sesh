@@ -1,6 +1,6 @@
-//! When a schedule runs (ADR 0029): every so many minutes, at a time of
-//! day on some days, or when a watched page changes. It never changes
-//! after the person approved it. Times are seconds since 1970; a time of
+//! When a schedule runs (ADR 0029, ADR 0112): every so many minutes, or
+//! at a time of day on some days. It never changes after the person
+//! approved it. Times are seconds since 1970; a time of
 //! day is local to the household's time zone, so a 07:00 schedule runs at
 //! 07:00 on both sides of a daylight-saving change, once a day.
 
@@ -49,24 +49,21 @@ pub enum Trigger {
         minute: i8,
         days: Vec<Weekday>,
     },
-    /// A watched page, checked every `minutes`.
-    Watch { url: String, minutes: u32 },
 }
 
-/// A trigger as an agent proposes it: one of three shapes of these
+/// A trigger as an agent proposes it: one of two shapes of these
 /// fields, which [`Trigger::of`] reads.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Asked<'a> {
     pub every_minutes: Option<u32>,
     pub at: Option<&'a str>,
     pub days: Option<&'a [Day]>,
-    pub watch: Option<&'a str>,
 }
 
 /// Why a trigger was refused: fixed words that name the shape, never a
 /// value.
 pub const SHAPES: Words = Words::new(
-    "A schedule runs on every_minutes alone, at (with days, or every day), or watch with every_minutes; nothing was proposed.",
+    "A schedule runs on every_minutes alone, or at (with days, or every day); nothing was proposed.",
 );
 const BAD_AT: Words = Words::new("at must be a time like 07:00; nothing was proposed.");
 const NO_DAYS: Words = Words::new(
@@ -85,7 +82,7 @@ fn too_short(min: u32) -> Words {
 }
 
 impl Trigger {
-    /// Reads a trigger as an agent proposed it: exactly one of the three
+    /// Reads a trigger as an agent proposed it: exactly one of the two
     /// shapes; `min_minutes` is the operator's shortest interval.
     pub fn of(a: Asked<'_>, min_minutes: u32) -> Result<Trigger, Words> {
         let minutes = |n: u32| {
@@ -97,15 +94,11 @@ impl Trigger {
                 Ok(n)
             }
         };
-        match (a.every_minutes, a.at, a.watch) {
-            (Some(n), None, None) if a.days.is_none() => Ok(Trigger::Every {
+        match (a.every_minutes, a.at) {
+            (Some(n), None) if a.days.is_none() => Ok(Trigger::Every {
                 minutes: minutes(n)?,
             }),
-            (Some(n), None, Some(url)) if a.days.is_none() => Ok(Trigger::Watch {
-                url: url.trim().to_string(),
-                minutes: minutes(n)?,
-            }),
-            (None, Some(at), None) => {
+            (None, Some(at)) => {
                 let (hour, minute) = clock(at).ok_or(BAD_AT)?;
                 let mut days = vec![];
                 match a.days {
@@ -134,7 +127,6 @@ impl Trigger {
     pub fn to_json(&self) -> Value {
         match self {
             Trigger::Every { minutes } => json!({"every_minutes": minutes}),
-            Trigger::Watch { url, minutes } => json!({"watch": url, "every_minutes": minutes}),
             Trigger::At { hour, minute, days } => json!({
                 "at": format!("{hour:02}:{minute:02}"),
                 "days": days
@@ -159,23 +151,13 @@ impl Trigger {
                     .and_then(|n| u32::try_from(n).ok()),
                 at: v.get("at").and_then(Value::as_str),
                 days: days.as_deref(),
-                watch: v.get("watch").and_then(Value::as_str),
             },
             1,
         )
         .ok()
     }
 
-    /// The watched page's address, if it watches one.
-    pub fn watched(&self) -> Option<&str> {
-        match self {
-            Trigger::Watch { url, .. } => Some(url),
-            _ => None,
-        }
-    }
-
-    /// The trigger in words, for the person: "every weekday at 07:00". A
-    /// watched page is not named.
+    /// The trigger in words, for the person: "every weekday at 07:00".
     pub fn words(&self) -> String {
         fn every(n: u32) -> String {
             match n {
@@ -188,12 +170,6 @@ impl Trigger {
         }
         match self {
             Trigger::Every { minutes } => every(*minutes),
-            Trigger::Watch { minutes, .. } => {
-                format!(
-                    "checks a page {}, and runs when it changes",
-                    every(*minutes)
-                )
-            }
             Trigger::At { hour, minute, days } => {
                 let week = [
                     Weekday::Monday,
@@ -221,9 +197,7 @@ impl Trigger {
     /// The first time this is due strictly after `from`.
     pub fn next_after(&self, from: i64, tz: &TimeZone) -> i64 {
         match self {
-            Trigger::Every { minutes } | Trigger::Watch { minutes, .. } => {
-                from + i64::from(*minutes) * 60
-            }
+            Trigger::Every { minutes } => from + i64::from(*minutes) * 60,
             Trigger::At { hour, minute, days } => {
                 let start = jiff::Timestamp::from_second(from)
                     .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
@@ -326,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn the_three_kinds_read_store_and_read_back() {
+    fn the_two_kinds_read_store_and_read_back() {
         // L-RUN-044
         let weekdays = [Day::Mon, Day::Tue, Day::Wed, Day::Thu, Day::Fri];
         for (asked, stored) in [
@@ -338,14 +312,6 @@ mod tests {
                     ..Asked::default()
                 },
                 json!({"at": "07:00", "days": ["mon", "tue", "wed", "thu", "fri"]}),
-            ),
-            (
-                Asked {
-                    every_minutes: Some(30),
-                    watch: Some("https://parcels.example/track/1"),
-                    ..Asked::default()
-                },
-                json!({"watch": "https://parcels.example/track/1", "every_minutes": 30}),
             ),
         ] {
             let t = Trigger::of(asked, 30).unwrap();
@@ -402,10 +368,6 @@ mod tests {
                 ..Asked::default()
             },
             Asked {
-                watch: Some(secret),
-                ..Asked::default()
-            },
-            Asked {
                 every_minutes: Some(60),
                 days: Some(&[Day::Mon]),
                 ..Asked::default()
@@ -423,6 +385,17 @@ mod tests {
                 .contains("at least 30")
         );
         assert_eq!(Trigger::stored(&json!({"run": "rm -rf"})), None);
+        // A page is no trigger (specs/118 FR-001).
+        assert_eq!(
+            Trigger::stored(&json!({"watch": "https://parcels.example/track/1"})),
+            None
+        );
+        // And the words that say what a trigger may be name no page.
+        let shapes = Trigger::of(Asked::default(), 30).unwrap_err().text();
+        assert!(
+            !shapes.contains("watch") && !shapes.contains("page"),
+            "{shapes}"
+        );
     }
 
     #[test]
@@ -449,15 +422,6 @@ mod tests {
                 ..Asked::default()
             }),
             "every Monday, Saturday at 18:05"
-        );
-        let watch = w(Asked {
-            every_minutes: Some(240),
-            watch: Some("https://parcels.example/t/SECRET"),
-            ..Asked::default()
-        });
-        assert_eq!(
-            watch,
-            "checks a page every 4 hours, and runs when it changes"
         );
     }
 

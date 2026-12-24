@@ -231,9 +231,7 @@ pub async fn world_serving(
     // No test reaches a service's declared address (the real one): each
     // is a closed port until the test puts its fake there.
     for o in registry.iter().flat_map(|f| f.reaches.outside) {
-        if matches!(o.hosts, crate::declare::Hosts::At(_)) {
-            settings.outside.insert(o.component.into(), CLOSED.into());
-        }
+        settings.outside.insert(o.component.into(), CLOSED.into());
     }
     // Nor an authority a grant is at.
     for (_, g) in registry.iter().filter_map(|f| f.grant()) {

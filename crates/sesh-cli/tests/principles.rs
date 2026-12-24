@@ -1214,6 +1214,113 @@ fn the_scheduler_has_one_pass() {
     }
 }
 
+/// What gave a feature a way to any host (specs/118, ADR 0112): a kind
+/// of outside service beside "one component at one address". Gone from
+/// the gateway's code.
+const REACH_GONE: &[&str] = &["Hosts::", "enum Hosts"];
+
+/// A request by a whole address, which the core's handle no longer
+/// takes: a feature asks by component and path (`call`).
+const WHOLE_ADDRESS: &[&str] = &["pub async fn get(", "pub async fn send("];
+
+/// What `schedule` would need to reach anything outside sesh, or a
+/// model: a declared reach, or one of the handles that needs one.
+const SCHEDULE_REACH: &[&str] = &[
+    "reaches:",
+    "Reaches",
+    "cx.outside",
+    "cx.mcp",
+    "cx.rest",
+    "cx.session",
+    "cx.secrets",
+    "cx.grant",
+    "cx.model",
+];
+
+/// Where the gateway's code can reach more than a service at one
+/// address: a kind of host anywhere, a request by a whole address in
+/// the core's handle, or any reach in `schedule`.
+fn reach_breaks(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        for what in REACH_GONE {
+            if code.contains(what) {
+                out.push(format!("{what} in the gateway's {file}"));
+            }
+        }
+        if file == "core/outside.rs" {
+            for what in WHOLE_ADDRESS {
+                if code.contains(what) {
+                    out.push(format!("{what} in the gateway's {file}"));
+                }
+            }
+        }
+        if file.starts_with("features/schedule/") {
+            for what in SCHEDULE_REACH {
+                if code.contains(what) {
+                    out.push(format!("{what} in the gateway's {file}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_feature_reaches_only_services_at_one_address() {
+    // specs/118 FR-004, FR-005, FR-013, SC-001 (ADR 0112): an outside
+    // service is one component at one address, the core takes no whole
+    // address from a feature, and `schedule` reaches nothing. So the
+    // gateway cannot be made to ask a page an agent named.
+    let gateway = sources("sesh-gateway");
+    let found = reach_breaks(&gateway);
+    assert!(found.is_empty(), "{found:#?}");
+    // What it is in place of: a service's one address, and the one way
+    // to ask.
+    let file = |name: &str| &gateway.iter().find(|(f, _)| f == name).expect(name).1;
+    assert!(file("core/declare.rs").contains("pub at: &'static str,"));
+    assert!(file("core/outside.rs").contains("pub async fn call("));
+
+    // It fails on each planted case.
+    let planted =
+        |file: &str, code: &str| reach_breaks(&vec![(file.to_string(), code.to_string())]);
+    for what in REACH_GONE {
+        for file in ["core/declare.rs", "features/news/client.rs"] {
+            assert_eq!(
+                planted(file, &format!("x {what} y")),
+                [format!("{what} in the gateway's {file}")]
+            );
+        }
+    }
+    for what in WHOLE_ADDRESS {
+        assert_eq!(
+            planted("core/outside.rs", &format!("{what}&self, url: &str)")),
+            [format!("{what} in the gateway's core/outside.rs")]
+        );
+        // Another module's function of that name is not the handle's.
+        assert_eq!(planted("core/egress.rs", what), Vec::<String>::new());
+    }
+    for what in SCHEDULE_REACH {
+        assert!(
+            planted("features/schedule/source.rs", &format!("x {what} y")).contains(&format!(
+                "{what} in the gateway's features/schedule/source.rs"
+            )),
+            "{what}"
+        );
+        // Another feature may reach what it declares.
+        assert_eq!(
+            planted("features/news/client.rs", &format!("x {what} y")),
+            Vec::<String>::new()
+        );
+    }
+    // A comment may name what the code may not.
+    assert_eq!(
+        planted("features/schedule/lib.rs", "// cx.outside, Hosts::Public"),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn the_context_heading_is_one_text_everywhere() {
     // specs/037: the gateway writes the turn's context under it, and the

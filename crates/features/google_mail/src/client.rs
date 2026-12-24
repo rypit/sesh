@@ -15,7 +15,7 @@
 
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside};
+use sesh_gateway_core::declare::Outside;
 use sesh_gateway_core::mcp_out::content;
 use sesh_gateway_core::policy::address;
 use sesh_gateway_core::text::cut;
@@ -24,7 +24,7 @@ use sesh_gateway_core::text::cut;
 /// elsewhere (a test stack's fake).
 pub const MAIL: Outside = Outside {
     component: "google-mail",
-    hosts: Hosts::At("https://gmailmcp.googleapis.com"),
+    at: "https://gmailmcp.googleapis.com",
     reply_max: 8 << 20,
     secs: 60,
     gap_ms: 0,

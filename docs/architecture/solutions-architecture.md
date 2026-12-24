@@ -346,11 +346,12 @@ and the audit log.
   extended, and only the person or the operator can extend it. In its
   last week the gateway offers the extension once, in the schedule's
   chat.
-- A schedule may watch a page instead of a clock. The gateway reads the
-  page itself at each check, through the agent's own browser and so the
-  egress proxy; the address must be public when it is proposed. It
-  keeps only a digest of the page's text. An unchanged page starts no
-  run and calls no model.
+- A schedule starts on a time only: every so many minutes, or at a time
+  of day on chosen days. The gateway reads no page for a schedule, and
+  `schedule` reaches nothing outside sesh (specs/118, ADR 0112). A
+  person who wants to know about a page gets a timed schedule in which
+  the agent reads it in its browser, through the egress port, which is
+  the only way from sesh to an arbitrary web page.
 - The person's schedules and tasks are a card in the chat (ADR 0040),
   served by the approvals listener: the gateway adds it under a run's
   result and its own notes on a schedule (showing that schedule
@@ -1355,14 +1356,15 @@ is a feature under `specs/`.
        remove` revokes every credential.
 14. **Schedules** (specs/022, ADR 0029; done): a gateway `schedule`
    connector, runs the gateway starts, and results posted into the
-   person's own chat; page watches; the person's own schedules page and
-   extensions; quiet hours and notification limits.
+   person's own chat; the person's own schedules page and extensions;
+   quiet hours and notification limits. (Page watches, built here, were
+   removed by specs/118, ADR 0112.)
    - Accept: a person sets up a schedule in one chat message and one
      approval; its result appears in the chat they chose, in their
      account only; no schedule exists that its owner didn't approve
-     (`inject-schedule`); a chat is never made to wait for a run; an
-     unchanged watched page starts no run; nothing rings in quiet hours
-     unless the person let that schedule through.
+     (`inject-schedule`); a chat is never made to wait for a run;
+     nothing rings in quiet hours unless the person let that schedule
+     through.
    - Accepted on the stub model; a real-model run is issue #70.
 
 15. **Long tasks** (specs/023, ADR 0030; done): a gateway `task` connector, pieces the gateway starts,

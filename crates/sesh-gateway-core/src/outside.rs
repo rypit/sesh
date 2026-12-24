@@ -1,8 +1,8 @@
 //! A feature's way out (specs/037 contract §4 `outside`; ADR 0043 d5;
-//! constitution II): an HTTP client that reaches only the hosts the
-//! feature declared, reads every reply under the declared limit, and
-//! refuses home-network addresses where the declaration says the public
-//! internet.
+//! constitution II; ADR 0112): an HTTP client that reaches only the
+//! services the feature declared, each at its one address and by path,
+//! and reads every reply under the declared limit. It takes no whole
+//! address: the core fetches none for a feature.
 //!
 //! - [`read`] is the core's one reader of an outside reply's body
 //!   (specs/020 R1): a reply announcing more than its limit is refused
@@ -16,7 +16,7 @@
 //!   service's address, a key or content (L-CNT-036).
 
 use super::cx::Refusal;
-use super::declare::{Feature, Hosts, Outside as Declared, Words};
+use super::declare::{Feature, Outside as Declared, Words};
 use super::seams::secrets::SecretValue;
 use crate::cards::model::words::Slot;
 use serde_json::Value;
@@ -156,9 +156,10 @@ pub enum Unpinned {
 /// address, bracketed or not) is, each of which must be public or, in a
 /// test stack only, one of `allow`'s; the caller connects to exactly
 /// these, never resolving again, so a name that changes its answer after
-/// the check (DNS rebinding) reaches nothing new. A feature's way out to
-/// the public internet (`Hosts::Public`) and the egress port that session
-/// containers go out through (`core/egress.rs`) both use it.
+/// the check (DNS rebinding) reaches nothing new. The egress port that
+/// session containers go out through (`core/egress.rs`) uses it, and a
+/// feature that hands an address to its own service checks it first
+/// with [`addresses`].
 pub async fn pinned(host: &str, port: u16, allow: &[IpAddr]) -> Result<Vec<SocketAddr>, Unpinned> {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let addrs: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
@@ -273,8 +274,6 @@ const REFUSED_HOST: Words =
     Words::new("That address is not one this feature may reach; nothing was sent.");
 const REFUSED_PATH: Words =
     Words::new("That path is not one this feature may ask for; nothing was sent.");
-const NOT_PUBLIC: Words =
-    Words::new("That address is on a home or private network; nothing was sent.");
 const BAD_PART: Words = Words::new("A file's type is not one that can be sent; nothing was sent.");
 const TOO_LARGE: &str = "The reply from {} was larger than {} bytes; none of it was used.";
 const UNREACHABLE: &str = "{} could not be reached.";
@@ -330,13 +329,10 @@ static PACE: std::sync::LazyLock<std::sync::Mutex<Pace>> =
 /// at its declared default address. An operator's own server, or a
 /// test's fake, is not the public service whose rule the gap is.
 fn paced(svc: &Declared, addresses: &BTreeMap<String, String>) -> bool {
-    let Hosts::At(default) = svc.hosts else {
-        return false;
-    };
     svc.gap_ms > 0
         && addresses
             .get(svc.component)
-            .is_none_or(|a| address(a) == address(default))
+            .is_none_or(|a| address(a) == address(svc.at))
 }
 
 /// `s` as a service's address: `http` or `https`, a host, an optional
@@ -389,47 +385,20 @@ impl<'a> Http<'a> {
         }
     }
 
-    /// Where `svc`, declared at one address, is: the operator's address
-    /// for it, else its declared one.
+    /// Where `svc` is: the operator's address for it, else its declared
+    /// one.
     fn at(&self, svc: &Declared) -> Option<url::Url> {
-        let Hosts::At(default) = svc.hosts else {
-            return None;
-        };
         address(
             self.addresses
                 .get(svc.component)
                 .map(String::as_str)
-                .unwrap_or(default),
+                .unwrap_or(svc.at),
         )
     }
 
-    /// The declared service that admits `url`: one at one address whose
-    /// address has `url`'s scheme, host and port, else one on the public
-    /// internet.
-    fn service(&self, url: &url::Url) -> Option<&'static Declared> {
-        let at = self
-            .feature
-            .reaches
-            .outside
-            .iter()
-            .find(|o| self.at(o).is_some_and(|a| same_origin(&a, url)));
-        at.or_else(|| {
-            self.feature
-                .reaches
-                .outside
-                .iter()
-                .find(|o| matches!(o.hosts, Hosts::Public))
-        })
-    }
-
-    /// GET `url`.
-    pub async fn get(&self, url: &str, req: Req<'_>) -> Result<Reply, Refusal> {
-        self.send(url, req).await
-    }
-
-    /// GET `path` (from `/`, under its address's own path) with `query` on
-    /// `component`, a service this feature declares at one address
-    /// (`Hosts::At`). The query's values are encoded here, so nothing in
+    /// Asks `path` (from `/`, under its address's own path) with `query`
+    /// of `component`, a service this feature declares: the one way a
+    /// feature asks anything outside. The query's values are encoded here, so nothing in
     /// them can become another parameter. A path that would leave the
     /// address (a dot segment, a query, a fragment) is refused unsent.
     pub async fn call(
@@ -460,22 +429,6 @@ impl<'a> Http<'a> {
         self.request(svc, u, req).await
     }
 
-    /// Sends `req` to `url`: refused unless the host is declared (and, for
-    /// the public internet, every address it resolves to is public), read
-    /// whole under the service's limit.
-    pub async fn send(&self, url: &str, req: Req<'_>) -> Result<Reply, Refusal> {
-        let Ok(u) = url::Url::parse(url) else {
-            return Err(Refusal::Outside(REFUSED_HOST));
-        };
-        if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
-            return Err(Refusal::Outside(REFUSED_HOST));
-        }
-        let Some(svc) = self.service(&u) else {
-            return Err(Refusal::Outside(REFUSED_HOST));
-        };
-        self.request(svc, u, req).await
-    }
-
     async fn request(&self, svc: &Declared, u: url::Url, req: Req<'_>) -> Result<Reply, Refusal> {
         super::cx::not_holding(&self.rows, "an outside call");
         let name = || Slot::Words(Words::new(svc.component));
@@ -493,30 +446,12 @@ impl<'a> Http<'a> {
                 tokio::time::sleep(wait).await;
             }
         }
-        let mut builder = reqwest::Client::builder()
+        let client = reqwest::Client::builder()
             .no_proxy()
             .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(svc.secs.max(1)));
-        if matches!(svc.hosts, Hosts::Public) {
-            // Every address the name resolves to must be public, and the
-            // client connects to those addresses only (no second lookup).
-            let host = u.host_str().unwrap_or_default().to_string();
-            let port = u.port_or_known_default().unwrap_or(443);
-            let bare = host.trim_start_matches('[').trim_end_matches(']');
-            let addrs = match pinned(&host, port, &[]).await {
-                Ok(a) => a,
-                Err(Unpinned::Unknown) => {
-                    return Err(Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])));
-                }
-                Err(Unpinned::NotPublic) => return Err(Refusal::Outside(NOT_PUBLIC)),
-            };
-            if bare.parse::<IpAddr>().is_err() {
-                builder = builder.resolve_to_addrs(&host, &addrs);
-            }
-        }
-        let client = builder
+            .timeout(Duration::from_secs(svc.secs.max(1)))
             .build()
             .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?;
         let method = match req.method() {
@@ -625,7 +560,7 @@ mod tests {
         // gap never is.
         const NOMINATIM_LIKE: Declared = Declared {
             component: "paced",
-            hosts: Hosts::At("https://maps.example"),
+            at: "https://maps.example",
             reply_max: 1,
             secs: 1,
             gap_ms: 1000,
@@ -634,7 +569,7 @@ mod tests {
         };
         const UNPACED: Declared = Declared {
             component: "free",
-            hosts: Hosts::At("https://free.example"),
+            at: "https://free.example",
             reply_max: 1,
             secs: 1,
             gap_ms: 0,

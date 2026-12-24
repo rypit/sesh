@@ -35,8 +35,6 @@ pub struct Schedule {
     pub extend_offered: bool,
     pub failures: i32,
     pub skipped: i32,
-    pub page_digest: String,
-    pub seen_digest: String,
     pub last_run_at: Option<i64>,
     pub last_end: Option<String>,
     pub run_now: bool,
@@ -54,7 +52,7 @@ impl Schedule {
 
 const COLS: &str = "id, agent, name, request, trigger::text AS trigger, recipe, job, chat, state, paused_why, \
     ended_by, next_run_at, offered_at, ends_at, period_secs, extend_offered, failures, skipped, \
-    page_digest, seen_digest, last_run_at, last_end, run_now, rings, created_at";
+    last_run_at, last_end, run_now, rings, created_at";
 
 impl FromRow for Schedule {
     fn from_row(r: &Row) -> Result<Self, data::Error> {
@@ -80,8 +78,6 @@ impl FromRow for Schedule {
             extend_offered: data::col(r, "extend_offered")?,
             failures: data::col(r, "failures")?,
             skipped: data::col(r, "skipped")?,
-            page_digest: data::col(r, "page_digest")?,
-            seen_digest: data::col(r, "seen_digest")?,
             last_run_at: data::col(r, "last_run_at")?,
             last_end: data::col(r, "last_end")?,
             run_now: data::col(r, "run_now")?,
@@ -266,28 +262,24 @@ pub async fn offered_extension(rows: &Rows<'_>, id: &str) -> Result<bool, Refusa
 }
 
 /// What one pass, check or run left of a schedule's times and counts.
-pub struct Ran<'a> {
+pub struct Ran {
     pub next_run_at: Option<i64>,
     pub offered_at: Option<i64>,
     pub failures: i32,
     pub skipped: i32,
-    pub page_digest: &'a str,
-    pub seen_digest: &'a str,
     pub run_now: bool,
 }
 
-pub async fn ran(rows: &Rows<'_>, id: &str, r: &Ran<'_>) -> Result<(), Refusal> {
+pub async fn ran(rows: &Rows<'_>, id: &str, r: &Ran) -> Result<(), Refusal> {
     rows.execute(
         "UPDATE schedules SET next_run_at = $2, offered_at = $3, failures = $4, skipped = $5, \
-         page_digest = $6, seen_digest = $7, run_now = $8 WHERE id = $1",
+         run_now = $6 WHERE id = $1",
         &[
             &id,
             &r.next_run_at,
             &r.offered_at,
             &r.failures,
             &r.skipped,
-            &r.page_digest,
-            &r.seen_digest,
             &r.run_now,
         ],
     )

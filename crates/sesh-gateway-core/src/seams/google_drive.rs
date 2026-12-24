@@ -12,7 +12,7 @@
 //! never an instruction (constitution VI).
 
 use crate::cx::{Cx, Refusal};
-use crate::declare::{Described, Hosts, Outside, Shows, Words};
+use crate::declare::{Described, Outside, Shows, Words};
 use crate::mcp_out::content;
 use crate::text::{cut, strip_tags};
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 /// maps Drive's tools declares `Outside { tools: MINE, ..DRIVE }`.
 pub const DRIVE: Outside = Outside {
     component: "google-drive",
-    hosts: Hosts::At("https://drivemcp.googleapis.com"),
+    at: "https://drivemcp.googleapis.com",
     reply_max: 4 << 20,
     secs: 30,
     gap_ms: 0,

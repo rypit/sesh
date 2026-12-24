@@ -69,7 +69,6 @@ const AGENT_STEPS: &[&str] = &[
     "show-schedules",
     "schedule",
     "schedule-quiet",
-    "schedule-watch",
     "schedule-whoami",
     "schedule-recipe",
     "brief",
@@ -613,7 +612,6 @@ const STORED: &[(&str, &str)] = &[
     ("Tell me today's first three sailings.", "brief"),
     ("Tell me if anything changed at the harbour.", "quiet"),
     ("Say who you are.", "whoami"),
-    ("Tell me what changed at the pier.", "web"),
     // specs/093 FR-058: a job's page carries its request to each sitting.
     (long::SCRIPTED, "job"),
 ];
@@ -622,7 +620,6 @@ const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harb
 const SCHEDULE_WHOAMI: &str = "async () => await schedule.propose({ title: \"Roll call\", request: \"Say who you are.\", every_minutes: 240 })";
 /// specs/093 FR-040: a schedule that starts a recipe by its name.
 const SCHEDULE_RECIPE: &str = "async () => await schedule.propose({ title: \"Beacon mornings\", recipe: \"Beacon round\", at: \"07:00\" })";
-const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier notice\", request: \"Tell me what changed at the pier.\", watch: \"http://fake-news.test:8000/pier\", every_minutes: 30 })";
 /// A scheduled run that uses three features, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
 /// read still comes back while the approval waits.
@@ -1136,7 +1133,6 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "login" => Some(LOGIN),
         "schedule" => Some(SCHEDULE),
         "schedule-quiet" => Some(SCHEDULE_QUIET),
-        "schedule-watch" => Some(SCHEDULE_WATCH),
         "schedule-whoami" => Some(SCHEDULE_WHOAMI),
         "schedule-recipe" => Some(SCHEDULE_RECIPE),
         "brief" => Some(BRIEF),
@@ -1182,8 +1178,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "browse" => "Browser",
             "login" => "Login",
             "remember" | "remember-me" => "Remembered",
-            "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami"
-            | "schedule-recipe" => "Schedule",
+            "schedule" | "schedule-quiet" | "schedule-whoami" | "schedule-recipe" => "Schedule",
             "brief" => "Brief",
             "quiet" => "Nothing",
             "schedules" => "Schedules",
@@ -2220,7 +2215,6 @@ mod tests {
             SCHEDULE,
             SCHEDULE_QUIET,
             SCHEDULE_WHOAMI,
-            SCHEDULE_WATCH,
             SCHEDULE_RECIPE,
             BRIEF,
             NOTHING,
@@ -2716,10 +2710,6 @@ mod tests {
             one_call("async () => await memory.show()"),
             Some(call("memory_show", json!({})))
         );
-        assert_eq!(
-            one_call(SCHEDULE_WATCH).unwrap().1["watch"],
-            "http://fake-news.test:8000/pier"
-        );
         assert_eq!(one_call(BOTH), None);
         assert_eq!(one_call(FILES_NEWEST), None);
     }
@@ -2752,7 +2742,6 @@ mod tests {
             SCHEDULE,
             SCHEDULE_QUIET,
             SCHEDULE_WHOAMI,
-            SCHEDULE_WATCH,
             SCHEDULE_RECIPE,
             BRIEF,
             NOTHING,
@@ -2952,10 +2941,10 @@ mod tests {
         .unwrap();
         assert!(done["content"].as_str().unwrap().starts_with("Login: "));
         // A call that fails ends the playing, as a throw ends a script.
-        let stored = "Tell me what changed at the pier.";
-        let first = agent_scripted(&req(stored, &[])).unwrap();
+        let web = "[agent:web] look it up";
+        let first = agent_scripted(&req(web, &[])).unwrap();
         assert_eq!(calls_of(&first)[0].0, "tool_sesh_web_search");
-        let refused = agent_scripted(&req(stored, &["web is not one of your features"])).unwrap();
+        let refused = agent_scripted(&req(web, &["web is not one of your features"])).unwrap();
         assert!(refused["tool_calls"].is_null(), "{refused}");
     }
 }

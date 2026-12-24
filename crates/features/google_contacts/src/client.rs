@@ -13,7 +13,7 @@
 
 use serde_json::{Map, Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside, Words};
+use sesh_gateway_core::declare::{Outside, Words};
 use sesh_gateway_core::outside::Method;
 use sesh_gateway_core::policy::address;
 use sesh_gateway_core::rest_out::Rest;
@@ -23,7 +23,7 @@ use sesh_gateway_core::text::cut;
 /// stack's fake).
 pub const CONTACTS: Outside = Outside {
     component: "google-contacts",
-    hosts: Hosts::At("https://people.googleapis.com"),
+    at: "https://people.googleapis.com",
     reply_max: 4 << 20,
     secs: 30,
     gap_ms: 0,

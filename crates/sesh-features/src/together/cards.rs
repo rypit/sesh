@@ -34,7 +34,7 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         "browser/ask-login-first",
         "news/ask-add-feed",
         "schedule/ask-propose-weekly",
-        "schedule/ask-propose-watch",
+        "schedule/ask-propose-every",
         "schedule/ask-cancel-weekly",
     ] {
         assert!(stems.contains(&want), "{want} in {stems:?}");
@@ -127,9 +127,11 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
         assert!(!m.contains(raw), "{raw} in {m}");
     }
     assert!(weekly.contains("2026-12-31") && weekly.contains(">fri<"));
-    let watch = main(&html("schedule/ask-propose-watch"));
-    assert!(watch.contains("<small>Every 6 hours</small>"), "{watch}");
-    assert!(watch.contains("<b>town-pool.example</b>"), "{watch}");
+    // An interval reads in words; a schedule's ask names no site, since a
+    // schedule starts on a time and reads no page (specs/118, ADR 0112).
+    let every = main(&html("schedule/ask-propose-every"));
+    assert!(every.contains("<small>Every 6 hours</small>"), "{every}");
+    assert!(!every.contains("town-pool"), "{every}");
     let upload = html("browser/ask-upload-file");
     let m = main(&upload);
     assert!(

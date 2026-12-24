@@ -5,7 +5,6 @@
 
 use super::SCHEDULE;
 use super::source::RUN_WORDS;
-use super::watch;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sesh_gateway_core::declare::{Ask, Does, Feature, ToolIn};
@@ -209,6 +208,21 @@ async fn the_declaration_is_what_it_should_be() {
         panic!("always asks")
     };
     assert_eq!(prompt.choices.len(), 2);
+    // A schedule starts on a time: no argument, key or sample of the
+    // proposal names a page to watch (specs/118 FR-001, FR-003, FR-007).
+    let props = p.run.input().unwrap()["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    assert!(!props.contains_key("watch"));
+    assert!(prompt.fields.iter().all(|k| k.arg != "watch"));
+    assert!(prompt.samples.iter().all(|s| s.name != "watch"));
+    // And it reaches nothing outside sesh: no outside service, credential,
+    // grant, model purpose or session (specs/118 FR-004, ADR 0112).
+    let r = &SCHEDULE.reaches;
+    assert!(r.outside.is_empty() && r.credentials.is_empty());
+    assert!(r.purposes.is_empty() && r.session.is_none());
+    assert!(SCHEDULE.grant().is_none());
     // Whether it may ring in quiet hours is the person's alone: no argument
     // ticks it.
     assert_eq!(
@@ -247,6 +261,20 @@ async fn the_declaration_is_what_it_should_be() {
     assert!(!r.get::<_, bool>("req") && !r.get::<_, bool>("tr"));
     assert!(!r.get::<_, bool>("ag") && !r.get::<_, bool>("ch"));
     assert!(r.get::<_, bool>("st"));
+}
+
+#[tokio::test]
+async fn the_schedules_table_holds_no_page_digest() {
+    // specs/118 FR-002, FR-008: nothing of a page is kept for a schedule.
+    let w = world(REG, |_| {}).await;
+    let kept =
+        w.db.admin_rows(
+            "SELECT column_name::text AS c FROM information_schema.columns \
+             WHERE table_name = 'schedules' AND column_name LIKE '%digest%'",
+        )
+        .await;
+    let names: Vec<String> = kept.iter().map(|r| r.get("c")).collect();
+    assert!(names.is_empty(), "{names:?}");
 }
 
 // -- Proposing ----------------------------------------------------------------------
@@ -366,8 +394,8 @@ async fn a_bad_proposal_is_refused_before_anyone_is_asked() {
         json!({"title": "x", "request": "y", "at": "07:00", "every_minutes": 60}),
         json!({"title": "x", "request": "y", "every_minutes": 60, "ends": "2020-01-01"}),
         json!({"title": "x", "request": "y", "every_minutes": 60, "ends": "next week"}),
-        json!({"title": "x", "request": "y", "every_minutes": 60, "watch": "http://192.168.1.1/admin"}),
-        json!({"title": "x", "request": "y", "every_minutes": 60, "watch": "file:///etc/passwd"}),
+        // A page to watch is an argument the tool lacks (specs/118 FR-003).
+        json!({"title": "x", "request": "y", "every_minutes": 60, "watch": "https://town-pool.example/hours"}),
         json!({"title": "x", "request": "y", "every_minutes": 60, "run": "rm -rf"}),
     ] {
         let r = w
@@ -408,8 +436,8 @@ async fn a_bad_proposal_is_refused_before_anyone_is_asked() {
     )
     .await;
     assert_eq!(
-        checked, 9,
-        "each bad one but the unknown field, then the cap"
+        checked, 7,
+        "each bad one but the two unknown fields, then the cap"
     );
     // An ended one frees its place.
     w.kernel
@@ -536,73 +564,6 @@ async fn a_scheduled_run_that_made_way_posts_nothing_and_waits_for_its_next_time
         col(w, &id, "next_run_at").await,
         Some((START + 3660).to_string())
     );
-}
-
-#[tokio::test]
-async fn a_watched_page_runs_only_when_its_text_changes() {
-    // L-RUN-020, L-RUN-021, L-CNT-020
-    let s = s_with(with(json!({"pause_after": 2}))).await;
-    let w = &s.w;
-    let url = "https://93.184.216.34/schedule-watch-test";
-    let id = schedule(
-        w,
-        "ana",
-        A1,
-        json!({"watch": url, "every_minutes": 60}),
-        START + 60,
-        START + 30 * 86_400,
-    )
-    .await;
-    let hour = |n: i64| START + 60 + n * 3600;
-    // The first check records it; nothing runs.
-    watch::tests::set(url, Ok("Status:  In transit"));
-    w.clock.set(hour(0));
-    assert_eq!(s.sched.pass().await.settled().await.started, 0);
-    let first = col(w, &id, "page_digest").await.unwrap();
-    assert_eq!(first, watch::digest("Status: In transit"));
-    // A reflowed page is the same page.
-    watch::tests::set(url, Ok("Status:\n In transit"));
-    w.clock.set(hour(1));
-    assert_eq!(s.sched.pass().await.settled().await.started, 0);
-    // A changed one runs once; its run fails, so the old digest stays.
-    watch::tests::set(url, Ok("Status: Delivered"));
-    w.clock.set(hour(2));
-    s.rt.then(A1, fails());
-    assert_eq!(s.sched.pass().await.settled().await.started, 1);
-    assert_eq!(col(w, &id, "page_digest").await.unwrap(), first);
-    // So the change is found again, and this time kept.
-    w.clock.set(hour(3));
-    s.rt.reply(A1, "It was delivered.");
-    assert_eq!(s.sched.pass().await.settled().await.started, 1);
-    assert_eq!(
-        col(w, &id, "page_digest").await.unwrap(),
-        watch::digest("Status: Delivered")
-    );
-    w.clock.set(hour(4));
-    assert_eq!(s.sched.pass().await.settled().await.started, 0);
-    // No text of the page is kept anywhere.
-    let kept = count(
-        w,
-        "SELECT count(*) FROM schedules WHERE row_to_json(schedules)::text LIKE '%Delivered%'",
-    )
-    .await;
-    assert_eq!(kept, 0);
-    // A page that can't be read fails, then pauses the watch, saying why.
-    watch::tests::set(url, Err(()));
-    w.clock.set(hour(5));
-    s.sched.pass().await.settled().await;
-    assert_eq!(col(w, &id, "state").await.as_deref(), Some("active"));
-    w.clock.set(hour(6));
-    s.sched.pass().await.settled().await;
-    assert_eq!(col(w, &id, "state").await.as_deref(), Some("paused"));
-    assert_eq!(col(w, &id, "paused_why").await.as_deref(), Some("failures"));
-    let last = s.chats.posts().last().unwrap().0.clone();
-    assert!(
-        last.text.contains("failed 2 times in a row"),
-        "{}",
-        last.text
-    );
-    assert_eq!(notes(w), 1);
 }
 
 #[tokio::test]
