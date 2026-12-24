@@ -1006,6 +1006,129 @@ fn every_tool_result_passes_one_gate_call() {
     }
 }
 
+/// The modules whose waits are woken (specs/117 FR-020 to FR-023): a
+/// chat's wait for its agent, background model work's wait for the
+/// chats, the relay's and the ask watcher's wait for something delivered.
+const WOKEN: &[&str] = &[
+    "core/relay/mod.rs",
+    "core/channel.rs",
+    "core/agents/mcp.rs",
+    "core/runs/slot.rs",
+];
+
+/// What is wrong with the woken waits: a timer counted in milliseconds,
+/// a sleep that is not the slow look, or a slow look under two seconds.
+fn waits_wrong(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        if !WOKEN.contains(&file.as_str()) {
+            continue;
+        }
+        let code = without_comments(code);
+        if code.contains("from_millis(") {
+            out.push(format!("from_millis( in sesh-gateway/src/{file}"));
+        }
+        for line in code.lines().filter(|l| l.contains("time::sleep(")) {
+            if !line.contains("look") {
+                out.push(format!(
+                    "a sleep that is not the slow look in sesh-gateway/src/{file}"
+                ));
+            }
+        }
+        if file == "core/runs/slot.rs" {
+            let secs = code
+                .split("pub const LOOK_AGAIN: Duration = Duration::from_secs(")
+                .nth(1)
+                .and_then(|r| r.split(')').next())
+                .and_then(|n| n.trim().parse::<u64>().ok());
+            if !secs.is_some_and(|s| s >= 2) {
+                out.push(format!("LOOK_AGAIN is {secs:?} seconds, not two or more"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_wait_is_woken_and_looks_again_slowly() {
+    // specs/117 FR-020 to FR-023, SC-003 (ADR 0111 d3, d4): nothing in
+    // these modules polls; each wait is woken, and looks again on its own
+    // only as a guard, no more often than every two seconds.
+    let gateway = sources("sesh-gateway");
+    for file in WOKEN {
+        assert!(gateway.iter().any(|(f, _)| f == file), "no {file}");
+    }
+    let found = waits_wrong(&gateway);
+    assert!(found.is_empty(), "{found:#?}");
+    // The kernel's setting for the look is the constant, by default.
+    let (_, kernel) = gateway
+        .iter()
+        .find(|(f, _)| f == "core/kernel/mod.rs")
+        .expect("core/kernel/mod.rs");
+    assert!(
+        without_comments(kernel).contains("look_again: super::runs::slot::LOOK_AGAIN"),
+        "Settings::look_again is not LOOK_AGAIN by default"
+    );
+
+    // It fails on each planted case, and only in these modules.
+    let slot = "pub const LOOK_AGAIN: Duration = Duration::from_secs(2);\n";
+    let planted = |file: &str, line: &str| -> Sources {
+        vec![
+            ("core/runs/slot.rs".to_string(), slot.to_string()),
+            (file.to_string(), line.to_string()),
+            // Another module's timers are its own.
+            ("core/sessions.rs".to_string(), line.to_string()),
+        ]
+    };
+    assert_eq!(
+        waits_wrong(&planted("core/relay/mod.rs", "")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        waits_wrong(&planted(
+            "core/relay/mod.rs",
+            "    () = tokio::time::sleep(k.settings.look_again) => None,\n"
+        )),
+        Vec::<String>::new()
+    );
+    for file in ["core/relay/mod.rs", "core/channel.rs", "core/agents/mcp.rs"] {
+        assert_eq!(
+            waits_wrong(&planted(
+                file,
+                "    let every = Duration::from_millis(500);\n"
+            )),
+            [format!("from_millis( in sesh-gateway/src/{file}")]
+        );
+        assert_eq!(
+            waits_wrong(&planted(
+                file,
+                "    tokio::time::sleep(Duration::from_secs(1)).await;\n"
+            )),
+            [format!(
+                "a sleep that is not the slow look in sesh-gateway/src/{file}"
+            )]
+        );
+        // A comment may name what the code may not.
+        assert_eq!(
+            waits_wrong(&planted(file, "    // from_millis(500)\n")),
+            Vec::<String>::new()
+        );
+    }
+    let fast: Sources = vec![(
+        "core/runs/slot.rs".to_string(),
+        slot.replace("from_secs(2)", "from_secs(1)"),
+    )];
+    assert_eq!(
+        waits_wrong(&fast),
+        ["LOOK_AGAIN is Some(1) seconds, not two or more"]
+    );
+    let gone: Sources = vec![("core/runs/slot.rs".to_string(), String::new())];
+    assert_eq!(
+        waits_wrong(&gone),
+        ["LOOK_AGAIN is None seconds, not two or more"]
+    );
+}
+
 /// What the scheduler's second way to make a pass was made of, and its
 /// own note of which agent had a run: gone from `core/runs/scheduler.rs`
 /// (specs/117 FR-024; ADR 0111 d9).

@@ -170,12 +170,12 @@ without a timer.
 
 ### Tests for User Story 4
 
-- [ ] T033 [US4] Structure check first, in `crates/sesh-cli/tests/principles.rs`: `a_wait_is_woken_and_looks_again_slowly`: `core/relay/mod.rs`, `core/channel.rs`, `core/agents/mcp.rs` and `core/runs/slot.rs` hold no `from_millis(` sleep, their timers are `LOOK_AGAIN`, and `LOOK_AGAIN` is at least two seconds (FR-023, SC-003); fails on its planted cases. It fails on the code as it is
-- [ ] T034 [US4] Tests first: in `core/channel.rs`'s tests, a background purpose's call made while a chat's run is in progress goes on when that run ends, well inside `LOOK_AGAIN` (US4 scenario 1); in `core/relay/tests.rs`, a card delivered while a streamed reply is idle reaches the chat well inside `LOOK_AGAIN`, and one delivered with no wake-up at all reaches it at the next look (scenarios 2 and 3)
+- [x] T033 [US4] Structure check first, in `crates/sesh-cli/tests/principles.rs`: `a_wait_is_woken_and_looks_again_slowly`: `core/relay/mod.rs`, `core/channel.rs`, `core/agents/mcp.rs` and `core/runs/slot.rs` hold no `from_millis(` sleep, their timers are `LOOK_AGAIN`, and `LOOK_AGAIN` is at least two seconds (FR-023, SC-003); fails on its planted cases. It fails on the code as it is
+- [x] T034 [US4] Tests first: in `core/channel.rs`'s tests, a background purpose's call made while a chat's run is in progress goes on when that run ends, well inside `LOOK_AGAIN` (US4 scenario 1); in `core/relay/tests.rs`, a card delivered while a streamed reply is idle reaches the chat well inside `LOOK_AGAIN`, and one delivered with no wake-up at all reaches it at the next look (scenarios 2 and 3)
 
 ### Implementation for User Story 4
 
-- [ ] T035 [US4] `core/channel.rs`: `chats_quiet` is `Places::chats_quiet`; `core/relay/mod.rs`'s stream and `core/agents/mcp.rs`'s `watching` arm `Kernel.delivered` before they read, arm it again each time it fires, and look again every `LOOK_AGAIN` (plan.md D4, D5) (T033 and T034 pass)
+- [x] T035 [US4] `core/channel.rs`: `chats_quiet` is `Places::chats_quiet`; `core/relay/mod.rs`'s stream and `core/agents/mcp.rs`'s `watching` arm `Kernel.delivered` before they read, arm it again each time it fires, and look again every `LOOK_AGAIN` (plan.md D4, D5) (T033 and T034 pass)
 
 **Checkpoint**: every story is in.
 

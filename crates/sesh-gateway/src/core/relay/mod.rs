@@ -32,8 +32,10 @@
 //!   passed on as headers.
 //! - **What the relay adds to the reply**: the run's deliveries as cards,
 //!   each `embeds` event carrying all of the reply's cards so far, in
-//!   order ([`Frames`]), looked for twice a second while the reply
-//!   streams and once more when the turn's steps have run, before the
+//!   order ([`Frames`]), sent when the relay is woken for a delivery
+//!   while the reply streams (and looked for every
+//!   `Settings::look_again` as a guard), and once more when the turn's
+//!   steps have run, before the
 //!   reply's end; never text the gateway wrote beside a card. The files
 //!   the run handed over follow the end, in one `files` event of the chat
 //!   app's own items ([`files_event`], `Kernel::attachments`). A reply the
@@ -557,16 +559,26 @@ async fn chat(
         // Whether the files handed over in the turn went: once, after
         // the reply's end, as the chat app takes them (L-FIL-013).
         let mut files = false;
+        // Woken when a run gains a delivery (specs/117 FR-022): armed
+        // before the cards are read, and again each time it fires, so a
+        // card delivered between a read and the next wait still wakes
+        // this. The slow look beside it is only a guard.
+        let look = k.settings.look_again;
+        let mut woken = Box::pin(k.delivered.notified());
+        woken.as_mut().enable();
         'stream: loop {
-            let woken = k.delivered.notified();
             let piece = tokio::select! {
-                () = woken => None,
-                () = tokio::time::sleep(Duration::from_millis(500)) => None,
+                () = &mut woken => None,
+                () = tokio::time::sleep(look) => None,
                 p = pieces.recv() => match p {
                     Some(p) => Some(p),
                     None => break 'stream,
                 },
             };
+            if piece.is_none() {
+                woken = Box::pin(k.delivered.notified());
+                woken.as_mut().enable();
+            }
             let mut out: Vec<Vec<u8>> = vec![];
             match piece {
                 // A card delivered meanwhile, or nothing new.

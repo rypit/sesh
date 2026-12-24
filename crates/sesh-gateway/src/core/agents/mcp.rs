@@ -225,14 +225,21 @@ impl Surface {
         tokio::pin!(go);
         tokio::pin!(cancelled);
         let mut asked: Vec<String> = vec![];
+        // Woken when a run gains a delivery (specs/117 FR-022): armed
+        // before the deliveries are read, and again each time it fires;
+        // the slow look beside it is only a guard.
+        let look = k.settings.look_again;
+        let mut woken = Box::pin(k.delivered.notified());
+        woken.as_mut().enable();
         let out = loop {
-            let woken = k.delivered.notified();
             tokio::select! {
                 r = &mut go => break Some(r),
                 () = &mut cancelled => break None,
-                () = woken => {}
-                () = tokio::time::sleep(Duration::from_millis(500)) => {}
+                () = &mut woken => {}
+                () = tokio::time::sleep(look) => {}
             }
+            woken = Box::pin(k.delivered.notified());
+            woken.as_mut().enable();
             for d in k.deliveries(&run.owner, run.id).await {
                 if d.kind == DeliveryKind::Ask && !asked.contains(&d.key) {
                     asked.push(d.key.clone());

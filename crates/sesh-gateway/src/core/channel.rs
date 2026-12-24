@@ -5,16 +5,16 @@
 //! Each call is one audit row (actor `core`, feature `model`, the purpose
 //! as the action) with the owner, the version and byte counts, and no
 //! content, on success and on failure. A background purpose waits while
-//! any chat's run is in progress.
+//! any chat's run is in progress, and is woken when the last one ends.
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::Owner;
-use super::data::{Rows, Scope};
+use super::data::Rows;
 use super::declare::Feature;
 use super::kernel::Kernel;
 use super::seams::model::{self, CORE_PURPOSES, Content, Failure, Image, Kind, Purpose, Reply};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// A feature's handle on the model channel, for one owner.
 pub struct Model<'a> {
@@ -109,30 +109,10 @@ impl Kernel {
     }
 
     /// Returns once no chat's run is in progress (a background purpose's
-    /// wait); the purpose's own time bounds it.
+    /// wait); the purpose's own time bounds it. It is woken when a chat's
+    /// run ends (`runs::slot`, specs/117 FR-021).
     async fn chats_quiet(&self) {
-        loop {
-            let busy = async {
-                let mut c = self.pool.sweep().await.ok()?;
-                let tx = c.begin(Scope::all_owners()).await.ok()?;
-                let r = tx
-                    .rows()
-                    .query_one(
-                        "SELECT EXISTS (SELECT 1 FROM runs WHERE started_by = 'chat' \
-                         AND state = 'running') AS busy",
-                        &[],
-                    )
-                    .await
-                    .ok()?;
-                Some(r.get::<_, bool>("busy"))
-            }
-            .await
-            .unwrap_or(false);
-            if !busy {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        self.places.chats_quiet(self).await;
     }
 
     /// The channel's self-checks (`sesh doctor`'s `model-channel`): each
@@ -193,5 +173,84 @@ impl Kernel {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::cx::RunId;
+    use crate::core::runs::{End, ending};
+    use crate::core::seams::model::EMBED;
+    use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::world_serving;
+    use std::time::Duration;
+
+    static REG: &[&Feature] = &[&PROBE];
+
+    #[tokio::test]
+    async fn background_model_work_goes_on_when_the_last_chat_ends() {
+        // specs/117 US4 scenario 1, FR-020, FR-021: a background
+        // purpose's call waits while a chat's run is in progress and is
+        // woken when the last one ends, long before it would look again.
+        let w = world_serving(
+            REG,
+            |s| s.look_again = Duration::from_secs(600),
+            &["sesh-embed"],
+        )
+        .await;
+        // One chat's run left in progress: ana's run 1.
+        w.db.admin(
+            "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id <> 1",
+        )
+        .await;
+        let embeddings = |w: &crate::core::testing::world::World| {
+            w.router
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.0 == "/v1/embeddings")
+                .count()
+        };
+        let k = w.kernel.clone();
+        let call = tokio::spawn(async move {
+            let texts = vec!["the ferry leaves at seven".to_string()];
+            k.model_call(&EMBED, "ana", Content::Texts(&texts))
+                .await
+                .is_ok()
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!call.is_finished(), "it went on beside a chat");
+        assert_eq!(embeddings(&w), 0);
+        // The chat ends, as the gateway ends a run.
+        let asked = Instant::now();
+        let k = w.kernel.clone();
+        let moved = w
+            .kernel
+            .in_tx(&Owner("ana".into()), |rows| {
+                Box::pin(async move {
+                    ending::end(
+                        &k.reads,
+                        &k.places,
+                        &rows,
+                        RunId(1),
+                        &End::Finished,
+                        None,
+                        k.now(),
+                    )
+                    .await
+                })
+            })
+            .await
+            .unwrap();
+        assert!(moved);
+        let done = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("the call was not woken")
+            .unwrap();
+        assert!(done, "the call failed");
+        assert!(asked.elapsed() < Duration::from_secs(5));
+        assert_eq!(embeddings(&w), 1);
     }
 }
