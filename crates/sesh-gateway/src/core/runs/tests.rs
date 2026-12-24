@@ -1404,6 +1404,83 @@ async fn after_a_restart_an_agents_places_are_read_from_the_stored_runs_alone() 
 }
 
 #[tokio::test]
+async fn a_runs_look_is_gated_as_any_call_and_what_it_read_is_noted() {
+    // specs/117 FR-017, US3 scenario 1: a run with no model makes its
+    // one call through the gate's one call, so it is counted, labelled
+    // and kept as a direct call is, and its result is noted as read.
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "l1", A1, "look", "probe_list", None, false).await;
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
+    assert!(s.rt.seen().is_empty(), "a look asks no model");
+    let run: i64 =
+        w.db.admin_rows("SELECT id FROM runs WHERE source = 'l1'")
+            .await[0]
+            .get("id");
+    let row = |run: i64| async move {
+        let r = &w
+            .db
+            .admin_rows(&format!(
+                "SELECT feature, action, reads, counts, label, held IS NOT NULL AS held \
+                 FROM run_calls WHERE run = {run}"
+            ))
+            .await;
+        assert_eq!(r.len(), 1);
+        (
+            r[0].get::<_, String>("feature"),
+            r[0].get::<_, String>("action"),
+            r[0].get::<_, bool>("reads"),
+            r[0].get::<_, bool>("counts"),
+            r[0].get::<_, Option<String>>("label"),
+            r[0].get::<_, bool>("held"),
+        )
+    };
+    assert_eq!(
+        row(run).await,
+        (
+            "probe".to_string(),
+            "list".to_string(),
+            true,
+            true,
+            Some("empty".to_string()),
+            true
+        )
+    );
+    assert_eq!(due_state(w, "l1").await.2.as_deref(), Some("finished"));
+    // A look that brings something back is labelled as that read is.
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "probe",
+            "add",
+            json!({"text": "the tide table"}),
+        )
+        .await
+        .unwrap();
+    due(w, "ana", "l2", A1, "look", "probe_list", None, false).await;
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
+    let run: i64 =
+        w.db.admin_rows("SELECT id FROM runs WHERE source = 'l2'")
+            .await[0]
+            .get("id");
+    assert_eq!(row(run).await.4.as_deref(), Some("none"));
+    // With calls closed (a plan of the run waits for its owner, say),
+    // the look is kept as closed and not made, as any call is.
+    let s = s_with(|s| s.calls = 0).await;
+    let w = &s.w;
+    due(w, "ana", "l3", A1, "look", "probe_list", None, false).await;
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
+    let closed =
+        w.db.admin_rows("SELECT label, counts FROM run_calls ORDER BY id DESC LIMIT 1")
+            .await;
+    assert_eq!(
+        closed[0].get::<_, Option<String>>("label").as_deref(),
+        Some("closed")
+    );
+    assert!(!closed[0].get::<_, bool>("counts"));
+}
+
+#[tokio::test]
 async fn runs_cut_off_by_a_restart_fail_once_and_never_run_again() {
     // L-RUN-031 (the core's half)
     let s = s().await;

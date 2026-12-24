@@ -643,6 +643,10 @@ pub(crate) struct Show {
     session: bool,
     #[serde(default)]
     notify: bool,
+    /// Shows the card a second time: an outcome that tells one thing
+    /// twice.
+    #[serde(default)]
+    twice: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1068,6 +1072,9 @@ fn show<'a>(_: &'a mut Cx<'_>, args: Show) -> BoxFuture<'a, Result<Outcome, Refu
             Some(_) => "nope",
         };
         let mut effects = vec![Effect::Show(CardRef::of(card))];
+        if args.twice {
+            effects.push(Effect::Show(CardRef::of(card)));
+        }
         if args.note {
             effects.push(Effect::Note(CardRef::of("items")));
         }
@@ -1237,14 +1244,20 @@ pub(crate) static PROBE_WORK: Feature = Feature {
 /// What `probe_work` has the agent told of the turn.
 pub(crate) const WORK_TURN: &str = "This is a sitting of the tests' work. Nobody is in the chat.";
 
+/// A row of `probe_due` as what is due. A row of kind `look` is a run
+/// with no model: its request names the one tool the gateway calls.
 fn due_of(r: &crate::core::data::Row) -> Due {
+    let (kind, request): (String, String) = (r.get("kind"), r.get("request"));
     Due {
         id: r.get("id"),
         agent: AgentId(r.get("agent")),
         words: RUN_WORDS,
-        request: r.get("request"),
+        look: (kind == "look").then(|| crate::core::runs::source::Look {
+            tool: request.clone(),
+            args: json!({}),
+        }),
+        request,
         chat: r.get("chat"),
-        look: None,
     }
 }
 
@@ -1258,7 +1271,7 @@ impl RunSource for Dues {
             let rows = cx
                 .rows
                 .query(
-                    "SELECT id, agent, request, chat FROM probe_due \
+                    "SELECT id, agent, kind, request, chat FROM probe_due \
                      WHERE state = 'due' AND (kind = $1) = $2 ORDER BY id",
                     &[&WORK_KIND, &self.work],
                 )
@@ -1276,7 +1289,7 @@ impl RunSource for Dues {
             let r = cx
                 .rows
                 .query_opt(
-                    "SELECT id, agent, request, chat FROM probe_due \
+                    "SELECT id, agent, kind, request, chat FROM probe_due \
                      WHERE id = $1 AND state <> 'cancelled' AND (kind = $2) = $3",
                     &[&id, &WORK_KIND, &self.work],
                 )

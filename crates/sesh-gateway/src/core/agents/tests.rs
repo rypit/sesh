@@ -1588,6 +1588,268 @@ async fn every_result_gets_one_label_and_its_line_before_the_header() {
     assert_eq!((f.as_str(), a.as_str(), c.len()), ("", "", 64));
 }
 
+/// Runs `calls` as one script of a1's in its run `run`: each call's
+/// status and body, as the script read them, and the script's reply.
+async fn scripted(s: &Surface, run: i64, calls: Vec<Value>) -> (Vec<Value>, String) {
+    let (err, out) = s
+        .execute(
+            &AgentId(A1.into()),
+            Some(RunId(run)),
+            &Value::Array(calls).to_string(),
+            std::future::pending::<()>(),
+            &Plain,
+        )
+        .await;
+    assert!(!err, "{out}");
+    (body(&out)["result"].as_array().unwrap().clone(), out)
+}
+
+/// What the gate kept of a run's calls, the script's own row aside:
+/// each call's feature, action, whether it reads and counts, its label
+/// and whether its first part was kept.
+async fn kept(w: &World, run: i64) -> Vec<(String, String, bool, bool, Option<String>, bool)> {
+    w.db.admin_rows(&format!(
+        "SELECT feature, action, reads, counts, label, held IS NOT NULL AS held \
+         FROM run_calls WHERE run = {run} AND feature <> '' ORDER BY id"
+    ))
+    .await
+    .iter()
+    .map(|r| {
+        (
+            r.get("feature"),
+            r.get("action"),
+            r.get("reads"),
+            r.get("counts"),
+            r.get("label"),
+            r.get("held"),
+        )
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_call_is_gated_the_same_made_directly_or_by_a_script() {
+    // specs/117 FR-017, FR-018, US3 scenarios 1 to 4, SC-004: the same
+    // call, in two of the agent's runs, made directly in one and by a
+    // script in the other.
+    let w = world(TAKING, |s| s.hold = Duration::ZERO).await;
+    grant(&w, A1);
+    w.dir.change(|a, _| {
+        for x in a.agents.iter_mut().filter(|x| x.id == A1) {
+            x.features.push("taker".into());
+        }
+    });
+    let s = surface(&w, Duration::ZERO);
+    // 1. A read that finds nothing: labelled empty, with the same line
+    // and the same row in the gate's record.
+    let (_, direct) = tool(&s, Some(1), "probe_list", json!({})).await;
+    let (calls, _) = scripted(&s, 2, vec![call("probe", "list", json!({}))]).await;
+    assert_eq!(gate(&direct), vec![observe::EMPTY]);
+    assert_eq!(calls[0]["body"]["gate"], json!([observe::EMPTY]));
+    assert_eq!(kept(&w, 1).await, kept(&w, 2).await);
+    assert_eq!(
+        kept(&w, 1).await,
+        vec![(
+            "probe".to_string(),
+            "list".to_string(),
+            true,
+            true,
+            Some("empty".to_string()),
+            true
+        )]
+    );
+    // 3. An outcome that tells the same thing twice (a card the feature
+    // never declared, shown twice) reaches the agent once, each way.
+    let twice = json!({"card": "nope", "twice": true});
+    let raw = w
+        .kernel
+        .act(&w.agent("a1", 3), "probe", "show", twice.clone())
+        .await
+        .unwrap();
+    let said: Vec<String> = raw.told.iter().map(|t| t.text()).collect();
+    assert!(
+        said.len() == 2 && said[0] == said[1],
+        "the outcome tells one thing twice: {said:?}"
+    );
+    let (_, direct) = tool(&s, Some(1), "probe_show", twice.clone()).await;
+    assert_eq!(body(&direct)["told"], json!([said[0]]));
+    let (_, out) = scripted(&s, 2, vec![call("probe", "show", twice)]).await;
+    assert_eq!(body(&out)["told"], json!([said[0]]));
+    // 4. A refused call of the tool that takes long work carries its
+    // own words and no failed label, each way; a refused call of any
+    // other tool is labelled failed, each way.
+    let (err, direct) = tool(&s, Some(1), "taker_start", json!({"refuse": true})).await;
+    assert!(err && !direct.contains(observe::FAILED), "{direct}");
+    let (calls, _) = scripted(
+        &s,
+        2,
+        vec![
+            call("taker", "start", json!({"refuse": true})),
+            call("probe", "later", json!({"item": "x", "fail": true})),
+        ],
+    )
+    .await;
+    assert_eq!(calls[0]["body"]["ok"], false);
+    assert_eq!(calls[0]["body"]["gate"], json!([]));
+    assert!(
+        direct.ends_with(calls[0]["body"]["error"].as_str().unwrap()),
+        "{direct} / {}",
+        calls[0]["body"]
+    );
+    assert_eq!(calls[1]["body"]["gate"], json!([observe::FAILED]));
+    let (err, direct) = tool(
+        &s,
+        Some(1),
+        "probe_later",
+        json!({"item": "x", "fail": true}),
+    )
+    .await;
+    assert!(err && gate(&direct) == vec![observe::FAILED], "{direct}");
+    // The two records hold the same rows, call for call.
+    let (one, two) = (kept(&w, 1).await, kept(&w, 2).await);
+    assert_eq!(one.len(), 4);
+    assert_eq!(one, two);
+}
+
+#[tokio::test]
+async fn a_result_is_cut_only_where_it_is_cut_to_a_room() {
+    // specs/117 US3 scenario 2, FR-018: a direct result longer than the
+    // reply's room is labelled cut; a script's own call's is cut by
+    // nothing and is not.
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    // The same surface but for the room its replies have.
+    let small = Arc::new(Surface::new(
+        w.kernel.clone(),
+        s.executor.clone(),
+        Settings {
+            max_result_bytes: 150,
+            ..Settings::default()
+        },
+    ));
+    for i in 0..4 {
+        add(&small, Some(1), &format!("item number {i}")).await;
+    }
+    let (_, direct) = tool(&small, Some(1), "probe_list", json!({})).await;
+    assert_eq!(direct.lines().next(), Some(observe::CUT), "{direct}");
+    let (calls, _) = scripted(&s, 2, vec![call("probe", "list", json!({}))]).await;
+    assert_eq!(calls[0]["body"]["gate"], json!([]));
+    assert_eq!(
+        calls[0]["body"]["result"].as_array().map(Vec::len),
+        Some(4),
+        "the script read all of it"
+    );
+    assert_eq!(kept(&w, 1).await.last().unwrap().4.as_deref(), Some("cut"));
+    assert_eq!(kept(&w, 2).await[0].4.as_deref(), Some("none"));
+}
+
+#[tokio::test]
+async fn the_gate_notes_what_a_result_held_as_read_for_every_caller() {
+    // specs/117 FR-018 (contracts/gate.md step 5): the addresses a
+    // result holds are read in its run, whoever made the call (a direct
+    // call, a script's, a run's look); none the call itself wrote; and
+    // none of a script's own reply, whose calls each noted their own.
+    use observe::{Gated, Made, Tool};
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    let k = &w.kernel;
+    let record = k.directory.agent(A1).unwrap();
+    let ana = Owner("ana".into());
+    let read = |run: i64, address: &str| {
+        k.with_judge(RunId(run), |j| {
+            crate::core::links::check(address, j)
+                .iter()
+                .all(|p| matches!(p, crate::core::links::Piece::Text(_)))
+        })
+    };
+    let made = |text: &str| {
+        let result = json!([{"text": text}]);
+        async move {
+            Some(Made {
+                failed: false,
+                result,
+                told: vec![],
+                notices: vec![],
+            })
+        }
+    };
+    let run = k.run_by_id(&ana, RunId(1)).await.unwrap().unwrap();
+    let tool = Tool::of(k.registry, "probe", "list", &json!({}));
+    let wrote = "https://wrote.example/a";
+    let back = k
+        .gated(
+            &record,
+            &run,
+            &tool,
+            None,
+            &json!({"url": wrote}).to_string(),
+            made("see https://read.example/tide and https://wrote.example/a"),
+        )
+        .await;
+    assert!(matches!(back, Gated::Back { failed: false, .. }));
+    assert!(read(1, "https://read.example/tide"));
+    assert!(!read(1, wrote), "what the call wrote counts as read");
+    assert!(!read(2, "https://read.example/tide"), "read in another run");
+    // A script's own reply notes nothing.
+    let run2 = k.run_by_id(&ana, RunId(2)).await.unwrap().unwrap();
+    let script = Tool::script("[]");
+    let back = k
+        .gated(&record, &run2, &script, Some(8000), "", async {
+            Some(Made {
+                failed: false,
+                result: json!({"status": "completed", "result": "https://script.example/x"}),
+                told: vec![],
+                notices: vec![],
+            })
+        })
+        .await;
+    assert!(matches!(back, Gated::Back { .. }));
+    assert!(!read(2, "https://script.example/x"));
+    // A call that was given up settles nothing and reads nothing.
+    let back = k
+        .gated(&record, &run, &tool, None, "", async { None })
+        .await;
+    assert!(matches!(back, Gated::Dropped));
+}
+
+#[tokio::test]
+async fn with_calls_closed_no_call_is_made_whoever_makes_it() {
+    // specs/117 US3 scenario 5: the closed line, each way, and nothing
+    // made.
+    let w = world(REG, |s| {
+        s.hold = Duration::ZERO;
+        s.calls = 1;
+    })
+    .await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    for run in [1, 2] {
+        let (err, out) = add(&s, Some(run), "the one call").await;
+        assert!(!err, "{out}");
+    }
+    let before = items(&w).await;
+    let (err, direct) = add(&s, Some(1), "one too many").await;
+    assert!(err && direct == PLAIN_CLOSED, "{direct}");
+    // No script starts once calls are closed, and a script's call that
+    // finds them closed is answered and not made.
+    let (err, out) = s
+        .execute(
+            &AgentId(A1.into()),
+            Some(RunId(2)),
+            &json!([call("probe", "add", json!({"text": "one too many"}))]).to_string(),
+            std::future::pending::<()>(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out == PLAIN_CLOSED, "{out}");
+    assert_eq!(items(&w).await, before, "a closed call was made");
+    let closed = |rows: Vec<(Option<String>, bool)>| {
+        rows.last()
+            .is_some_and(|r| r.0.as_deref() == Some("closed") && !r.1)
+    };
+    assert!(closed(record(&w, 1).await) && closed(record(&w, 2).await));
+}
+
 #[tokio::test]
 async fn the_third_time_a_call_brings_the_same_result_calls_close() {
     // FR-005, FR-009.

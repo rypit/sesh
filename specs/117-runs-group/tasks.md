@@ -148,13 +148,13 @@ gets the same label, the same record and the same lines.
 
 ### Tests for User Story 3
 
-- [ ] T029 [US3] Structure check first, in `crates/sesh-cli/tests/principles.rs`: `every_tool_result_passes_one_gate_call` (plan.md D13): `reserve(`, `settle(`, `gate_before(` and `gate_after(` only in `core/agents/observe.rs`; fails on its planted cases. It fails on the code as it is
-- [ ] T030 [US3] Tests first, per contracts/gate.md, in `core/agents/tests.rs` (and `core/runs/tests.rs` for the look): the same read that finds nothing, made directly, by a script's call and as a run's look, is labelled empty with the same `run_calls` row and the same line (US3 scenario 1, SC-004); a direct result longer than its room is labelled cut and a script's own call's is not (scenario 2); an outcome that tells the same thing twice reaches the agent once by a script's call as by a direct one (scenario 3); a refused call of the tool that takes long work carries its own words and no failed label each way (scenario 4); with calls closed each way answers the closed line and makes nothing (scenario 5); a budgeted script's calls take no place (scenario 6); a look's result is noted as read in its run. They fail where the copies differ
+- [x] T029 [US3] Structure check first, in `crates/sesh-cli/tests/principles.rs`: `every_tool_result_passes_one_gate_call` (plan.md D13): `reserve(`, `settle(`, `gate_before(` and `gate_after(` only in `core/agents/observe.rs`; fails on its planted cases. It fails on the code as it is
+- [x] T030 [US3] Tests first, per contracts/gate.md, in `core/agents/tests.rs` (and `core/runs/tests.rs` for the look): the same read that finds nothing, made directly, by a script's call and as a run's look, is labelled empty with the same `run_calls` row and the same line (US3 scenario 1, SC-004); a direct result longer than its room is labelled cut and a script's own call's is not (scenario 2); an outcome that tells the same thing twice reaches the agent once by a script's call as by a direct one (scenario 3); a refused call of the tool that takes long work carries its own words and no failed label each way (scenario 4); with calls closed each way answers the closed line and makes nothing (scenario 5); a budgeted script's calls take no place (scenario 6); a look's result is noted as read in its run. They fail where the copies differ
 
 ### Implementation for User Story 3
 
-- [ ] T031 [US3] `core/agents/observe.rs`: `Kernel::gated`, `Made`, `Gated`; `gate_before`, `gate_after` and `shut_line` private to the module; its existing tests untouched (FR-019)
-- [ ] T032 [US3] `core/agents/mcp.rs` (`direct`, `execute`; `failed` removed), `core/agents/call.rs` and `core/runs/scheduler.rs` (`look`) each make their call inside `gated` and write their answer from `Gated` (T029 and T030 pass; `core::agents` and `core::runs` green)
+- [x] T031 [US3] `core/agents/observe.rs`: `Kernel::gated`, `Made`, `Gated`; `gate_before`, `gate_after` and `shut_line` private to the module; its existing tests untouched (FR-019)
+- [x] T032 [US3] `core/agents/mcp.rs` (`direct`, `execute`; `failed` removed), `core/agents/call.rs` and `core/runs/scheduler.rs` (`look`) each make their call inside `gated` and write their answer from `Gated` (T029 and T030 pass; `core::agents` and `core::runs` green)
 
 **Checkpoint**: one gate.
 

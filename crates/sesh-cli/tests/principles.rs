@@ -900,6 +900,112 @@ fn an_agents_place_in_a_run_is_decided_in_one_place() {
     }
 }
 
+/// The gate's own steps (specs/117 FR-017; ADR 0111 d10): private to
+/// `core/agents/observe.rs`, where `Kernel::gated` alone calls them.
+const GATE_STEPS: &[&str] = &[
+    "fn reserve(",
+    "fn settle(",
+    "fn gate_before(",
+    "fn gate_after(",
+    "fn shut_line(",
+];
+
+/// What no other module may name: a call around the gate's one call.
+const GATE_ONLY: &[&str] = &[
+    "gate_before(",
+    "gate_after(",
+    "shut_line(",
+    "observe::reserve",
+    "observe::settle",
+];
+
+/// What is wrong with the gate: a step of it that another module could
+/// call, no one call, or a step named outside its module.
+fn gate_wrong(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        if file == "core/agents/observe.rs" {
+            for step in GATE_STEPS {
+                for line in code.lines().filter(|l| l.contains(step)) {
+                    if line.trim_start().starts_with("pub") {
+                        out.push(format!("{step} is not private to the gate"));
+                    }
+                }
+                if !code.contains(step) {
+                    out.push(format!("no {step} in the gate"));
+                }
+            }
+            if !code.contains("fn gated") {
+                out.push("no fn gated in the gate".to_string());
+            }
+            continue;
+        }
+        for what in GATE_ONLY {
+            if code.contains(what) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_tool_result_passes_one_gate_call() {
+    // specs/117 FR-017 to FR-019 (ADR 0111 d10; ADR 0089 d1): a call's
+    // place, its label and its lines are one call's, for every caller.
+    let gateway = sources("sesh-gateway");
+    let found = gate_wrong(&gateway);
+    assert!(found.is_empty(), "{found:#?}");
+
+    // It fails on each planted case.
+    let gate: String = GATE_STEPS
+        .iter()
+        .map(|s| format!("    async {s}) {{}}\n"))
+        .collect::<String>()
+        + "    pub(in crate::core) async fn gated() {}\n";
+    let planted = |gate: &str, other: &str| -> Sources {
+        vec![
+            ("core/agents/observe.rs".to_string(), gate.to_string()),
+            ("core/agents/mcp.rs".to_string(), other.to_string()),
+        ]
+    };
+    assert_eq!(gate_wrong(&planted(&gate, "")), Vec::<String>::new());
+    for step in GATE_STEPS {
+        let public = gate.replace(
+            &format!("    async {step}"),
+            &format!("    pub(in crate::core) async {step}"),
+        );
+        assert_eq!(
+            gate_wrong(&planted(&public, "")),
+            [format!("{step} is not private to the gate")],
+            "{step}"
+        );
+        let gone = gate.replace(&format!("    async {step}) {{}}\n"), "");
+        assert_eq!(
+            gate_wrong(&planted(&gone, "")),
+            [format!("no {step} in the gate")],
+            "{step}"
+        );
+    }
+    assert_eq!(
+        gate_wrong(&planted(&gate.replace("fn gated", "fn other"), "")),
+        ["no fn gated in the gate"]
+    );
+    for what in GATE_ONLY {
+        assert_eq!(
+            gate_wrong(&planted(&gate, &format!("    let x = k.{what} y);\n"))),
+            [format!("{what} in sesh-gateway/src/core/agents/mcp.rs")],
+            "{what}"
+        );
+        // A comment may name what the code may not.
+        assert_eq!(
+            gate_wrong(&planted(&gate, &format!("    // {what}\n"))),
+            Vec::<String>::new()
+        );
+    }
+}
+
 /// What the scheduler's second way to make a pass was made of, and its
 /// own note of which agent had a run: gone from `core/runs/scheduler.rs`
 /// (specs/117 FR-024; ADR 0111 d9).

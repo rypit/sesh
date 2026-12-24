@@ -492,7 +492,7 @@ impl Scheduler {
     /// on it holds and the record keeps what it brought. A call that
     /// asked the person leaves the run waiting, as any run's does.
     async fn look(&self, run: &Run, look: super::Look) {
-        use crate::core::agents::observe::{self, Back, Before};
+        use crate::core::agents::observe::{self, Made};
         let k = &self.kernel;
         if self
             .audit(run, Logged::Attempted, "run started")
@@ -509,39 +509,23 @@ impl Scheduler {
         let Some((feature, action)) = crate::core::agents::resolve(k.registry, &look.tool) else {
             return self.finish(run, End::Failed, None, "").await;
         };
+        // The gate's one call (specs/117 FR-017): the look takes its
+        // place, is labelled and is kept as any call of the agent's is.
+        // It has no reader but the record, so nothing is written from
+        // what the gate gives back; with calls closed it is not made.
         let tool = observe::Tool::of(k.registry, feature, action, &look.args);
-        if let Ok(Before::Go(place)) = k.gate_before(run, &tool).await {
-            let who = Kernel::agent_in(run.agent.clone(), run.id);
-            let limit = Duration::from_secs(k.settings.run_secs);
+        let written = look.args.to_string();
+        let who = Kernel::agent_in(run.agent.clone(), run.id);
+        let limit = Duration::from_secs(k.settings.run_secs);
+        let make = async {
             let done = tokio::time::timeout(limit, k.act(&who, feature, action, look.args)).await;
-            let back = match done {
-                Ok(Ok(o)) => Back {
-                    failed: false,
-                    asked: observe::asked(&o.result),
-                    line: false,
-                    cut: false,
-                    hold: true,
-                    result: o.result,
-                },
-                Ok(Err(refused)) => Back {
-                    failed: true,
-                    asked: false,
-                    line: false,
-                    cut: false,
-                    hold: false,
-                    result: serde_json::Value::String(refused.message),
-                },
-                Err(_) => Back {
-                    failed: true,
-                    asked: false,
-                    line: false,
-                    cut: false,
-                    hold: false,
-                    result: serde_json::Value::String("the call ran out of time".into()),
-                },
-            };
-            k.gate_after(&agent, run, &tool, place, back).await;
-        }
+            Some(match done {
+                Ok(Ok(o)) => Made::of(o),
+                Ok(Err(refused)) => Made::failed(refused.message),
+                Err(_) => Made::failed("the call ran out of time".into()),
+            })
+        };
+        let _ = k.gated(&agent, run, &tool, None, &written, make).await;
         // What it listed becomes its one ask (specs/100).
         k.close_list(run).await;
         let id = run.id;
