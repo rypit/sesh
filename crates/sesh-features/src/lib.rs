@@ -71,7 +71,6 @@ pub fn list_json() -> serde_json::Value {
         .iter()
         .chain(TESTS)
         .flat_map(|f| f.reaches.outside)
-        .filter(|o| matches!(o.hosts, sesh_gateway_core::declare::Hosts::At(_)))
         .map(|o| o.component)
         // And the authority of each grant, which is at one address too.
         .chain(

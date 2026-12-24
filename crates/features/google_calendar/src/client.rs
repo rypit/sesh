@@ -14,7 +14,7 @@
 
 use serde_json::{Map, Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside};
+use sesh_gateway_core::declare::Outside;
 use sesh_gateway_core::mcp_out::content;
 use sesh_gateway_core::text::{cut, strip_tags};
 
@@ -22,7 +22,7 @@ use sesh_gateway_core::text::{cut, strip_tags};
 /// elsewhere (a test stack's fake).
 pub const CALENDAR: Outside = Outside {
     component: "google-calendar",
-    hosts: Hosts::At("https://calendarmcp.googleapis.com"),
+    at: "https://calendarmcp.googleapis.com",
     reply_max: 2 << 20,
     secs: 30,
     gap_ms: 0,

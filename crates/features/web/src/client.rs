@@ -5,14 +5,14 @@
 
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside, Words};
+use sesh_gateway_core::declare::{Outside, Words};
 use sesh_gateway_core::outside::Req;
 
 /// SearXNG, on the gateway's `search` network unless the operator puts it
 /// elsewhere (a test stack's fakes).
 pub const SEARXNG: Outside = Outside {
     component: "searxng",
-    hosts: Hosts::At("http://searxng:8080"),
+    at: "http://searxng:8080",
     reply_max: 2 << 20,
     secs: 15,
     gap_ms: 0,

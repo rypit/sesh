@@ -7,17 +7,17 @@ use super::probe::PROBE;
 use super::world::{START, World, world, world_serving};
 use crate::cx::{Cx, Outcome, Refusal};
 use crate::declare::{
-    Action, Does, Feature, Hosts, Offers, Outside, Print, Purpose, Reaches, Surfaces, ToolIn, Words,
+    Action, Does, Feature, Offers, Outside, Print, Purpose, Reaches, Surfaces, ToolIn, Words,
 };
 use crate::input::NoArgs;
 use crate::kernel::Settings;
 use crate::outside::Req;
 
-/// `get`'s arguments.
+/// `ask`'s arguments: a service by its component's name.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Url {
-    url: String,
+struct Of {
+    component: String,
 }
 
 /// `call`'s arguments: a path and one query value.
@@ -69,11 +69,11 @@ static KIT: Feature = Feature {
                 run: crate::typed!(token),
             },
             Action {
-                id: "get",
-                about: Words::new("Gets an address."),
+                id: "ask",
+                about: Words::new("Asks a service by its name."),
                 does: Does::Read,
                 surfaces: BOTH,
-                run: crate::typed!(get),
+                run: crate::typed!(ask),
             },
             Action {
                 id: "call",
@@ -109,7 +109,7 @@ static KIT: Feature = Feature {
     reaches: Reaches {
         outside: &[Outside {
             component: "kit-service",
-            hosts: Hosts::At("http://kit-service:8080"),
+            at: "http://kit-service:8080",
             reply_max: 64,
             secs: 5,
             gap_ms: 0,
@@ -130,9 +130,12 @@ fn token<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Ref
     })
 }
 
-fn get<'a>(cx: &'a mut Cx<'_>, args: Url) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn ask<'a>(cx: &'a mut Cx<'_>, args: Of) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let r = cx.outside.get(&args.url, Req::default()).await?;
+        let r = cx
+            .outside
+            .call(&args.component, "/ok", &[], Req::default())
+            .await?;
         Ok(Outcome::result(json!({"status": r.status})))
     })
 }
@@ -378,57 +381,41 @@ async fn a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed() {
 }
 
 #[tokio::test]
-async fn only_declared_hosts_and_never_the_home_network_for_the_public_internet() {
-    // L-EGR-020 (the handle), L-SEC-003, L-EGR-002 (a feature's way out
-    // is its declaration)
+async fn only_a_declared_service_is_asked_and_only_under_its_address() {
+    // L-SEC-003, L-EGR-002 (a feature's way out is its declaration);
+    // specs/118 FR-004, FR-005, SC-001 (ADR 0112): a feature asks a
+    // service it declared, by its name; there is no asking by an address.
     let (url, svc) = service().await;
     let w = world(REG, at(&url)).await;
-    // `kit`'s service is at `url` only: any other host is refused unsent.
+    let ask = |component: &'static str| {
+        let who = w.agent("a1", 1);
+        let k = w.kernel.clone();
+        async move {
+            k.act(&who, "kit", "ask", json!({"component": component}))
+                .await
+        }
+    };
+    // `kit` declared `kit-service` only. Another feature's service at the
+    // same address, a name nobody declared and an address in a name's
+    // place are each refused, and the service hears nothing.
     for bad in [
+        "probe-service",
+        "nowhere",
         "http://localhost:9/x",
         "http://10.0.0.1/x",
         "file:///etc/passwd",
-        "nonsense",
     ] {
-        let e = w
-            .kernel
-            .act(&w.agent("a1", 1), "kit", "get", json!({"url": bad}))
-            .await
-            .unwrap_err();
+        let e = ask(bad).await.unwrap_err();
         assert_eq!(
             e.message, "That address is not one this feature may reach; nothing was sent.",
             "{bad}"
         );
     }
-    let o = w
-        .kernel
-        .act(
-            &w.agent("a1", 1),
-            "kit",
-            "get",
-            json!({"url": format!("{url}/ok")}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(o.result["status"], 200);
-    // The public internet: a name that is the home network is refused.
-    w.store.set("PROBE__TOKEN", "k");
-    let before = svc.seen.lock().unwrap().len();
-    let e = w
-        .kernel
-        .act(
-            &w.agent("a1", 1),
-            "probe",
-            "fetch",
-            json!({"path": "ok", "public": true}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(
-        e.message,
-        "That address is on a home or private network; nothing was sent."
-    );
-    assert_eq!(svc.seen.lock().unwrap().len(), before);
+    assert!(svc.seen.lock().unwrap().is_empty(), "nothing was sent");
+    // Its own is asked, under its address.
+    assert_eq!(ask("kit-service").await.unwrap().result["status"], 200);
+    assert_eq!(svc.seen.lock().unwrap().len(), 1);
+    assert_eq!(svc.seen.lock().unwrap()[0].0, "/ok");
 }
 
 #[tokio::test]

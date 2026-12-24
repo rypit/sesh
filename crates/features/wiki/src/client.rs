@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside, Words};
+use sesh_gateway_core::declare::{Outside, Words};
 use sesh_gateway_core::outside::Req;
 use sesh_gateway_core::text::{strip_tags, unescape};
 
@@ -15,7 +15,7 @@ use sesh_gateway_core::text::{strip_tags, unescape};
 /// puts it elsewhere (a test stack's fakes).
 pub const KIWIX: Outside = Outside {
     component: "kiwix",
-    hosts: Hosts::At("http://kiwix:8080"),
+    at: "http://kiwix:8080",
     reply_max: 2 << 20,
     secs: 15,
     gap_ms: 0,

@@ -12,8 +12,8 @@ use futures_util::future::BoxFuture;
 use serde_json::json;
 use sesh_gateway_core::cx::{Cx, Outcome, Refusal};
 use sesh_gateway_core::declare::{
-    Action, Credential, CredentialKind, Does, Feature, Hosts, Offers, Outside, Reaches, Surfaces,
-    ToolIn, Whose, Words,
+    Action, Credential, CredentialKind, Does, Feature, Offers, Outside, Reaches, Surfaces, ToolIn,
+    Whose, Words,
 };
 use sesh_gateway_core::input::NoArgs;
 use sesh_gateway_core::outside::Req;
@@ -21,7 +21,7 @@ use sesh_gateway_core::outside::Req;
 /// The test upstream: the stub, in a test stack.
 pub const UPSTREAM: Outside = Outside {
     component: "test-upstream",
-    hosts: Hosts::At("http://stub-llm:8000"),
+    at: "http://stub-llm:8000",
     reply_max: 4096,
     secs: 15,
     gap_ms: 0,

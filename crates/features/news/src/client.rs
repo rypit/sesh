@@ -16,7 +16,7 @@
 
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside, Words};
+use sesh_gateway_core::declare::{Outside, Words};
 use sesh_gateway_core::outside::{Method, Reply, Req};
 use sesh_gateway_core::seams::secrets::SecretValue;
 use sesh_gateway_core::text::{cut, strip_tags};
@@ -26,7 +26,7 @@ use sesh_gateway_core::text::{cut, strip_tags};
 /// limit is 20 s), so its time is longer.
 pub const MINIFLUX: Outside = Outside {
     component: "miniflux",
-    hosts: Hosts::At("http://miniflux:8080"),
+    at: "http://miniflux:8080",
     reply_max: 2 << 20,
     secs: 35,
     gap_ms: 0,

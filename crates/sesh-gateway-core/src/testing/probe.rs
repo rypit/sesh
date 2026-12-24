@@ -19,7 +19,7 @@
 //! - `forget` and `seen`: changes by an item's id, the `items` card's
 //!   buttons (`forget` can't be undone: the card asks twice).
 //! - `fetch`: a read that reaches its outside service with its key
-//!   credential (`fetch` with `public` tries a home-network address).
+//!   credential.
 //! - `login_at`: a read that needs a site's login, and asks for one.
 //! - `summarise`: a read on the model channel, its one purpose (`rogue`
 //!   tries one it doesn't declare; `write_first` writes a row first, which
@@ -43,10 +43,10 @@ use crate::declare::InStep;
 use crate::declare::Shows;
 use crate::declare::{
     Action, AfterCallFn, Ask, Background, BeforeTurn, Button, Call, CardDecl, Carry, Change,
-    Credential, CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts,
-    Housekeeping, Icon, Keeps, KeyField, Kind as IndexKind, Lifetime, Offers, Outside as Service,
-    Print, Prompt, Purpose, Reaches, Rights, Sample, Schema, SchemaStep, Setting, Surfaces, Texts,
-    ToolIn, Turn, TurnEnded, Whose, Words,
+    Credential, CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Housekeeping,
+    Icon, Keeps, KeyField, Kind as IndexKind, Lifetime, Offers, Outside as Service, Print, Prompt,
+    Purpose, Reaches, Rights, Sample, Schema, SchemaStep, Setting, Surfaces, Texts, ToolIn, Turn,
+    TurnEnded, Whose, Words,
 };
 use crate::index::{Options, Put};
 use crate::input::NoArgs;
@@ -461,26 +461,15 @@ pub static PROBE: Feature = Feature {
         ..Offers::NONE
     },
     reaches: Reaches {
-        outside: &[
-            Service {
-                component: "probe-service",
-                hosts: Hosts::At("http://probe-service:8080"),
-                reply_max: 4096,
-                secs: 5,
-                gap_ms: 0,
-                tools: &[],
-                services: &[],
-            },
-            Service {
-                component: "probe-web",
-                hosts: Hosts::Public,
-                reply_max: 4096,
-                secs: 5,
-                gap_ms: 0,
-                tools: &[],
-                services: &[],
-            },
-        ],
+        outside: &[Service {
+            component: "probe-service",
+            at: "http://probe-service:8080",
+            reply_max: 4096,
+            secs: 5,
+            gap_ms: 0,
+            tools: &[],
+            services: &[],
+        }],
         credentials: &[
             Credential {
                 name: "TOKEN",
@@ -659,8 +648,6 @@ pub struct ById {
 pub struct Fetch {
     #[schemars(length(min = 1, max = 100))]
     path: String,
-    #[serde(default)]
-    public: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1411,14 +1398,7 @@ fn fetch<'a>(cx: &'a mut Cx<'_>, args: Fetch) -> BoxFuture<'a, Result<Outcome, R
             bearer: Some(&token),
             ..Req::default()
         };
-        let r = if args.public {
-            // A name that is the home network, on the public internet.
-            cx.outside
-                .get(&format!("http://localhost{path}"), req)
-                .await?
-        } else {
-            cx.outside.call("probe-service", &path, &[], req).await?
-        };
+        let r = cx.outside.call("probe-service", &path, &[], req).await?;
         Ok(Outcome::result(
             json!({"status": r.status, "length": r.body.len()}),
         ))

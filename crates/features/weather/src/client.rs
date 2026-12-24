@@ -12,7 +12,7 @@ use super::Units;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside, Words};
+use sesh_gateway_core::declare::{Outside, Words};
 use sesh_gateway_core::outside::Req;
 use sesh_gateway_core::seams::geocode::{self, Place};
 
@@ -20,7 +20,7 @@ use sesh_gateway_core::seams::geocode::{self, Place};
 /// test stack's fakes).
 pub const OPEN_METEO: Outside = Outside {
     component: "open-meteo",
-    hosts: Hosts::At("https://api.open-meteo.com"),
+    at: "https://api.open-meteo.com",
     reply_max: 2 << 20,
     secs: 15,
     gap_ms: 0,

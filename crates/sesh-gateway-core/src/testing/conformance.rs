@@ -628,9 +628,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                     f.id, o.component
                 ));
             }
-            if let crate::declare::Hosts::At(a) = o.hosts
-                && crate::outside::address(a).is_none()
-            {
+            if crate::outside::address(o.at).is_none() {
                 problems.push(format!(
                     "{}: outside service {}'s address is not one",
                     f.id, o.component
@@ -1790,7 +1788,7 @@ mod tests {
             outside: &[
                 crate::declare::Outside {
                     component: "twice",
-                    hosts: crate::declare::Hosts::At("http://twice:8080"),
+                    at: "http://twice:8080",
                     reply_max: 1024,
                     secs: 5,
                     gap_ms: 0,
@@ -1800,7 +1798,7 @@ mod tests {
                 },
                 crate::declare::Outside {
                     component: "twice",
-                    hosts: crate::declare::Hosts::At("ftp://nowhere"),
+                    at: "ftp://nowhere",
                     reply_max: 0,
                     secs: 5,
                     gap_ms: 0,
@@ -1809,7 +1807,7 @@ mod tests {
                 },
                 crate::declare::Outside {
                     component: "nominatim",
-                    hosts: crate::declare::Hosts::At("http://elsewhere:8080"),
+                    at: "http://elsewhere:8080",
                     reply_max: 1024,
                     secs: 5,
                     gap_ms: 0,

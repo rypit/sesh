@@ -14,7 +14,7 @@ use crate::credentials::{client_key, store_key};
 use crate::cx::{Cx, Outcome, Refusal};
 use crate::declare::InStep;
 use crate::declare::{
-    Action, Ask, Authority, Change, Credential, CredentialKind, Does, Fault, Feature, Grant, Hosts,
+    Action, Ask, Authority, Change, Credential, CredentialKind, Does, Fault, Feature, Grant,
     Offers, Outside, Print, Reaches, Redirects, Setup, Surfaces, ToolIn, Whose, Words,
 };
 use crate::mcp_out::content;
@@ -60,7 +60,7 @@ pub const SETUP: Setup = Setup {
 
 pub const SERVICE: Outside = Outside {
     component: "linked-service",
-    hosts: Hosts::At("http://127.0.0.1:9"),
+    at: "http://127.0.0.1:9",
     reply_max: 64 * 1024,
     secs: 5,
     gap_ms: 0,

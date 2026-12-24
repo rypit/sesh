@@ -17,7 +17,7 @@ pub mod runtime;
 pub mod secrets;
 pub mod webui;
 
-use crate::declare::{Hosts, Outside};
+use crate::declare::Outside;
 
 /// The outside services the core reaches for several features (ADR
 /// 0051): a feature that uses one declares this very `Outside`, so the
@@ -29,10 +29,5 @@ pub const SHARED: &[Outside] = &[geocode::NOMINATIM, google_drive::DRIVE];
 /// as the core declares it.
 pub fn shared(o: &Outside) -> Option<bool> {
     let core = SHARED.iter().find(|s| s.component == o.component)?;
-    let same_hosts = match (core.hosts, o.hosts) {
-        (Hosts::At(a), Hosts::At(b)) => a == b,
-        (Hosts::Public, Hosts::Public) => true,
-        _ => false,
-    };
-    Some(same_hosts && core.reply_max == o.reply_max && core.secs == o.secs)
+    Some(core.at == o.at && core.reply_max == o.reply_max && core.secs == o.secs)
 }

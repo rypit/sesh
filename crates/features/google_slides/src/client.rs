@@ -15,7 +15,7 @@
 
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside};
+use sesh_gateway_core::declare::Outside;
 use sesh_gateway_core::mcp_out::content;
 use sesh_gateway_core::seams::google_drive;
 use sesh_gateway_core::text::{cut, strip_tags};
@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 /// elsewhere (a test stack's fake).
 pub const SLIDES: Outside = Outside {
     component: "google-slides",
-    hosts: Hosts::At("https://slidesmcp.googleapis.com"),
+    at: "https://slidesmcp.googleapis.com",
     reply_max: 4 << 20,
     secs: 30,
     gap_ms: 0,

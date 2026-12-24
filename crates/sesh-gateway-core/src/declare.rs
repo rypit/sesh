@@ -313,8 +313,7 @@ pub fn check_settings(
 
 /// The operator's addresses for outside services (`[outside]`, by
 /// component), checked against the registry's declarations: each names a
-/// service some feature declares at one address (`Hosts::At`), and each is
-/// an address: `http` or `https`, a host, an optional port and path, and
+/// service some feature declares, and each is an address: `http` or `https`, a host, an optional port and path, and
 /// no login, query or fragment.
 pub fn check_addresses(
     registry: &[&Feature],
@@ -324,7 +323,7 @@ pub fn check_addresses(
         let declared = registry
             .iter()
             .flat_map(|f| f.reaches.outside)
-            .any(|o| o.component == component.as_str() && matches!(o.hosts, Hosts::At(_)))
+            .any(|o| o.component == component.as_str())
             // Or an authority some feature's grant is at.
             || registry
                 .iter()
@@ -859,12 +858,20 @@ pub struct SchemaStep {
 }
 
 /// An outside service a feature reaches, through the one module that is
-/// its seam (constitution VIII): `"miniflux"`. The handle reaches only
-/// its hosts, and reads its replies under `reply_max`.
+/// its seam (constitution VIII): `"miniflux"`. It is one component at
+/// one address, the only kind there is (ADR 0112): the handle reaches
+/// only that address, and reads its replies under `reply_max`.
 #[derive(Clone, Copy, Debug)]
 pub struct Outside {
     pub component: &'static str,
-    pub hosts: Hosts,
+    /// Its address (`"http://service:8080"`): this one by default, or the
+    /// one the operator's settings give its component (`[outside]
+    /// <component> = "http://…"`, checked at start by
+    /// [`check_addresses`]). The handle reaches that address's scheme,
+    /// host and port and nothing else, by path (`cx.outside.call`). The
+    /// operator chose it, so no address rule applies: a test stack's
+    /// fakes are on its own network.
+    pub at: &'static str,
     /// The most of one reply read; a larger one is refused, never cut.
     pub reply_max: usize,
     /// A request's whole time.
@@ -883,22 +890,6 @@ pub struct Outside {
     /// offers the authority's page that turns them on (specs/096
     /// FR-002). Empty: nothing.
     pub services: &'static [&'static str],
-}
-
-/// Which hosts an outside service is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hosts {
-    /// An adopted service at one address (`"http://service:8080"`): this
-    /// one by default, or the one the operator's settings give its
-    /// component (`[outside] <component> = "http://…"`, checked at start by
-    /// [`check_addresses`]). The handle reaches that address's scheme,
-    /// host and port and nothing else, by path (`cx.outside.call`). The
-    /// operator chose it, so no address rule applies: a test stack's
-    /// fakes are on its own network.
-    At(&'static str),
-    /// Any host on the public internet: every address it resolves to
-    /// must be public (`outside::public`); none on the home network.
-    Public,
 }
 
 /// A credential a feature declares.

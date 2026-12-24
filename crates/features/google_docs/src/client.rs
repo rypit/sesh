@@ -16,7 +16,7 @@
 
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{Cx, Refusal};
-use sesh_gateway_core::declare::{Hosts, Outside};
+use sesh_gateway_core::declare::Outside;
 use sesh_gateway_core::mcp_out::content;
 use sesh_gateway_core::seams::google_drive;
 use sesh_gateway_core::text::{cut, strip_tags};
@@ -31,7 +31,7 @@ pub const DRIVE: Outside = Outside {
 /// Google's hosted MCP server for Docs.
 pub const DOCS: Outside = Outside {
     component: "google-docs",
-    hosts: Hosts::At("https://docsmcp.googleapis.com"),
+    at: "https://docsmcp.googleapis.com",
     reply_max: 2 << 20,
     secs: 30,
     gap_ms: 0,
