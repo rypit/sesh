@@ -94,8 +94,20 @@
 
 - [x] CHK061 Is it stated that a schedule with several calendar lines is still one schedule, with what happens to a time two lines name, how many lines it may have, and how its shortest interval and its being a one-off are judged? [Completeness, Spec FR-022, FR-023, Clarifications]
 
+- [x] CHK062 Is a skill defined by what its file holds, who may make one and from what? [Completeness, Spec FR-046, FR-047]
+- [x] CHK063 Is it stated that a skill's file is checked as a new plan at every use, with the outcome for a file that is not one? [Clarity, Spec FR-048, US6 scenario 7]
+- [x] CHK064 Is every way a skill can change listed with who may and whether it asks, and is a background run excluded in words? [Coverage, Spec FR-049 to FR-051]
+- [x] CHK065 Is the one place a skill runs without an ask (a schedule) bounded by what the person approved, with what happens otherwise? [Consistency, Spec FR-053, US6 scenario 9]
+- [x] CHK066 Is what stays out with files (the files themselves, the rules for a sensitive one) stated with the owner's words, apart from what comes in with skills? [Scope, Spec Clarifications, Assumptions]
+- [ ] CHK067 Is "skill" settled as the word for a saved plan, where the same word names other things in this project? [Ambiguity, Spec Clarifications]
+
 ## Notes
 
+- CHK062 to CHK067 were added and reviewed after the owner's answer
+  on files and skills ("Skills should come in, files are different
+  than what we have been working on", 2026-12-24). CHK067 is open:
+  the word is specs/108's and the one the owner used; "recipe" was
+  his pick on 2026-12-17, and the spec says so but does not ask.
 - CHK061 was added and reviewed after the owner's answer on User
   Story 3 ("Several lines", 2026-12-24).
 - Revision of 2026-12-24: CHK001 to CHK045 were reviewed again
@@ -111,12 +123,12 @@
 - CHK044, after the revision: still no, and less rides on it. SC-002
   is now a measurement set beside main's with no bar to pass (the
   owner, 2026-12-22); the figure on a real model is his to run
-  (tasks.md T068).
+  (tasks.md T078).
 - CHK038: by hand. The card tests assert the buttons exist and each
   card fits one phone screen; nothing counts taps or seconds.
 - CHK044: no. The stub proves the benchmark runs on files; whether
   recall is as good as today's is a number from a real model, which is
-  the owner's to run on his Mac (tasks.md T068; T066 before the
+  the owner's to run on his Mac (tasks.md T078; T076 before the
   tasks were renumbered).
 - `/speckit-implement` reads this checklist's state and does not
   change its markers.

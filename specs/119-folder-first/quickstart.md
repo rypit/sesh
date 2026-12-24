@@ -24,6 +24,10 @@ kit gives each test a temporary folders root.
    - a schedule is a file with a calendar line; the card shows its
      next three times; it runs only at the approved version; the four
      outcomes; the log ([contracts/schedule.md](contracts/schedule.md)).
+   **Skills.** `cargo test -p sesh-feature-job`
+   - a saved plan is a file; it is checked at each use; an agent's
+     change asks with the difference; a schedule begins it only at an
+     approved version ([contracts/skills.md](contracts/skills.md)).
 4. **Every feature.** `cargo test -p sesh-features`
    - the conformance walk passes untouched; every card fits one phone;
      the whole tool list fits a turn; no two places overlap.

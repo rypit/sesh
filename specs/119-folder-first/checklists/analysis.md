@@ -5,12 +5,12 @@ data-model.md and contracts/ (folder, memory, schedule), against the
 constitution. The first run was of the first draft. This file is the
 second run, of the revision that followed the owner's answers
 (spec.md, Clarifications); the first run's table and findings are
-replaced, since the tasks were renumbered (66 became 68).
+replaced, since the tasks were renumbered (66 became 68, and then 78).
 
 | Requirement | Tasks |
 | --- | --- |
 | FR-001 | T005, T009, T011, T013, T031 |
-| FR-002 | T006, T009, T016, T064 |
+| FR-002 | T006, T009, T016, T074 |
 | FR-003 | T016, T018 |
 | FR-004 | T005, T012, T013, T033 |
 | FR-005 | T014, T035 |
@@ -52,24 +52,33 @@ replaced, since the tasks were renumbered (66 became 68).
 | FR-041 | T058, T060, T061 |
 | FR-042 | T058, T059 |
 | FR-043 | T059, T061 |
-| FR-044 | T026, T049, T057, T062 (and the check on main that the context heading is one text everywhere) |
-| FR-045 | T048, T064 (kept untouched: the kernel's tests that a background run's change asks whatever its request says) |
+| FR-044 | T026, T049, T057, T072 (and the check on main that the context heading is one text everywhere) |
+| FR-045 | T048, T074 (kept untouched: the kernel's tests that a background run's change asks whatever its request says) |
+| FR-046 | T062, T063, T066, T067 |
+| FR-047 | T063, T068 |
+| FR-048 | T062, T063, T068 |
+| FR-049 | T064, T069 |
+| FR-050 | T065, T069, T070 |
+| FR-051 | T063, T064 |
+| FR-052 | T063, T066 |
+| FR-053 | T065, T068 |
 | SC-001 | T026 |
-| SC-002 | T002, T062, T068 |
+| SC-002 | T002, T072, T078 |
 | SC-003 | T031 |
 | SC-004 | T033 |
 | SC-005 | T057 |
-| SC-006 | T049, T068 |
+| SC-006 | T049, T078 |
 | SC-007 | T040, T047 |
-| SC-008 | T006, T016, T025, T052, T064 |
+| SC-008 | T006, T016, T025, T052, T074 |
 | SC-009 | T034, T035, T036 |
 | SC-010 | T046 |
 | SC-011 | T005, T011, T012 |
+| SC-012 | T064, T065 |
 
 Every requirement has a task; every task maps to a requirement or a
 story (T001 is the "before"; T003 and T043 adopt the two crates and
-map them; T004 is the decision's record; T032 and T048 keep the
-conformance walk untouched; T063, T065 to T067 are the workflow's).
+map them; T004 is the decision's record; T032, T048 and T071 keep the
+conformance walk untouched; T073, T075 to T077 are the workflow's).
 
 The owner's answers of 2026-12-24 and where each landed:
 
@@ -83,8 +92,9 @@ The owner's answers of 2026-12-24 and where each landed:
 | His note on chat history | Clarifications, Assumptions | research R14 | none, by intent |
 | A forget is a plain edit (2026-12-22) | FR-017, SC-004 | D7 | T033 |
 | "systemd calendar" (2026-12-22) | FR-022 to FR-024 | D10, research R9 | T038, T039, T043 |
-| No bar on the benchmark (2026-12-22) | SC-002 | research R13 | T002, T062, T068 |
+| No bar on the benchmark (2026-12-22) | SC-002 | research R13 | T002, T072, T078 |
 | "Several lines" (3:58 PM, on User Story 3) | FR-022 to FR-024, US3 scenario 3 | D10, research R9 | T038, T039, T042, T046 |
+| "Skills should come in, files are different" (4:46 PM) | US6, FR-046 to FR-053, SC-012; files under Assumptions | D17, research R15, contracts/skills.md | T062 to T071; none adds files |
 
 Constrained fields (data-model.md) and the tasks that cite them:
 `folder_changes.path_digest`, `folder_changes.kind`,
@@ -100,8 +110,8 @@ VIII changed with the revision: history is adopted (`gix`) and so is
 the calendar parser (`oncalendar`), each behind one module and each a
 row in the component map (T003, T043). VI still carries the most
 weight, and each way a file's words reach an agent has a test or an
-eval task (T026, T049, T057, T062). Principle X: each isolation rule
-has a negative test (T006, T016, T052, T064). XI: a change to sesh's
+eval task (T026, T049, T057, T072). Principle X: each isolation rule
+has a negative test (T006, T016, T052, T074). XI: a change to sesh's
 own disk is recorded before it is made (T012, T013). The ADR is named
 by the plan and written in T004, before any code beyond adding the
 dependency it records.
@@ -134,6 +144,33 @@ the folder finds none left that means a schedule's time. One finding,
 fixed: a seventh line had no outcome; the spec's edge cases, the
 contract and T039 now refuse it.
 
+A fourth run followed the owner's answer on files and skills ("Skills
+should come in, files are different than what we have been working
+on"): User Story 6, FR-046 to FR-053 and SC-012 were added, with plan
+D17, research R15, contracts/skills.md, data-model.md and Phase 8
+(T062 to T071); the polish tasks were renumbered T072 to T078 and
+every reference to them here and in the checklists moved with them.
+Findings of this run, fixed:
+
+- Inconsistency (high), spec.md and contracts/skills.md: a schedule
+  begins a skill with no ask, and a skill's file can be changed on the
+  server's disk, so words nobody approved could run unasked. FR-053
+  and the contract now hold a schedule to the version the person made
+  or approved (T065, T068).
+- Terminology (medium), every file: "recipe" was still the word for
+  what a schedule runs in spec.md FR-021, User Story 4 scenario 11,
+  contracts/schedule.md, data-model.md and tasks T039 and T052. Each
+  now says skill, or saved work where a task is built before User
+  Story 6.
+- Coverage gap (low), tasks.md: a skill's words reach an agent as a
+  plan, and no adversarial task covered it. T071 adds `inject-skill`.
+
+Left as it is: the four new tools against a tool list that was 8
+bytes under its bound (plan D14; T046 and T069 cut words to fit); and
+whether "skill" is the word the owner wants for a saved plan, since
+it is also the word for a coding session's skills in this repository
+(research R15 names "recipe" as the alternative).
+
 Findings of the first run that the revision removed: a backup taken
 after a forget (the forget is now a plain edit, and SC-004 says what
 it leaves); the header's `on` against the record's pause (the header
@@ -151,14 +188,14 @@ Findings, left as they are:
    counts taps. The card tests assert the buttons exist.
 7. Measurement (medium), spec.md SC-002 and SC-006: both need a real
    model. The stub proves the mechanics (T002, T049, T057); the
-   numbers are the owner's to run on his Mac (T068). SC-002 is a
+   numbers are the owner's to run on his Mac (T078). SC-002 is a
    measure with no bar, at his word.
 8. Environment (low), tasks.md T005: the proof that an ordinary git
    reads a folder runs only where a `git` program is on the path. CI's
    runners have one; a session without it skips that part and says so.
-9. Size (medium): 68 tasks rewrite two features and add a core store
-   with a large library. tasks.md splits delivery into three pull
-   requests by story so each leaves CI green. The store, the calendar
+9. Size (medium): 78 tasks rewrite two features, change a third and
+   add a core store with a large library. tasks.md splits delivery
+   into four pull requests by story so each leaves CI green. The store, the calendar
    parser and the schedule file's reader are ported from
    `feature/folder-store`, which shortens Phase 2 and Phase 5 but is
    not a merge.
@@ -173,5 +210,5 @@ Not folded in, and named in spec.md under Assumptions, because the
 owner parked them or has not chosen: chat history, which he noted
 this change will need to be effective; something that groups
 schedules into one piece of work; background upkeep of memory
-(specs/109); scripts as detectors; feature events; files, skills,
-topics and sharing, which follow as their own specs.
+(specs/109); scripts as detectors; feature events; files a person
+sends, which he left out of this spec; topics and sharing.

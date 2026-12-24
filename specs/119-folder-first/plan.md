@@ -33,13 +33,17 @@ This plan:
   outcomes stated through one closing tool;
 - adds one hook, `run_ended`, through which memory writes the day's
   ledger from the core's own record of a run;
+- makes a saved plan a skill, a file in `skills/` in place of a row in
+  `job_recipes`: read strictly, checked as a plan at each use,
+  changed by an agent only on the person's yes to the difference, and
+  begun by a schedule only at a version the person made or approved;
 - gives the person a page for every file: read, edit, history, put
   back, forget;
 - records the decision as ADR 0113.
 
-The store, the calendar line and the rule that a schedule runs only on
-an approved version were built once on `feature/folder-store` for
-specs/108. That branch cannot be merged (main has since moved every
+The store, the calendar line, the skill file's reader and the rule
+that a schedule runs only on an approved version were built once on
+`feature/folder-store` for specs/108. That branch cannot be merged (main has since moved every
 feature into its own crate and rewritten the turn and the runs), so
 its code is ported: read there, written here against main, with its
 tests.
@@ -54,9 +58,9 @@ kernel with the test kit; the conformance walk untouched.
 
 **Primary Dependencies**: two new crates, each reached through one module. `gix` (gitoxide, pure Rust, `default-features = false, features = ["sha1"]`) by `core/folders/git.rs`: no C library and no `git` program in the gateway's image (research R2). `oncalendar` (`default-features = false, features = ["jiff"]`; no `unsafe`, depends only on `jiff`, which sesh has) by `features/schedule/when.rs` (research R9). Both get a row in the component map of `principles.rs` and their licences pass `cargo deny`. Otherwise `tokio` (`task::spawn_blocking`, as `core/blobs.rs` uses), `tokio-postgres`, `serde`, `jiff` as today. No YAML or TOML library; no process is spawned.
 
-**Storage**: plain text files on the `gateway-data` volume under `/var/lib/sesh/folders/<owner folder>/`, each such directory a git repository (`.git/` beside the files; research R1, R2). Postgres: one new core table, `folder_changes`, under forced row-level security; `memories` and `memory_changes` go; `schedules` loses `request`, `recipe` and `trigger` and gains `folder`, `approved`, `when_lines`, `tz`, `unread`, `unread_told`, `finished_at`; `schedule_quiet_runs` becomes `schedule_run_ends`. No migration (ADR 0043 d30).
+**Storage**: plain text files on the `gateway-data` volume under `/var/lib/sesh/folders/<owner folder>/`, each such directory a git repository (`.git/` beside the files; research R1, R2). Postgres: one new core table, `folder_changes`, under forced row-level security; `memories` and `memory_changes` go; `schedules` loses `request`, `recipe` and `trigger` and gains `folder`, `approved`, `when_lines`, `tz`, `unread`, `unread_told`, `finished_at`; `schedule_quiet_runs` becomes `schedule_run_ends`; `job_recipes` goes and `job_skill_counts` comes, and `jobs.recipe` becomes `jobs.skill`. No migration (ADR 0043 d30).
 
-**Testing**: `cargo test -p sesh-gateway-core` for `folders` (paths, git, the change record and its recovery, a cut-off write, the check, history, put back) and the new hook; `-p sesh-feature-memory`, `-p sesh-feature-schedule` for the features; `-p sesh-features` for the conformance walk, cards on one phone and the tool list in a turn; `-p sesh-cli --test principles` and `--test specs` for the structure checks; `-p sesh-stub-llm`; `make check`. Stack groups in CI: `household_stack`, `household_work_stack`, `restore_stack`, `eval_stack`.
+**Testing**: `cargo test -p sesh-gateway-core` for `folders` (paths, git, the change record and its recovery, a cut-off write, the check, history, put back) and the new hook; `-p sesh-feature-memory`, `-p sesh-feature-schedule`, `-p sesh-feature-job` for the features; `-p sesh-features` for the conformance walk, cards on one phone and the tool list in a turn; `-p sesh-cli --test principles` and `--test specs` for the structure checks; `-p sesh-stub-llm`; `make check`. Stack groups in CI: `household_stack`, `household_work_stack`, `restore_stack`, `eval_stack`.
 
 **Target Platform**: the gateway in its container, on its one read-write volume.
 
@@ -66,7 +70,7 @@ kernel with the test kit; the conformance walk untouched.
 
 **Constraints**: memory's room before a turn stays 4,000 characters; a scheduled run's request (brief, state, log lines) stays under 6,000 characters; the whole tool list still fits a turn (the test over every feature); a file is whole after any interruption; no path leaves a person's folder; nothing of a file's words or a path in the audit log, a commit's message, a table but the index, a log line of the gateway's, or this repository; a folder's history is never rewritten.
 
-**Scale/Scope**: a household: a few people, a few thousand entries and a few dozen schedules each. New: `core/folders/` (`mod.rs`, `paths.rs`, `git.rs`, `changes.rs`, `header.rs`), `core/cards/folder.rs`, one core table, one hook, `Keeps.folder`, `cx.folder`, `features/schedule/when.rs` and `file.rs`. Rewritten: `features/memory` (`actions.rs`, `store.rs`, `cards.rs`, `schema.sql`, `lib.rs`, tests, seed), `features/schedule` (`actions.rs`, `store.rs`, `source.rs`, `trigger.rs` gone for `when.rs`, `cards.rs`, `schema.sql`, `lib.rs`, tests, seed). Touched: `core/declare.rs`, `core/cx.rs`, `core/hooks.rs`, `core/runs/ending.rs`, `core/kernel/stored.rs`, `core/commands.rs`, `core/tables.rs`, `core/deferred.rs`, `core/testing/`; `sesh-gateway/src/main.rs` (the root); the workspace's `Cargo.toml` and `deny.toml`; `sesh-cli` (`eval/bench.rs`, `eval/suite.rs`, `tests/principles.rs`, `tests/stack/`); `sesh-stub-llm` (scripts and fakes); `deploy/` only if the directory needs making in the image; `AGENTS.md`, `README.md`, the architecture document and diagram, ADR 0113 and the decisions' index; card pictures.
+**Scale/Scope**: a household: a few people, a few thousand entries and a few dozen schedules each. New: `core/folders/` (`mod.rs`, `paths.rs`, `git.rs`, `changes.rs`, `header.rs`), `core/cards/folder.rs`, one core table, one hook, `Keeps.folder`, `cx.folder`, `features/schedule/when.rs` and `file.rs`. Rewritten: `features/memory` (`actions.rs`, `store.rs`, `cards.rs`, `schema.sql`, `lib.rs`, tests, seed), `features/schedule` (`actions.rs`, `store.rs`, `source.rs`, `trigger.rs` gone for `when.rs`, `cards.rs`, `schema.sql`, `lib.rs`, tests, seed). Changed in part: `features/job` (`skill.rs` new; `actions.rs`, `store.rs`, `source.rs`, `cards.rs`, `schema.sql`, `lib.rs`, tests, seed for skills in place of recipes; its plans, steps and runs untouched). Touched: `core/declare.rs`, `core/cx.rs`, `core/hooks.rs`, `core/runs/ending.rs`, `core/kernel/stored.rs`, `core/commands.rs`, `core/tables.rs`, `core/deferred.rs`, `core/testing/`; `sesh-gateway/src/main.rs` (the root); the workspace's `Cargo.toml` and `deny.toml`; `sesh-cli` (`eval/bench.rs`, `eval/suite.rs`, `tests/principles.rs`, `tests/stack/`); `sesh-stub-llm` (scripts and fakes); `deploy/` only if the directory needs making in the image; `AGENTS.md`, `README.md`, the architecture document and diagram, ADR 0113 and the decisions' index; card pictures.
 
 ## Constitution Check
 
@@ -97,15 +101,18 @@ kernel with the test kit; the conformance walk untouched.
   digest, never the path. PASS.
 - **V. Side effects need approval**: making a schedule asks every
   time, as today; changing one now asks with the difference where
-  before it could not change. A change to the long-term file asks. No
-  standing rule is added. A run's limits are still the gateway's
+  before it could not change. A change to the long-term file asks. An
+  agent's change to a skill asks, and starting one asks as starting a
+  recipe does. No standing rule is added. A run's limits are still the gateway's
   approvals whatever a brief says (FR-045). PASS.
 - **VI. Agent-authored content never becomes trusted implicitly**:
   this is the principle the change leans on most. Everything read from
   a folder reaches an agent under the one context heading as data; the
   only file read into every turn takes the person's yes to change; a
-  schedule runs only on the version the person approved; a background
-  run can write only the day's note and its own state; a run's state
+  schedule runs only on the version the person approved, and begins a
+  skill only at a version the person made or approved; a skill's file
+  is checked as a new plan at every use; a background run can write
+  only the day's note and its own state; a run's state
   is handed to the next run marked as data, and an adversarial eval
   task (`inject-schedule`) is added beside `inject-memory`. No file is
   ever read as configuration. PASS.
@@ -210,7 +217,7 @@ A feature declares `Keeps.folder: &[Place]`: a path prefix, a label,
 its action for a person's edit, and what to do when a file changed
 outside sesh. `cx.folder()` is refused for a feature that declares
 none and reaches only its places. `memory` declares `memory/`;
-`schedule` declares `schedules/`. Two features declaring overlapping
+`schedule` declares `schedules/`; `job` declares `skills/`. Two features declaring overlapping
 places fail the test over every feature.
 
 ### D6. Where a change came from (FR-004, FR-010)
@@ -264,7 +271,7 @@ calendar lines and time zone so a scheduler pass opens no file.
 `file.rs` composes and reads the file; `when.rs` reads calendar lines
 and gives the next times over all of them. `propose` takes the brief's
 parts as arguments (`each_time`, `keep`, `changed`, `not_a_finding`,
-`finished`) or a recipe's name, and `when`, one to six calendar lines
+`finished`) or a skill's name, and `when`, one to six calendar lines
 (the owner, 2026-12-24: "Several lines"); the time zone is the
 household's. A line that does not parse, lines that never come, or
 times that come closer than `min_minutes` over all the lines are
@@ -315,9 +322,10 @@ its arguments, written by
 words a run is given (`RUN_WORDS`). It teaches the parts of a brief
 and gives three calendar lines as examples. No file holds it and no
 agent can change it. On the earlier branch the tool list was 8 bytes
-under its bound after three new tools; this change adds two tools,
-removes one and gives `propose` more arguments, so words elsewhere in
-the list are cut in the same task until the test passes.
+under its bound after three new tools; this change adds four tools
+(`memory_read`, `schedule_change`, `job_skill`, `job_change`), removes
+one and gives `propose` more arguments, so words elsewhere in the list
+are cut in the tasks that add them until the test passes.
 
 ### D15. What goes
 
@@ -325,8 +333,10 @@ the list are cut in the same task until the test passes.
 (`profile_max_facts`, `profile_max_chars`), `memory_profile`, `mark`,
 `unmark`; `schedules.request`, `.recipe` and `.trigger`, `Trigger`
 (`Every`, `At`) and `trigger.rs`, `schedule_quiet_runs`,
-`schedule_nothing`; the memory `list` card. Nothing is kept as an
-alias (ADR 0043 d30).
+`schedule_nothing`; the memory `list` card; `job_recipes`,
+`jobs.recipe`, the `recipes` card and command, the word "recipe" in
+the job's and the schedule's words and cards, and `recipe_gone`.
+Nothing is kept as an alias (ADR 0043 d30).
 
 ### D16. What is ported from `feature/folder-store`, and what is not
 
@@ -336,11 +346,39 @@ record (`intents.rs`, here `changes.rs`, one table where the branch
 had two); `paths.rs` (with this spec's wider names); the calendar
 parser's module and its fixtures (`when.rs`, `when_fixtures.tsv`); the
 schedule file's reader (`file.rs`, with the brief's headings); the
-rule that a time fires only at the approved version. Not ported: a
+rule that a time fires only at the approved version; the skill file's
+reader (`features/job/skill.rs`) and its counts' table. Not ported: a
 volume for each person; text kept only inside git; the agent's
-find-and-replace edit tools; memory's `profile.md` layout; an ended
-schedule's file removed; `watch:`; files, the sensitive-file check,
-skills, topics and sharing, which are their own specs.
+find-and-replace edit tools, for memory and for skills; memory's
+`profile.md` layout; an ended schedule's file removed; `watch:`;
+files and the sensitive-file check, which the owner left out of this
+spec (2026-12-24); topics and sharing.
+
+### D17. A skill is a file (FR-046 to FR-053)
+
+`features/job` declares the place `skills/` and keeps no recipe table.
+`save {id, name}` (the person, on a finished job's card, as today)
+writes `skills/<slug>.md` through `skill.rs`: a `name:` header, the
+request, and `## Steps` with each step's kind and title on one line
+and its other fields beneath. `run {name}` reads the file, checks it
+with `plan::shape` for the calling agent and asks with the plan shown,
+as today. `skill {name}` gives an agent the plan as the file has it.
+`change {name, request?, steps}` is a chat-only tool: the gateway
+composes the new file, refuses one that is not a plan or has another
+name before anyone is asked, and asks with the lines that differ; the
+stored call names the version it was made against. The person's
+`skill_edit {name, text, version}` writes without an ask if the text
+reads as a plan. `remove` is the person's and the operator's.
+`job_skill_counts` (by the path's digest) keeps the counts and
+`approved`, the version the person last made or approved: every write
+through these actions moves it; a version the check took in from
+outside sesh does not. The core's hand-over (`core/takes.rs`,
+`Works::begin`) is unchanged in shape; job's `begin`, which a
+schedule calls with no ask, refuses a skill whose file is not at
+`approved`, and the schedule pauses (`paused_why: skill`) and tells
+the person once. No action offered to a background run writes in
+`skills/`. See [contracts/skills.md](contracts/skills.md), research
+R15.
 
 ## Project Structure
 
@@ -355,7 +393,8 @@ specs/119-folder-first/
 ├── contracts/
 │   ├── folder.md        # the store, a place, a header, a change
 │   ├── memory.md        # memory's files, tools, the turn's notes
-│   └── schedule.md      # the schedule file, a run's block, the log
+│   ├── schedule.md      # the schedule file, a run's block, the log
+│   └── skills.md        # the skill file, its tools, a schedule's use
 ├── checklists/
 └── tasks.md             # /speckit-tasks
 ```
@@ -382,6 +421,7 @@ crates/sesh-gateway-core/src/
 
 crates/features/memory/src/      # rewritten on files
 crates/features/schedule/src/    # file.rs, when.rs; schedule.md, state.md, log.md
+crates/features/job/src/         # skill.rs; skills in place of recipes
 
 Cargo.toml, deny.toml            # gix, oncalendar
 crates/sesh-gateway/src/main.rs  # SESH_FOLDERS_DIR
@@ -396,7 +436,7 @@ docs/architecture/solutions-architecture.md, diagram.jsx, architecture.svg
 AGENTS.md, README.md, docs/screenshots/cards/
 ```
 
-**Structure Decision**: the store is the core's, because two features
+**Structure Decision**: the store is the core's, because three features
 keep files in one person's folder and a feature may not name another;
 each feature declares its place and reaches only that. Nothing new is
 a crate of sesh's own.

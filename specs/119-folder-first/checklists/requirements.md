@@ -76,3 +76,7 @@
   history an ordinary git reads, a line in a file they can open), and
   the spec still names no module, table, type, function, crate or
   test file.
+- Second revision of 2026-12-24: User Story 6 (skills) was added at
+  the owner's word and files left out at his word; all items were
+  checked again and none changed state. The folder's names now
+  include `skills/<name>.md`.

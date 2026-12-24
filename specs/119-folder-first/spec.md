@@ -48,7 +48,9 @@ asked to do on a schedule. The folders are directories on the gateway's
 one volume, and each is its own git repository, so every change is a
 commit. Memory is files in it. A schedule is a file
 in it, a time and a brief, with a state file its runs read first and
-update after and a log of every run. The person can read every file,
+update after and a log of every run. A plan the person saved to use
+again, today's recipe, is a file in it too, a skill. The person can
+read every file,
 correct it, see how it changed and take a change back. What Muse leaves
 to an instruction in a brief (which file a run may write, where a fact
 came from, what happens after two failed checks), sesh's gateway
@@ -97,7 +99,9 @@ words, and the fourth's rule for a run, and has overturned none.
   the folder in this spec? → A: No. The research studied memory and
   scheduled work, and this spec holds those. The others stay where
   they are on main; whether they move is the owner's to choose from
-  the comparison with specs/108 (FR-045, Assumptions).
+  the comparison with specs/108 (FR-045, Assumptions). He has since
+  chosen: recipes move in, as skills; files stay out (the last
+  session below).
 
 ### Session 2026-12-24, the owner's answers
 
@@ -106,10 +110,10 @@ and answered by him in the sesh channel (times are his, US Eastern).
 
 - Q: Does this spec hold memory and schedules only, or also the files
   a person sends, skills, topics and sharing, as specs/108 did? → A:
-  "Memory, schedules first" (3:14 PM). Files, with the rules for a
-  file that looks sensitive, and skills are ported from the earlier
-  branch afterwards, each as its own spec; topics stay deferred and
-  sharing is left for later (FR-045, Assumptions).
+  "Memory, schedules first" (3:14 PM). Topics stay deferred and
+  sharing is left for later. Later the same day he brought skills
+  into this spec and left files out of it (the last session below;
+  FR-045, Assumptions).
 - Q: Where does a person's folder live, and how is its history kept? →
   A: "One volume, a folder each, each folder its own git repo" (3:19
   PM). A folder is a directory on the gateway's one volume, not a
@@ -209,6 +213,39 @@ Asked by the owner on reading the revised spec, and answered by him
   schedule can be represented easily on one line, it can be"). The
   card shows every line and the next three times over all of them
   (FR-022 to FR-024, User Story 3 scenario 3).
+
+### Session 2026-12-24, the owner on files and skills
+
+The owner asked what files and skills would entail and said "I'd like
+to include it in the spec" (4:42 PM, US Eastern). He was told, and
+answered (4:46 PM). The first bullet is his; the three after it were
+asked and answered in his absence, from that answer, his earlier ones
+and specs/108, and he can overturn any.
+
+- Q: Do skills and the files a person sends both come into this
+  spec? → A: "Skills should come in, files are different than what we
+  have been working on". Skills are in (User Story 6, FR-046 to
+  FR-053). Files a person sends, and the rules for a file that looks
+  sensitive, stay out and stay where they are on main (FR-045,
+  Assumptions).
+- Q: What is a skill? → A: What a recipe is today, as a file: a plan
+  the person saved from a job that finished with every step proven,
+  under a name they gave it, in `skills/` at the top of their folder.
+  The name "skill" and the folder are specs/108's. A job's own plan
+  stays in the job's record ("Drop plans/", owner, 2026-12-22)
+  (FR-046, FR-047, FR-051).
+- Q: How does an agent change a skill? → A: Only in a chat, by one
+  call that says the plan again as it should be, and only on the
+  person's yes to a card that shows the difference. This follows "One
+  save call"; specs/108 gave the agent find-and-replace edits that
+  name a version. No background run changes a skill, a running job
+  included, which follows "Only the note and its state" (FR-049,
+  FR-051).
+- Q: A schedule begins a skill without asking again. What if the
+  skill's file changed? → A: A change made through sesh carries the
+  person's yes or is their own edit, and the schedule goes on. A file
+  changed any other way is not begun by a schedule until the person
+  has approved it, as for a schedule's own file (FR-053).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -586,9 +623,9 @@ once.
 10. **Given** a schedule that has run for weeks, **When** the person
     opens it, **Then** they can read its whole log, and its card shows
     its last few runs and their outcomes.
-11. **Given** a schedule whose brief names a recipe, **When** it runs,
-    **Then** it begins the recipe's job as today, and the log has a
-    line for it.
+11. **Given** a schedule whose file names a skill in place of a brief,
+    **When** it runs, **Then** it begins the skill's job as a recipe's
+    is begun today, and the log has a line for it.
 
 ---
 
@@ -634,6 +671,98 @@ that day: it answers from the note.
 5. **Given** a section in a day's note, **When** it is read, **Then**
    it holds no secret value and nothing the audit log would not hold
    about the same run beyond the run's own summary.
+
+---
+
+### User Story 6 - A plan the person saved is a skill: a file they can read and change (Priority: P2)
+
+A person's agent works through a job: find the weekend's forecast, ask
+which trail, wait for Friday evening's update, put the hike on the
+calendar. It ends with every step proven, and the job's card offers to
+save the plan. The person types a name, "Saturday hike". Today that
+makes a recipe, a row that can be run again and never changed. With
+this change it makes a skill: a file in their folder
+(`skills/saturday-hike.md`) with its name, the request in the person's
+words, and the steps, each on a line a person can read.
+
+The person opens the skill on its page and sees the plan as their
+agent will be given it. They can change a step there; their own edit
+asks nobody. In a chat their agent can propose a change, "wait for
+Thursday's forecast instead", by saying the plan again as it should
+be: the person sees a card with the lines that would go and the lines
+that would come, and the file changes only on their yes. Either way
+the history keeps the plan as it was, and they can put it back.
+
+Starting a skill asks the person every time, with the plan as it
+stands shown on the card, as starting a recipe does today. Each time
+it is used the file is read strictly and checked as a new plan would
+be, for the agent that asked: a file that is not a plan starts
+nothing. A schedule can run a skill in place of a brief; because a
+schedule begins it without asking again, it begins it only at a
+version the person made or approved.
+
+A job's own plan stays in the job's record, as today, and a running
+job writes nothing in the folder but its entries in the day's note.
+
+**Why this priority**: the owner asked for skills in this spec. A
+skill is the third thing sesh is asked to do again, after memory and
+schedules, and a schedule can name one, so the three belong in one
+folder under one set of rules. It is second priority because memory
+and schedules work without it: until it is built a schedule can still
+run a recipe.
+
+**Independent Test**: finish a job whose steps are all proven and
+save it as a skill: a file exists whose steps are the job's. Ask the
+agent to run it: the card shows the plan from the file. Ask the agent
+to change a step: a card shows the difference and the file changes
+only on yes. Edit the file by hand on the server so it is no longer a
+plan: running it starts nothing and asks nobody. Put the earlier
+version back: it runs.
+
+**Acceptance Scenarios**:
+
+1. **Given** a job that ended with every step proven, **When** the
+   person saves it under a name on its card, **Then** a skill file
+   exists in their folder with that name, the request and the steps,
+   and asking the agent to run it starts it as a recipe is started
+   today.
+2. **Given** a job in progress, **When** a step changes state,
+   **Then** nothing is written in `skills/` and no plan file is
+   written anywhere in the folder; the plan is the job's record.
+3. **Given** a skill, **When** an agent asks to run it, **Then** the
+   person is asked every time on a card showing the plan as the file
+   has it now, with no standing rule.
+4. **Given** an agent in a chat, **When** it proposes a change to a
+   skill, **Then** the person sees the lines that differ on a card and
+   the file changes only on their yes; if the file changed after the
+   card was made, the yes changes nothing and they are asked again.
+5. **Given** a proposed change that would leave a file that is not a
+   plan (a step with no kind, a tool that is not the agent's, another
+   name), **When** it is offered, **Then** it is refused before anyone
+   is asked and the file is as it was.
+6. **Given** a background run, a running job among them, **When** it
+   tries to make, change or remove a skill, **Then** it is refused and
+   the refusal is audited.
+7. **Given** a skill's file that no longer reads as a plan, **When**
+   an agent asks to run it or a schedule's time comes, **Then**
+   nothing starts and nobody is asked; the person is told on the
+   skill's page what does not read.
+8. **Given** a skill the person edits on its page, **When** they save,
+   **Then** it changes without an ask if it still reads as a plan and
+   is refused with the reason if it does not, and its history shows
+   the change as theirs.
+9. **Given** a schedule that runs a skill, **When** the skill's file
+   was changed outside sesh, **Then** the schedule does not begin it
+   until the person has seen the difference and approved it, and they
+   are told once that it waits.
+10. **Given** a skill the person removes on its page, **When** they
+    confirm, **Then** its file is gone from the folder (its history
+    keeps what it said), its counts go, the jobs it started carry on,
+    and a schedule that runs it is paused at its next time and the
+    person is told.
+11. **Given** a second skill saved under a name already taken,
+    **When** the person saves it, **Then** it is refused with words
+    that say the name is taken; a name is used once a person.
 
 ---
 
@@ -690,6 +819,15 @@ that day: it answers from the note.
   while their agent adds an entry to it: the person's save is refused
   and shows the file as it now stands, and nothing of the agent's is
   lost.
+- **A skill's name that would be a path.** A name offered for a skill
+  that would lead outside `skills/` or over another file is made into
+  a plain name inside it, or refused; the name the person typed is
+  kept inside the file.
+- **A skill changed while its job runs.** A job already started keeps
+  the plan it started with; the change is for the next start.
+- **A skill that names a tool the agent no longer has.** It is found
+  when the skill is next used, as for a recipe today: nothing starts,
+  and the person is told which step.
 - **A commit that did not land.** The gateway stops after writing a
   file and before its commit: when it starts again the change is
   committed or put back, by its own record of what it had begun, and
@@ -805,7 +943,7 @@ that day: it answers from the note.
 
 - **FR-021**: A schedule MUST be a file in the person's folder: a
   header that says its name, when it runs and in which time zone, and
-  a body that is its brief or the name of a recipe. The gateway's own
+  a body that is its brief or the name of a skill. The gateway's own
   record keeps the person's choices about it (its last day, where its
   results go, whether it is paused) and what belongs to running it
   (the next time, which version was approved, counts of failures and
@@ -904,12 +1042,53 @@ that day: it answers from the note.
 - **FR-043**: An agent MUST NOT be able to change or remove what the
   gateway wrote in a day's note.
 
+**Skills**
+
+- **FR-046**: A plan a person saved to use again MUST be a file in
+  `skills/` in their folder, a skill: its name as the person typed it,
+  the request, and the steps, each readable on its own lines. Skills
+  take the place of recipes; nothing is carried over from an older
+  install.
+- **FR-047**: A skill MUST be made only by the person, on the card of
+  a job that ended with every step proven, under a name they give; a
+  name is used once a person, and how many skills a person may have is
+  the operator's setting, as for recipes today.
+- **FR-048**: Starting a skill MUST ask the person every time, with no
+  standing rule, on a card that shows the plan as the file has it. At
+  each use the file MUST be read strictly and checked as a new plan is
+  checked, for the agent that asked; a file that does not read as a
+  plan starts nothing and asks nobody.
+- **FR-049**: An agent MUST be able to change a skill only in a chat,
+  by one call that says the plan again, and only on the person's yes
+  to a card showing the difference, every time and with no standing
+  rule. A change that would not leave a plan, or would change the
+  skill's name, MUST be refused before anyone is asked. A change MUST
+  NOT be applied over a version newer than the one the card showed.
+- **FR-050**: The person MUST be able to read a skill, change it,
+  see its history, put a version back and remove it. Their own change
+  asks nobody, names the version they were shown, and is refused if
+  the text would not read as a plan. Removing a skill is the person's
+  or the operator's; no agent removes one.
+- **FR-051**: No background run, a running job included, MUST be able
+  to make, change or remove a skill, and a job's own plan MUST stay in
+  the job's record: no plan file is written for a job.
+- **FR-052**: How often a skill was used, how often it ended with
+  every step proven and its failures in a row MUST be kept in the
+  gateway's record, not in the file, and go when the skill is removed.
+- **FR-053**: A schedule MUST be able to name a skill in place of a
+  brief and begin it at its times without asking again, and MUST begin
+  it only at a version of the skill the person made or approved. A
+  skill that is gone, does not read as a plan, or was changed outside
+  sesh and not yet approved MUST pause the schedule, and the person is
+  told once.
+
 **What does not change**
 
 - **FR-044**: Everything a file gives to an agent MUST reach it as
   notes that are not instructions. Nothing in a memory file, a state
-  file or a log widens what an agent may do, grants a standing rule,
-  or answers an ask.
+  file, a log or a skill widens what an agent may do, grants a
+  standing rule, or answers an ask: a skill's steps are checked and
+  asked about as any plan's are.
 - **FR-045**: Approvals, standing rules, asks, the audit log, the
   record of each run and of each outside change, and files a person
   sends MUST stay where they are today. A schedule's run is still
@@ -942,6 +1121,9 @@ that day: it answers from the note.
   when it is finished.
 - **State file**: the few things a schedule's runs keep from one run
   to the next. Replaced whole by a run.
+- **Skill**: a plan the person saved from a finished job, as a file:
+  its name, the request and the steps. Started on the person's yes, or
+  by a schedule at an approved version.
 - **Log**: one line for each run of a schedule, newest first, written
   by the gateway.
 - **Outcome**: how a schedule's run ended: nothing changed, something
@@ -991,6 +1173,11 @@ that day: it answers from the note.
   folder, lists every change sesh made to it as one commit and shows
   any file as it was at any of them; no commit's message holds a
   file's words or a path.
+- **SC-012**: A person can change one step of a saved plan and have
+  its next start use the change, without running the job again to
+  save it anew; and no saved plan changes without their yes or their
+  own edit, which a test tries from a chat, from a background run and
+  from the server's disk.
 
 ## Assumptions
 
@@ -1032,7 +1219,8 @@ that day: it answers from the note.
   or undoes a half-made change; a forget that is a plain edit; a
   schedule's time as a systemd calendar line with a time zone; the
   next three times on the approval card; an edit that names the
-  version it read. Their code is ported from that spec's branch, not
+  version it read; skills as files in place of recipes, read strictly
+  and checked as a plan at each use, with their counts in the record. Their code is ported from that spec's branch, not
   merged: main has since moved every feature into its own crate.
 - **Not taken from it.** A volume for each person (the owner chose one
   volume); text kept only inside git with no file to open; a run that
@@ -1069,10 +1257,12 @@ that day: it answers from the note.
     dated facts and "dreaming" (specs/109).
   - *A script as a schedule's detector* (Muse's hooks) and *feature
     events*.
-  - *Recipes, a job's plan and files a person sends* stay where they
-    are. The owner chose "Memory, schedules first": files and skills
-    are ported from the earlier branch afterwards, each as its own
-    spec. *Topics* stay deferred and *sharing* is left for later;
+  - *Files a person sends*, with the rules for a file that looks
+    sensitive, stay where they are on main. The owner, 2026-12-24:
+    "files are different than what we have been working on". Whether
+    and how they move into the folder is its own spec; the top of the
+    folder is left free for them. *A job's plan* stays in the job's
+    record. *Topics* stay deferred and *sharing* is left for later;
     nothing here blocks either.
   - *Kinds and weights on an entry.* Muse's entries carry a type and
     often an importance, written by its background job. Here an entry
@@ -1083,10 +1273,12 @@ that day: it answers from the note.
   otherwise**: every schedule has a last day; a schedule pauses after
   failures in a row; a chat makes a background run give way; quiet
   hours and notification limits; the room each feature has before a
-  turn; a recipe can be what a schedule runs; a background run is
-  given no conversation.
+  turn; a saved plan can be what a schedule runs; starting one asks
+  every time; a saved plan is made only from a job whose every step
+  was proven; a background run is given no conversation.
 - **No migration.** sesh has no installs to carry over (the owner,
-  2026-12-10). Today's memory table and the schedule's request column
+  2026-12-10). Today's memory table, the recipes' table and the
+  schedule's request column
   go; nothing reads an older shape.
 - **One writer.** Only the gateway writes a person's folder. The
   operator may edit files on the server; sesh notices at its next

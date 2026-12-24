@@ -15,12 +15,14 @@
 │   │   └── <subject>.md           a page for a subject
 │   └── daily-notes/
 │       └── 2026-12-24.md          a note for a day
-└── schedules/
-    ├── <name>/
-    │   ├── schedule.md            header and brief
-    │   ├── state.md               what its runs keep
-    │   └── log.md                 one line a run, newest first
-    └── ended/<name>-<date>/       the same three files, kept
+├── schedules/
+│   ├── <name>/
+│   │   ├── schedule.md            header and brief
+│   │   ├── state.md               what its runs keep
+│   │   └── log.md                 one line a run, newest first
+│   └── ended/<name>-<date>/       the same three files, kept
+└── skills/
+    └── <name>.md                  a plan the person saved
 ```
 
 `<owner folder>` is `blobs::owner_folder(owner)`. A path is relative
@@ -29,7 +31,7 @@ no piece starts with a dot, so `.git` is never a path. A page's or
 schedule's name is made from what was offered by lower-casing, turning
 other characters into `-` and adding `-2`, `-3` for a name already
 taken. The top level is left free for what later specs bring
-(`files/`, `skills/`, `topics/`).
+(`files/`, `topics/`).
 
 ### The history
 
@@ -113,7 +115,7 @@ when: 12,15:00
 when: 18:12
 ```
 
-The body is either `Recipe:
+The body is either `Skill:
 <name>` or the brief under these headings, the first required:
 
 ```text
@@ -131,6 +133,21 @@ The parts together are at most 2,000 characters.
 · "<the run's note, at most 200 characters>"`, newest first, where
 outcome is `nothing changed`, `changed`, `could not check`,
 `finished`, or how a run ended (`failed`, `cut short`, `gave way`).
+
+### A skill's file
+
+`skills/<slug>.md`, the slug made from the name; one name once a
+person; at most `skills` (30) a person.
+
+| Part | Rule |
+|------|------|
+| header | exactly `name:`, the person's, 1 to 60 characters |
+| request | the text between the header and the last `## Steps` line, 1 to 2,000 characters |
+| a step | `<n>. <kind>: <title>` (numbered from 1, no gap; kind one of `find`, `do`, `ask`, `wait`, `write`; title at most 60 characters), then one line of what it is for (at most 200), then any of `question:` (at most 300), `hours:` (1 to 168), `tool:`, `args:` (one line of JSON), each once, indented three spaces |
+
+Two to `steps` steps (7 unless the operator changes it; 12 at most),
+checked by `plan::shape` at every use, as a plan is today. Anything
+else in the file makes it no plan.
 
 ## In Postgres
 
@@ -169,6 +186,18 @@ the running state: `name`, `ends_at`, `chat`, `rings`, `agent`, `job`,
 `failures`, `skipped`, `last_run_at`, `last_end`, `run_now`,
 `created_at`.
 
+`paused_why` loses `recipe_gone` and gains `skill` (its skill is
+gone, does not read as a plan, or is not at its approved version).
+
+### `job_skill_counts` (feature; replaces `job_recipes`)
+
+`owner`, `path_digest` (of `skills/<slug>.md`; never the path or the
+name), `approved` (the version the person last made or approved),
+`used`, `proven`, `fails`, `made_at`. Deleted when the skill is
+removed. `jobs.recipe` becomes `jobs.skill`, the path's digest, kept
+when the skill is removed so a job's card can still say it came from
+a saved plan.
+
 ### `schedule_run_ends` (feature; replaces `schedule_quiet_runs`)
 
 `run`, `owner`, `outcome` (`nothing`, `changed`, `cannot_check`,
@@ -177,7 +206,7 @@ when the run's end has been handled.
 
 ### Gone
 
-`memories`, `memory_changes`.
+`memories`, `memory_changes`, `job_recipes`.
 
 ## Search
 
@@ -210,4 +239,5 @@ The folders root is `SESH_FOLDERS_DIR` (default
 800, `max_entries` 2,000, the three similarity settings as today.
 `schedule`: `state_max_chars` 2,000, `log_handed` 5,
 `unread_tell_after` 2, and `min_minutes`, `max_per_owner`, `max_days`,
-`pause_after` as today.
+`pause_after` as today. `job`: `skills` 30 (today's `recipes`,
+renamed), and `steps` as today.

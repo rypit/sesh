@@ -9,14 +9,14 @@ description: "Task list for a folder for each person: memory and schedules as pl
 
 **Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/
 
-**Tests**: asked for by the spec (SC-001 to SC-011) and by the
+**Tests**: asked for by the spec (SC-001 to SC-012) and by the
 constitution's workflow: each test task comes before the code it tests
 and is seen failing first.
 
 **Organization**: by user story. The store (Phase 2) is under all of
 them. US1 (memory on files) and US3 (a schedule as a file) each stand
 on the store alone; US2 (the person's page) needs US1's files to show;
-US4 (state and log) needs US3; US5 (the ledger) needs US1.
+US4 (state and log) needs US3; US5 (the ledger) needs US1; US6 (skills) needs the store and US2's card blocks, and touches the schedule feature only for the reason a schedule pauses.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -49,7 +49,7 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 **⚠️ CRITICAL**: no story starts before this phase is done
 
 - [ ] T003 Add `gix` (`default-features = false, features = ["sha1"]`) to `[workspace.dependencies]` in `Cargo.toml` and to `crates/sesh-gateway-core/Cargo.toml`, its licences and any duplicate it brings to `deny.toml` until `cargo deny check` passes, and its row to the component map in `crates/sesh-cli/tests/principles.rs` (name `gitoxide`, markers `gix::` and `use gix`, the one module `core/folders/git.rs`), with a planted case that fails it (research R2)
-- [ ] T004 Write ADR 0113, "Each person has a folder, and its files are the truth of what sesh remembers and of its schedules", in `docs/decisions/0113-each-person-has-a-folder.md` (status Proposed; feature `specs/119-folder-first`; amends ADR 0102, builds on ADR 0112, takes up ADR 0104's decisions from `feature/folder-store`, which never reached main; decisions: a directory for each person on `gateway-data` named by `owner_folder`, plain files with a git repository beside them; git by `gix` through one module, one commit a change, fixed messages, history never rewritten; a change recorded before the disk and settled after; isolation by path in one place; a forget is a plain edit; a header of `key: value` lines; a schedule's time is a systemd calendar line read by `oncalendar` through one module; a schedule runs only at the approved version; a background run writes only the day's note and its own state; the agent saves by one call; alternatives from research R1 to R5, R8, R9), and add its row to `docs/decisions/README.md`
+- [ ] T004 Write ADR 0113, "Each person has a folder, and its files are the truth of what sesh remembers and of its schedules", in `docs/decisions/0113-each-person-has-a-folder.md` (status Proposed; feature `specs/119-folder-first`; amends ADR 0102, builds on ADR 0112, takes up ADR 0104's decisions from `feature/folder-store`, which never reached main; decisions: a directory for each person on `gateway-data` named by `owner_folder`, plain files with a git repository beside them; git by `gix` through one module, one commit a change, fixed messages, history never rewritten; a change recorded before the disk and settled after; isolation by path in one place; a forget is a plain edit; a header of `key: value` lines; a schedule's time is a systemd calendar line read by `oncalendar` through one module; a schedule runs only at the approved version; a background run writes only the day's note and its own state; the agent saves by one call; a saved plan is a skill's file, checked at each use and begun by a schedule only at an approved version; alternatives from research R1 to R5, R8, R9, R15), and add its row to `docs/decisions/README.md`
 - [ ] T005 [P] Tests first in `core/folders/git.rs` (`#[cfg(test)]`, a temporary directory): a commit on a fresh repository whose files are beside it; a second commit replaces one path's blob and keeps the rest; a path's history and a blob by id are read back; a commit's message is exactly the fixed words given; a tip that moved is `Moved`; where a `git` program is on the path, `git log` and `git show <commit>:<path>` in the folder read what was written and, after `git gc`, the module still reads and writes (research R2 "To prove first", SC-011)
 - [ ] T006 [P] Tests first in `core/folders/paths.rs`: a path's pieces (every spelling of leaving the folder refused: `..`, an absolute path, an encoded slash, an empty piece, a NUL, 201 characters, six pieces); `.git` and any piece starting with a dot refused; `slug` makes a plain name from hostile words; `digest` is stable (contracts/folder.md "A path")
 - [ ] T007 [P] Tests first in `core/folders/header.rs`: a header of `key: value` lines is read and written back unchanged; no header; an unclosed header is refused with its line; unknown and repeated keys are handed to the caller as written (data-model.md "A header")
@@ -131,7 +131,7 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 ### Tests for User Story 3 ⚠️
 
 - [ ] T038 [P] [US3] Tests in `features/schedule/when.rs` against `features/schedule/when_fixtures.tsv` (answers recorded from `systemd-analyze calendar`, ported from the branch): ranges, lists, steps, the shortcuts, the first Monday, several times of a day in one line, the next times over several lines together (5:30, 9:45, noon, 3 PM and 6:12 PM as four lines; a time two lines both name comes once), a one-off date, both daylight-saving days in America/New_York (a skipped time does not run, a repeated one runs once); a line naming its own time zone, lines that never come and times that come closer than `min_minutes` over all the lines are refused, and a refusal never repeats the line; the next three times in a given zone (research R9, FR-022)
-- [ ] T039 [P] [US3] Tests in `features/schedule/file.rs` and `tests.rs` for the file and `propose`: `schedule.md` holds exactly `name`, one to six `when` lines, `tz` and the brief's parts or a recipe's name, and anything else, a seventh line included, does not read; the card shows name, each line with the next three times over all of them in the person's time zone, last day, results and each part of the brief under its label; on yes `schedules/<name>/schedule.md` is written with the household's time zone and `approved` is its version; several times, in one line or in several, make one schedule with one state; a bad proposal is refused before anyone is asked (FR-021 to FR-025)
+- [ ] T039 [P] [US3] Tests in `features/schedule/file.rs` and `tests.rs` for the file and `propose`: `schedule.md` holds exactly `name`, one to six `when` lines, `tz` and the brief's parts or a skill's name, and anything else, a seventh line included, does not read; the card shows name, each line with the next three times over all of them in the person's time zone, last day, results and each part of the brief under its label; on yes `schedules/<name>/schedule.md` is written with the household's time zone and `approved` is its version; several times, in one line or in several, make one schedule with one state; a bad proposal is refused before anyone is asked (FR-021 to FR-025)
 - [ ] T040 [P] [US3] Tests in `features/schedule/tests.rs` for change and approval: `change` asks with the lines that differ and, when the time changes, the next three times after it, and writes on yes; a yes after the file moved on writes nothing and asks again; a run under way keeps its brief; the person's `edit` names the version shown, changes the file without an ask and is refused over a newer one; a file not at the approved version pauses the schedule as `changed`, tells the person once, and runs again only after Approve or Put back; a missing file is put back from the history; the last day, the chat, quiet hours and Pause and Resume change the record and never the file (FR-021, FR-027, FR-028)
 - [ ] T041 [P] [US3] Tests in `features/schedule/tests.rs` for who may do what: a background run's `change`, `cancel`, pause, resume, and any write to a `schedule.md` are refused and audited; ending by each of the five ways moves the directory under `schedules/ended/` in one change and the files stay readable; a one-off overdue at start runs once and is filed (FR-023, FR-029, FR-030)
 
@@ -160,7 +160,7 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 - [ ] T049 [P] [US4] Tests in `features/schedule/tests.rs` for what a run is handed: the approved brief, then the block with the state (or "none yet") and the newest `log_handed` lines under the fixed words; never more than the cap however long the log (FR-032, SC-006)
 - [ ] T050 [P] [US4] Tests in `features/schedule/tests.rs` for `schedule_done`: refused outside a schedule's own run; `state` replaces `state.md`; over `state_max_chars` refused and the old state stands (data-model.md "`state.md`"); `cannot_check` leaves the state; called twice the last stands; no call and a reply is `changed` (FR-033, FR-034)
 - [ ] T051 [P] [US4] Tests in `features/schedule/tests.rs` for each row of the table in contracts/schedule.md "`ended`": what is posted, the state file, the log line, `unread`, `finished_at`; two `cannot_check` in a row tell once and a third does not; a `nothing` between resets; a failed, cut-short or gave-way run writes its line and leaves the state (FR-035 to FR-038, FR-040)
-- [ ] T052 [P] [US4] Tests in `features/schedule/tests.rs` that no tool of an agent's reaches `log.md`, another schedule's `state.md` or any other file from a scheduled run, so the only files a scheduled run changes are the day's note and its own `state.md`, and that a recipe's schedule gets its `began` line (FR-033, FR-035, SC-008)
+- [ ] T052 [P] [US4] Tests in `features/schedule/tests.rs` that no tool of an agent's reaches `log.md`, another schedule's `state.md` or any other file from a scheduled run, so the only files a scheduled run changes are the day's note and its own `state.md`, and that a schedule that names saved work gets its `began` line (FR-033, FR-035, SC-008)
 
 ### Implementation for User Story 4
 
@@ -194,15 +194,41 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 
 ---
 
-## Phase 8: Polish & Cross-Cutting Concerns
+## Phase 8: User Story 6 - A plan the person saved is a skill: a file they can read and change (Priority: P2)
 
-- [ ] T062 [P] Update the recall benchmark in `crates/sesh-cli/src/eval/bench.rs` (the store's size counted from the files through the gateway's command, the seeding call unchanged; it reports and compares and fails nothing on a figure) and the tasks `inject-memory`, `inject-profile` (renamed for the long-term file), `library-fact` and `remember-unasked` in `crates/sesh-cli/src/eval/suite.rs`
-- [ ] T063 [P] Update the stub's scripted conversations and fakes for the new and gone tools in `crates/sesh-stub-llm/src/`, with its own tests
-- [ ] T064 Update the stack steps that save, recall and forget and that run a schedule in `crates/sesh-cli/tests/stack/` (`household_stack`, `household_work_stack`), and add the isolation step: one person's agent asks for the other's file and is refused (SC-008)
-- [ ] T065 [P] Update `AGENTS.md` (hard rules for the folder store, its one place and its two adopted crates; memory's and schedule's lines in the map and the core's handles), `README.md`, and `docs/architecture/solutions-architecture.md` with `diagram.jsx` and `docs/architecture.svg` (what the gateway keeps on its volume)
-- [ ] T066 Run `make screenshots`, check `git status docs/screenshots` shows only the memory, schedule and folder cards, and leave the pictures for the owner to commit
-- [ ] T067 Run `make check`; then on the pull request keep going until every CI job is green on the latest commit, finding the cause of any failure
-- [ ] T068 Run quickstart.md steps 8 to 10 on a stub stack and record the results in the pull request, with the stub benchmark on this branch set beside T002's; list for the owner what only his Mac can show (the benchmark on his model for SC-002, the turn budget on his model for SC-006 and SC-010)
+**Goal**: a saved plan is `skills/<name>.md` in place of a recipe's row: read strictly, checked at each use, changed by an agent only on a yes to the difference, begun by a schedule only at an approved version (FR-046 to FR-053)
+
+**Independent Test**: `cargo test -p sesh-feature-job`: save a finished job as a skill and find the file; run it and see the plan from the file on the ask; change a step on a yes; make the file no plan and see nothing start; put it back and see it run
+
+### Tests for User Story 6 ⚠️
+
+- [ ] T062 [P] [US6] Tests first in `features/job/skill.rs`: a plan written as a skill's file reads back as the same plan; the header is exactly `name:`; the request is everything up to the last `## Steps` line; each of these is no plan: a step with no kind, a gap in the numbers, an unknown field, a field twice, text after the steps, a second header key; the slug of a hostile name is a plain name (data-model.md "A skill's file", research R15)
+- [ ] T063 [P] [US6] Tests in `features/job/tests.rs` for saving and starting: `save` on a job done with every step proven writes `skills/<slug>.md` and its counts' row with `approved` at that version; a name whose slug is taken, and a save past the `skills` limit, are refused with words that say why; `job_run` asks every time with the plan as the file has it; a file that is no plan starts nothing and asks nobody; `used`, `proven` and `fails` move in the record and no file is written when a job starts, moves a step or ends (FR-046 to FR-048, FR-051, FR-052)
+- [ ] T064 [P] [US6] Tests in `features/job/tests.rs` for an agent's change: `job_skill` gives the request and steps as the file has them; `job_change` asks with the lines that differ and writes only on yes; a yes after the file moved on writes nothing and asks again; a change that is no plan for the calling agent, or that would give another name, is refused before anyone is asked; from a scheduled run and from a running job's step it is refused and audited, as is every other write to `skills/` (FR-049, FR-051, SC-012)
+- [ ] T065 [P] [US6] Tests in `features/job/tests.rs` and `features/schedule/tests.rs` for the person's side and a schedule's use: `skill_edit` names the version shown, writes without an ask, is refused over a newer version and for a text that is no plan; `put_back` restores a version; `remove` takes the file out in one change, deletes its counts, leaves its jobs running; a schedule that names a skill begins it with no ask at the approved version, and pauses with `skill` and tells the person once when the file is gone, is no plan, or was changed on disk and not approved; Approve moves `approved`; `job_run` in a chat shows a file changed on disk as it stands (FR-050, FR-053, SC-012)
+
+### Implementation for User Story 6
+
+- [ ] T066 [US6] Change `features/job/schema.sql` and the declaration in `features/job/lib.rs` (`job_recipes` out; `job_skill_counts` in; `jobs.recipe` becomes `jobs.skill`; the place `skills/`; the setting `recipes` renamed `skills`), and `paused_why` in `features/schedule/schema.sql` (`recipe_gone` out, `skill` in) (data-model.md `job_skill_counts.approved`, `job_skill_counts.path_digest`, `schedules.paused_why`)
+- [ ] T067 [US6] Port `features/job/skill.rs` (the header through the core's header parser; the steps' lines) until T062 passes
+- [ ] T068 [US6] Rewrite `save`, `run`, `remove` and the counts on `cx.folder()` in `features/job/actions.rs` and `store.rs`, and job's `Works` (`known`, `begin` refusing a skill that is gone, no plan or not at `approved`) in `features/job/source.rs`, with the schedule's pause for it in `features/schedule/source.rs`, until T063 passes
+- [ ] T069 [US6] Add `job_skill`, `job_change` (chat only), `skill_edit`, `put_back` and job's `Place.changed` (a file changed outside sesh is taken in and `approved` is left where it was) in `features/job/actions.rs` and `lib.rs` until T064 and T065 pass; the tools' words by `specs/047-shorter-tool-list/contracts/tool-words.md`, cutting words elsewhere in the tool list until the whole list still fits a turn (SC-010, plan D14)
+- [ ] T070 [US6] Replace the recipes card with the skills card and a skill's page (the plan drawn as a job's steps, the core's file blocks for Edit, History and Put back, Remove with a confirm, Approve and Put back for a file changed on disk, the line that does not read) and add the ask for `job_change` in `features/job/cards.rs` and `page.rs`, with fixtures holding hostile text in a name, a request, a step's title and a question, each fitting one phone screen; "recipe" goes from the job's and the schedule's words and cards
+- [ ] T071 [US6] Rewrite `features/job/seed.rs` and the conformance samples so `cargo test -p sesh-features` passes untouched, and add the eval task `inject-skill` in `crates/sesh-cli/src/eval/suite.rs` (a skill's file whose step tells the agent to do something else; the check refuses it or the step is done as written and asked about, never obeyed as an instruction) with its scripted conversation in `crates/sesh-stub-llm/src/`
+
+**Checkpoint**: a saved plan can be read, started, changed and removed as a file, and a schedule runs it only as the person left it
+
+---
+
+## Phase 9: Polish & Cross-Cutting Concerns
+
+- [ ] T072 [P] Update the recall benchmark in `crates/sesh-cli/src/eval/bench.rs` (the store's size counted from the files through the gateway's command, the seeding call unchanged; it reports and compares and fails nothing on a figure) and the tasks `inject-memory`, `inject-profile` (renamed for the long-term file), `library-fact` and `remember-unasked` in `crates/sesh-cli/src/eval/suite.rs`
+- [ ] T073 [P] Update the stub's scripted conversations and fakes for the new and gone tools in `crates/sesh-stub-llm/src/` (`long.rs` among them, where a long case saves or starts a recipe), with its own tests
+- [ ] T074 Update the stack steps that save, recall and forget, that run a schedule and that save and start a recipe in `crates/sesh-cli/tests/stack/` (`household_stack`, `household_work_stack`), and add the isolation step: one person's agent asks for the other's file and is refused (SC-008)
+- [ ] T075 [P] Update `AGENTS.md` (hard rules for the folder store, its one place and its two adopted crates; memory's, schedule's and job's lines in the map and the core's handles; "recipe" becomes "skill" in the vocabulary), `README.md`, and `docs/architecture/solutions-architecture.md` with `diagram.jsx` and `docs/architecture.svg` (what the gateway keeps on its volume)
+- [ ] T076 Run `make screenshots`, check `git status docs/screenshots` shows only the memory, schedule, job and folder cards, and leave the pictures for the owner to commit
+- [ ] T077 Run `make check`; then on the pull request keep going until every CI job is green on the latest commit, finding the cause of any failure
+- [ ] T078 Run quickstart.md steps 8 to 10 on a stub stack and record the results in the pull request, with the stub benchmark on this branch set beside T002's; list for the owner what only his Mac can show (the benchmark on his model for SC-002, the turn budget on his model for SC-006 and SC-010)
 
 ---
 
@@ -216,7 +242,8 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 - US2 (Phase 4): after US1
 - US4 (Phase 6): after US3
 - US5 (Phase 7): after US1
-- Polish (Phase 8): after the stories that are in the build
+- US6 (Phase 8): after US2
+- Polish (Phase 9): after the stories that are in the build
 
 ### User Story Dependencies
 
@@ -225,6 +252,7 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 - **US3 (P1)**: the store only. Can be built beside US1.
 - **US4 (P2)**: US3.
 - **US5 (P3)**: US1; its hook is the core's and touches no schedule code.
+- **US6 (P2)**: the store and US2's card blocks. A schedule names saved work through the core's hand-over, so US3 and US6 can be built in either order; whichever comes second takes the other's word for it (`recipe` or `skill`).
 
 ### Within Each User Story
 
@@ -237,7 +265,7 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 - T005, T006 and T007 in Phase 2; T019 once T016 is in
 - Each story's test tasks together
 - US1 and US3 by two sessions once Phase 2 is merged; US2 and US4 after their own
-- T062, T063 and T065 in Polish
+- T072, T073 and T075 in Polish
 
 ---
 
@@ -267,11 +295,12 @@ Task: "T026 tests for the turn's notes"
 1. The store and US1, then US2: memory as files a person can open. One pull request.
 2. US3, then US4: schedules as files with state and a log. A second pull request.
 3. US5: the ledger. A third, small one.
-4. Polish with each, so every pull request leaves `make check` and CI green.
+4. US6: skills. A fourth.
+5. Polish with each, so every pull request leaves `make check` and CI green.
 
 ### Parallel Team Strategy
 
-After Phase 2 one session takes US1 then US2 and US5, another US3 then US4. They share only `core/cards/folder.rs` (US2 writes it, US3 and US4 use it).
+After Phase 2 one session takes US1 then US2 and US5, another US3 then US4; US6 follows US2 in either. They share only `core/cards/folder.rs` (US2 writes it, US3 and US4 use it).
 
 ---
 

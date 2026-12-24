@@ -7,7 +7,7 @@ version of this file was written without reading specs/108 or its
 branch, on purpose: the owner asked for a spec written fresh and
 compared afterwards. This version follows the comparison and the
 owner's answers of 2026-12-24 (spec.md, Clarifications): R1 to R3 and
-R9 were rewritten, R14 is new, and where a decision is specs/108's it
+R9 were rewritten, R14 and R15 are new, and where a decision is specs/108's it
 says so and names what was read on `feature/folder-store` (`1ac580b`).
 Nothing was built or run from that branch for this file.
 
@@ -367,3 +367,76 @@ Nothing was built or run from that branch for this file.
   is its own spec: where conversations are kept (the open choice about
   the gateway keeping them), and what writes memory from them (the
   parked upkeep work, specs/109).
+
+## R15. A skill's file
+
+- **Asked** (owner, 2026-12-24): "Skills should come in, files are
+  different than what we have been working on".
+- **Finding**: on main a saved plan is a row in `job_recipes` (name,
+  request, steps as JSON, three counts). Its name, request and steps
+  can never change. It is saved by the person from a job that is done
+  with every step proven; `job_run {name}` re-reads and re-checks the
+  steps for the calling agent and asks every time; a schedule names
+  one and begins it through the core's hand-over (`core/takes.rs`)
+  with no planning run and no second ask. On `feature/folder-store`
+  a skill is `skills/<slug>.md`, read by `features/job/skill.rs`
+  (specs/108 research R12), with its counts in `job_skill_counts`; an
+  agent reads one with `job.skill` and edits one with `job.edit`, a
+  find-and-replace naming the version, asked on a diff card in any
+  run.
+- **Decision**: the branch's file and reader, ported:
+
+  ```text
+  ---
+  name: Saturday hike
+  ---
+  Plan Saturday's hike: check the weather and the ferry, and ask me which trail.
+
+  ## Steps
+
+  1. find: Check the weather
+     Saturday's forecast for the hills
+  2. ask: Choose the trail
+     You pick between the two
+     question: Which trail: the ridge or the lake?
+  3. wait: Wait for the forecast
+     Friday evening's is the one that counts
+     hours: 20
+  ```
+
+  A step is its number, kind and title on one line, what it is for on
+  the next, then at most `question:`, `hours:`, `tool:` and `args:`
+  lines (`args` as one line of JSON, as a plan gives it). The request
+  is everything between the header and the last `## Steps` line. The
+  reader takes exactly this; anything else is "no longer a plan". What
+  it reads is checked by `plan::shape` for the calling agent at every
+  use: a skill is text an agent or a person wrote, never trusted. The
+  file's name is `paths::slug(name)`; the person's name is in `name:`;
+  a change that would give another slug is refused, since the name is
+  what a schedule names. Counts stay in Postgres (`job_skill_counts`,
+  by the path's digest), since a job's start and end must not write
+  the folder.
+- **Changed from the branch, by the owner's answers of 2026-12-24**:
+  an agent changes a skill by one call that says the plan again
+  (`change {name, request?, steps}`, the shape it already hands over
+  for a new job), in a chat only, asked with the difference ("One save
+  call"); not by find-and-replace, and not from a background run
+  ("Only the note and its state").
+- **A schedule and a changed skill**: a schedule begins a skill with
+  no ask, so the file it begins must be one the person stands behind.
+  `job_skill_counts.approved` is the version the person last made
+  (saving, their own edit, putting a version back) or approved (their
+  yes to an agent's change). The check takes in a file changed outside
+  sesh as it does any file, but does not move `approved`; job's
+  `begin` refuses a skill not at `approved`, and the schedule pauses
+  and tells the person once. `job_run` in a chat needs no such rule:
+  it shows the plan as it stands and asks.
+- **Rationale**: a readable file is what makes a saved plan something
+  a person can correct instead of remake; strict reading and the check
+  at each use keep it from being trusted for being a file.
+- **Alternatives considered**: the steps as JSON in a fenced block
+  (exact, unreadable for a person); YAML (a parser to adopt for seven
+  keys); no agent change at all, only the person's edit (no new tools,
+  but the person then edits a plan's syntax by hand on a phone);
+  keeping the name "recipe" (the owner's pick of 2026-12-17; specs/108
+  renamed it and he asked for "skills" by that name on 2026-12-24).
