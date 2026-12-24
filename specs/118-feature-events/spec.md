@@ -29,34 +29,13 @@ declared"; "I think they're mostly quiet for now, and probably mostly
 part of core. I could see browser events potentially using them
 though?". The README lists, open, "schedules that start on an event"
 (issue #68). What this spec holds: a feature declares the events it
-broadcasts and the events it subscribes to; every event has one shape,
-and the core checks every broadcast against what its feature declared
-for it and hands it, once the change behind it is kept, to the features
+broadcasts, each with the shape of what it carries, and the events it
+subscribes to; the core checks every broadcast against its declared
+shape and hands it, once the change behind it is kept, to the features
 that subscribed; a schedule may start on any event a feature declares,
 and no longer reads a web page itself; the watch of a page moves to a
 feature that reads pages and becomes the first event; and what was
 broadcast can be read back as a record.
-
-## Clarifications
-
-### Session 2026-12-23
-
-- Q: Who should hold the shape of each event's data: the feature that
-  broadcasts it, one list in the core, or a crate both sides share? →
-  A: None of the three. The owner: "What if we just had a generic
-  schema", then "UUID, timestamp, user, event, status enum, facts?",
-  then "Write it in" to this reading of it. Every event has one shape,
-  which the core defines: an id, a time, the person, the agent it
-  happened under when there is one, the event's name, a status that
-  says how the thing came out (started, done, failed or cancelled), an
-  optional reference to the one thing the event is about (a kind and a
-  short value, such as a page and its address or a job and its id,
-  never the thing's content), and named facts, each of a kind from a
-  small fixed set. The core fills in the id, the time and the person.
-  A feature declares, for each event, only which statuses it may have,
-  what kind of thing it is about and which facts it carries. Whether
-  each subscriber heard an event is tracked apart from the event's
-  status (FR-001 to FR-003, FR-014, FR-016).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -132,63 +111,41 @@ made from it is refused.
 
 ### User Story 2 - A feature declares its events and broadcasts them (Priority: P1)
 
-Every event has the same shape, whichever feature broadcasts it: an
-id, a time, the person it belongs to, the agent it happened under when
-there is one, its name, a status that says how the thing came out
-(started, done, failed or cancelled), an optional reference to the one
-thing it is about, and a few named facts. A fact is one of a small
-fixed set of kinds the core knows how to check, show and summarise:
-words, a number, yes or no, a time, a web address or an id. The
-reference is a kind and a short value (a page and its address, a job
-and its id, a file and its reference in sesh): it points at the thing
-and never holds its content.
-
 Whoever writes a feature lists, in its one declaration, the events it
-can broadcast: each one's name, a line saying what it means, which
-statuses it may have, what kind of thing it is about if any, and the
-facts it carries (each one's name and kind), with an example. Inside an
-action, a piece of background work or its own timer, the feature
-broadcasts one by giving the event, its status, what it is about and
-its facts. The core fills in the id, the time and the person, so a
-feature cannot speak for someone else. The core takes a broadcast only
-if that feature declared that event and what is given fits what was
-declared; anything else is refused there, loudly, and nothing is
-broadcast. A broadcast belongs to the change that made
+can broadcast: each one's name, a line saying what it means, and the
+shape of what it carries (its fields and what kind each is), with an
+example. Inside an action, a piece of background work or its own timer,
+the feature broadcasts one by giving the event and what it carries. The
+core takes it only if that feature declared that event and what is
+given fits the declared shape; anything else is refused there, loudly,
+and nothing is broadcast. A broadcast belongs to the change that made
 it: if the change is rolled back, the event never happened and nobody
 hears it. An event is one person's: it carries its owner from the
 change that made it, never from what it was given.
 
-Because the shape is one, anything that reads events (a subscriber, the
-record, a history, the audit log's summary) reads every event the same
-way without knowing its feature. What differs between events is only
-what each feature lists for its own. No list of every feature's events
-is kept in the core or anywhere else: the core names no feature and no
-event.
+The shape of what an event carries is declared by the feature that
+broadcasts it, beside the event, the way a feature declares an action's
+arguments today. No list of every feature's events is kept in the core
+or anywhere else: the core names no feature and no event.
 
 **Why this priority**: it is the half of the capability everything else
-stands on, and the open question about schemas is answered here, by the
-owner: one generic shape.
+stands on, and the open question about schemas is answered here.
 
 **Independent Test**: with the test stack's own feature declaring an
-event, broadcast it from an action: a broadcast that fits is taken and
-is given its id, time and person by the core; one with a fact missing,
-a fact not listed, a fact of the wrong kind, a status the event does
-not list or a reference of the wrong kind is refused and nothing is
-kept; one of an event the feature never declared is refused; and one
-made in a change that then fails leaves nothing behind.
+event, broadcast it from an action: a broadcast that fits is taken, one
+with a missing or extra field is refused and nothing is kept, one of an
+event the feature never declared is refused, and one made in a change
+that then fails leaves nothing behind.
 
 **Acceptance Scenarios**:
 
-1. **Given** a feature that declares an event, **When** it broadcasts
-   that event with a status, a reference and facts that fit what it
-   declared, **Then** the event is kept with the change, with an id, a
-   time and the person filled in by the core, and handed on once the
-   change is kept.
-2. **Given** the same feature, **When** it broadcasts with a fact
-   missing, a fact of the wrong kind, a fact it never listed, a status
-   the event does not list or a reference of another kind, **Then** the
-   broadcast is refused, the change it was part of fails as any refusal
-   does, and nothing is handed on.
+1. **Given** a feature that declares an event and its shape, **When**
+   it broadcasts that event with what fits the shape, **Then** the
+   event is kept with the change and handed on once the change is kept.
+2. **Given** the same feature, **When** it broadcasts with a field
+   missing, a field of the wrong kind or a field it never declared,
+   **Then** the broadcast is refused, the change it was part of fails
+   as any refusal does, and nothing is handed on.
 3. **Given** a feature, **When** it broadcasts an event it did not
    declare, or one another feature declared, **Then** it is refused.
 4. **Given** a change that broadcasts and then fails, **When** it is
@@ -198,16 +155,10 @@ made in a change that then fails leaves nothing behind.
    subscriber acting for one person is handed the other's.
 6. **Given** the registry of features, **When** the checks over every
    feature run, **Then** every declared event has a name of its
-   feature's, words, at least one status, facts within the core's
-   bounds and an example that fits what it declares, and no two events
-   share a name.
-7. **Given** an event with more facts, or a longer fact or reference,
-   than the core's bounds, **When** it is declared or broadcast,
-   **Then** it is refused.
-8. **Given** a thing that starts and later ends (a piece of work),
-   **When** its feature broadcasts each moment, **Then** they are one
-   event with the statuses started and then done, failed or cancelled,
-   about the same reference, so a reader can follow one thing.
+   feature's, words, a shape and an example that fits its shape, and no
+   two events share a name.
+7. **Given** what an event carries is larger than the bound the core
+   sets, **When** it is broadcast, **Then** it is refused.
 
 ---
 
@@ -221,10 +172,8 @@ for them, never as the agent. A subscriber that fails is tried again
 later, each wait longer than the last, and past a limit its delivery is
 marked stuck, shown to the operator's doctor and left; the others are
 not held up by it and the change that broadcast is never undone by it.
-A delivery may come more than once, and an event's id tells a
-subscriber a repeat. Whether each subscriber heard an event is kept
-with its delivery, apart from the event's own status, which only says
-how the thing itself came out.
+A delivery may come more than once, so each carries a number of its
+event that a subscriber can tell a repeat by.
 
 A subscriber does quiet work: it reads and writes its own rows, adds
 its own background work, and may say something (a note, a card, a
@@ -280,10 +229,9 @@ subscriber, nothing is delivered.
    declares, **When** the gateway starts, **Then** it starts, and that
    subscription never fires.
 9. **Given** every feature's declaration, **When** the checks over
-   every feature run, **Then** each subscriber names, for each event it
-   subscribes to, only statuses and facts that event lists, with the
-   kinds it lists, so a broadcaster that changes what an event carries
-   breaks a check, not a running install.
+   every feature run, **Then** each subscriber can read the declared
+   example of each event it subscribes to, so a broadcaster that
+   changes a shape breaks a check, not a running install.
 
 ---
 
@@ -291,18 +239,17 @@ subscriber, nothing is delivered.
 
 Some events only happen if someone looks: a page does not say it
 changed, something has to read it. A feature declares such an event as
-one that is watched. A subscriber asks the core to watch one thing for
-it, naming the thing by the same kind of reference the event is about
-(for a page, its address) and how often to look. The core checks the
-reference's kind and tells the feature that owns the event. That
-feature keeps the list of what it is watching for each person, checks
-each on its own timer with its own reach, and broadcasts about exactly
-that reference; only that thing's watchers hear it. When a watcher
-stops (a schedule is cancelled, ended or paused), the watch is taken
-away and the feature stops checking. A check that fails is the same
-event with the status failed, about the same reference, so the watcher
-can count failures in a row and decide what to do; what the service
-said is not passed on.
+one that is watched: besides what it carries, it declares what a
+watcher names (for a page, its address and how often to check). A
+subscriber asks the core to watch one thing for it; the core checks
+what was named against the declared shape and tells the feature that
+owns the event. That feature keeps the list of what it is watching for
+each person, checks each on its own timer with its own reach, and
+broadcasts for the watchers of exactly that thing. When a watcher stops
+(a schedule is cancelled, ended or paused), the watch is taken away and
+the feature stops checking. A check that fails is told to the watcher
+too, as a count of failures in a row, so the watcher can decide what to
+do; what the service said is not passed on.
 
 **Why this priority**: it is what lets the page watch move, and what
 mail, calendar and feed events will use. A plain event (story 2) is
@@ -313,16 +260,15 @@ event, ask for a watch of one thing from a second feature: the first
 lists it among what it watches for that person; a broadcast about that
 thing reaches the watcher and a broadcast about another does not;
 taking the watch away empties the list; a failed check reaches the
-watcher as the event with the status failed.
+watcher as a count.
 
 **Acceptance Scenarios**:
 
 1. **Given** a watched event, **When** a subscriber asks to watch a
-   thing by a reference of the kind the event is about, **Then** the
-   event's feature sees that thing among what it watches for that
-   person.
-2. **Given** a reference of another kind, or one that the event's
-   feature refuses (an address that is not public),
+   thing that fits the declared shape, **Then** the event's feature
+   sees that thing among what it watches for that person.
+2. **Given** a thing named that does not fit the declared shape, or
+   that the event's feature refuses (an address that is not public),
    **When** the watch is asked for, **Then** it is refused in that
    feature's words and nothing is watched.
 3. **Given** two watches of different things, **When** the feature
@@ -330,9 +276,9 @@ watcher as the event with the status failed.
 4. **Given** a watch taken away, **When** the feature next lists what
    it watches, **Then** the thing is gone and nothing is checked for
    it.
-5. **Given** a check that fails, **When** the feature broadcasts the
-   event with the status failed, **Then** the watcher hears it about
-   that reference and nothing of why.
+5. **Given** a check that fails, **When** the feature says so, **Then**
+   the watcher is told how many checks have failed in a row and nothing
+   of why.
 6. **Given** the limits the operator set (how often a thing may be
    checked at the least, how many watches a person may have), **When**
    a watch would pass one, **Then** it is refused.
@@ -341,17 +287,15 @@ watcher as the event with the status failed.
 
 ### User Story 5 - What happened can be read back (Priority: P2)
 
-Every event that was broadcast is kept for a while as a record, in the
-one shape every event has: its id, when, for whom, under which agent,
-its name, its status, what it was about and its facts. The
+Every event that was broadcast is kept for a while as a record: which
+feature said it, its name, when, for whom, and what it carried. The
 operator can list a person's events (`sesh events list <owner>`), by
 feature, by name and by time, and can see which deliveries are waiting
 or stuck. The audit log is not replaced and not fed by events: it still
 records a change before it acts, and an event exists only after its
 change is kept. It gains what it needs to stay whole: a row for each
 event broadcast and for each delivery that ended stuck, naming the
-event, its status and the kind of thing it was about, with its facts
-summarised by the audit log's own rule, never holding their content.
+event and counting its fields, never holding what it carried.
 
 Because every event passes one place and is kept in one record, a later
 feature can give the person their own history ("what my agent did
@@ -372,9 +316,8 @@ broadcast with no field's content.
 **Acceptance Scenarios**:
 
 1. **Given** events broadcast for a person, **When** the operator lists
-   that person's events, **Then** each shows its name, time, status,
-   what it was about and its facts, newest first, and no other
-   person's.
+   that person's events, **Then** each shows its feature, name, time
+   and what it carried, newest first, and no other person's.
 2. **Given** a delivery that is stuck, **When** the operator lists
    deliveries or runs the doctor, **Then** it is shown with its event,
    its subscriber and how many times it was tried.
@@ -383,7 +326,7 @@ broadcast with no field's content.
    removed; one with a delivery still waiting is kept until that ends.
 4. **Given** an event broadcast, **When** the audit log is read,
    **Then** it holds a row naming the event and its feature, with no
-   content of its facts.
+   content of what it carried.
 5. **Given** the audit log can't be written, **When** a feature would
    broadcast, **Then** the failure is counted and logged as every lost
    audit row is today, and the broadcast is not silently unrecorded.
@@ -413,9 +356,8 @@ broadcast with no field's content.
 - What an event carries names an address: it is shown on a card only by
   its site, and in the audit log only by its host, as addresses are
   today.
-- A fact of an event holds words someone outside wrote (a page's
-  title): a fact of the kind words is treated as such wherever it goes,
-  whoever wrote it. They are data, shown through the one escape on a card and
+- An event carries words someone outside wrote (a page's title): they
+  are data wherever they go, shown through the one escape on a card and
   handed to an agent only inside a run, under the core's heading for
   content it did not write; they are never an instruction and never a
   label, a button or a link.
@@ -429,28 +371,19 @@ broadcast with no field's content.
 
 **Declaring and broadcasting**
 
-- **FR-001**: Every event MUST have one shape, defined by the core: an
-  id, a time, the person, the agent it happened under when there is
-  one, the event's name, a status (started, done, failed or cancelled),
-  an optional reference to the one thing it is about (a kind and a
-  short value, never the thing's content) and named facts, each of a
-  kind from a fixed set the core defines (words, a number, yes or no, a
-  time, a web address, an id). The core MUST fill in the id, the time
-  and the person; a feature MUST NOT be able to set them.
-- **FR-002**: A feature MUST be able to declare, in its one
+- **FR-001**: A feature MUST be able to declare, in its one
   declaration, the events it broadcasts; each has a name unique within
-  the feature, a line of fixed words saying what it means, the statuses
-  it may have, the kind of thing it is about if any, the facts it
-  carries (each one's name, kind and fixed words for showing it) and an
-  example that fits. The core and no shared list hold any feature's
-  events by name. The number of facts, and the length of a fact and of
-  a reference, are bounded by the core.
+  the feature, a line of fixed words saying what it means, the shape of
+  what it carries and an example that fits the shape.
+- **FR-002**: The shape of what an event carries MUST be declared by
+  the feature that broadcasts it, beside the event. The core and no
+  shared list hold any feature's events by name.
 - **FR-003**: A feature MUST be able to broadcast a declared event from
   an action, from its background work and from its own timer. The core
-  MUST refuse a broadcast of an event that feature did not declare, and
-  one that does not fit what was declared exactly: a status not listed,
-  a reference missing or of another kind, a fact missing, not listed or
-  of the wrong kind, or anything past the core's bounds.
+  MUST refuse a broadcast of an event that feature did not declare, one
+  whose content does not fit the declared shape exactly (a missing
+  field, an undeclared field, a wrong kind), and one larger than the
+  core's bound.
 - **FR-004**: A broadcast MUST be kept in the same unit of work as the
   change that made it and MUST NOT be handed to any subscriber unless
   that change is kept.
@@ -475,10 +408,9 @@ broadcast with no field's content.
   stuck, reported to the operator's doctor and not tried forever.
   Deliveries MUST survive a restart of the gateway.
 - **FR-010**: A delivery MAY arrive more than once; each MUST carry its
-  event's id and time, so a subscriber can tell a repeat and an older
-  event from a newer one. No order between different events is
-  promised. Whether a subscriber heard an event MUST be kept with its
-  delivery, apart from the event's status.
+  event's own number and time, so a subscriber can tell a repeat and an
+  older event from a newer one. No order between different events is
+  promised.
 - **FR-011**: A subscriber MUST be handed an event only for a person
   with an agent granted both the broadcasting and the subscribing
   feature. A subscription to an event no installed feature declares
@@ -490,24 +422,22 @@ broadcast with no field's content.
 - **FR-013**: A broadcast made while handling an event MUST carry one
   more than that event's depth; past the depth the core allows (3) it
   MUST be refused and recorded.
-- **FR-014**: A subscription MUST say which statuses and which facts of
-  its event it reads. The checks over every feature MUST prove, for
-  each subscription whose event is in the registry, that the event
-  lists each of them with the kind the subscriber expects; and for
-  every event, that its example fits what it declares.
+- **FR-014**: The checks over every feature MUST prove, for each
+  subscription whose event is in the registry, that the subscriber
+  reads that event's declared example; and for every event, that its
+  example fits its shape.
 
 **Watched events**
 
-- **FR-015**: A feature MUST be able to declare an event as watched. A
-  subscriber MUST be able to ask the core to watch one thing for it,
-  named by a reference of the kind the event is about, with how often
-  to look, and to take that watch away; the core MUST check the
-  reference's kind and let the event's feature refuse it in its own
-  words.
+- **FR-015**: A feature MUST be able to declare an event as watched,
+  with the shape of what a watcher names. A subscriber MUST be able to
+  ask the core to watch one thing for it and to take that watch away;
+  the core MUST check what is named against the declared shape and let
+  the event's feature refuse it in its own words.
 - **FR-016**: The event's feature MUST be able to read what it is
-  watching for a person and broadcast about one watched reference so
-  that only that thing's watchers hear it. A check that failed MUST be
-  the same event with the status failed, carrying nothing of why.
+  watching for a person, broadcast about one watched thing so that only
+  that thing's watchers hear it, and say that a check failed, which the
+  watchers hear as a count of failures in a row and nothing else.
 - **FR-017**: A watch MUST belong to one person and one agent, and MUST
   be honoured only while that agent is granted both features.
 
@@ -538,8 +468,8 @@ broadcast with no field's content.
 
 **The record**
 
-- **FR-023**: Every event broadcast MUST be kept as a record, in the
-  one shape of FR-001 with its depth, for a retention time the
+- **FR-023**: Every event broadcast MUST be kept as a record (feature,
+  name, person, time, depth, what it carried) for a retention time the
   operator can set (30 days unless they say otherwise), then removed by
   housekeeping once none of its deliveries is waiting.
 - **FR-024**: The operator MUST be able to list a person's events and
@@ -547,22 +477,21 @@ broadcast with no field's content.
   MUST report stuck deliveries.
 - **FR-025**: The audit log MUST hold a row for each event broadcast
   and for each delivery that ended stuck, naming the event, its feature
-  its status and its subscriber, with its reference and facts
-  summarised by the audit log's own rule and never their content. The audit log's own
+  and its subscriber, with a summary of what it carried made by the
+  audit log's own rule and never its content. The audit log's own
   writes for changes MUST stay as they are.
-- **FR-026**: An event MUST NOT hold a secret, a token or a credential;
-  no kind of fact holds one, and the checks over every feature MUST
-  refuse a fact named as one.
+- **FR-026**: What an event carries MUST NOT hold a secret, a token or
+  a credential; the checks over every feature MUST refuse a declared
+  shape with a field named as one.
 
 **Keeping the rules**
 
 - **FR-027**: The core MUST name no feature and no event of a feature;
   a feature MUST be built without any other feature. The checks that
   hold this today MUST pass unchanged or be extended to cover events.
-- **FR-028**: A fact of the kind words, and a reference's value, MUST
-  be treated wherever they go as content sesh did not write: never an
-  instruction, a label, a button or a link. An address MUST be shown by
-  its site and summarised by its host.
+- **FR-028**: Words written outside sesh that an event carries MUST be
+  treated wherever they go as content sesh did not write: never an
+  instruction, a label, a button or a link.
 - **FR-029**: The hooks a feature may attach to today (before a turn,
   before and after a call, session start, after a turn, housekeeping)
   MUST stay as they are; this change adds events beside them.
@@ -573,25 +502,17 @@ broadcast with no field's content.
 ### Key Entities
 
 - **Event**: something a feature says happened to one person's things.
-  Declared by one feature: a name, fixed words, the statuses it may
-  have, the kind of thing it is about, the facts it carries, an
-  example. Either plain or watched.
-- **Broadcast**: one happening of an event, in the one shape every
-  event has: id, time, person, agent, name, status, reference, facts,
-  and its depth. Kept with the change that made it.
-- **Status**: how the thing the event tells of came out: started, done,
-  failed or cancelled. Not whether anyone heard it.
-- **Reference**: what an event is about: a kind and a short value that
-  points at one thing (a page's address, a job's id) and never holds
-  it.
-- **Fact**: a named value of an event, of one of the core's fixed
-  kinds.
+  Declared by one feature: a name, fixed words, the shape of what it
+  carries, an example. Either plain or watched.
+- **Broadcast**: one happening of an event: its feature and name, its
+  person, its time and number, its depth, what it carried. Kept with
+  the change that made it.
 - **Subscription**: a feature's declared interest in an event by name,
   with what it does on hearing one.
 - **Delivery**: one broadcast on its way to one subscriber: waiting,
   done or stuck, with its tries.
 - **Watch**: a subscriber's standing request, for one person and agent,
-  to be told of a watched event about one reference; held by the core
+  to be told of a watched event about one named thing; held by the core
   and read by the event's feature.
 - **Record**: the kept broadcasts and deliveries, readable by the
   operator for a retention time.
@@ -617,10 +538,9 @@ broadcast with no field's content.
   delivery by more than one pass of the background worker.
 - **SC-006**: The operator can answer "what happened for this person,
   and was it heard?" from one command, for the last 30 days.
-- **SC-007**: A broadcaster that changes what an event carries, or a
-  subscriber that expects a fact or a status that is not listed, fails
-  the checks before it can be merged; and one reader shows any event of
-  any feature without knowing that feature.
+- **SC-007**: A broadcaster that changes the shape of an event, or a
+  subscriber that expects a field that is not there, fails the checks
+  before it can be merged.
 - **SC-008**: Every existing check passes: the core names no feature, a
   feature names no other, every feature conforms, and every stack group
   is green.
@@ -630,16 +550,15 @@ broadcast with no field's content.
 - Each choice below is the default this draft takes; the owner is asked
   the ones that are his in the clarification session, and the pull
   request lists each with its alternatives.
-- **Schemas**: settled by the owner in the clarification session: one
-  generic shape for every event, with each event listing its statuses,
-  what it is about and its facts. The other answers considered were a
-  schema of its own for each event, declared by its feature (this
-  draft's first default); one closed list of events in the core (a
-  reviewer's suggestion, ChatGPT, 2026-12-23, as summarised in the
-  owner's main channel); and a crate of event types both sides share.
-  A generic shape with facts nobody lists was also considered and not
-  taken: a subscriber would learn of a missing fact only when it ran,
-  and the record could not tell an address from words.
+- **Schemas**: the open question found is who holds the shape of what
+  an event carries. One reviewer (ChatGPT, 2026-12-23, as summarised in
+  the owner's main channel) suggested one closed list of events in the
+  core; the owner had said features declare their own events and
+  payload schemas. This draft takes the owner's: declared by the
+  feature, checked by the core. A subscriber cannot use the
+  broadcaster's own type, since a feature is built without any other;
+  it reads the fields it needs, and the checks over every feature prove
+  it can read the declared example.
 - **Who reads pages**: the web feature, which already goes to the web
   for search. The page is still fetched by the gateway, under the same
   rules as today; moving the read into the agent's browser, so that the
