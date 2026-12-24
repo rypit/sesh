@@ -24,6 +24,16 @@ reads a web page for a schedule; a schedule starts on a time and on
 nothing else; `schedule` declares no outside service; and what watching
 a page left in the gateway goes with it.
 
+## Clarifications
+
+### Session 2026-12-23
+
+- Q: Should the core's "any public host" reach be removed too, or kept
+  unused for a later feature? → A: "Remove it too". The watcher was its
+  only user. No feature can declare a public host; the only way from
+  sesh to an arbitrary web page is the agent's browser through the
+  egress port (FR-005, FR-013).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A schedule starts on a time, and the gateway reads no page for it (Priority: P1)
@@ -284,10 +294,9 @@ that watches a page, and every check passes.
 - Each choice below is the default this draft takes; the owner is asked
   the ones that are his in the clarification session, and the pull
   request lists each with its alternatives.
-- **The core's "any public host" goes too.** The owner said `schedule`
-  should have no outside reach and that the watcher should be deleted;
-  the watcher was the only user of that kind of reach. Keeping it
-  unused for a later feature is the other choice.
+- **The core's "any public host" goes too**: settled by the owner in
+  the clarification session. The other answer considered was to keep
+  it, unused, for a later feature to declare.
 - **Nothing replaces the watcher in this change.** A person who wants
   to know about a page gets a timed schedule in which the agent reads
   the page. A scheduled run starts fresh, so it cannot say what changed
