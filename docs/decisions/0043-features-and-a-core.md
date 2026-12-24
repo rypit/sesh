@@ -4,7 +4,7 @@
 - **Date**: 2026-12-04
 - **Feature**: specs/037-features-and-core
 - **Supersedes / Amends**: ADR 0019 (decisions 1 to 3: the `Connector` trait as the one shape), ADR 0041 (decision 2: a card's handlers and audit rows stay as they are)
-- **Amended by**: ADR 0044 (decision 3: an agent's surface is one MCP tool per offered action; `search` and `describe` are gone and `execute` is a grant); ADR 0089 (decision 7: the `goal` feature is `job`; the run kinds are chat, schedule and job); ADR 0108 (decisions 1, 2 and 8: a run's kind is the feature that started it, and what differed by kind is declared; a declaration is made of parts); ADR 0109 (decision 7: a turn of any run is put together and seen through by `core/runs/turn/`, and every run ends in `core/runs/ending.rs`; the relay and the scheduler keep the chat app's side and a background run's rules)
+- **Amended by**: ADR 0044 (decision 3: an agent's surface is one MCP tool per offered action; `search` and `describe` are gone and `execute` is a grant); ADR 0089 (decision 7: the `goal` feature is `job`; the run kinds are chat, schedule and job); ADR 0108 (decisions 1, 2 and 8: a run's kind is the feature that started it, and what differed by kind is declared; a declaration is made of parts); ADR 0109 (decision 7: a turn of any run is put together and seen through by `core/runs/turn/`, and every run ends in `core/runs/ending.rs`; the relay and the scheduler keep the chat app's side and a background run's rules); ADR 0110 (decisions 1, 2 and 10: the core, each feature and the list of features are crates of their own, `sesh-gateway-core`, `crates/features/<id>` and `sesh-features`; the compiler holds that a feature names no other; the test kit is behind a cargo feature)
 
 ## Context
 

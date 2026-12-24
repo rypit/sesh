@@ -76,7 +76,7 @@ const SOURCES: &[&str] = &[
 ];
 
 /// The real-browser test the stack tier runs (`browser_chrome_stack`).
-const BROWSER_CHROME: &str = include_str!("../../../sesh-gateway/tests/browser_chrome.rs");
+const BROWSER_CHROME: &str = include_str!("../../../features/browser/tests/browser_chrome.rs");
 
 /// The ledger's files, read for its `stack` lines.
 const LEDGER: &[&str] = &[

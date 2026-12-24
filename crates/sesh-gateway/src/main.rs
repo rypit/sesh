@@ -1,5 +1,5 @@
 //! sesh-gateway binary (specs/037 contract §1, §14): builds the core's
-//! kernel with its real seams, registers [`features::REGISTRY`] and serves
+//! kernel with its real seams, registers [`sesh_features::REGISTRY`] and serves
 //! every port under one supervisor (`core::ports::serve`).
 //!
 //! `sesh-gateway schema` prints every schema step, and the rights each
@@ -47,7 +47,7 @@
 //!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
 //! - `SESH_GATEWAY_TEST_FEATURES=1`: a test stack's gateway, which
-//!   serves the test-only features too (`features::TESTS`) and, on its
+//!   serves the test-only features too (`sesh_features::TESTS`) and, on its
 //!   admin port, starts a chat for an agent (`Settings::test_stack`); only
 //!   stub mode's relaxations and the eval set it
 //! - `SESH_THEME_FILE`: the operator's stylesheet
@@ -63,31 +63,30 @@
 #![forbid(unsafe_code)]
 
 use sesh_core::GatewaySettings;
-use sesh_gateway::core::agents::{self, Surface};
-use sesh_gateway::core::alerts::Alerts;
-use sesh_gateway::core::audit::Audit;
-use sesh_gateway::core::data::Pool;
-use sesh_gateway::core::declare::{check_addresses, check_settings, schema_json};
-use sesh_gateway::core::deferred::Periods;
-use sesh_gateway::core::directory::{Directory, Files};
-use sesh_gateway::core::effects::NotifyAsks;
-use sesh_gateway::core::kernel::{Clock, Kernel, Seams, Settings};
-use sesh_gateway::core::notify::{Limited, Links};
-use sesh_gateway::core::ports::{self, Gateway, Listeners, Where};
-use sesh_gateway::core::relay::Relay;
-use sesh_gateway::core::runs::handed::Handed;
-use sesh_gateway::core::runs::scheduler::{Runtime, Scheduler};
-use sesh_gateway::core::seams::executor::Executors;
-use sesh_gateway::core::seams::keys::Keys;
-use sesh_gateway::core::seams::model::Channel;
-use sesh_gateway::core::seams::ntfy::Ntfy;
-use sesh_gateway::core::seams::runtime::Runtimes;
-use sesh_gateway::core::seams::secrets::{
+use sesh_gateway_core::agents::{self, Surface};
+use sesh_gateway_core::alerts::Alerts;
+use sesh_gateway_core::audit::Audit;
+use sesh_gateway_core::data::Pool;
+use sesh_gateway_core::declare::{check_addresses, check_settings, schema_json};
+use sesh_gateway_core::deferred::Periods;
+use sesh_gateway_core::directory::{Directory, Files};
+use sesh_gateway_core::effects::NotifyAsks;
+use sesh_gateway_core::kernel::{Clock, Kernel, Seams, Settings};
+use sesh_gateway_core::notify::{Limited, Links};
+use sesh_gateway_core::ports::{self, Gateway, Listeners, Where};
+use sesh_gateway_core::relay::Relay;
+use sesh_gateway_core::runs::handed::Handed;
+use sesh_gateway_core::runs::scheduler::{Runtime, Scheduler};
+use sesh_gateway_core::seams::executor::Executors;
+use sesh_gateway_core::seams::keys::Keys;
+use sesh_gateway_core::seams::model::Channel;
+use sesh_gateway_core::seams::ntfy::Ntfy;
+use sesh_gateway_core::seams::runtime::Runtimes;
+use sesh_gateway_core::seams::secrets::{
     Given, InMemory, Infisical, NoStore, SecretStore, SecretValue,
 };
-use sesh_gateway::core::seams::webui::Webui;
-use sesh_gateway::core::tables;
-use sesh_gateway::features;
+use sesh_gateway_core::seams::webui::Webui;
+use sesh_gateway_core::tables;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,8 +97,8 @@ fn env(k: &str) -> Option<String> {
 
 /// The features this gateway serves: a test stack's has the test-only
 /// ones too.
-fn registry() -> &'static [&'static sesh_gateway::core::declare::Feature] {
-    features::registry(env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"))
+fn registry() -> &'static [&'static sesh_gateway_core::declare::Feature] {
+    sesh_features::registry(env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"))
 }
 
 /// The settings file: the gateway's settings, with each feature's own
@@ -111,7 +110,7 @@ fn settings() -> anyhow::Result<GatewaySettings> {
     };
     let s: GatewaySettings = toml::from_str(&std::fs::read_to_string(&path)?)?;
     s.validate()?;
-    sesh_gateway::core::outside::set_own_addresses(&s.own_addresses);
+    sesh_gateway_core::outside::set_own_addresses(&s.own_addresses);
     check_settings(registry(), &s.features).map_err(anyhow::Error::msg)?;
     check_addresses(registry(), &s.outside).map_err(anyhow::Error::msg)?;
     Ok(s)
@@ -145,7 +144,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         takeover_max: Duration::from_secs(s.browser.takeover_max_secs),
         live_secs: s.browser.live_ttl_secs as i64,
         test_stack: env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"),
-        bad_sites: sesh_gateway::core::links::BadSites::load(std::path::Path::new(
+        bad_sites: sesh_gateway_core::links::BadSites::load(std::path::Path::new(
             &env("SESH_BAD_SITES_FILE").unwrap_or_else(|| sesh_core::BAD_SITES_MOUNT.into()),
         )),
         ..Settings::default()
@@ -243,7 +242,7 @@ async fn main() -> anyhow::Result<()> {
     // The features this gateway serves, and the test-only ones, for the
     // CLI and the eval: no other list names them (d10, d25).
     if std::env::args().nth(1).as_deref() == Some("features") {
-        println!("{}", features::list_json());
+        println!("{}", sesh_features::list_json());
         return Ok(());
     }
     // The port of a service with no way out (specs/054, ADR 0052): no
@@ -323,10 +322,10 @@ async fn main() -> anyhow::Result<()> {
             secrets: Arc::new(Given::from_env(secret_store())),
             model: Arc::new(Channel::new(&s.channel, env("SESH_CHANNEL_KEY"))),
             shelf: webui.clone(),
-            converter: Arc::new(sesh_gateway::core::seams::converter::Http::new(
+            converter: Arc::new(sesh_gateway_core::seams::converter::Http::new(
                 &env("SESH_CONVERTER_URL").unwrap_or_else(|| "http://converter:8000".into()),
             )),
-            blobs: Arc::new(sesh_gateway::core::blobs::Blobs::at(
+            blobs: Arc::new(sesh_gateway_core::blobs::Blobs::at(
                 env("SESH_FILES_DIR").unwrap_or_else(|| "/var/lib/sesh/files".into()),
             )),
         }),

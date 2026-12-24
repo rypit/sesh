@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test test-db test-db-stop deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program stack-test images screenshots screenshots-check
 
-check: fmt clippy test deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
+check: fmt clippy test deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program
 
 fmt:
 	cargo fmt --all --check
@@ -95,6 +95,17 @@ no-inference-stack-in-production:
 	@if grep -lE 'sesh-inference|compose\.inference|SESH_INFERENCE_STACK|^  inference:' deploy/compose.yaml deploy/compose.stub.yaml deploy/compose.relax.yaml; then \
 	  echo "the files above name the test-only inference stack; only deploy/compose.inference.yaml may (specs/025 FR-011)" >&2; exit 1; fi
 
+# specs/116 FR-013, FR-014 (ADR 0110): the gateway's program is built
+# without the core's test kit and without any feature's seed. Cargo says
+# what an ordinary build of it is made from, each crate with the features
+# switched on; none of sesh's own may have `testing`, which only a
+# crate's [dev-dependencies] switch on.
+no-test-kit-in-the-program:
+	@out=$$(cargo tree --locked -p sesh-gateway -e normal,build --prefix none -f '{p} {f}') || exit 1; \
+	if printf '%s\n' "$$out" | grep -E '^sesh-' | grep -w testing; then \
+	  echo "the crates above are built into sesh-gateway with testing switched on; only [dev-dependencies] may (specs/116 FR-014)" >&2; exit 1; fi; \
+	printf '%s\n' "$$out" | grep -q '^sesh-gateway-core ' || { echo "cargo tree lists no sesh-gateway-core: this guard no longer checks anything" >&2; exit 1; }
+
 # Fails if instance data (secrets or rendered config) is ever committed (ADR 0003).
 no-instance-data:
 	@if git ls-files | grep -E '(^|/)(secrets\.env|litellm\.yaml|sesh\.toml)$$'; then \
@@ -122,7 +133,7 @@ GALLERY_NET := $(if $(GALLERY_HTTPS_PROXY),--network host -e HTTPS_PROXY=$(GALLE
 screenshots:
 	rm -rf $(GALLERY)
 	mkdir -p $(GALLERY)/pages docs/screenshots/cards
-	cargo run --locked -q -p sesh-gateway --example card-gallery -- $(GALLERY)/pages
+	cargo run --locked -q -p sesh-features --example card-gallery -- $(GALLERY)/pages
 	docker run --rm --init --ipc=host --user "$$(id -u):$$(id -g)" -e HOME=/tmp $(GALLERY_NET) \
 	  -v "$(CURDIR):/repo" -w /tmp $(PLAYWRIGHT_IMAGE) sh -euc '\
 	    cp /repo/scripts/card-gallery/package.json /repo/scripts/card-gallery/package-lock.json /repo/scripts/card-gallery/shoot.mjs /tmp/; \

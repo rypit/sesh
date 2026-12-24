@@ -102,9 +102,11 @@ the person's own chat in Open WebUI (ADR 0029), never through an agent.
 ### The gateway: a core and features (ADR 0043)
 
 The bottom panel of the diagram is the gateway's own view. The gateway
-is two parts:
+is two parts, each its own crates (ADR 0110): the program
+(`crates/sesh-gateway/`) builds the core's kernel, registers the list
+of features (`crates/sesh-features/`) and serves the ports.
 
-- **The core** (`crates/sesh-gateway/src/core/`) names no feature. Its
+- **The core** (`crates/sesh-gateway-core/`) names no feature. Its
   kernel runs every action from every surface: it authorises the actor
   (an agent, a person on a card, the operator, the core itself), derives
   the owner, applies a gate only to an agent's change, audits a change
@@ -138,8 +140,9 @@ is two parts:
   egress port; and the seams the core and several features share
   (Postgres, Infisical, ntfy, the model router, Open WebUI, the runtimes,
   the executor).
-- **Features** (`crates/sesh-gateway/src/features/`), each one folder
-  with one declaration, listed once in `features::REGISTRY`: `memory`,
+- **Features** (`crates/features/<id>/`), each one crate built from
+  the core's alone, with one declaration, listed once in
+  `sesh_features::REGISTRY`: `memory`,
   `library`, `web`, `wiki`, `weather`, `places`, `directions`, `news`,
   `files`, `browser`, `schedule` and `job` (and, on a test stack only,
   `testgate` and `testcred`). A feature declares its actions (each a
@@ -1161,7 +1164,7 @@ Everything else is configuration.
 **3. The browser driver, inside the gateway (ADR 0013)**
 
 - The gateway drives one Chromium per agent over CDP
-  (`crates/sesh-gateway/src/browser/`), so the domain check and the
+  (`crates/features/browser/`), so the domain check and the
   login fill stay in the trusted plane. The Chromium is an ordinary,
   headed one on a virtual display in its container, and nothing
   disguises it (ADR 0050):

@@ -24,6 +24,16 @@
 # between CI runs (a changed Cargo.lock no longer recompiles everything).
 ARG BINARIES=rust
 
+# Every workspace member's manifest and nothing else (specs/116: a feature
+# is a crate of its own under crates/features/, so the members are not a
+# fixed list). The stage is rebuilt whenever a source file changes, but
+# the layer that copies from it below is keyed by what it copies, so the
+# dependencies are rebuilt only when a manifest changes.
+FROM rust:1.100-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS manifests
+WORKDIR /src
+COPY crates ./crates
+RUN find crates -type f ! -name Cargo.toml -delete && find crates -type d -empty -delete
+
 FROM rust:1.100-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -32,19 +42,14 @@ COPY Cargo.toml Cargo.lock ./
 # Every workspace member's manifest is needed; placeholder sources stand in.
 # All three binaries build in one cargo run, so every build here resolves
 # the same dependency features and nothing compiles twice.
-COPY crates/sesh-cli/Cargo.toml crates/sesh-cli/
-COPY crates/sesh-converter/Cargo.toml crates/sesh-converter/
-COPY crates/sesh-core/Cargo.toml crates/sesh-core/
-COPY crates/sesh-executor-supervisor/Cargo.toml crates/sesh-executor-supervisor/
-COPY crates/sesh-gateway/Cargo.toml crates/sesh-gateway/
-COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
+COPY --from=manifests /src/crates ./crates
 # A proxy's CA, only for local builds behind one (scripts/dev-images.sh);
 # CI passes none.
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
-    for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
+    for m in crates/*/Cargo.toml crates/features/*/Cargo.toml; do d=$(dirname "$m"); mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
  && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor -p sesh-converter \
- && rm -rf crates/*/src
+ && rm -rf crates
 COPY crates ./crates
 # COPY keeps the context's file times, which can be older than the
 # placeholders: touch them so cargo rebuilds sesh's crates. Keep only the

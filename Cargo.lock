@@ -2931,7 +2931,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sesh-core",
+ "sesh-features",
  "sesh-gateway",
+ "sesh-gateway-core",
  "sha2",
  "tar",
  "tiny_http",
@@ -2977,20 +2979,329 @@ dependencies = [
 ]
 
 [[package]]
+name = "sesh-feature-browser"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures-util",
+ "hmac",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-gateway-core",
+ "sha1 0.11.0",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "sesh-feature-directions"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-files"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crc32fast",
+ "flate2",
+ "futures-util",
+ "pdf-writer",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-feature-library",
+ "sesh-gateway-core",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-google-calendar"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-google-contacts"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-google-docs"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-google-mail"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-google-sheets"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-google-slides"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-job"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-library"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-feature-memory",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-memory"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-news"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hmac",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "sesh-feature-places"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-schedule"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-feature-job",
+ "sesh-gateway-core",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "sesh-feature-testcred"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-testgate"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+]
+
+[[package]]
+name = "sesh-feature-weather"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-core",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-web"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-feature-wiki"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
+name = "sesh-features"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sesh-core",
+ "sesh-feature-browser",
+ "sesh-feature-directions",
+ "sesh-feature-files",
+ "sesh-feature-google-calendar",
+ "sesh-feature-google-contacts",
+ "sesh-feature-google-docs",
+ "sesh-feature-google-mail",
+ "sesh-feature-google-sheets",
+ "sesh-feature-google-slides",
+ "sesh-feature-job",
+ "sesh-feature-library",
+ "sesh-feature-memory",
+ "sesh-feature-news",
+ "sesh-feature-places",
+ "sesh-feature-schedule",
+ "sesh-feature-testcred",
+ "sesh-feature-testgate",
+ "sesh-feature-weather",
+ "sesh-feature-web",
+ "sesh-feature-wiki",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
 name = "sesh-gateway"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
+ "sesh-core",
+ "sesh-features",
+ "sesh-gateway-core",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sesh-gateway-core"
+version = "0.1.0"
+dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
- "crc32fast",
- "flate2",
  "futures-util",
  "hmac",
  "jiff",
- "pdf-writer",
  "psl",
  "regex-automata",
  "reqwest",
@@ -2999,14 +3310,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sesh-core",
- "sha1 0.11.0",
  "sha2",
  "tokio",
  "tokio-postgres",
  "tokio-tungstenite 0.30.0",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
- "tracing-subscriber",
  "url",
 ]
 

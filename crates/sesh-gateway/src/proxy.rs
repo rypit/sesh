@@ -32,8 +32,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
-use crate::core::egress::{Head, parse_head};
-use crate::core::outside::{Unpinned, pinned};
+use sesh_gateway_core::egress::{Head, parse_head};
+use sesh_gateway_core::outside::{Unpinned, pinned};
 
 /// At most this many connections at once; one more is closed at once.
 pub const MAX_CONNECTIONS: usize = 256;
@@ -163,7 +163,7 @@ pub fn parse(args: &[String]) -> Result<Route, String> {
 /// Listens on `route.port` and relays until the process ends, the
 /// home's own addresses set first.
 pub async fn run(route: Route) -> std::io::Result<()> {
-    crate::core::outside::set_own_addresses(&route.own);
+    sesh_gateway_core::outside::set_own_addresses(&route.own);
     let listener = TcpListener::bind(("0.0.0.0", route.port)).await?;
     eprintln!("sesh-gateway proxy: :{} for {:?}", route.port, route.allow);
     serve(listener, route.allow).await

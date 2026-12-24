@@ -1568,19 +1568,18 @@ mod tests {
     /// The features the gateway serves, as `sesh-gateway features` prints
     /// them: the registry's own list.
     fn served() -> crate::gateway_image::Served {
-        crate::gateway_image::Served::parse(&sesh_gateway::features::list_json().to_string())
-            .unwrap()
+        crate::gateway_image::Served::parse(&sesh_features::list_json().to_string()).unwrap()
     }
 
     /// Every ask card the gateway draws, from each action's samples
     /// (`<feature>/ask-<action>-<sample>`), test features included.
     fn ask_cards() -> Vec<(String, String)> {
-        let all: Vec<&sesh_gateway::core::declare::Feature> = sesh_gateway::features::REGISTRY
+        let all: Vec<&sesh_gateway_core::declare::Feature> = sesh_features::REGISTRY
             .iter()
-            .chain(sesh_gateway::features::TESTS)
+            .chain(sesh_features::TESTS)
             .copied()
             .collect();
-        sesh_gateway::core::cards::gallery(&all)
+        sesh_gateway_core::cards::gallery(&all)
             .iter()
             .filter(|s| s.stem.contains("/ask-"))
             .map(|s| (s.stem.clone(), s.html()))
@@ -1625,12 +1624,9 @@ mod tests {
     /// to the task: another address there is refused, not overlooked.
     #[test]
     fn every_site_an_ask_shows_is_an_address_label() {
-        use sesh_gateway::core::declare::{Does, Shows};
+        use sesh_gateway_core::declare::{Does, Shows};
         let mut sites = vec![];
-        for f in sesh_gateway::features::REGISTRY
-            .iter()
-            .chain(sesh_gateway::features::TESTS)
-        {
+        for f in sesh_features::REGISTRY.iter().chain(sesh_features::TESTS) {
             for a in f.offers.actions {
                 let Does::Change(c) = &a.does else { continue };
                 for k in c.ask.prompt().map(|p| p.fields).unwrap_or_default() {
