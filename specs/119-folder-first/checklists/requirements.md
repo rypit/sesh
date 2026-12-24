@@ -64,3 +64,15 @@
 - Second pass: all items pass.
 - What rests on Muse's own account of itself is marked unverified
   under Assumptions, and no requirement depends on it.
+- Revision of 2026-12-24, after the owner's answers (spec.md,
+  Clarifications): all items were checked again and none changed
+  state. The folder's names are now `memory/MEMORY.md`,
+  `memory/people/`, `memory/subjects/`, `memory/daily-notes/` and
+  `schedules/<name>/`. Three things the first note left to the plan
+  are now in the spec because the owner chose them in words: the
+  folder is a directory on the gateway's one volume, its history is
+  git, and a schedule says when in systemd's calendar format. They
+  are named as what the person and the operator see (a folder, a
+  history an ordinary git reads, a line in a file they can open), and
+  the spec still names no module, table, type, function, crate or
+  test file.

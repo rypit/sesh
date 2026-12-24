@@ -74,12 +74,45 @@
 - [ ] CHK044 Can SC-002 be shown without the owner's own model? [Measurability, Spec SC-002]
 - [x] CHK045 Is the decision record this needs named as needed, without being written ahead of its task? [Traceability, Spec Assumptions, Plan Constitution Check]
 
+## After the owner's answers (2026-12-24)
+
+- [x] CHK046 Is "each folder is its own git repository" stated so it can be checked from outside sesh, with what a commit may and may not hold? [Measurability, Spec FR-001, FR-004, SC-011]
+- [x] CHK047 Is it stated that the files are plain files with the history beside them, and which is taken as the truth when a file is changed by hand? [Clarity, Spec Clarifications, FR-020]
+- [x] CHK048 Is what a forget leaves behind (the history, earlier backups) stated beside what it removes, and attributed to the owner's choice? [Completeness, Spec FR-017, SC-004]
+- [x] CHK049 Is it stated that sesh never rewrites or prunes a folder's history? [Completeness, Spec FR-005]
+- [x] CHK050 Is the agent's one save call set apart from the edits that name a version, with who makes which? [Clarity, Spec FR-011, FR-019, FR-027]
+- [x] CHK051 Is a save over a newer version given an outcome for the person's edit and for a change to a schedule? [Edge case, Spec US2 scenario 2, US3 scenario 5]
+- [x] CHK052 Are a calendar line's limits stated: what makes one refused, what it cannot say, and what happens on a day the clocks change? [Completeness, Spec FR-022, FR-024, Assumptions]
+- [x] CHK053 Is what makes a schedule a one-off stated without a second way to say it? [Consistency, Spec FR-023]
+- [x] CHK054 Is what lives in a schedule's file set apart from what lives in the gateway's record, item by item? [Clarity, Spec FR-021, FR-027]
+- [ ] CHK055 Is "the person's time zone" defined, where sesh has one time zone for the household? [Ambiguity, Spec FR-024]
+- [x] CHK056 Is the folder's layout stated with its names, and is it said which name is the owner's and which this spec's? [Traceability, Spec FR-009, Clarifications]
+- [x] CHK057 Is what the owner said this change needs and does not build (chat history) named, with what it would take? [Scope, Spec Clarifications, Assumptions]
+- [x] CHK058 Is what was brought from specs/108, what was not, and what a calendar line loses each listed? [Traceability, Spec Assumptions]
+- [x] CHK059 Is SC-002 stated as a measurement with no bar, with whose choice that is? [Clarity, Spec SC-002]
+- [x] CHK060 Is each of the owner's answers recorded with his words and when he gave them, apart from the answers given in his absence? [Traceability, Spec Clarifications]
+
 ## Notes
 
+- Revision of 2026-12-24: CHK001 to CHK045 were reviewed again
+  against the revised spec, and CHK046 to CHK060 were added and
+  reviewed. No earlier item changed state. Three read differently
+  now: CHK016 (a forget names where the words no longer are, and now
+  also where they stay); CHK023 (the three ways to run are said by one
+  calendar line, and what a missed time does is FR-023); CHK037 (a
+  history is the folder's git history).
+- CHK055: not in the spec. The plan uses the household's time zone
+  (data-model.md), which is the only one sesh has; a time zone for
+  each person would be its own change.
+- CHK044, after the revision: still no, and less rides on it. SC-002
+  is now a measurement set beside main's with no bar to pass (the
+  owner, 2026-12-22); the figure on a real model is his to run
+  (tasks.md T068).
 - CHK038: by hand. The card tests assert the buttons exist and each
   card fits one phone screen; nothing counts taps or seconds.
 - CHK044: no. The stub proves the benchmark runs on files; whether
   recall is as good as today's is a number from a real model, which is
-  the owner's to run on his Mac (tasks.md T066).
+  the owner's to run on his Mac (tasks.md T068; T066 before the
+  tasks were renumbered).
 - `/speckit-implement` reads this checklist's state and does not
   change its markers.

@@ -3,16 +3,18 @@
 ## On the gateway's volume
 
 ```text
-/var/lib/sesh/folders/<owner folder>/
-├── MEMORY.md                      the long-term file
-├── people/
-│   ├── INDEX.md                   written by the gateway
-│   └── <name>.md                  a page for a person
-├── topics/
-│   ├── INDEX.md                   written by the gateway
-│   └── <subject>.md               a page for a subject
-├── notes/
-│   └── 2026-12-24.md              a note for a day
+/var/lib/sesh/folders/<owner folder>/     one person's folder, a git repository
+├── .git/                          its history; written by sesh, one commit a change
+├── memory/
+│   ├── MEMORY.md                  the long-term file
+│   ├── people/
+│   │   ├── INDEX.md               written by the gateway
+│   │   └── <name>.md              a page for a person
+│   ├── subjects/
+│   │   ├── INDEX.md               written by the gateway
+│   │   └── <subject>.md           a page for a subject
+│   └── daily-notes/
+│       └── 2026-12-24.md          a note for a day
 └── schedules/
     ├── <name>/
     │   ├── schedule.md            header and brief
@@ -21,32 +23,44 @@
     └── ended/<name>-<date>/       the same three files, kept
 ```
 
-`<owner folder>` is `blobs::owner_folder(owner)`. Every name is a
-piece `[A-Za-z0-9][A-Za-z0-9._-]{0,79}`; a page's or schedule's name is
-made from what was offered by lower-casing, turning other characters
-into `-` and adding `-2`, `-3` for a name already taken.
+`<owner folder>` is `blobs::owner_folder(owner)`. A path is relative
+to the folder, at most five pieces, each `[A-Za-z0-9][A-Za-z0-9._-]{0,79}`;
+no piece starts with a dot, so `.git` is never a path. A page's or
+schedule's name is made from what was offered by lower-casing, turning
+other characters into `-` and adding `-2`, `-3` for a name already
+taken. The top level is left free for what later specs bring
+(`files/`, `skills/`, `topics/`).
+
+### The history
+
+One branch of first-parent commits; no merge, no reflog, no remote,
+never rewritten. A commit: author `sesh`, the change's own time, and a
+message of fixed words, `<kind>, from <origin>`, for example `changed,
+from chat` or `made, from your schedule`. Never a file's text, never a
+path. A file's **version** is its git blob id (40 hex digits).
 
 ### A header
 
 ```text
 ---
 key: value
-other: one, two
+other: text on one line
 ---
 ```
 
 Lines of `key: value` between two `---` lines at the top of a file.
-Keys are lower-case words; a value is one line of text. Unknown keys
-are kept as written and ignored.
+Keys are lower-case words; a value is one line of text. In a memory
+page unknown keys are kept as written and ignored; in a schedule's
+file an unknown or repeated key is a file that does not read.
 
 ### Memory files
 
 | File | Header | Body |
 |------|--------|------|
-| `MEMORY.md` | none | headings and entries; limit `long_max_lines` (40), `long_max_chars` (2,000) |
-| `people/<name>.md` | `name`, `summary`, `also` (other names) | entries, under headings if the writer made any |
-| `topics/<subject>.md` | `title`, `summary` | the same |
-| `notes/<date>.md` | none | entries with their time; sections the gateway wrote |
+| `memory/MEMORY.md` | none | headings and entries; limit `long_max_words` (300) |
+| `memory/people/<name>.md` | `name`, `summary`, `also` (other names) | entries, under headings if the writer made any |
+| `memory/subjects/<subject>.md` | `title`, `summary` | the same |
+| `memory/daily-notes/<date>.md` | none | entries with their time; sections the gateway wrote |
 | `INDEX.md` | none | one line a page: its name, its summary, when it last changed; newest first |
 
 An entry: `- text (2026-12-24, chat)`; in a note: `- 14:05 text
@@ -70,17 +84,25 @@ action refuses to touch a line under such a heading.
 
 `schedule.md`:
 
+```text
+---
+name: Bike repair check
+when: *-*-* 08,12,16,20:00
+tz: America/New_York
+---
+## Each time
+Read the repair shop's status page for the bike.
+## Keep
+The status line and the date beside it.
+```
+
 | Header key | Value |
 |------------|-------|
 | `name` | the title the person approved, 1 to 60 characters |
-| `on` | `yes` or `no` |
-| `at` + `days` | one to six `HH:MM`; `every day` or day names |
-| `every` | `N minutes` or `N hours`, within `min_minutes` and a week |
-| `once` | `YYYY-MM-DD HH:MM`, the household's time zone |
-| `ends` | `YYYY-MM-DD`, within `max_days` |
-| `results` | `main chat` or the chat's name |
+| `when` | one line of systemd's calendar format, naming no time zone; its next times no closer together than `min_minutes`; a line with one time only is a one-off |
+| `tz` | an IANA time zone; the household's (`gateway.time_zone`) when the schedule is made |
 
-Exactly one of `at`, `every`, `once`. The body is either `Recipe:
+Exactly these three keys, each once. The body is either `Recipe:
 <name>` or the brief under these headings, the first required:
 
 ```text
@@ -107,36 +129,33 @@ outcome is `nothing changed`, `changed`, `could not check`,
 |--------|------|
 | `id` | |
 | `owner` | |
-| `path` | relative to the folder, at most 200 characters |
-| `at` | |
+| `feature` | whose place the file is in |
+| `path_digest` | a digest of the relative path; never the path |
+| `from_version`, `to_version` | git blob ids; none for a file made or removed |
+| `commit` | the commit that holds the change, once written |
+| `kind` | `made`, `changed`, `put_back`, `forgot`, `moved`, `removed`, `logged` |
 | `origin` | `person`, `chat`, `run`, `operator`, `core`, `outside` |
 | `source` | the run's source words when `origin` is `run` |
 | `agent`, `run` | when an agent made it |
-| `kind` | `made`, `changed`, `put_back`, `forgot`, `moved`, `removed` |
-| `before`, `after` | SHA-256 of the file's text; never the text |
+| `state` | `started`, `settled`, `failed` |
+| `started_at`, `settled_at` | |
 
-### `folder_versions` (core; owner-scoped, forced RLS)
-
-| Column | What |
-|--------|------|
-| `change` | the `folder_changes` row this was the text before |
-| `owner`, `path` | |
-| `text` | the file's text before the change |
-
-Pruned after `versions_days` (90) or beyond `versions_max` (50) a
-path; all of a path's rows deleted by a forget in it. `log.md` and
-`INDEX.md` keep no versions.
+A started row is committed before the disk is touched; it is settled
+in the action's transaction, or by recovery. A file's history is its
+settled rows by `path_digest`, newest first; the text of a version is
+read from git. Never a file's text and never a path.
 
 ### `schedules` (feature; owner-scoped, forced RLS)
 
-Gone: `request`, `recipe`. New: `folder` (the directory's name),
-`approved` (SHA-256 of `schedule.md` as approved), `unread` (runs in a
-row that could not check), `unread_told`, `finished_at`. Kept as a
-copy from the approved text, set only when it is approved: `name`,
-`trigger`, `ends_at`, `chat`. Kept as today: `agent`, `job`, `state`,
-`paused_why` (gains `changed`), `ended_by` (gains `once`),
+Gone: `request`, `recipe`, `trigger`. New: `folder` (the directory's
+name), `approved` (the version of `schedule.md` as approved),
+`when_line` and `tz` (a copy from the approved version, set only when
+it is approved), `unread` (runs in a row that could not check),
+`unread_told`, `finished_at`. Kept as today, the person's choices and
+the running state: `name`, `ends_at`, `chat`, `rings`, `agent`, `job`,
+`state`, `paused_why` (gains `changed`), `ended_by` (gains `once`),
 `next_run_at`, `offered_at`, `period_secs`, `extend_offered`,
-`failures`, `skipped`, `last_run_at`, `last_end`, `run_now`, `rings`,
+`failures`, `skipped`, `last_run_at`, `last_end`, `run_now`,
 `created_at`.
 
 ### `schedule_run_ends` (feature; replaces `schedule_quiet_runs`)
@@ -154,12 +173,16 @@ when the run's end has been handled.
 Kind `memory`: one item an entry (`ref`: path and a hash of the line;
 title: the file's title; a field for where it came from) and one a
 gateway section. Rebuilt from the files by `Folders::check` and `sesh
-memory reindex`.
+memory reindex`. A forget removes the entry's item with its change.
 
 ## States
 
+A change to a folder: `started` → `settled` (the file is at its new
+version, the commit is written, search and audit are in step) or
+`failed` (the file is still at its old version).
+
 A schedule: `active` → `paused` (by the person; after failures in a
-row; `changed`: its file differs from what was approved) → `active`
+row; `changed`: its file is not at the approved version) → `active`
 (resumed; approved or put back); → `ended` (`ended_by`: the person,
 the operator, the agent with a yes, its last day, `once`). On `ended`
 its directory moves under `schedules/ended/`.
@@ -170,9 +193,10 @@ ended.
 
 ## Settings
 
-`[gateway.folders]` (core): `versions_days` 90, `versions_max` 50.
-`memory`: `max_chars` 500, `long_max_lines` 40, `long_max_chars`
-2,000, `lists_max_chars` 800, `max_entries` 2,000, the three
-similarity settings as today. `schedule`: `state_max_chars` 2,000,
-`log_handed` 5, `unread_tell_after` 2, and `min_minutes`,
-`max_per_owner`, `max_days`, `pause_after` as today.
+The folders root is `SESH_FOLDERS_DIR` (default
+`/var/lib/sesh/folders`); the store has no setting of its own.
+`memory`: `max_chars` 500, `long_max_words` 300, `lists_max_chars`
+800, `max_entries` 2,000, the three similarity settings as today.
+`schedule`: `state_max_chars` 2,000, `log_handed` 5,
+`unread_tell_after` 2, and `min_minutes`, `max_per_owner`, `max_days`,
+`pause_after` as today.

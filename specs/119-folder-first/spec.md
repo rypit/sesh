@@ -21,10 +21,14 @@ one to go for". From before: "A schedule is just a thing to do at a
 time. What is done could be a simple execution, or a longer defined
 complex task."
 
-This spec is written from the research and from sesh as it stands on
-main, not from the earlier folder store spec (specs/108). What that
-spec holds and this one lacks, and where the two disagree, is set out
-for the owner beside this spec, for him to choose from.
+This spec was first written from the research and from sesh as it
+stands on main, not from the earlier folder store spec (specs/108).
+The two were then compared, the differences were put to the owner, and
+he chose (Clarifications, the sessions after the first). Where his
+choice was the earlier spec's (git history in each folder, a forget
+that is a plain edit, a calendar line for a schedule's time), this
+spec now says so; what that spec built is ported from its branch, not
+merged.
 
 What the research found, in one paragraph. Muse's memory is plain
 markdown files: one short long-term file that is in front of the agent
@@ -40,7 +44,9 @@ memory".
 
 What this spec holds: each person has a folder of plain files that sesh
 keeps as the truth of what it knows about them and of what it has been
-asked to do on a schedule. Memory is files in it. A schedule is a file
+asked to do on a schedule. The folders are directories on the gateway's
+one volume, and each is its own git repository, so every change is a
+commit. Memory is files in it. A schedule is a file
 in it, a time and a brief, with a state file its runs read first and
 update after and a log of every run. The person can read every file,
 correct it, see how it changed and take a change back. What Muse leaves
@@ -53,9 +59,11 @@ enforces and records itself.
 ### Session 2026-12-24
 
 Asked and answered in the owner's absence, from what he has said, the
-research and the code on main. None changes anything he settled; each
-is a choice his words leave open. All five are put to him again with
-the comparison against specs/108, and he can overturn any.
+research and the code on main, before specs/108 was read. The
+comparison that followed found twelve places where the first draft
+departed from what he had settled on 2026-12-22; those are put right
+in the sessions below. These five stand: he confirmed the fifth in
+words, and the fourth's rule for a run, and has overturned none.
 
 - Q: When the agent changes the long-term file in a chat, does the
   person say yes first, as for a profile change today, or does the
@@ -91,6 +99,98 @@ the comparison against specs/108, and he can overturn any.
   they are on main; whether they move is the owner's to choose from
   the comparison with specs/108 (FR-045, Assumptions).
 
+### Session 2026-12-24, the owner's answers
+
+Put to the owner one at a time after the comparison with specs/108,
+and answered by him in the sesh channel (times are his, US Eastern).
+
+- Q: Does this spec hold memory and schedules only, or also the files
+  a person sends, skills, topics and sharing, as specs/108 did? → A:
+  "Memory, schedules first" (3:14 PM). Files, with the rules for a
+  file that looks sensitive, and skills are ported from the earlier
+  branch afterwards, each as its own spec; topics stay deferred and
+  sharing is left for later (FR-045, Assumptions).
+- Q: Where does a person's folder live, and how is its history kept? →
+  A: "One volume, a folder each, each folder its own git repo" (3:19
+  PM). A folder is a directory on the gateway's one volume, not a
+  volume of its own as he chose on 2026-12-22; and its history is git,
+  one commit a change, as he chose then, not records in the database
+  as this spec first had it (FR-001, FR-004, FR-005, SC-011).
+- Q: Should sesh keep a note for each day, as Muse does? → A: "In a
+  daily-notes folder" (3:20 PM). Yes, and the folder is named
+  `daily-notes` (FR-009, User Story 5).
+- Q: What may a background run write when nobody is there? → A: "Only
+  the note and its state" (3:21 PM): entries in the day's note and its
+  own schedule's state, and the gateway refuses anything else. This
+  replaces the earlier spec's rule, where a run could change any
+  memory file but the profile (FR-018, FR-033, SC-008).
+- Q: How does the agent save to memory: one call, or find-and-replace
+  edits that name the version of the file they read? → A: "One save
+  call" (3:22 PM). The agent's one call adds an entry or replaces the
+  entry it restates and carries no version. The person's own edit and
+  a change to a schedule still name the version they were made
+  against (FR-011, FR-019, FR-027).
+
+The owner also asked for a note (3:23 PM): "effectively sesh will need
+access to chat history for this to be effective". sesh keeps no
+conversations today. It is named under Assumptions as the first thing
+this spec leaves out, and nothing here builds it.
+
+### Session 2026-12-24, the owner's choices of 2026-12-22, kept
+
+Three places where the first draft departed from what the owner
+settled for specs/108. He was told they would be kept as he chose
+them, and did not ask otherwise.
+
+- Q: Does a forget also remove the words from the folder's history? →
+  A: No. "I don't think we need to rewrite history when a file is
+  forgotten", "Or a memory for that matter" (owner, 2026-12-22). A
+  forget is a plain edit: the words leave the file and search at once,
+  so no agent is given them or finds them again; earlier versions and
+  backups keep them (FR-017, SC-004).
+- Q: How does a schedule's file say when it runs? → A: "systemd
+  calendar" (owner, 2026-12-22): one line in systemd's calendar format
+  with the time zone on a line of its own, in place of the three plain
+  lines the first draft had. A line that names one moment is a
+  one-off (FR-022, FR-023).
+- Q: Must recall be at least as good as today's for this to be done? →
+  A: No bar. "I don't need checks for now, just the ability to
+  measure" (owner, 2026-12-22). The benchmark is run on main and on
+  this change and the two are set side by side (SC-002).
+
+### Session 2026-12-24, after the owner's answers
+
+Asked and answered in the owner's absence, from his answers above and
+from specs/108. Each is listed for him with the revised spec, and he
+can overturn any.
+
+- Q: Are a person's files plain files on the server with the git
+  history beside them, or kept only inside git, as the earlier branch
+  kept them? → A: Plain files, with the history beside them. "Its
+  folder structure should be the primary way it stores and remembers
+  things" asks for files that can be opened; the commit follows the
+  file. A file the operator changes by hand is taken in as a commit
+  marked as made outside sesh (FR-001, FR-020).
+- Q: What is the file read into every turn called, and how long may it
+  be? → A: `MEMORY.md`, Muse's name, at the size the owner set for
+  the profile on 2026-12-22, about 300 words (FR-013).
+- Q: How is the folder laid out? → A: Memory under `memory/`
+  (`MEMORY.md`, `people/`, `subjects/`, `daily-notes/`) and schedules
+  under `schedules/`. A page for a subject is under `subjects/`, so
+  the name `topics/` stays free for the deferred topics, and the top
+  level stays free for files and skills when they are ported. That
+  `daily-notes` sits under `memory/` is this answer's, not the
+  owner's words (FR-009).
+- Q: Are a schedule's last day, where its results go and whether it is
+  paused in its file or in the gateway's record? → A: In the record,
+  as specs/108 proposed. The file says only what runs and when (its
+  name, its calendar line, its time zone, its brief); the rest are the
+  person's choices on its card, as today (FR-021).
+- Q: Does the card that asks for a schedule show when it will next
+  run? → A: Yes, its next three times in the person's time zone, as
+  specs/108 has it, so the yes is to what will happen and not to a
+  line of calendar format (FR-024, FR-027).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - What sesh knows about a person is files in their folder (Priority: P1)
@@ -103,20 +203,24 @@ becomes a line in a file in the person's own folder.
 
 The folder has four kinds of memory file:
 
-- **The long-term file** (`MEMORY.md`): the few lasting facts,
+- **The long-term file** (`memory/MEMORY.md`): the few lasting facts,
   preferences and commitments that should be in front of the agent in
-  every turn, grouped under headings, kept short on purpose. It takes
-  the place of today's profile.
-- **A page for a person** (`people/<name>.md`): what sesh knows about
-  someone in the person's life, under a header with their name, a
-  one-line summary and other names they go by.
-- **A page for a subject** (`topics/<subject>.md`): the detail on one
-  subject, such as a house move or a hobby, under a header with a
-  one-line summary.
-- **A note for a day** (`notes/<date>.md`): the day's ledger. Raw
-  day-to-day detail goes here first, each entry with its time.
+  every turn, grouped under headings, kept short on purpose (about 300
+  words). It takes the place of today's profile.
+- **A page for a person** (`memory/people/<name>.md`): what sesh knows
+  about someone in the person's life, under a header with their name,
+  a one-line summary and other names they go by.
+- **A page for a subject** (`memory/subjects/<subject>.md`): the
+  detail on one subject, such as a house move or a hobby, under a
+  header with a one-line summary.
+- **A note for a day** (`memory/daily-notes/<date>.md`): the day's
+  ledger. Raw day-to-day detail goes here first, each entry with its
+  time.
 
-An entry is one short line. When the agent saves one, the gateway
+An entry is one short line. The agent saves one with a single call
+that says the entry and, if it belongs on a page or in the long-term
+file, where; it never reads a file first or names a version of it.
+When the agent saves one, the gateway
 writes it into the file and stamps it with the day and where it came
 from: the person's chat, a scheduled run, a job, the person's own edit
 or the operator. The agent never types that stamp, so a page the agent
@@ -136,9 +240,10 @@ for what the person just said. The agent can also search the memory
 files itself, and a result names its file and line, so the agent can
 open that file and read around it.
 
-Each list of pages (`people/INDEX.md`, `topics/INDEX.md`) is written by
-the gateway from the pages' own headers whenever a page changes. Nobody
-edits it, so it is never out of step with the pages.
+Each list of pages (`memory/people/INDEX.md`,
+`memory/subjects/INDEX.md`) is written by the gateway from the pages'
+own headers whenever a page changes. Nobody edits it, so it is never
+out of step with the pages.
 
 **Why this priority**: the owner called memory foundational, and the
 research bears him out: in Muse a schedule's state, a run's record and
@@ -195,7 +300,7 @@ pages and the entries found.
 
 ---
 
-### User Story 2 - The person reads their folder, corrects it, takes a change back and forgets for good (Priority: P1)
+### User Story 2 - The person reads their folder, corrects it, takes a change back and has sesh forget (Priority: P1)
 
 A person opens their folder page from the chat or from a link the
 operator prints. It lists their files by kind. They open the long-term
@@ -204,22 +309,29 @@ They see a line that is wrong and fix it there; their own edit asks
 nobody. They open a page's history and see each change with its day,
 where it came from and what the lines were before and after, and they
 put an earlier version back. They select an entry and choose to forget
-it: it leaves the file, every kept earlier version of the file, and
-search, and it cannot be brought back.
+it: it leaves the file and search at once, so no agent is given it or
+finds it again. The folder's history still holds the earlier version,
+as a backup taken before does; history is not rewritten for a forget.
+
+The history is the folder's own git history: each change is one
+commit, and an operator can read it on the server with an ordinary
+git.
 
 **Why this priority**: Muse's claim for plain files is that "you or I
 can open the file and see exactly what the last check believed and
 when". That holds for sesh only if the person can in fact open every
 file. It is also what makes it safe to let a small local model edit
-memory: a wrong edit is seen and undone. And forgetting must stay as
-strong as it is today, where a forgotten fact is gone.
+memory: a wrong edit is seen and undone. A forget takes the words from
+everything an agent is given, which is what it is for; the owner chose
+not to rewrite history for it (2026-12-22).
 
 **Independent Test**: save entries from a chat, open the folder page,
 edit one line, open that file's history and restore the version before
-the edit: the file reads as it did. Forget an entry: search the folder,
-every kept version and the index for its words and find nothing; the
-audit log says an entry was forgotten, when and by whom, and not what
-it said.
+the edit: the file reads as it did. Forget an entry: its words are in
+no file as it now stands and in no search result, and a new chat is
+given nothing of it; the file's history shows the forget as a change;
+the audit log says an entry was forgotten, when and by whom, and not
+what it said.
 
 **Acceptance Scenarios**:
 
@@ -229,7 +341,9 @@ it said.
    about them is hidden from them.
 2. **Given** a file the person is reading, **When** they change a line
    and save, **Then** the file changes without an ask, the change is in
-   its history as the person's own, and search finds the new words.
+   its history as the person's own, and search finds the new words. If
+   the file changed after they opened it, their save is refused and
+   they are shown the file as it now stands.
 3. **Given** a file changed five times, **When** the person opens its
    history, **Then** they see the five changes, newest first, each with
    its day, where it came from, and the lines before and after.
@@ -238,9 +352,10 @@ it said.
    itself a change in the history.
 5. **Given** an entry, **When** the person forgets it on the page, or
    the agent forgets it in a chat at their word, **Then** it is in no
-   file, in no kept earlier version and in no search result, the audit
-   log records that an entry was forgotten without its words, and
-   nothing can restore it.
+   file as it stands and in no search result, no agent is given it
+   again, the audit log records that an entry was forgotten without
+   its words, and the forget is one more change in the file's history,
+   which still holds the version before it.
 6. **Given** an entry in the long-term file, **When** the agent asks to
    forget it, **Then** the person is asked first, as for a profile fact
    today.
@@ -253,7 +368,12 @@ it said.
    and search follows it.
 9. **Given** a backup taken and restored, **When** the person opens
    their folder page, **Then** their files, their histories and their
-   schedules are as they were, and nothing forgotten has come back.
+   schedules are as they were when the backup was taken.
+10. **Given** a person's folder on the server, **When** the operator
+    reads its history with an ordinary git, **Then** each change sesh
+    made is one commit with its time and fixed words saying what kind
+    of change it was and where it came from, and no commit's message
+    holds a file's words or a path.
 
 ---
 
@@ -265,14 +385,18 @@ a card with its name, when it runs, and its brief set out in parts:
 what to do each time, what to keep from one time to the next, what
 counts as a change worth telling, what is not a finding, and when the
 work is finished. They say yes, and the schedule becomes a file in
-their folder (`schedules/<name>/schedule.md`): a header that says when
-and where results go, and the brief as its body, word for word what
-they approved.
+their folder (`schedules/<name>/schedule.md`): a header that says its
+name and when, and the brief as its body, word for word what they
+approved.
 
-A schedule runs in one of three ways: at one or more times of day on
-chosen days, every so often, or once at a day and time. A one-off is a
-reminder or a check-in: it fires once and is then filed with the ended
-schedules.
+The header says when in one line of systemd's calendar format, with
+the time zone on a line of its own: `Mon..Fri 07:00` for weekday
+mornings, `*-*-* 08,12,16,20:00` for four times a day, `*:0/30` for
+every half hour, `2026-12-31 09:00` for one moment. A line that names
+one moment is a one-off, a reminder or a check-in: it fires once and
+is then filed with the ended schedules. Because a calendar line is not
+something a person reads at a glance, the card shows under it the next
+three times the schedule will run, in the person's time zone.
 
 The brief is the whole of what a run is told to do, so the agent is
 taught how to write one. sesh gives it a short guide: say what is
@@ -300,29 +424,35 @@ card: a schedule file exists whose body is the brief shown on the card,
 and the next run is told that brief word for word. Ask for a reminder
 at one moment: it fires once and its files move to the ended
 schedules. Ask the agent to change the daily check's time: a card
-shows the old and new time, and the file changes only on yes. Have a
-scheduled run try to change a schedule: it is refused.
+shows the old and new line and the next three times after the change,
+and the file changes only on yes. Have a scheduled run try to change a
+schedule: it is refused.
 
 **Acceptance Scenarios**:
 
 1. **Given** an agent in a chat, **When** it proposes a schedule,
    **Then** the person is asked on a card that shows its name, when it
-   runs and until when, where results go, and the brief whole with its
-   parts under their own labels, and the card fits one phone screen
-   with the long parts folded.
+   runs (the calendar line and its next three times in their time
+   zone) and until when, where results go, and the brief whole with
+   its parts under their own labels, and the card fits one phone
+   screen with the long parts folded. A proposal whose line is not a
+   calendar line, never comes, or comes more often than the operator's
+   shortest interval is refused before anyone is asked.
 2. **Given** the person's yes, **When** the schedule is made, **Then**
    a file exists in their folder whose body is the brief as shown, and
    the schedule runs at its times.
 3. **Given** a proposal for several times of day, **When** it is
-   approved, **Then** it is one schedule with one brief and one state,
-   not one schedule for each time.
-4. **Given** a proposal for once at a day and time, **When** that
+   approved, **Then** it is one schedule with one calendar line, one
+   brief and one state, not one schedule for each time.
+4. **Given** a proposal whose line names one moment, **When** that
    moment comes, **Then** it runs once; if sesh was not running then,
    it runs late, once; afterwards it is filed under ended schedules.
 5. **Given** a schedule, **When** the agent proposes a change to its
    brief or time in a chat, **Then** the person sees what would change
-   on a card and the file changes only on their yes; a run already
-   under way keeps the brief it started with.
+   on a card, with the next three times if the time changes, and the
+   file changes only on their yes; if the file changed after the card
+   was made, the yes changes nothing and they are asked again; a run
+   already under way keeps the brief it started with.
 6. **Given** a scheduled run or a job's run, **When** it tries to
    make, change, pause or end any schedule, **Then** it is refused.
 7. **Given** a schedule file whose brief or time was changed outside
@@ -333,9 +463,12 @@ scheduled run try to change a schedule: it is refused.
    folder, **Then** its file, state and log are under ended schedules,
    readable, and it runs no more.
 9. **Given** the tool an agent uses to propose a schedule, **When**
-   its words are read, **Then** they teach the parts of a brief, and
-   they and the rest of the tool list still fit a turn on the smallest
-   model sesh supports.
+   its words are read, **Then** they teach the parts of a brief and
+   how to write a calendar line, and they and the rest of the tool
+   list still fit a turn on the smallest model sesh supports.
+10. **Given** a schedule whose time falls in an hour the clocks skip
+    or repeat, **When** that day comes, **Then** a skipped time does
+    not run that day and a repeated one runs once, as systemd does.
 
 ---
 
@@ -517,7 +650,19 @@ that day: it answers from the note.
   files on the server.
 - **A person leaves the household.** The operator removes their
   folder with one command, as they remove a person's memory today;
-  nothing of it stays in a version or in search.
+  its history goes with it, and nothing of it stays in search.
+- **A time a calendar line cannot say.** "Every 45 minutes" has no
+  line: `*:0/45` runs at :00 and :45 of each hour. The card's next
+  three times show what the line does, and the person says yes to
+  that or not at all.
+- **A save over a newer file.** The person edits a file on their page
+  while their agent adds an entry to it: the person's save is refused
+  and shows the file as it now stands, and nothing of the agent's is
+  lost.
+- **A commit that did not land.** The gateway stops after writing a
+  file and before its commit: when it starts again the change is
+  committed or put back, by its own record of what it had begun, and
+  the history has no gap.
 
 ## Requirements *(mandatory)*
 
@@ -525,43 +670,47 @@ that day: it answers from the note.
 
 **The folder**
 
-- **FR-001**: sesh MUST keep one folder for each person, holding plain
-  text files, and MUST treat those files as the truth of what it
-  remembers about the person and of each schedule's brief, state and
-  log. Search, lists and cards are built from the files and can be
-  rebuilt from them alone.
+- **FR-001**: sesh MUST keep one folder for each person, a directory
+  of plain text files on the gateway's one volume, and MUST treat
+  those files as the truth of what it remembers about the person and
+  of each schedule's brief, state and log. Each folder MUST be its own
+  git repository. Search, lists and cards are built from the files and
+  can be rebuilt from them alone.
 - **FR-002**: An agent MUST reach only the folder of the person it
   belongs to. The folder is found from the calling agent's owner,
   never from an argument, and any path that leads outside it, by any
   spelling or link, MUST be refused and audited.
 - **FR-003**: An agent MUST reach its person's folder only through the
   gateway's actions. No agent, script or runtime gets a file system.
-- **FR-004**: Every change to a file MUST be recorded with when it was
-  made and where it came from (the person's chat, a scheduled run, a
-  job, the person's own edit, the operator, or outside sesh), and MUST
-  be audited without the file's words. The gateway sets where a change
-  came from; nothing an agent passes can set it.
-- **FR-005**: sesh MUST keep earlier versions of each file so the
-  person can see each change (the lines before and after) and put an
-  earlier version back. How long versions are kept is the operator's
-  setting.
+- **FR-004**: Every change to a file MUST be one commit in the
+  folder's history, with when it was made and, in fixed words, what
+  kind of change it was and where it came from (the person's chat, a
+  scheduled run, a job, the person's own edit, the operator, or
+  outside sesh), and MUST be audited without the file's words. No
+  commit's message holds a file's words or a path. The gateway sets
+  where a change came from; nothing an agent passes can set it.
+- **FR-005**: The folder's history MUST let the person see each change
+  to a file (the lines before and after) and put an earlier version
+  back, which is itself a change. sesh never rewrites or prunes a
+  folder's history.
 - **FR-006**: A write MUST leave a file whole: after any interruption
   a file holds its old text or its new, and two writers at once lose
   nothing.
-- **FR-007**: A person's folder, with its versions, MUST be in sesh's
+- **FR-007**: A person's folder, with its history, MUST be in sesh's
   backup and come back with a restore, and the operator MUST be able
-  to remove it whole, versions and search with it, as a person's
+  to remove it whole, history and search with it, as a person's
   memory can be removed today.
 - **FR-008**: The files MUST stay out of this repository and out of
   every log; a test uses made-up people only.
 
 **Memory**
 
-- **FR-009**: A person's memory MUST be four kinds of file in their
-  folder: one long-term file, a page for each person they know, a page
-  for each subject, and a note for each day. The table of short facts
-  and its profile mark are replaced by these; nothing is carried over
-  from an older install.
+- **FR-009**: A person's memory MUST be four kinds of file under
+  `memory/` in their folder: one long-term file (`MEMORY.md`), a page
+  for each person they know (`people/`), a page for each subject
+  (`subjects/`), and a note for each day (`daily-notes/`). The table
+  of short facts and its profile mark are replaced by these; nothing
+  is carried over from an older install.
 - **FR-010**: An entry MUST be one line of text within a length the
   operator sets, stamped by the gateway with its day and where it came
   from. In a day's note it carries its time as well. How many entries a
@@ -571,13 +720,16 @@ that day: it answers from the note.
 - **FR-011**: In a chat, an agent MUST be able to add an entry to the
   day's note, to a person's page or to a subject's page without an
   ask, to correct an entry in place, and to make a page that does not
-  exist. An agent MUST NOT be able to replace a file whole.
+  exist, each by one call that adds the entry or replaces the entry it
+  restates. The agent reads no file first and names no version. An
+  agent MUST NOT be able to replace a file whole.
 - **FR-012**: A change to the long-term file by an agent MUST wait for
   the person's yes on a card showing the lines before and after, with
   no standing rule, and MUST be refused outside a chat.
 - **FR-013**: The long-term file MUST have a size limit the operator
-  sets. An entry that would pass it MUST be refused with words that
-  say why and what to do; nothing is dropped to make room.
+  sets, about 300 words unless they change it. An entry that would
+  pass it MUST be refused with words that say why and what to do;
+  nothing is dropped to make room.
 - **FR-014**: A page MUST have a header with a one-line summary, and a
   person's page also their name and other names. The gateway MUST
   write each list of pages from the headers on every change to a page;
@@ -590,13 +742,16 @@ that day: it answers from the note.
   instructions and within the room memory has before a turn today. A
   background run is given the long-term file and the lists.
 - **FR-016**: An agent MUST be able to search the memory files by
-  words and by meaning, get each result's file and line, and read a
-  named memory file a part at a time.
-- **FR-017**: Forgetting an entry MUST remove it from its file, from
-  every kept earlier version of that file and from search, at once and
-  for good; the audit log keeps that an entry was forgotten, when and
-  by whom, never its words. An agent's forget of an entry in the
-  long-term file MUST ask the person first.
+  words and by meaning, get each result marked as the person's memory
+  with its file and line, and read a named memory file a part at a
+  time.
+- **FR-017**: Forgetting an entry MUST remove it from its file and
+  from search at once, as one change, so that no agent is given it or
+  finds it again. The folder's history is not rewritten: the versions
+  before the forget, and backups taken before it, keep the entry. The
+  audit log keeps that an entry was forgotten, when and by whom, never
+  its words. An agent's forget of an entry in the long-term file MUST
+  ask the person first.
 - **FR-018**: A background run (a schedule's or a job's) MUST be able
   to add entries to the day's note and MUST NOT change the long-term
   file, a page, or any entry it did not write in that run.
@@ -606,42 +761,56 @@ that day: it answers from the note.
 - **FR-019**: The person MUST be able to open a page that lists every
   file in their folder by kind, read each as text, change a memory
   file's text, see a file's history, put a version back, and forget an
-  entry. Their own change asks nobody and is recorded as theirs.
+  entry. Their own change asks nobody and is recorded as theirs. It
+  names the version of the file they were shown; a save over a newer
+  version MUST be refused and show the file as it stands.
 - **FR-020**: The operator MUST be able to list a person's files, read
   one, rebuild search from the files, and check a folder for files
   changed outside sesh. A file changed outside sesh MUST be taken as
-  the file's text and recorded as changed outside sesh.
+  the file's text and committed to the folder's history as changed
+  outside sesh.
 
 **Schedules**
 
 - **FR-021**: A schedule MUST be a file in the person's folder: a
-  header that says its name, whether it is on, when it runs, its last
-  day, and where its results go, and a body that is its brief or the
-  name of a recipe. The gateway's own record keeps only what belongs
-  to running it (the next time, what was approved, counts of failures
-  and skipped times).
-- **FR-022**: A schedule MUST run in one of three ways: at one or more
-  times of day on chosen days, every so often (no more often than the
-  operator allows), or once at a day and time. It starts on a time and
-  on nothing else (ADR 0112).
-- **FR-023**: A one-off MUST run once; if its moment passed while sesh
-  was not running, it runs late, once. Missed times of a repeating
-  schedule are not made up one by one, as today.
+  header that says its name, when it runs and in which time zone, and
+  a body that is its brief or the name of a recipe. The gateway's own
+  record keeps the person's choices about it (its last day, where its
+  results go, whether it is paused) and what belongs to running it
+  (the next time, which version was approved, counts of failures and
+  skipped times).
+- **FR-022**: A schedule's file MUST say when in one line of systemd's
+  calendar format, with its time zone on a line of its own; the line
+  names no time zone itself. A line may name several times of a day,
+  chosen days, a step ("every half hour") or one moment. Its times
+  MUST NOT come closer together than the operator allows. A time the
+  clocks skip does not run that day and a time they repeat runs once.
+  A schedule starts on a time and on nothing else (ADR 0112).
+- **FR-023**: A schedule whose line names one moment is a one-off and
+  MUST run once; if its moment passed while sesh was not running, it
+  runs late, once. Missed times of a repeating schedule are not made
+  up one by one, as today.
 - **FR-024**: Making a schedule MUST wait for the person's yes on a
   card, every time and with no standing rule, showing its name, when
-  it runs, its last day, where results go and the brief whole, with
-  the brief's parts under fixed labels.
+  it runs (its calendar line and its next three times in the person's
+  time zone), its last day, where results go and the brief whole, with
+  the brief's parts under fixed labels. A line that is not a calendar
+  line, never comes, or comes more often than the operator allows MUST
+  be refused before anyone is asked.
 - **FR-025**: A brief MUST be able to say, each as its own part: what
   to do each time; what to keep from one run to the next; what counts
   as a change worth telling; what is not a finding; and when the work
   is finished. Only the first is required.
 - **FR-026**: The agent MUST be given a short guide to writing a
-  brief, in the words of the tool it proposes a schedule with, within
-  the room the tool list has in a turn.
-- **FR-027**: A schedule's brief, time, last day or destination MUST
-  change only on the person's yes to a card that shows the difference,
-  or by the person's own edit. A run in progress keeps the brief it
-  started with.
+  brief and a calendar line, in the words of the tool it proposes a
+  schedule with, within the room the tool list has in a turn.
+- **FR-027**: A schedule's brief or time MUST change only on the
+  person's yes to a card that shows the difference and, when the time
+  changes, the next three times after the change, or by the person's
+  own edit. A change names the version of the file it was made
+  against and MUST NOT be applied over a newer one. A run in progress
+  keeps the brief it started with. A schedule's last day and where its
+  results go stay the person's choices on its card, as today.
 - **FR-028**: sesh MUST run a schedule only on a brief and a time the
   person approved. A schedule file that differs from what was approved
   MUST NOT run until the person has seen the difference and said yes,
@@ -728,10 +897,11 @@ that day: it answers from the note.
   outside changes.
 - **Entry**: one line in a memory file, with its day and where it
   came from.
-- **Version**: a file's text as it was before a change, with when the
-  change was made and where it came from.
-- **Schedule file**: a header (name, on or off, when, last day, where
-  results go) and a brief.
+- **Version**: a file's text at one commit of the folder's history,
+  with when the change was made and where it came from. A version has
+  an id an edit can name.
+- **Schedule file**: a header (name, when as a calendar line, time
+  zone) and a brief.
 - **Brief**: what a run is told to do, word for word. Parts: what to
   do; what to keep; what counts as a change; what is not a finding;
   when it is finished.
@@ -751,16 +921,18 @@ that day: it answers from the note.
   can be found by the person in a file they can open: for any turn,
   each line of memory in the gateway's notes is a line of a file on
   the person's folder page.
-- **SC-002**: A fact said in one chat is answered correctly in another
-  chat one, three and ten days later at least as often as with
-  today's memory, measured by sesh's own recall benchmark on the same
-  model.
+- **SC-002**: How often a fact said in one chat is answered correctly
+  in another chat one, three and ten days later is measured by sesh's
+  own recall benchmark, on main and on this change with the same
+  model, and the two results are set side by side for the owner. No
+  threshold gates the change (owner, 2026-12-22).
 - **SC-003**: With the search index removed, one operator command
   rebuilds it from the files, and the same searches give the same
   results.
-- **SC-004**: After a forget, the forgotten words are found nowhere
-  sesh keeps a person's data: no file, no kept version, no search
-  result, no log, no backup taken afterwards.
+- **SC-004**: After a forget, the forgotten words are in no file as it
+  stands, in no search result and in nothing any agent is given, and
+  they were never in a log or the audit log. The folder's history and
+  backups keep them, by the owner's choice.
 - **SC-005**: A watch of a page over 20 runs, in which the page
   changes at 5 of them and cannot be read at 2, tells the person
   exactly 5 times about a change and at most once about the failed
@@ -780,6 +952,10 @@ that day: it answers from the note.
   last ten changes and put any of them back in two taps.
 - **SC-010**: The words every agent is given for its tools still fit a
   turn on the smallest model sesh is tested with.
+- **SC-011**: An ordinary git, run by the operator in a person's
+  folder, lists every change sesh made to it as one commit and shows
+  any file as it was at any of them; no commit's message holds a
+  file's words or a path.
 
 ## Assumptions
 
@@ -795,7 +971,8 @@ that day: it answers from the note.
 - **What is taken from Muse.** Files as the truth; a short long-term
   file always in view; pages with a list; a note for each day as the
   ledger; a schedule as a time and a brief in one file; three ways to
-  run (at times of day, every so often, once); state as a file read
+  run (at times of day, every so often, once), each said here by one
+  calendar line; state as a file read
   first and updated after; a log, newest first; four outcomes with a
   failed read kept apart; a guide that teaches the pattern of a brief;
   a run that reports and never ends its own schedule; ended schedules
@@ -813,7 +990,36 @@ that day: it answers from the note.
   brief, where Muse confirms on a card that leaves the brief out. The
   two-failed-checks rule is the gateway's, where in Muse it is a line
   the agent thought to write in 6 of 26 briefs.
+- **Brought from the earlier folder store spec, at the owner's
+  choices.** git history in each folder, written by a git library
+  with no git program in the gateway; a record of each change written
+  before the disk is touched and settled after, so a restart finishes
+  or undoes a half-made change; a forget that is a plain edit; a
+  schedule's time as a systemd calendar line with a time zone; the
+  next three times on the approval card; an edit that names the
+  version it read. Their code is ported from that spec's branch, not
+  merged: main has since moved every feature into its own crate.
+- **Not taken from it.** A volume for each person (the owner chose one
+  volume); text kept only inside git with no file to open; a run that
+  may change any memory file but the profile (the owner chose the
+  note and its state only); the agent's find-and-replace edits (the
+  owner chose one save call); an ended schedule's file removed (kept
+  here, with its state and log); a schedule that watches a page (the
+  watcher left main with ADR 0112).
+- **Lost with a calendar line.** An interval that does not divide the
+  hour or the day ("every 45 minutes"), and several times of a day at
+  different minutes past the hour in one schedule.
 - **Not in this spec, each a choice for the owner.**
+  - *Chat history.* The owner, 2026-12-24: "effectively sesh will need
+    access to chat history for this to be effective". Here the agent
+    saves what it chooses to during a chat, and a detail it did not
+    save is gone when the chat is, because sesh keeps no
+    conversations: Open WebUI holds them. Muse draws its memory from
+    its conversations. Whether sesh keeps conversations itself or
+    reads the chat's, and what then writes memory from them, is its
+    own spec; it meets the open choice about the gateway keeping
+    conversations and the parked upkeep work (specs/109). Search over
+    past conversations waits on the same.
   - *Something that groups schedules and files into one piece of
     work.* Muse's goals own their jobs, documents and working files.
     sesh's earlier goal feature was removed at the owner's word and
@@ -825,11 +1031,13 @@ that day: it answers from the note.
     the agent saves in a chat, runs add to the day's note, and the
     gateway writes the lists. Upkeep belongs with the parked work on
     dated facts and "dreaming" (specs/109).
-  - *A script as a schedule's detector* (Muse's hooks), *feature
-    events*, and *search over past conversations* (sesh stores none).
+  - *A script as a schedule's detector* (Muse's hooks) and *feature
+    events*.
   - *Recipes, a job's plan and files a person sends* stay where they
-    are. Whether they move into the folder is the owner's to choose
-    from the comparison with specs/108.
+    are. The owner chose "Memory, schedules first": files and skills
+    are ported from the earlier branch afterwards, each as its own
+    spec. *Topics* stay deferred and *sharing* is left for later;
+    nothing here blocks either.
   - *Kinds and weights on an entry.* Muse's entries carry a type and
     often an importance, written by its background job. Here an entry
     carries its day and where it came from.
@@ -849,10 +1057,12 @@ that day: it answers from the note.
   check, and a schedule changed that way waits for the person's yes
   (FR-028).
 - **Nothing is pruned.** Notes, pages, logs and ended schedules stay
-  until the person removes them. Only earlier versions age out.
+  until the person removes them, and a folder's history is kept whole.
 - **Text only.** Memory, schedules, state and logs are text. Files a
   person sends are not part of this change.
 - **Decisions this needs.** A person's folder is a new store beside
   the database and changes what the memory and schedule features keep,
-  which run may write what, and what a backup holds. The plan names
-  the decision record this spec needs; none is written ahead of it.
+  which run may write what, and what a backup holds. It also adopts
+  two components, a git library and a parser of calendar lines. The
+  plan names the decision record this spec needs; none is written
+  ahead of it.

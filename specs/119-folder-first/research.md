@@ -2,9 +2,14 @@
 
 Read from main at `1cd73a9` and from the research on Meta's Muse of
 2026-12-24 (three write-ups in the owner's Docs; what Muse says of
-itself is unverified, and nothing here depends on it). specs/108 and
-its branch were not read for this file, on purpose: the owner asked for
-a spec written fresh and compared afterwards.
+itself is unverified, and nothing here depends on it). The first
+version of this file was written without reading specs/108 or its
+branch, on purpose: the owner asked for a spec written fresh and
+compared afterwards. This version follows the comparison and the
+owner's answers of 2026-12-24 (spec.md, Clarifications): R1 to R3 and
+R9 were rewritten, R14 is new, and where a decision is specs/108's it
+says so and names what was read on `feature/folder-store` (`1ac580b`).
+Nothing was built or run from that branch for this file.
 
 ## R1. Where a person's folder lives
 
@@ -14,125 +19,179 @@ a spec written fresh and compared afterwards.
   hex digits of the owner id's SHA-256). `sesh backup` copies every
   project volume and pauses its writer; the gateway mounts only
   `gateway-data` read-write.
-- **Decision**: a person's folder is a directory on the same volume,
-  `/var/lib/sesh/folders/<owner folder>/`, its root from
-  `SESH_FOLDERS_DIR`, named by the same `owner_folder`. A new core
-  module, `core/folders.rs`, is the only code that builds a path in it.
-  `sesh folder where <owner>` prints it for the operator.
+- **Decision** (owner, 2026-12-24: "One volume, a folder each, each
+  folder its own git repo"): a person's folder is a directory on the
+  same volume, `/var/lib/sesh/folders/<owner folder>/`, its root from
+  `SESH_FOLDERS_DIR`, named by the same `owner_folder`. It holds the
+  person's files as plain files and, beside them, `.git/`.
+  `core/folders/` is the only code that builds a path in it. `sesh
+  folder where <owner>` prints it for the operator.
 - **Rationale**: no new volume, image, network or Compose line; the
   backup and restore cover it as they stand (FR-007); one rule names a
-  person's directory for bytes and for text.
-- **Alternatives considered**: a container volume for each person:
-  every `sesh user add` would change the Compose project and restart
-  the gateway, and it buys nothing while one process is the only
-  writer. A directory named by the user's id: easier to find by eye,
-  but a second naming rule beside `owner_folder`, and an id is the
-  operator's free text. File text in Postgres: transactional, but then
-  the files are not files, which is the thing asked for.
+  person's directory for bytes and for text; adding a person restarts
+  nothing.
+- **Alternatives considered**: a container volume for each person, the
+  owner's choice of 2026-12-22 and what specs/108 built: every `sesh
+  user add` changes the Compose project and restarts the gateway, and
+  it adds no wall, since the gateway mounts every volume and the
+  owner policy in the core is what keeps people apart. He chose one
+  volume on 2026-12-24. A directory named by the user's id: easier to
+  find by eye, but a second naming rule beside `owner_folder`, and an
+  id is the operator's free text. File text in Postgres:
+  transactional, but then the files are not files, which is the thing
+  asked for.
 
-## R2. How earlier versions are kept, and what a forget removes
+## R2. History is git, and the files stay files
 
 - **Finding**: today a fact's history is `memory_changes`: who, where
-  and when, never the text; a forget is a hard `DELETE`. Nothing in the
-  gateway runs a process or links a git library, and its image holds
-  only `ca-certificates`.
-- **Decision**: the current text is the file. Each change writes one
-  row in a core table, `folder_changes` (owner, path, when, where it
-  came from, the agent and run if any, the kind of change), and the
-  text the file had before, in `folder_versions`, both under forced
-  row-level security. The page's "before and after" is worked out from
-  two versions when it is shown. Versions older than
-  `[gateway.folders] versions_days` (default 90) or beyond
-  `versions_max` a file (default 50) are pruned by housekeeping. A
-  forget removes the entry from the file and deletes every kept
-  version of that file; the change rows stay, as they hold no text.
-- **Rationale**: the history is a record about a file, like the audit
-  log, and records are what Postgres holds in this design. It commits
-  with the change's other rows, is isolated by the rule every feature
-  table has, needs no new dependency and no process, and a forget is
-  one `DELETE` whose completeness can be tested (SC-004). Dropping the
-  whole file's versions on a forget is blunt and certain: any earlier
-  version may hold the words in another wording.
-- **Alternatives considered**: git in each folder: history, diffs and
-  hashes for free, and the constitution foresees per-user
-  repositories; but it needs either a process the gateway does not
-  spawn today in a read-only image, or a large library; and a hard
-  forget becomes a rewrite of history and a prune of objects, which is
-  the hardest thing to prove complete. Copies in a hidden directory of
-  the folder: plain files, but a second layout to guard, back up in
-  step and scrub, and clutter in the one place the person browses. No
-  versions at all, as today: simplest, but a small model editing a
-  person's memory with no way back is the risk this story is there to
-  cover (FR-005).
+  and when, never the text; a forget is a hard `DELETE`. Nothing on
+  main runs a process or links a git library, and the gateway's image
+  holds only `ca-certificates`. On `feature/folder-store`,
+  `core/folders/git.rs` writes each person's folder as a repository
+  with `gix` (0.91, `default-features = false, features = ["sha1"]`):
+  commits made from the tip's tree with blobs replaced, one branch,
+  no reflog, fixed messages. There the text lives only in git's
+  objects: the repository is bare and no file is on disk to open.
+- **Decision** (owner, 2026-12-24, as above; and 2026-12-22 for git):
+  each folder is a git repository written by `gix` through one module,
+  `core/folders/git.rs`, ported from the branch. Unlike the branch,
+  the files are plain files in the folder and the repository is beside
+  them: a change writes the file, then the commit. A file's version is
+  its git blob id. One commit a change (a change may touch several
+  files: a page and its list, a schedule's three files when it is
+  filed). The commit's author is `sesh`, its time the change's, its
+  message fixed words: the kind of change and where it came from,
+  never a file's text or a path. History is one branch, never merged,
+  never rewritten, never pruned by sesh.
+- **Rationale**: the owner chose git twice. `gix` is pure Rust, so the
+  trusted plane keeps `unsafe` forbidden in sesh's crates, links no C
+  library and has no `git` program in its image. Plain files are what
+  "folder structure should be the primary way it stores and remembers
+  things" asks for, what Muse has, and what lets an operator read or
+  fix a file with any tool; the commit following the file keeps the
+  file as the truth when the two disagree (R3).
+- **To prove first** (tasks T005, T011): `gix` writes a commit on a fresh
+  repository whose files are beside it, reads a path's history and a
+  blob by id; an ordinary `git log` and `git show <commit>:<path>` in
+  the folder read what sesh wrote (SC-011); and after an ordinary
+  `git gc` there sesh still reads and writes. What an ordinary `git
+  status` shows is recorded, not promised: sesh writes no index file.
+- **Known limit**: `gix` does not collect garbage, so objects stay
+  loose: a few for each change. At a household's scale this is tens of
+  thousands of small files a year. Nothing in this spec packs them; an
+  operator may run `git gc`.
+- **Alternatives considered**: versions as rows in Postgres with the
+  text before each change (this file's first decision): no dependency
+  and one transaction, but not a git repository. `git2` (libgit2, a C
+  library linked into the gateway). The `git` program called as a
+  process: a second program in the trusted container and its output
+  parsed as text. Text only inside git, as the branch has it: nothing
+  to keep in step, but no file to open.
 
-## R3. One writer, and a file and its rows that cannot share a commit
+## R3. A file, its commit and its rows cannot share a commit
 
 - **Finding**: ADR 0102 already accepts this for bytes: the row and
   the bytes are written apart, and hourly housekeeping drops bytes
-  with no row.
-- **Decision**: every write of a person's folder goes through
-  `Folders::write` inside the action's transaction: take a
-  transaction-scoped advisory lock for the owner's folder; read the
-  file; insert the version and change rows and update search; write
-  the new text to a temporary file, sync, rename, sync the directory;
-  then the kernel commits. If the commit fails the old text is written
-  back. A check (`Folders::check`, on start, hourly, and by `sesh
-  folder check <owner>`) compares each file's SHA-256 with the last
-  change row's and, where they differ, records a change "outside sesh"
-  and brings search in step.
+  with no row. ADR 0101 records a change that reaches outside before
+  it runs and settles it after. The branch does the same for sesh's
+  own disk (`core/folders/intents.rs`, its research R4): a started
+  record committed on its own, then the objects and the branch, then
+  the record settled in the action's transaction; on start a started
+  record is finished or failed by what the folder holds.
+- **Decision**: the branch's record, as one core table,
+  `folder_changes` (the owner, the feature, the path's digest, the
+  versions it goes from and to, the kind of change, where it came
+  from, the agent and run if any, its state). Every write of a
+  person's folder goes through `Folder::write`: take the owner's lock
+  (in the gateway's one process: one change at a time in a folder);
+  read the tip; refuse a write that names a version the file is no
+  longer at; insert the started records and commit them alone; write
+  each file to a temporary file, sync, rename, sync the directory;
+  write the commit; then, in the action's transaction, settle the
+  records, update search and audit. A started record found on start,
+  or before the next change to that folder, is settled if the file is
+  at its new version (the commit written if it is missing, search and
+  audit brought in step) and failed if the file is at its old one.
+  `Folders::check` (on start, hourly, and by `sesh folder check
+  <owner>`) compares each file under a declared place with the tip's
+  tree and commits a difference no record explains as one change
+  "outside sesh".
 - **Rationale**: the lock makes two writers queue (FR-006); the rename
-  makes a file whole; the check is the one place that repairs either
-  half-step and is also how an operator's own edit is taken in
-  (FR-020).
+  makes a file whole; the record is what lets a restart finish a
+  half-made change instead of guessing; the check is how an
+  operator's own edit is taken in (FR-020). The record holds a path's
+  digest, not the path, because a page's name is a person's name.
+- **The disk wins**: a change that reached the disk and whose action
+  then failed is finished by recovery, not undone. The alternative,
+  writing the old text back, is a second change that can fail the
+  same way.
+- **Alternatives considered**: a transaction-scoped advisory lock and
+  a hash compared afterwards (this file's first decision): simpler,
+  but a restart cannot tell a half-made change from an operator's
+  edit. A general event system or outbox: out of this spec.
 
 ## R4. A header anyone can read, and who parses it
 
 - **Finding**: `principles.rs` allows `toml::from_str` only in
-  `main.rs`; no YAML crate is in the workspace.
+  `main.rs`; no YAML crate is in the workspace. The branch reads a
+  schedule's front matter as plain `key: value` lines in the schedule
+  feature.
 - **Decision**: a file may start with a header between two `---`
-  lines, each line `key: value`, a value being plain text on one line
-  (a list is comma-separated). `core/folders/header.rs` is the one
-  parser and writer; a feature gets a list of pairs. No dependency.
+  lines, each line `key: value`, a value being plain text on one line.
+  `core/folders/header.rs` is the one parser and writer; a feature
+  gets a list of pairs and decides which keys it takes. No dependency.
 - **Rationale**: it is what Muse's files and most notes tools use, a
-  person can type it, and the subset is small enough to own.
+  person can type it, and the subset is small enough to own. One
+  parser in the core serves memory's pages and a schedule's file.
 - **Alternatives considered**: full YAML front matter: a dependency
   and a much larger surface for a file an agent's words end up in.
   TOML: trips the structure check and is stranger to type.
 
-## R5. An entry, its stamp, and how the agent names one
+## R5. An entry, its stamp, and how the agent saves one
 
 - **Finding**: today's fact is at most 500 characters, shown to the
   agent as `- {text} (updated YYYY-MM-DD)`, and `remember` replaces a
   fact the new text restates (same words, or close in meaning and
   sharing half the words). The recall benchmark seeds through
-  `memory_remember {fact}`.
-- **Decision**: an entry is one markdown list line: `- text (2026-12-24,
-  chat)`; in a day's note `- 14:05 text (chat)`. The gateway appends
-  the stamp; text an agent offers that ends in something shaped like a
-  stamp has it removed. Where it came from is one of: `you` (the
-  person's own edit), `chat`, the words the run's source declares
-  (`Runs.called`, lower-cased: "your schedule", "your job"),
-  `operator`, `outside sesh`. No id is written in the file. Search
-  hands the agent each entry with its file, its line number and a
-  short `ref` (the file's path and a hash of the line), good until
-  that line changes. `remember` keeps its name and first argument and
-  keeps replacing what it restates, within one file.
-- **Rationale**: the file stays something a person would write by
-  hand; the benchmark and the scripted chats keep their one seeding
-  call; a correction needs no new tool.
-- **Alternatives considered**: a hidden id on each line: lets a forget
-  scrub one entry from old versions, but puts machine marks in a
-  person's notes and breaks when they retype a line. Kinds and weights
-  as Muse's entries have: written there by a background job this spec
-  does not have.
+  `memory_remember {fact}`. The branch gave the agent find-and-replace
+  edits that name the version they read.
+- **Decision** (owner, 2026-12-24: "One save call"): an entry is one
+  markdown list line: `- text (2026-12-24, chat)`; in a day's note `-
+  14:05 text (chat)`. The gateway appends the stamp; text an agent
+  offers that ends in something shaped like a stamp has it removed.
+  Where it came from is one of: `you` (the person's own edit), `chat`,
+  the words the run's source declares (`Runs.called`, lower-cased:
+  "your schedule", "your job"), `operator`, `outside sesh`. No id is
+  written in the file. `remember` keeps its name and first argument:
+  under the folder's lock it reads the file, replaces the entry the
+  new one restates or adds the line, and writes. The agent reads
+  nothing first and carries no version. Search hands the agent each
+  entry with its file, its line number and a short `ref` (the file's
+  path and a hash of the line), good until that line changes. The
+  person's own edit of a file, and a change to a schedule, name the
+  version they were made against and are refused over a newer one.
+- **Rationale**: one call is the least a small local model has to get
+  right, and the lock gives it what naming a version gives a larger
+  one. The file stays something a person would write by hand; the
+  benchmark and the scripted chats keep their one seeding call; a
+  correction needs no new tool. A person's edit is of the whole text
+  they were shown, so it must say which text that was.
+- **Alternatives considered**: find-and-replace edits naming a
+  version, for the agent too: two calls and a 40-character id carried
+  between them. A hidden id on each line: puts machine marks in a
+  person's notes and breaks when they retype a line. Kinds and
+  weights as Muse's entries have: written there by a background job
+  this spec does not have.
 
 ## R6. What search holds
 
 - **Decision**: one index item for each entry (kind `memory`, its
   `ref` the path and line hash, its title the file's title, a field
   for where it came from), and one for each section the gateway writes
-  in a day's note. `Folders::check` and `sesh memory reindex` rebuild
-  them from the files (SC-003).
+  in a day's note. A hit is given to the agent marked as the person's
+  memory with its file. `Folders::check` and `sesh memory reindex`
+  rebuild the items from the files (SC-003). A forget removes the
+  entry's item in the transaction that settles its change.
 - **Rationale**: it is the grain today's recall has, so the benchmark
   compares like with like (SC-002), and a hit is a line (FR-016).
 - **Alternative**: one item a file: fewer rows, but a hit is a
@@ -143,10 +202,11 @@ a spec written fresh and compared afterwards.
 
 - **Finding**: memory's hook has 4,000 characters (`TURN_MAX`); today
   it gives the profile (up to 20 facts, 2,000 characters) and up to 5
-  recalled facts; a background run gets the profile only.
+  recalled facts; a background run gets the profile only. specs/108
+  set its profile at `profile_max_words` (300), the owner's size.
 - **Decision**: the hook gives, in order: the long-term file whole
-  (limit `long_max_chars`, default 2,000, and `long_max_lines`, 40);
-  the two lists, most recently changed first, up to `lists_max_chars`
+  (limit `long_max_words`, default 300, about 2,000 characters); the
+  two lists, most recently changed first, up to `lists_max_chars`
   (800) together; then up to 5 found entries, each with its file. A
   background run gets the first two. A long-term file over its limit
   (edited outside sesh) is given up to the limit, and the page says
@@ -158,32 +218,67 @@ a spec written fresh and compared afterwards.
 
 - **Finding**: `schedules` holds the request, trigger, recipe and
   chat, none of which can be updated; `due` reads it in the
-  scheduler's pass; `propose` always asks.
-- **Decision**: `schedules/<name>/schedule.md` holds the header (name,
-  on, when, last day, results) and the brief under fixed headings. The
-  table keeps the folder name, `approved` (the SHA-256 of the file's
-  text as the person approved it), a copy of the trigger and last day
-  taken from that text (so the pass finds what is due without opening
-  files), and the running state it has today. When a schedule is due,
-  the source reads the file: if its hash is `approved` it runs; if
-  not, the schedule waits (`paused_why: changed`), the person is told
-  once, and its card shows the difference with Approve and Put back.
-  A person's own edit on their page is approved by being theirs.
+  scheduler's pass; `propose` always asks. The branch keeps in the
+  file only a name, `when` and `tz` and the request, and in the row
+  the version the person approved, firing only at that version.
+- **Decision**: `schedules/<name>/schedule.md` holds the header
+  (`name`, `when`, `tz`) and the brief under fixed headings, composed
+  and read by `features/schedule/file.rs`. The row keeps the folder
+  name, `approved` (the version of the file as the person approved
+  it), a copy of the calendar line and time zone taken from that
+  version (so the pass finds what is due without opening files), and
+  the person's choices and running state it has today: the last day,
+  the chat results go to, quiet hours, paused or not. When a schedule
+  is due, the source reads the file: at `approved` it runs; at any
+  other version, or missing, the schedule waits (`paused_why:
+  changed`), the person is told once, and its card shows the
+  difference with Approve and Put back. A person's own edit on their
+  page is approved by being theirs.
 - **Rationale**: the file is the truth of what a schedule says, the
   record the truth of what the person agreed to; a schedule can never
   run on words nobody approved, whoever changed the file (FR-028).
+  The file is then only what runs and when; what is a choice on a
+  card today stays one.
+- **Alternatives considered**: the last day, destination and an `on`
+  switch in the header (this file's first decision): more of the
+  schedule in one place, but each is changed by a tap today, and a tap
+  would then move the approved version.
 
 ## R9. When a schedule runs
 
-- **Finding**: `Trigger` is `Every{minutes}` or `At{time, days}`.
-- **Decision**: `At` takes one to six times of day; a third kind,
-  `Once{at}`, a local day and time. Header lines: `at: 06:30, 12:30`
-  with `days:`; `every: 8 hours`; `once: 2026-12-31 09:00`. A one-off
-  that is overdue when the scheduler passes runs then, once; on its
-  run's end the schedule is ended (`ended_by: once`) and filed.
-- **Rationale**: several times of day is what made Muse need four
-  jobs for one watch; with it one watch is one schedule with one
-  state.
+- **Finding**: `Trigger` is `Every{minutes}` or `At{time, days}`. The
+  branch reads a `when:` line with the `oncalendar` crate (0.2.0; MIT
+  or Apache-2.0, no `unsafe`, `no_std`, depends only on `jiff`) in
+  `features/schedule/when.rs`, checked against answers recorded from
+  `systemd-analyze calendar` (systemd 255) in a fixtures file: ranges,
+  lists, steps, the shortcuts, the first Monday, a one-off date, and
+  both daylight-saving days in America/New_York. Its parse errors
+  never repeat the input.
+- **Decision** (owner, 2026-12-22: "systemd calendar"): `when:` is one
+  line of systemd's calendar format (`OnCalendar=`) and `tz:` an IANA
+  time zone, read with `jiff` as today. Examples: `Mon..Fri 07:00`;
+  `*-*-* 08,12,16,20:00` (four times a day); `*:0/30` (every half
+  hour); `Mon *-*-01..07 09:00` (the first Monday); `2026-12-31 09:00`
+  (once). A line that names a time zone of its own is refused: the
+  zone is `tz:`. A line whose next times come closer together than
+  the operator's `min_minutes`, or that never comes, is refused when
+  it is written. A line with no time after its first is a one-off: it
+  runs then, or late once if sesh was down, and its schedule is ended
+  (`ended_by: once`) and filed. A time the clocks skip does not run
+  that day and a repeated one runs once, as systemd does. The parser
+  and its fixtures are ported from the branch; `trigger.rs` goes.
+- **Rationale**: one line says everything the three plain lines of
+  this file's first decision said, and "the first Monday" besides;
+  several times of day in one line keeps one watch one schedule with
+  one state, which is what made Muse need four jobs for one watch.
+  The card's next three times make the yes a yes to what will happen.
+- **Lost**: an interval that does not divide the hour or the day
+  (`*:0/45` runs at :00 and :45), and several times of a day at
+  different minutes in one schedule.
+- **Alternatives considered**: `at`, `every` and `once` lines: plainer
+  to read, but not what the owner chose and cannot say "the first
+  Monday". A cron line: easy to get subtly wrong. sesh's own parser of
+  a subset: only if the port finds the crate wanting.
 
 ## R10. What a run is handed, and how it says how it ended
 
@@ -221,7 +316,8 @@ a spec written fresh and compared afterwards.
   run settles. It hands a `RunEnded`: when, the source's declared
   words and the name `RunSource::named` gives (outside text), how it
   ended, and each change's feature words, outcome and summary. Memory
-  declares it and writes the section into the day's note.
+  declares it and writes the section into the day's note
+  (`memory/daily-notes/<date>.md`).
 - **Rationale**: the core says what happened in its own words; memory
   only files it. No feature learns another's name.
 
@@ -232,7 +328,8 @@ a spec written fresh and compared afterwards.
   feature's card. Memory's card lists its files by kind and opens one;
   a file's view, history, put-back and forget are drawn from blocks
   the core builds (`cx.folder().view(...)`), and their buttons run the
-  owning feature's actions through the kernel.
+  owning feature's actions through the kernel. The view carries the
+  version shown, and Save sends it back.
 - **Rationale**: one implementation of history and forget for every
   file, with each change still validated by the feature whose file it
   is; cards stay one model and fit a phone.
@@ -241,8 +338,22 @@ a spec written fresh and compared afterwards.
 
 - The recall benchmark (`sesh eval --only bench`) on main and on this
   branch, same model, for SC-002; its store-size query changes from
-  counting rows to counting entries.
+  counting rows to counting entries. It measures and compares; it
+  passes or fails nothing (owner, 2026-12-22).
 - A scripted watch in the eval for SC-005, played by the harness as it
   plays a job's sittings, against the stub's page.
 - The turn budget on the inference stack's smallest context for
   SC-006 and SC-010.
+
+## R14. What the owner noted and this change does not build
+
+- **Noted** (owner, 2026-12-24): "effectively sesh will need access to
+  chat history for this to be effective".
+- **Finding**: sesh stores no conversations; Open WebUI holds them,
+  and the gateway sees a chat only as the turns that pass through it.
+  Memory here is what the agent chose to save during a chat.
+- **Decision**: nothing in this change reads or keeps chat history.
+  The spec names it first among what is left out. What it would need
+  is its own spec: where conversations are kept (the open choice about
+  the gateway keeping them), and what writes memory from them (the
+  parked upkeep work, specs/109).

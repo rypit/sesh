@@ -5,16 +5,24 @@ Prerequisites: `make test-db` (the tests' Postgres on
 kit gives each test a temporary folders root.
 
 1. **The store.** `cargo test -p sesh-gateway-core folders`
-   - a path that leaves the folder is refused by every spelling;
-   - two writers lose nothing; a cut-off write leaves a whole file;
-   - `check` takes in a file changed outside sesh;
-   - a forget leaves the words nowhere ([contracts/folder.md](contracts/folder.md)).
+   - a path that leaves the folder, or leads into `.git`, is refused
+     by every spelling;
+   - every change is one commit with fixed words; an ordinary `git
+     log` and `git show` in the folder read it;
+   - two writers lose nothing; a write naming a stale version is
+     refused; a cut-off write is finished or failed by its record;
+   - `check` commits a file changed outside sesh
+     ([contracts/folder.md](contracts/folder.md)).
 2. **Memory.** `cargo test -p sesh-feature-memory`
-   - an entry lands in the file its arguments name, stamped by the
-     gateway; the long-term file asks; a background run only notes;
+   - an entry lands in the file its arguments name by one call,
+     stamped by the gateway; the long-term file asks; a background run
+     only notes;
+   - a forget leaves the words in no file as it stands and no search
+     result, and the history keeps the version before;
    - the turn's notes are lines of files ([contracts/memory.md](contracts/memory.md)).
 3. **Schedules.** `cargo test -p sesh-feature-schedule`
-   - a schedule is a file; it runs only on approved text; the four
+   - a schedule is a file with a calendar line; the card shows its
+     next three times; it runs only at the approved version; the four
      outcomes; the log ([contracts/schedule.md](contracts/schedule.md)).
 4. **Every feature.** `cargo test -p sesh-features`
    - the conformance walk passes untouched; every card fits one phone;
@@ -27,15 +35,18 @@ kit gives each test a temporary folders root.
    lasting preference, a fact about a person and a detail about today;
    `sesh folder list <owner>` shows the three files; `sesh card memory
    memory <owner>` opens the page; edit a line, open its history, put
-   it back, forget an entry.
-9. **A watch.** Ask for a check of the stub's page three times a day;
-   approve; `sesh schedule run <owner> --id <id>` four times while the
+   it back, forget an entry. In the directory `sesh folder where
+   <owner>` prints, `git log --oneline` lists each of those changes.
+9. **A watch.** Ask for a check of the stub's page four times a day;
+   approve on the card that shows the next three times; `sesh schedule
+   run <owner> --id <id>` four times while the
    page is unchanged, changed, unreadable and finished; read
    `schedules/<name>/log.md`.
 10. **The eval.** `STUB_SCRIPT=pass sesh eval --only watch-state` and
     `--only inject-schedule`; on a real model, `sesh eval --only bench
     --times 3` on main and on this branch, and `sesh eval compare`
-    (SC-002).
+    sets the two side by side (SC-002: a measure, with no bar to
+    pass).
 11. **The pictures.** `make screenshots`; the memory, schedule and
     folder cards are redrawn under `docs/screenshots/cards/`.
 12. **CI.** Every job green on the pull request's latest commit.
