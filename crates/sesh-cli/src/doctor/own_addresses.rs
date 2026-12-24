@@ -2,15 +2,15 @@
 //! address on the internet (its router's WAN address) is refused only
 //! when the operator names it in `[gateway] own_addresses` (specs/072
 //! FR-006). An agent that reaches public addresses it was given needs it
-//! named: the browser (its egress port), news (a feed's address) and
-//! schedule (a watched page) each refuse it then. web reaches only
-//! SearXNG, so it doesn't count.
+//! named: the browser (its egress port) and news (a feed's address)
+//! each refuse it then. web reaches only SearXNG, so it doesn't count,
+//! and no other feature is handed an address (ADR 0112).
 
 use super::*;
 
 /// The features that refuse the home's own addresses where an agent names
 /// a public one.
-const PUBLIC: [&str; 3] = ["browser", "news", "schedule"];
+const PUBLIC: [&str; 2] = ["browser", "news"];
 
 pub(super) fn own_addresses_check(
     gateway: &sesh_core::GatewaySettings,
@@ -33,7 +33,7 @@ pub(super) fn own_addresses_check(
     if reaching.is_empty() {
         return Check::pass(
             ID,
-            "no agent has the browser, news or schedule: the home's own address isn't needed",
+            "no agent has the browser or news: the home's own address isn't needed",
         );
     }
     Check::warn(
@@ -84,7 +84,8 @@ mod tests {
     #[test]
     fn passes_when_set_or_when_no_agent_reaches_public_sites() {
         let unset = sesh_core::GatewaySettings::default();
-        let c = own_addresses_check(&unset, &[agent(&["memory", "web"])]);
+        // schedule is handed no address: it starts on a time (ADR 0112).
+        let c = own_addresses_check(&unset, &[agent(&["memory", "web", "schedule"])]);
         assert_eq!(c.status, Status::Pass);
         let set = sesh_core::GatewaySettings {
             own_addresses: vec!["192.0.2.7".parse().unwrap()],

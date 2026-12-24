@@ -28,7 +28,8 @@ Prerequisites: `make test-db` (the tests' Postgres on
 8. **No trace.** `git grep -n -i "watch" -- crates/features/schedule
    README.md AGENTS.md docs/architecture` and `git grep -n
    "Hosts::\|page_digest\|seen_digest\|schedule-watch\|/pier" --
-   crates` find nothing (SC-004).
+   crates` find only the tests that prove each is gone and the
+   structure check's own words (SC-004).
 9. **CI.** Every job green on the pull request's latest commit; the
    stack groups (`household_stack`, `household_work_stack`, …) prove
    schedules on a running stack as before.

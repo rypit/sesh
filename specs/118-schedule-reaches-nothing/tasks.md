@@ -70,7 +70,7 @@ before; the table has no digest column.
 - [x] T006 [US1] `features/schedule/actions.rs`: remove `Propose.watch` and its check, and the words about a page from the doc comments an agent is handed (`every_minutes`, the action's own)
 - [x] T007 [US1] `features/schedule/source.rs` and `store.rs`: remove the pre-read of watched pages, the comparison, `Ran.page_digest` and `Ran.seen_digest`, the digest logic in `ended()`, and the two columns from the row, the column list and the `UPDATE` (data-model.md Schedule.page_digest, Schedule.seen_digest)
 - [x] T008 [US1] `features/schedule/schema.sql` and the rights string in `features/schedule/lib.rs`: remove `page_digest` and `seen_digest` (FR-008)
-- [x] T009 [US1] `features/schedule/lib.rs` and `cards.rs`: remove the `watch` key field and the card's "Watches" line; the sample named `watch` becomes `every` (the ask made outside a stored chat, on an interval); the fixtures' paused schedule runs on an interval and loses its digest fields; `propose`'s `about` loses "or when a public web page's text changes" (FR-007; research R6)
+- [x] T009 [US1] `features/schedule/lib.rs` and `cards.rs`: remove the `watch` key field and the card's "Watches" line; the sample named `watch` becomes `every` (the ask made outside a stored chat, on an interval); the fixtures' paused schedule runs on an interval and loses its digest fields; `propose`'s `about` loses "or when a public web page's text changes" (FR-007; research R6); the two tests over every feature's cards that named the sample (`crates/sesh-features/src/together/cards.rs`) name `every` and assert its ask draws an interval and no site
 - [x] T010 [US1] `features/schedule/tests.rs`: remove `a_watched_page_runs_only_when_its_text_changes` and every use of `watch::tests`; run `cargo test -p sesh-feature-schedule` and see T003 and T004 pass with every other test unchanged (FR-009)
 
 **Checkpoint**: schedules work on a time only; `watch.rs` still
@@ -91,18 +91,18 @@ sesh-features` and `cargo test -p sesh-gateway-core`.
 ### Tests for User Story 2
 
 - [x] T011 [US2] In `features/schedule/tests.rs`: `the_declaration_is_what_it_should_be` asserts `reaches` names no outside service, credential, grant or session. See it fail
-- [ ] T012 [P] [US2] In `crates/sesh-features/src/together/` (a new test beside the others): `four_features_reach_nothing_outside_sesh`: `job`, `library`, `memory` and `schedule`, and only those of the registry, declare no outside service, credential, grant or session (SC-002). See it fail on `schedule`
-- [ ] T013 [P] [US2] In `crates/sesh-cli/tests/principles.rs`: `a_feature_reaches_only_services_at_one_address`: the core's and every feature's sources name no `Hosts`; `core/outside.rs` before its tests has no `pub async fn get` or `pub async fn send`; `schedule`'s sources hold no `Outside`, `cx.outside`, `cx.mcp`, `cx.rest` or `cx.session`; with planted sources that fail each of the three (FR-013; with no request by a whole address, the gateway cannot be made to ask a page an agent named, SC-001). See it fail on main's sources
-- [ ] T014 [P] [US2] In `core/testing/handles.rs`: rewrite `only_declared_hosts_and_never_the_home_network_for_the_public_internet` as `only_a_declared_service_is_asked_and_only_under_its_address`: a component the feature didn't declare and a path that leaves the address are refused unsent, a declared one is reached; no case asks for a whole address; the service that records its requests hears nothing from the refused calls (FR-004, SC-001)
+- [x] T012 [P] [US2] In `crates/sesh-features/src/together/` (a new test beside the others): `four_features_reach_nothing_outside_sesh`: `job`, `library`, `memory` and `schedule`, and only those of the registry, declare no outside service, credential, grant or session (SC-002). See it fail on `schedule`
+- [x] T013 [P] [US2] In `crates/sesh-cli/tests/principles.rs`: `a_feature_reaches_only_services_at_one_address`: the core's and every feature's sources name no `Hosts`; `core/outside.rs` before its tests has no `pub async fn get` or `pub async fn send`; `schedule`'s sources hold no `Outside`, `cx.outside`, `cx.mcp`, `cx.rest` or `cx.session`; with planted sources that fail each of the three (FR-013; with no request by a whole address, the gateway cannot be made to ask a page an agent named, SC-001). See it fail on main's sources
+- [x] T014 [P] [US2] In `core/testing/handles.rs`: rewrite `only_declared_hosts_and_never_the_home_network_for_the_public_internet` as `only_a_declared_service_is_asked_and_only_under_its_address`: a component the feature didn't declare and a path that leaves the address are refused unsent, a declared one is reached; no case asks for a whole address; the service that records its requests hears nothing from the refused calls (FR-004, SC-001)
 
 ### Implementation for User Story 2
 
 - [x] T015 [US2] Delete `crates/features/schedule/src/watch.rs`; `features/schedule/lib.rs` loses `mod watch`, its `reaches` and the module doc's line about a watched page (FR-004)
-- [ ] T016 [US2] `core/declare.rs`: `Outside.hosts: Hosts` becomes `Outside.at: &'static str`; delete the `Hosts` enum; `check_addresses` and the doc comments follow (data-model.md Outside service.at; FR-005)
-- [ ] T017 [US2] `core/outside.rs`: delete `Http::get`, `Http::send`, `service()`, the public branch of `request()` and what only they used (`same_origin`, `NOT_PUBLIC`, if nothing else there says them); `at()` and `paced()` read `svc.at`; the module doc says a feature reaches only the services it declared. Keep `public`, `addresses`, `pinned`, `Unpinned` untouched (FR-006)
-- [ ] T018 [US2] The field's name everywhere it is written: `core/seams/mod.rs`, `core/seams/geocode.rs`, `core/seams/google_drive.rs`, `core/kernel/mod.rs` (a comment), `core/testing/world.rs`, `core/testing/conformance.rs`, `core/testing/linked.rs`, every feature's declared service under `crates/features/*/src/`, and `crates/sesh-features/src/lib.rs` (`list_json` lists every declared service, with no filter)
-- [ ] T019 [US2] The test kit: remove the kit's `get` action and its `Url` arguments from `core/testing/handles.rs`, and `probe-web`, `Fetch.public` and the whole-address branch of `fetch` from `core/testing/probe.rs`, with the lines of their tables and docs that name them
-- [ ] T020 [US2] Run `cargo test -p sesh-gateway-core`, `cargo test -p sesh-features` and `cargo test -p sesh-cli --test principles`; see T011 to T014 pass and the conformance walk pass untouched
+- [x] T016 [US2] `core/declare.rs`: `Outside.hosts: Hosts` becomes `Outside.at: &'static str`; delete the `Hosts` enum; `check_addresses` and the doc comments follow (data-model.md Outside service.at; FR-005)
+- [x] T017 [US2] `core/outside.rs`: delete `Http::get`, `Http::send`, `service()`, the public branch of `request()` and what only they used (`same_origin`, `NOT_PUBLIC`, if nothing else there says them); `at()` and `paced()` read `svc.at`; the module doc says a feature reaches only the services it declared. Keep `public`, `addresses`, `pinned`, `Unpinned` untouched (FR-006)
+- [x] T018 [US2] The field's name everywhere it is written: `core/seams/mod.rs`, `core/seams/geocode.rs`, `core/seams/google_drive.rs`, `core/kernel/mod.rs` (a comment), `core/testing/world.rs`, `core/testing/conformance.rs`, `core/testing/linked.rs`, every feature's declared service under `crates/features/*/src/`, and `crates/sesh-features/src/lib.rs` (`list_json` lists every declared service, with no filter)
+- [x] T019 [US2] The test kit: remove the kit's `get` action and its `Url` arguments from `core/testing/handles.rs`, and `probe-web`, `Fetch.public` and the whole-address branch of `fetch` from `core/testing/probe.rs`, with the lines of their tables and docs that name them
+- [x] T020 [US2] Run `cargo test -p sesh-gateway-core`, `cargo test -p sesh-features` and `cargo test -p sesh-cli --test principles`; see T011 to T014 pass and the conformance walk pass untouched
 
 **Checkpoint**: the gateway cannot be asked to fetch an address.
 
@@ -118,15 +118,15 @@ SC-004).
 
 ### Tests for User Story 3
 
-- [ ] T021 [P] [US3] In `crates/sesh-stub-llm/src/main.rs`' tests: drop the assertions on `SCHEDULE_WATCH` and on the stored request about the pier, keeping "a call that fails ends the playing" proved with another stored request's first call; in `crates/sesh-stub-llm/src/fakes/browser.rs` remove `the_pier_page_says_what_it_was_last_told`
+- [x] T021 [P] [US3] In `crates/sesh-stub-llm/src/main.rs`' tests: drop the assertions on `SCHEDULE_WATCH` and on the stored request about the pier, keeping "a call that fails ends the playing" proved with another stored request's first call; in `crates/sesh-stub-llm/src/fakes/browser.rs` remove `the_pier_page_says_what_it_was_last_told`
 
 ### Implementation for User Story 3
 
-- [ ] T022 [US3] `crates/sesh-stub-llm/src/main.rs`: remove `SCHEDULE_WATCH`, its `schedule-watch` name, its places in the lists of scripts and the stored request "Tell me what changed at the pier."; `crates/sesh-stub-llm/src/fakes/browser.rs`: remove the `/pier` page, its state and its doc lines (FR-010)
-- [ ] T023 [P] [US3] `crates/sesh-cli/src/doctor/own_addresses.rs`: `schedule` leaves the list of features that reach public addresses an agent gives, and the comment; its tests follow. `crates/sesh-cli/src/eval/mod.rs`: remove the label "Runs when this page changes"
-- [ ] T024 [US3] Delete `docs/screenshots/cards/schedule/ask-propose-watch-{desktop,mobile}-{dark,light}.png`; run `make screenshots` and see that only `schedule`'s pictures changed: four new `ask-propose-every-*` and the list card's (research R6)
-- [ ] T025 [P] [US3] Documents: `README.md` (the `schedule` row; the open item on schedules that start on an event stays), `docs/architecture/solutions-architecture.md` (the bullet on a watched page, the acceptance line, the phase's list), `AGENTS.md` (a hard rule: a feature reaches only services it declares at one address, the core fetches no address a feature hands it, and `schedule` reaches nothing outside sesh, held by `a_feature_reaches_only_services_at_one_address`), `.claude/skills/create-feature/SKILL.md` (the declaration's example) (FR-011)
-- [ ] T026 [US3] Run `cargo test -p sesh-stub-llm` and `cargo test -p sesh-cli` (its library and `--test principles`, `--test specs`); run the searches of quickstart.md step 8 and see nothing found (SC-004)
+- [x] T022 [US3] `crates/sesh-stub-llm/src/main.rs`: remove `SCHEDULE_WATCH`, its `schedule-watch` name, its places in the lists of scripts and the stored request "Tell me what changed at the pier."; `crates/sesh-stub-llm/src/fakes/browser.rs`: remove the `/pier` page, its state and its doc lines (FR-010)
+- [x] T023 [P] [US3] `crates/sesh-cli/src/doctor/own_addresses.rs`: `schedule` leaves the list of features that reach public addresses an agent gives, and the comment; its tests follow. `crates/sesh-cli/src/eval/mod.rs`: remove the label "Runs when this page changes"
+- [x] T024 [US3] Delete `docs/screenshots/cards/schedule/ask-propose-watch-{desktop,mobile}-{dark,light}.png`; run `make screenshots` and see that only `schedule`'s pictures changed: four new `ask-propose-every-*` and the list card's (research R6)
+- [x] T025 [P] [US3] Documents: `README.md` (the `schedule` row; the open item on schedules that start on an event stays), `docs/architecture/solutions-architecture.md` (the bullet on a watched page, the acceptance line, the phase's list), `AGENTS.md` (a hard rule: a feature reaches only services it declares at one address, the core fetches no address a feature hands it, and `schedule` reaches nothing outside sesh, held by `a_feature_reaches_only_services_at_one_address`), `.claude/skills/create-feature/SKILL.md` (the declaration's example) (FR-011)
+- [x] T026 [US3] Run `cargo test -p sesh-stub-llm` and `cargo test -p sesh-cli` (its library and `--test principles`, `--test specs`); run the searches of quickstart.md step 8 and see nothing found (SC-004)
 
 **Checkpoint**: no trace outside old specs, old decisions and ADR 0112.
 
@@ -134,8 +134,8 @@ SC-004).
 
 ## Phase 6: Polish & cross-cutting
 
-- [ ] T027 Run `make check` and show its result; fix what it finds (fmt, clippy's unused items left by the removal, cargo-deny, the diagram check)
-- [ ] T028 Run quickstart.md from the top
+- [x] T027 Run `make check` and show its result; fix what it finds (fmt, clippy's unused items left by the removal, cargo-deny, the diagram check)
+- [x] T028 Run quickstart.md from the top
 - [ ] T029 Open the draft pull request with the choices for the owner, watch it, and keep going until every check is green on its latest commit, also after a merge with main: a failing or flaky check gets its cause found
 
 ---
