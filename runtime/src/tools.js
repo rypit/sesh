@@ -108,6 +108,27 @@ export function fitted(result, room) {
 }
 
 /**
+ * A function whose callers at once share one call of `make`: while a
+ * call is in flight every caller gets its promise (made with the first
+ * caller's arguments), and once it has settled, well or not, the next
+ * caller makes a new one. An agent may be asked for several turns at
+ * once (specs/117 FR-013), and they share its one connection to the
+ * gateway: each connects, and reconnects, through one of these, so two
+ * turns never both add the gateway's server.
+ */
+export function once(make) {
+  let flying;
+  return (...args) => {
+    flying ??= Promise.resolve()
+      .then(() => make(...args))
+      .finally(() => {
+        flying = undefined;
+      });
+    return flying;
+  };
+}
+
+/**
  * The gateway's tools, loaded. The SDK can leave a connection it restored
  * "connected" with nothing discovered, and `getAITools` then returns no
  * tools; a turn must not run like that. Discover again, then connect

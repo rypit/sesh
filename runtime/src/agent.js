@@ -20,7 +20,7 @@ import {
   toPrompt,
 } from "./chat.js";
 import { TOO_LONG, fitContext, limitFrom, plan, toolRoom } from "./budget.js";
-import { gatewayTools, namedOf, only, runOf } from "./tools.js";
+import { gatewayTools, namedOf, once, only, runOf } from "./tools.js";
 import { splitContext } from "./context.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
@@ -53,19 +53,23 @@ export class Runtime extends Agent {
    * 0078), so a call is counted in this turn's run and no later one.
    */
   async tools(room, run) {
+    await this.link(false);
+    return gatewayTools(this.mcp, () => this.link(true), room, run);
+  }
+
+  /**
+   * The gateway's server, connected: one connect at a time for the
+   * object, whichever of its turns asks (`once`, specs/117 FR-013). An
+   * agent's turns can come at once and share this one connection, so
+   * two first turns never both add the server, and two turns that both
+   * find no tools reconnect once. `again` drops the connection first; a
+   * caller that joins a connect already in flight gets that one.
+   */
+  link = once(async (again) => {
+    if (again) await this.removeMcpServer("sesh").catch(() => {});
     if (!this.getMcpServers().servers?.sesh) await this.connect();
     await this.mcp.waitForConnections?.();
-    return gatewayTools(
-      this.mcp,
-      async () => {
-        await this.removeMcpServer("sesh").catch(() => {});
-        await this.connect();
-        await this.mcp.waitForConnections?.();
-      },
-      room,
-      run,
-    );
-  }
+  });
 
   connect() {
     return this.addMcpServer("sesh", GATEWAY_MCP, {

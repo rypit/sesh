@@ -974,6 +974,30 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_background_runs_at_once_are_three_and_one_to_eight() {
+        // specs/117 FR-007 (contracts/settings.md; ADR 0111 d5).
+        assert_eq!(GatewaySettings::default().schedules.runs_at_once, 3);
+        let set: GatewaySettings = toml::from_str("[schedules]\nruns_at_once = 1").unwrap();
+        assert_eq!(set.schedules.runs_at_once, 1);
+        assert!(set.validate().is_ok());
+        for (n, ok) in [(0, false), (1, true), (8, true), (9, false)] {
+            let mut g = GatewaySettings::default();
+            g.schedules.runs_at_once = n;
+            match g.validate() {
+                Ok(()) => assert!(ok, "{n} was accepted"),
+                Err(e) => {
+                    assert!(!ok, "{n} was refused");
+                    assert_eq!(
+                        e.to_string(),
+                        "gateway.schedules.runs_at_once must be 1-8",
+                        "the refusal names the setting and its bounds"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn hardening_settings_default_and_validate() {
         // specs/020 data-model.md.
         let s = GatewaySettings::default();
@@ -1139,6 +1163,11 @@ pub struct ScheduleSettings {
     /// A run's time limit. The gateway can't count an untrusted
     /// runtime's steps, so time is the limit it enforces (ADR 0029).
     pub run_secs: u64,
+    /// How many background runs (schedules, jobs' sittings, answers'
+    /// follow-ups) one agent may have in progress at once, each for a
+    /// different piece of work. A chat with the agent stops them all.
+    /// 1 to 8 (specs/117, ADR 0111 d5).
+    pub runs_at_once: u32,
     /// Open WebUI as the gateway reaches it, to post results (specs/022
     /// contracts/webui-chats.md).
     pub webui_url: String,
@@ -1151,6 +1180,7 @@ impl Default for ScheduleSettings {
     fn default() -> Self {
         ScheduleSettings {
             run_secs: 300,
+            runs_at_once: 3,
             webui_url: "http://open-webui:8080".into(),
             chat_url: "http://127.0.0.1:3000".into(),
         }
@@ -1631,6 +1661,9 @@ impl GatewaySettings {
         let d = &self.schedules;
         if !(10..=3600).contains(&d.run_secs) {
             bail!("gateway.schedules.run_secs must be 10 s-1 hour");
+        }
+        if !(1..=8).contains(&d.runs_at_once) {
+            bail!("gateway.schedules.runs_at_once must be 1-8");
         }
         for (name, url) in [("webui_url", &d.webui_url), ("chat_url", &d.chat_url)] {
             if !(url.starts_with("http://") || url.starts_with("https://")) {

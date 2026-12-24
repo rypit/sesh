@@ -126,6 +126,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         outcome_hold_secs: s.approval_outcome_hold_secs as i64,
         admin_token: env("SESH_GATEWAY_ADMIN_TOKEN"),
         run_secs: s.schedules.run_secs,
+        runs_at_once: s.schedules.runs_at_once as usize,
         calls: i64::from(s.sitting.calls),
         hand_over: i64::from(s.sitting.hand_over),
         zone: s.time_zone.clone(),

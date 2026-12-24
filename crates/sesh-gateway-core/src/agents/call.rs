@@ -16,7 +16,7 @@
 
 use super::Surface;
 use super::mcp::NO_RECORD;
-use super::observe::{self, Back, Before, Label, Tool};
+use super::observe::{Gated, Label, Made, Tool};
 use crate::audit::{Entry, Outcome as Logged, Who, summarize};
 use crate::kernel::Kernel;
 use axum::Json;
@@ -132,77 +132,86 @@ impl Surface {
                 Err(_) => refuse(503, "audit log unavailable; call not completed"),
             };
         }
-        // The gate (specs/093 FR-003): a script's call takes its place in
-        // the sitting as any call does, and its answer carries the
-        // gateway's lines in `gate`. A run that has ended is the
-        // kernel's to refuse.
-        let record = k.directory.agent(&grant.agent.0);
-        let run = k.running_run(&grant.agent, grant.run).await;
-        let gate = match (&record, &run) {
-            (Some(record), Some(run)) => {
-                let mut tool = Tool::of(k.registry, feature, action, &args);
-                tool.from_script = true;
-                match k.gate_before(run, &tool).await {
-                    Ok(Before::Go(place)) => Some((record, run, tool, place)),
-                    Ok(Before::Closed(why)) => {
-                        let line = k.shut_line(record, run, why);
-                        self.caps
-                            .gate(&grant.execution, std::slice::from_ref(&line));
-                        return Reply {
-                            status: 429,
-                            body: json!({"ok": false, "error": line, "gate": [line]}),
-                        };
-                    }
-                    Err(_) => return refuse(503, NO_RECORD),
-                }
-            }
-            _ => None,
-        };
         let who = Kernel::agent_in(grant.agent.clone(), grant.run);
         let written = args.to_string();
-        match k.act(&who, feature, action, args).await {
-            Ok(o) => {
-                // What the script read this turn, but none it wrote in the
-                // call (specs/090 FR-003).
-                k.reads
-                    .note_except(grant.run.0, &o.result.to_string(), &written);
-                self.caps.say(
-                    &grant.execution,
-                    o.told.iter().map(|w| w.text()).collect(),
-                    o.notices.iter().map(|w| w.text()).collect(),
-                );
-                let mut body = json!({"ok": true, "result": o.result});
-                if let Some((record, run, tool, place)) = gate {
-                    let back = Back {
-                        failed: false,
-                        asked: observe::asked(&o.result),
-                        line: false,
-                        cut: false,
-                        hold: k.holds(record, run),
-                        result: o.result,
-                    };
-                    let (label, lines) = k.gate_after(record, run, &tool, place, back).await;
-                    self.said(&grant.execution, label, &lines);
-                    body["gate"] = json!(lines);
+        let record = k.directory.agent(&grant.agent.0);
+        let run = k.running_run(&grant.agent, grant.run).await;
+        let (Some(record), Some(run)) = (record, run) else {
+            // A run that has ended, or an agent that is gone, is the
+            // kernel's to refuse: nothing is gated that has no sitting.
+            return match k.act(&who, feature, action, args).await {
+                Ok(o) => {
+                    k.reads
+                        .note_except(grant.run.0, &o.result.to_string(), &written);
+                    self.caps.say(
+                        &grant.execution,
+                        o.told.iter().map(|w| w.text()).collect(),
+                        o.notices.iter().map(|w| w.text()).collect(),
+                    );
+                    Reply {
+                        status: 200,
+                        body: json!({"ok": true, "result": o.result}),
+                    }
                 }
-                Reply { status: 200, body }
+                Err(r) => refuse(r.status, &r.message),
+            };
+        };
+        // The gate (specs/093 FR-003; its one call, specs/117): a
+        // script's call takes its place in the sitting as any call
+        // does, and its answer carries the gateway's lines in `gate`.
+        // Nothing cuts what a script reads, so it has no room.
+        let mut tool = Tool::of(k.registry, feature, action, &args);
+        tool.from_script = true;
+        // A refusal's status, for the script's answer.
+        let mut status = 200;
+        let make = async {
+            Some(match k.act(&who, feature, action, args).await {
+                Ok(o) => Made::of(o),
+                Err(r) => {
+                    status = r.status;
+                    Made::failed(r.message)
+                }
+            })
+        };
+        let gated = k.gated(&record, &run, &tool, None, &written, make).await;
+        match gated {
+            Gated::Closed(line) => {
+                self.caps
+                    .gate(&grant.execution, std::slice::from_ref(&line));
+                Reply {
+                    status: 429,
+                    body: json!({"ok": false, "error": line, "gate": [line]}),
+                }
             }
-            Err(r) => {
-                let mut reply = refuse(r.status, &r.message);
-                if let Some((record, run, tool, place)) = gate {
-                    let back = Back {
-                        failed: true,
-                        asked: false,
-                        line: tool.takes,
-                        cut: false,
-                        hold: false,
-                        result: Value::String(r.message),
-                    };
-                    let (label, lines) = k.gate_after(record, run, &tool, place, back).await;
-                    self.said(&grant.execution, label, &lines);
-                    reply.body["gate"] = json!(lines);
-                }
+            Gated::NoRecord | Gated::Dropped => refuse(503, NO_RECORD),
+            Gated::Back {
+                failed: true,
+                label,
+                lines,
+                result,
+                ..
+            } => {
+                let mut reply = refuse(status, result.as_str().unwrap_or_default());
+                self.said(&grant.execution, label, &lines);
+                reply.body["gate"] = json!(lines);
                 reply
+            }
+            Gated::Back {
+                label,
+                lines,
+                result,
+                told,
+                notices,
+                ..
+            } => {
+                // What the core said is kept for the script's `execute`
+                // reply, where the model reads it.
+                self.caps.say(&grant.execution, told, notices);
+                self.said(&grant.execution, label, &lines);
+                Reply {
+                    status: 200,
+                    body: json!({"ok": true, "result": result, "gate": lines}),
+                }
             }
         }
     }

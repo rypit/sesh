@@ -1,8 +1,14 @@
 //! The gate (specs/093 FR-001 to FR-009, FR-033; ADR 0089 d1, d2):
-//! every tool result an agent receives is read here first, in code, at
-//! the one place the gateway builds it (an action's tool, `execute` and
-//! the executor's `/call`).
+//! every tool result an agent receives is read here first, in code.
 //!
+//! - **One call** ([`Kernel::gated`], specs/117 FR-017, ADR 0111 d10):
+//!   whoever makes a tool call for an agent (an action's tool, `execute`,
+//!   the executor's `/call`, a run's look) hands the gate the future that
+//!   makes it. The gate takes the call's place first, makes it, reads
+//!   what came back and settles the place, by one rule for every caller.
+//!   Its steps (`reserve`, `settle`, the line for closed calls) are
+//!   private here (`every_tool_result_passes_one_gate_call`,
+//!   `principles.rs`).
 //! - **One label a result** ([`label`]), from the call's outcome and the
 //!   gate's own record of the run (`run_calls`), never from a model:
 //!   `failed`, `asked`, `empty`, `repeat`, `cut` or `none`, the first
@@ -25,14 +31,14 @@
 //! The gate changes nothing about outside text (FR-006): what a result
 //! holds stays under the untrusted header, as before.
 
-use super::tool_name;
+use super::{UNTRUSTED_HEADER, cap_text, tool_name};
 use crate::asks::{canonical, sha256_hex};
 use crate::cx::RunId;
 use crate::data::{self, Error, Rows};
 use crate::declare::{Does, Feature, InStep};
 use crate::kernel::Kernel;
 use crate::runs::Run;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// What the gate makes of one result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,15 +374,15 @@ pub fn asked(v: &Value) -> bool {
 
 /// A call's place in its sitting, taken before it is made.
 #[derive(Clone, Copy, Debug)]
-pub struct Place {
+struct Place {
     id: i64,
     /// Its place among the counted calls; none when it isn't counted.
-    pub n: Option<i64>,
+    n: Option<i64>,
 }
 
 /// What the gate says before a call.
 #[derive(Debug)]
-pub enum Before {
+enum Before {
     /// The call is kept as closed and not made.
     Closed(Shut),
     Go(Place),
@@ -384,7 +390,7 @@ pub enum Before {
 
 /// Why a call is not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shut {
+enum Shut {
     /// The sitting's calls are used up, or one repeated too often.
     Calls,
     /// A plan of this run waits for the person's answer (FR-015).
@@ -396,7 +402,7 @@ pub enum Shut {
 /// Takes `tool`'s place in `run`'s sitting, or finds calls closed. The
 /// run's row is locked meanwhile, so calls made at once are counted one
 /// after another.
-pub(crate) async fn reserve(
+async fn reserve(
     rows: &Rows<'_>,
     run: &Run,
     tool: &Tool,
@@ -466,23 +472,115 @@ pub(crate) async fn reserve(
 }
 
 /// What came back from a call, as the gate reads it.
-pub struct Back {
-    pub failed: bool,
-    pub asked: bool,
+struct Back {
+    failed: bool,
+    asked: bool,
     /// The result, or a refusal's words.
-    pub result: Value,
+    result: Value,
     /// The answer is already the gateway's own line: it gets no label.
-    pub line: bool,
-    pub cut: bool,
+    line: bool,
+    cut: bool,
     /// Keep the first part of the result with the record.
-    pub hold: bool,
+    hold: bool,
+}
+
+/// What a call came back with, as whoever made it hands it to the gate.
+pub struct Made {
+    /// It was refused or broke; a script, that it ended in an error.
+    pub failed: bool,
+    /// The result; a refusal's words; a script's whole reply.
+    pub result: Value,
+    /// The core's words about what the call did.
+    pub told: Vec<String>,
+    /// The agent's news since its last result.
+    pub notices: Vec<String>,
+}
+
+impl Made {
+    /// A call the kernel answered.
+    pub fn of(o: crate::cx::Outcome) -> Made {
+        Made {
+            failed: false,
+            result: o.result,
+            told: o.told.iter().map(|w| w.text()).collect(),
+            notices: o.notices.iter().map(|w| w.text()).collect(),
+        }
+    }
+
+    /// A call that was refused or broke, with why.
+    pub fn failed(why: String) -> Made {
+        Made {
+            failed: true,
+            result: Value::String(why),
+            told: vec![],
+            notices: vec![],
+        }
+    }
+}
+
+/// What the gate gives back for one call ([`Kernel::gated`]).
+pub enum Gated {
+    /// Calls are closed: the call is kept as closed and was not made.
+    /// The gateway's line for why.
+    Closed(String),
+    /// The gate's record could not be written: nothing is made
+    /// unrecorded.
+    NoRecord,
+    /// Whoever made the call gave it up: nothing came back.
+    Dropped,
+    Back {
+        failed: bool,
+        label: Label,
+        /// The gateway's lines, the label's own first where it has one.
+        lines: Vec<String>,
+        /// The result; a refusal's words; a script's whole reply.
+        result: Value,
+        /// What the core said the call did, each thing once.
+        told: Vec<String>,
+        notices: Vec<String>,
+        /// Longer than its room: what the agent reads is its first part.
+        cut: bool,
+    },
+}
+
+/// What an agent reads under the untrusted header: the result with what
+/// the core said of it (a script's reply holds its own result).
+pub fn body(tool: &Tool, result: &Value, told: &[String], notices: &[String]) -> Value {
+    let mut body = if tool.script {
+        result.clone()
+    } else {
+        json!({"result": result})
+    };
+    if !told.is_empty() {
+        body["told"] = json!(told);
+    }
+    if !notices.is_empty() {
+        body["notices"] = json!(notices);
+    }
+    body
+}
+
+/// The header that marks what follows as untrusted data, and the body
+/// under it, cut to `room` where one is given.
+pub fn shown(
+    tool: &Tool,
+    result: &Value,
+    told: &[String],
+    notices: &[String],
+    room: Option<usize>,
+) -> String {
+    let all = format!("{UNTRUSTED_HEADER}\n{}", body(tool, result, told, notices));
+    match room {
+        Some(room) => cap_text(all, room),
+        None => all,
+    }
 }
 
 /// Labels the call at `place` from what came back and the run's
 /// record, and keeps it: the label, and whether this call closed the
 /// sitting by repeating (the third time one call brought back one
 /// result, FR-005).
-pub(crate) async fn settle(
+async fn settle(
     rows: &Rows<'_>,
     run: RunId,
     tool: &Tool,
@@ -571,8 +669,95 @@ impl Kernel {
                 .any(|f| f.background.takes.is_some() && agent.features.iter().any(|g| g == f.id))
     }
 
+    /// One tool call of `agent`'s in `run`, through the gate: the only
+    /// way a call takes its place, is labelled and is kept (specs/117
+    /// FR-017). `make` makes the call, and is awaited only once the
+    /// call has its place; `None` from it is a call given up.
+    ///
+    /// `room` is what the agent's reply has for this result where it
+    /// will be cut to it, and none where nothing cuts it. `written` is
+    /// the call's own arguments: an address the call wrote is not
+    /// counted as one it read.
+    pub(crate) async fn gated<F>(
+        &self,
+        agent: &sesh_core::Agent,
+        run: &Run,
+        tool: &Tool,
+        room: Option<usize>,
+        written: &str,
+        make: F,
+    ) -> Gated
+    where
+        F: std::future::Future<Output = Option<Made>>,
+    {
+        let place = match self.gate_before(run, tool).await {
+            Ok(Before::Go(place)) => place,
+            Ok(Before::Closed(why)) => return Gated::Closed(self.shut_line(agent, run, why)),
+            Err(_) => return Gated::NoRecord,
+        };
+        let Some(made) = make.await else {
+            return Gated::Dropped;
+        };
+        // What the core said of the call, each thing once.
+        let mut told: Vec<String> = vec![];
+        for t in made.told {
+            if !told.contains(&t) {
+                told.push(t);
+            }
+        }
+        // A refusal's words stand alone; anything else is read under
+        // the header, where it may be longer than its room.
+        let refused = made.failed && !tool.script;
+        let (cut, judged) = if refused {
+            (false, made.result.clone())
+        } else {
+            let body = body(tool, &made.result, &told, &made.notices);
+            let all = format!("{UNTRUSTED_HEADER}\n{body}");
+            let cut = room.is_some_and(|room| all.len() > room);
+            if !tool.script {
+                // The addresses the agent read this turn, but none it
+                // wrote in the call: a link to one opens (specs/090
+                // FR-003). A script's output is the agent's own: what
+                // it read was noted as each of its calls returned.
+                let read = match room {
+                    Some(room) => cap_text(all, room),
+                    None => all,
+                };
+                self.reads.note_except(run.id.0, &read, written);
+            }
+            (
+                cut,
+                if tool.script {
+                    body
+                } else {
+                    made.result.clone()
+                },
+            )
+        };
+        let back = Back {
+            failed: made.failed,
+            asked: !made.failed && !tool.script && asked(&made.result),
+            // A refusal of the tool that takes long work is already the
+            // gateway's line and gets no label (specs/093 FR-009).
+            line: refused && tool.takes,
+            cut,
+            hold: !made.failed && !tool.script && self.holds(agent, run),
+            result: judged,
+        };
+        let (label, lines) = self.gate_after(agent, run, tool, place, back).await;
+        Gated::Back {
+            failed: made.failed,
+            label,
+            lines,
+            result: made.result,
+            told,
+            notices: made.notices,
+            cut,
+        }
+    }
+
     /// The gate's place for a call of `tool` in `run`.
-    pub(crate) async fn gate_before(&self, run: &Run, tool: &Tool) -> Result<Before, Error> {
+    async fn gate_before(&self, run: &Run, tool: &Tool) -> Result<Before, Error> {
         let (calls, now) = (self.settings.calls, self.now());
         let own_budget = self.script_budget(run).is_some();
         let (r, t) = (run.clone(), tool.clone());
@@ -593,7 +778,7 @@ impl Kernel {
     }
 
     /// The gateway's line for a call that is not made.
-    pub(crate) fn shut_line(&self, agent: &sesh_core::Agent, run: &Run, why: Shut) -> String {
+    fn shut_line(&self, agent: &sesh_core::Agent, run: &Run, why: Shut) -> String {
         match why {
             Shut::Calls => closed(self.sitting(agent, run).tool.as_deref()),
             Shut::With => WITH.into(),
@@ -605,7 +790,7 @@ impl Kernel {
     /// the label's line first where it has one. The call was made, so a
     /// record that can't be written costs the result its lines, never
     /// its truth.
-    pub(crate) async fn gate_after(
+    async fn gate_after(
         &self,
         agent: &sesh_core::Agent,
         run: &Run,

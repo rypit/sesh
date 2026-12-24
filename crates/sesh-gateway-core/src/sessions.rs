@@ -24,6 +24,13 @@
 //!   control grant of its own that the card's "Open" issues, good for one
 //!   window (ADR 0077); both reach `…/ws`, which wants the grant's secret
 //!   first and takes control from the grant, never from the window.
+//! - A session is one run's at a time (specs/117 FR-015, ADR 0111): an
+//!   agent may have several runs in progress, and the run that last
+//!   used its session keeps it while that run is in progress. Another
+//!   run's call waits (up to `Settings::session_wait`), woken when a
+//!   run of the agent ends, and then fails in the core's words. Nothing
+//!   has to release it: whether the holder is still in progress is read
+//!   from the stored runs.
 //! - While the person is in control, the agent's calls wait (up to
 //!   `Settings::session_wait`) and then fail in the core's words; the
 //!   person's input is taken only from the larger window and only while
@@ -45,7 +52,7 @@ use super::cards::model::icon::Icon;
 use super::cards::model::words::{Line, Outside, Words};
 use super::cards::model::{Action, Block, Card, Style, Target};
 use super::cards::{CORE, CardLink, LIVE, OPENED_ENOUGH, Opened};
-use super::cx::{AgentId, Cx, Effect, Owner, Refusal, SessionRef};
+use super::cx::{AgentId, Cx, Effect, Owner, Refusal, RunId, SessionRef};
 use super::declare::Feature;
 pub use super::egress::Until;
 use super::kernel::{Kernel, Refused};
@@ -358,6 +365,8 @@ pub const LIVE_MAX_SECS: i64 = 12 * 3600;
 
 const IN_CONTROL: Words =
     Words::new("Your owner is in control of this session right now; try again later.");
+const IN_USE: Words =
+    Words::new("Another of your runs is using this session right now; try again later.");
 const NOT_A_SESSION: Words = Words::new("This feature opens no session.");
 const NOT_AN_AGENT: Words = Words::new("A session is an agent's.");
 
@@ -378,6 +387,9 @@ enum Control {
 pub struct Live {
     control: Mutex<HashMap<(String, String), Control>>,
     back: Notify,
+    /// The run that last used each session, by feature and agent: the
+    /// session is that run's while it is in progress.
+    used: Mutex<HashMap<(String, String), RunId>>,
     /// The live view's refused hellos, counted by the minute (#256).
     refused: LoginLimiter,
 }
@@ -387,6 +399,7 @@ impl Default for Live {
         Live {
             control: Mutex::default(),
             back: Notify::default(),
+            used: Mutex::default(),
             refused: LoginLimiter::new(u32::MAX, Duration::from_secs(60)),
         }
     }
@@ -424,6 +437,23 @@ impl Live {
             );
     }
 
+    /// The run that last used `f`'s session of `agent`.
+    fn used_by(&self, f: &str, agent: &str) -> Option<RunId> {
+        self.used
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&(f.to_string(), agent.to_string()))
+            .copied()
+    }
+
+    /// `run` uses `f`'s session of `agent` from now on.
+    fn uses(&self, f: &str, agent: &str, run: RunId) {
+        self.used
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert((f.to_string(), agent.to_string()), run);
+    }
+
     /// Whether the person drives any of `agent`'s sessions now.
     fn driven(&self, agent: &str) -> bool {
         self.control
@@ -452,6 +482,10 @@ pub struct SessionHandle<'a> {
     k: &'a Kernel,
     f: &'static Feature,
     agent: Option<AgentId>,
+    /// The run the call is in, and the call's own rows to read the
+    /// agent's runs with.
+    run: Option<RunId>,
+    rows: super::data::Rows<'a>,
 }
 
 impl<'c> Cx<'c> {
@@ -461,6 +495,8 @@ impl<'c> Cx<'c> {
             k: self.kernel(),
             f: self.feature(),
             agent: self.agent.as_ref().map(|a| a.id.clone()),
+            run: self.run.as_ref().map(|r| r.id),
+            rows: self.rows,
         }
     }
 }
@@ -496,14 +532,19 @@ impl SessionHandle<'_> {
         }
     }
 
-    /// Waits while the person is in control (up to `session_wait`); a
-    /// takeover past `takeover_max` is handed back. Still theirs: refused.
+    /// Waits while the person is in control, then while another run of
+    /// the agent that is in progress has the session (up to
+    /// `session_wait` in all); a takeover past `takeover_max` is handed
+    /// back. Still theirs, or still that run's: refused. From then on
+    /// the session is this call's run's.
     pub async fn wait(&self) -> Result<(), Refusal> {
         let a = self.agent()?;
         if self.f.reaches.session.is_none() {
             return Err(Refusal::Invalid(NOT_A_SESSION));
         }
-        self.k.session_wait(self.f.id, a).await
+        self.k
+            .session_wait(self.f.id, a, self.run, &self.rows)
+            .await
     }
 
     /// The live view, for the run this call is in (an informing effect).
@@ -551,14 +592,27 @@ impl Kernel {
         Some(template.replace("{agent}", agent))
     }
 
-    async fn session_wait(&self, feature: &'static str, agent: &AgentId) -> Result<(), Refusal> {
+    async fn session_wait(
+        &self,
+        feature: &'static str,
+        agent: &AgentId,
+        run: Option<RunId>,
+        rows: &super::data::Rows<'_>,
+    ) -> Result<(), Refusal> {
         let deadline = tokio::time::Instant::now() + self.settings.session_wait;
+        let freed = self.places.freed(agent);
         loop {
+            // Both armed before anything is read, so a hand-back or a
+            // run's end between the read and the wait still wakes this.
             let back = self.live.back.notified();
             tokio::pin!(back);
             back.as_mut().enable();
-            match self.live.now(feature, &agent.0) {
-                None => return Ok(()),
+            let ended = freed.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
+            // The person first.
+            let theirs = match self.live.now(feature, &agent.0) {
+                None => false,
                 Some(Control::Person { since, .. })
                     if since.elapsed() >= self.settings.takeover_max =>
                 {
@@ -574,15 +628,40 @@ impl Kernel {
                         )
                         .await;
                     }
+                    false
+                }
+                Some(_) => true,
+            };
+            // Then the agent's other runs: the session is the run's that
+            // last used it, while that run is in progress.
+            if !theirs {
+                let Some(run) = run else {
+                    return Ok(());
+                };
+                let free = match self.live.used_by(feature, &agent.0) {
+                    None => true,
+                    Some(by) if by == run => true,
+                    Some(by) => !super::runs::get(rows, by)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|r| r.agent == *agent && r.running()),
+                };
+                if free {
+                    self.live.uses(feature, &agent.0, run);
                     return Ok(());
                 }
-                Some(_) => {}
             }
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {
-                return Err(Refusal::Conflict(IN_CONTROL));
+                return Err(Refusal::Conflict(if theirs { IN_CONTROL } else { IN_USE }));
             }
-            let _ = tokio::time::timeout(left.min(Duration::from_secs(1)), back).await;
+            // A guard beside the wake-ups, as it was: once a second.
+            tokio::select! {
+                () = &mut back => {}
+                () = &mut ended => {}
+                () = tokio::time::sleep(left.min(Duration::from_secs(1))) => {}
+            }
         }
     }
 
@@ -1223,6 +1302,18 @@ impl Kernel {
     #[cfg(any(test, feature = "testing"))]
     pub fn take_over_for_test(&self, feature: &str, agent: &str, grant: &str) {
         self.live.take(feature, agent, grant, None);
+    }
+
+    /// Test builds: `feature`'s session of `agent` is no run's, as when
+    /// the run that used it has ended, for a test that plays one run
+    /// after another with all of them left in progress.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn session_free_for_test(&self, feature: &str, agent: &str) {
+        self.live
+            .used
+            .lock()
+            .unwrap()
+            .remove(&(feature.to_string(), agent.to_string()));
     }
 }
 

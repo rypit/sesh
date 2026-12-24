@@ -12,10 +12,11 @@
 //!   executor. Without the grant there is no `execute` and no `/call`.
 //! - **Which run.** A call or a script runs in the run its `_meta` names
 //!   (ADR 0078), as the gateway named it to the runtime, while that run is
-//!   the agent's and running; once it has ended, nothing runs. A call that
-//!   names none runs in the run its agent has in progress
-//!   (`Kernel::run_in_progress`). A script's capability is bound to the
-//!   run.
+//!   the agent's and running; once it has ended, nothing runs. An agent
+//!   may have several runs in progress (specs/117, ADR 0111): a call
+//!   that names none runs in its one run in progress, and is refused
+//!   when it has several (`Kernel::runs_in_progress`). A script's
+//!   capability is bound to the run.
 //! - **The executor's `/call`** ([`call`]): the execution's capability,
 //!   accepted only from the agent's own executor's address, then
 //!   `Kernel::act` as that agent in that run. Every refusal is audited.

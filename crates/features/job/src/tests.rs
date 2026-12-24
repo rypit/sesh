@@ -38,7 +38,7 @@ impl Executor for NoScripts {
 /// and the agent's surface, through which a run's calls are kept.
 struct J {
     w: World,
-    sched: Scheduler,
+    sched: Arc<Scheduler>,
     rt: Arc<FakeRuntime>,
     chats: Arc<FakeChats>,
     surface: Arc<Surface>,
@@ -52,7 +52,7 @@ async fn j_with(tune: impl FnOnce(&mut Settings)) -> J {
     let w = world(REG, tune).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
-    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
     let surface = Arc::new(Surface::new(
         w.kernel.clone(),
         Arc::new(NoScripts),
@@ -219,7 +219,7 @@ fn sits(
 async fn sit(j: &J, calls: Vec<(&'static str, Value)>, reply: &'static str) -> Vec<(bool, String)> {
     let (script, back) = sits(j, calls, reply);
     j.rt.then(A1, script);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     back.lock().unwrap().clone()
 }
 
@@ -340,7 +340,7 @@ async fn a_plan_is_put_to_the_person_and_not_now_keeps_nothing() {
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 0);
     assert_eq!(count(&j.w, "SELECT count(*) FROM job_steps").await, 0);
     end_chats(&j.w).await;
-    assert_eq!(j.sched.tick().await.started, 0);
+    assert_eq!(j.sched.pass().await.settled().await.started, 0);
 }
 
 #[tokio::test]
@@ -530,7 +530,7 @@ async fn a_job_runs_one_step_a_sitting_and_proves_each_from_the_record() {
         "{posts:?}"
     );
     // It runs nothing more.
-    assert_eq!(j.sched.tick().await.started, 0);
+    assert_eq!(j.sched.pass().await.settled().await.started, 0);
     // The card shows each step proven.
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
     assert_eq!(html.matches("class=proven").count(), 4, "{html}");
@@ -589,8 +589,8 @@ async fn a_step_that_brings_nothing_new_is_tried_again_then_the_job_is_stuck() {
     assert_eq!(col(&j.w, &id, "state").await, "stuck");
     assert_eq!(step_col(&j.w, &id, 2, "state").await, "stuck");
     // The person is told once, with the card; nothing runs.
-    j.sched.tick().await;
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
+    j.sched.pass().await.settled().await;
     let said = posts(&j);
     assert_eq!(
         said.iter()
@@ -690,18 +690,60 @@ async fn a_sitting_cut_short_by_its_limit_gets_another_sitting() {
     let j = j_with(|s| s.run_secs = 1).await;
     let id = started(&j, finds()).await;
     too_slow(&j);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
     assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
     assert_eq!(step_col(&j.w, &id, 1, "sittings").await, "1");
     too_slow(&j);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
     // The try's last sitting cut short is a failed try, as before.
     too_slow(&j);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(step_col(&j.w, &id, 1, "tries").await, "1");
     assert_eq!(step_col(&j.w, &id, 1, "why").await, "broke");
+}
+
+#[tokio::test]
+async fn a_job_whose_sitting_is_in_progress_gets_no_second_run() {
+    // specs/117 US1 scenario 3, FR-009: the job's step is due at every
+    // pass while its sitting is in progress, and its agent has places
+    // free; it still has one run.
+    let j = j().await;
+    let id = started(&j, finds()).await;
+    let open = Arc::new(tokio::sync::watch::Sender::new(false));
+    let mut held = open.subscribe();
+    j.rt.then(
+        A1,
+        move |_req: RunRequest| -> BoxFuture<'static, Result<Reply, RuntimeFailed>> {
+            Box::pin(async move {
+                let _ = held.wait_for(|o| *o).await;
+                Ok(Reply {
+                    text: "Nothing yet.".into(),
+                })
+            })
+        },
+    );
+    let one = j.sched.pass().await;
+    assert_eq!(one.started, 1);
+    while j.rt.seen().is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    for _ in 0..2 {
+        assert_eq!(j.sched.pass().await.started, 0);
+    }
+    assert_eq!(j.rt.seen().len(), 1);
+    assert_eq!(
+        count(
+            &j.w,
+            "SELECT count(*) FROM runs WHERE feature = 'job' AND state = 'running'"
+        )
+        .await,
+        1
+    );
+    open.send_replace(true);
+    one.settled().await;
+    assert_eq!(col(&j.w, &id, "sittings").await, "1");
 }
 
 #[tokio::test]
@@ -711,12 +753,11 @@ async fn a_step_that_made_way_is_no_try() {
     let j = j().await;
     let id = started(&j, finds()).await;
     too_slow(&j);
-    let a1 = AgentId(A1.into());
-    tokio::join!(j.sched.tick(), async {
+    tokio::join!(async { j.sched.pass().await.settled().await }, async {
         while j.rt.seen().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        j.w.kernel.make_way(&a1);
+        j.w.a_chat_comes(A1).await;
     });
     assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
     assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
@@ -768,11 +809,11 @@ async fn a_job_stops_when_its_sittings_are_used_up() {
     }
     assert_eq!(col(&j.w, &id, "sittings").await, "5");
     assert_eq!(col(&j.w, &id, "state").await, "running");
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(col(&j.w, &id, "state").await, "stopped");
     assert_eq!(col(&j.w, &id, "ended_why").await, "sittings");
     assert_eq!(j.rt.seen().len(), 5);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert!(
         posts(&j).iter().any(|p| p.contains("used every sitting")),
         "{:?}",
@@ -796,7 +837,7 @@ async fn the_person_and_the_operator_stop_a_job_and_it_runs_nothing_more() {
     j.w.press(&card, "stop", json!({"id": id})).await.unwrap();
     assert_eq!(col(&j.w, &id, "state").await, "stopped");
     assert_eq!(col(&j.w, &id, "ended_why").await, "person");
-    assert_eq!(j.sched.tick().await.started, 0);
+    assert_eq!(j.sched.pass().await.settled().await.started, 0);
     // Stopped twice is refused.
     let op = j.w.operator("ana").await;
     assert!(
@@ -1055,7 +1096,7 @@ async fn a_change_in_a_jobs_run_asks_as_in_a_chat_and_waiting_is_not_a_try() {
     // The sitting ended waiting: not a try, and nothing runs meanwhile.
     assert_eq!(step_col(&j.w, &id, 2, "tries").await, "0");
     assert_eq!(step_col(&j.w, &id, 2, "state").await, "open");
-    assert_eq!(j.sched.tick().await.started, 0);
+    assert_eq!(j.sched.pass().await.settled().await.started, 0);
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
     assert!(html.contains("Waiting for your yes"), "{html}");
     // The ask names the job.
@@ -1295,7 +1336,7 @@ async fn continue_starts_one_run_with_the_record_and_its_reply_is_the_result() {
     let id = rests(&j.w).await[0].0.clone();
     end_chats(&j.w).await;
     // Nothing runs until the person presses Continue.
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert!(j.rt.seen().is_empty());
     let card = rest_card(&j.w, &id).await;
     j.w.press(&card, "continue", json!({"id": id}))
@@ -1334,7 +1375,7 @@ async fn continue_starts_one_run_with_the_record_and_its_reply_is_the_result() {
         "{said:?}"
     );
     assert_eq!(rests(&j.w).await[0].1, "done");
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(j.rt.seen().len(), 1);
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 0);
 }
@@ -1442,8 +1483,8 @@ async fn an_ask_step_waits_for_the_persons_answer_and_no_model_runs() {
     sit(&j, vec![list()], "The ridge and the lake are open.").await;
     assert_eq!(col(&j.w, &id, "step").await, "2");
     // The question is the job's, asked once; no model runs while it waits.
-    j.sched.tick().await;
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(j.rt.seen().len(), 1);
     let said = posts(&j);
     assert_eq!(
@@ -1526,12 +1567,12 @@ async fn a_question_nobody_answers_for_a_week_leaves_the_job_stuck() {
     )
     .await;
     sit(&j, vec![list()], "The ridge and the lake are open.").await;
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     j.w.clock.set(START + 7 * DAY - 60);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(col(&j.w, &id, "state").await, "running");
     j.w.clock.set(START + 7 * DAY + 60);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(col(&j.w, &id, "state").await, "stuck");
     assert_eq!(step_col(&j.w, &id, 2, "why").await, "no_answer");
     let said = posts(&j);
@@ -1546,18 +1587,18 @@ async fn a_question_nobody_answers_for_a_week_leaves_the_job_stuck() {
     // Retry asks again: the question waits another week.
     let card = track(&j.w, &id).await;
     j.w.press(&card, "retry", json!({"id": id})).await.unwrap();
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
     assert!(html.contains("Waiting for your answer"), "{html}");
     // A stuck job nobody touches for thirty days is removed (FR-029).
     j.w.clock.set(START + 15 * DAY);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(col(&j.w, &id, "state").await, "stuck");
     j.w.clock.set(START + 44 * DAY);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 1);
     j.w.clock.set(START + 46 * DAY);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(count(&j.w, "SELECT count(*) FROM jobs").await, 0);
     assert_eq!(count(&j.w, "SELECT count(*) FROM job_steps").await, 0);
 }
@@ -1579,12 +1620,12 @@ async fn a_timed_wait_makes_no_run_and_ends_at_its_time() {
     )
     .await;
     sit(&j, vec![list()], "The ridge trail is open.").await;
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(col(&j.w, &id, "step").await, "2");
     let html = j.w.draw(&track(&j.w, &id).await).await.unwrap();
     assert!(html.contains("Waiting until"), "{html}");
     j.w.clock.set(START + 2 * 3600 - 60);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(step_col(&j.w, &id, 2, "state").await, "open");
     assert_eq!(j.rt.seen().len(), 1);
     // At its time the step is proven by the wait itself, and the next
@@ -1638,7 +1679,7 @@ async fn a_wait_that_looks_reads_on_a_timer_with_no_model_until_something_arrive
     )
     .await;
     // The first look is made at once, by the gateway: no model runs.
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(j.rt.seen().len(), 0);
     assert_eq!(labels(&j.w, &id).await, vec!["empty"]);
     // An empty look is no failed try and no sitting.
@@ -1653,11 +1694,11 @@ async fn a_wait_that_looks_reads_on_a_timer_with_no_model_until_something_arrive
     assert!(html.contains("Waiting for something to arrive"), "{html}");
     // Before its time nothing looks.
     j.w.clock.set(START + 29 * 60);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(labels(&j.w, &id).await.len(), 1);
     // It looks again, and again finds nothing.
     j.w.clock.set(START + 31 * 60);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(labels(&j.w, &id).await.len(), 2);
     assert_eq!(step_col(&j.w, &id, 1, "state").await, "open");
     assert_eq!(step_col(&j.w, &id, 1, "tries").await, "0");
@@ -1665,7 +1706,7 @@ async fn a_wait_that_looks_reads_on_a_timer_with_no_model_until_something_arrive
     // note is the start of what the look brought.
     item(&j.w, "ridge trail").await;
     j.w.clock.set(START + DAY);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(step_col(&j.w, &id, 1, "state").await, "proven");
     assert!(
         step_col(&j.w, &id, 1, "proof").await.contains("arrived"),
@@ -1705,9 +1746,9 @@ async fn a_wait_nothing_arrives_for_in_a_week_leaves_the_job_stuck() {
         ]),
     )
     .await;
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     j.w.clock.set(START + 7 * DAY + 60);
-    j.sched.tick().await;
+    j.sched.pass().await.settled().await;
     assert_eq!(col(&j.w, &id, "state").await, "stuck");
     assert_eq!(step_col(&j.w, &id, 1, "why").await, "no_arrival");
     assert_eq!(labels(&j.w, &id).await.len(), 1);

@@ -20,7 +20,8 @@
 //! (`seams::runtime::RUN_HEADER`). A call that names a run runs in it only
 //! while it is this agent's and running, so a timed-out run's late calls
 //! are refused, never counted in the next run. A call that names none
-//! runs in the agent's run in progress.
+//! runs in the agent's run in progress when it has one, and is refused
+//! when it has several ([`SEVERAL_RUNS`], specs/117 FR-012).
 //!
 //! Either way a gated call holds in the kernel (`Settings::hold`);
 //! answered meanwhile it returns the outcome, otherwise the call's result
@@ -30,8 +31,8 @@
 //! waiting at once.
 
 use super::caps::new_execution_id;
-use super::observe::{self, Back, Before, Place};
-use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, resolve, tools};
+use super::observe::{self, Gated, Made};
+use super::{EXECUTE, Surface, resolve, tools};
 use crate::audit::{Entry, Outcome as Logged, Who};
 use crate::cx::{AgentId, RunId};
 use crate::effects::DeliveryKind;
@@ -55,6 +56,10 @@ pub const RUN_META: &str = "sesh/run";
 pub const RUN_ENDED: &str = "that run has ended; nothing was run";
 
 const NO_RUN: &str = "no run in progress for this agent; nothing was run";
+/// The reply to a call that names no run while its agent has several in
+/// progress: it is nobody's (specs/117 FR-012).
+pub const SEVERAL_RUNS: &str =
+    "this agent has more than one run in progress and the call names none; nothing was run";
 /// The gate's record could not be written: nothing is run unrecorded.
 pub(super) const NO_RECORD: &str = "the run's record is unavailable; nothing was run";
 
@@ -216,14 +221,21 @@ impl Surface {
         tokio::pin!(go);
         tokio::pin!(cancelled);
         let mut asked: Vec<String> = vec![];
+        // Woken when a run gains a delivery (specs/117 FR-022): armed
+        // before the deliveries are read, and again each time it fires;
+        // the slow look beside it is only a guard.
+        let look = k.settings.look_again;
+        let mut woken = Box::pin(k.delivered.notified());
+        woken.as_mut().enable();
         let out = loop {
-            let woken = k.delivered.notified();
             tokio::select! {
                 r = &mut go => break Some(r),
                 () = &mut cancelled => break None,
-                () = woken => {}
-                () = tokio::time::sleep(Duration::from_millis(500)) => {}
+                () = &mut woken => {}
+                () = tokio::time::sleep(look) => {}
             }
+            woken = Box::pin(k.delivered.notified());
+            woken.as_mut().enable();
             for d in k.deliveries(&run.owner, run.id).await {
                 if d.kind == DeliveryKind::Ask && !asked.contains(&d.key) {
                     asked.push(d.key.clone());
@@ -241,12 +253,19 @@ impl Surface {
     }
 
     /// The run a call of `agent`'s runs in: the one it names, while that
-    /// is the agent's and running; with none named, its run in progress.
+    /// is the agent's and running; with none named, its run in progress
+    /// when it has just one. A call that names none while several are in
+    /// progress is nobody's (specs/117 FR-012).
     async fn run_for(&self, agent: &AgentId, named: Option<RunId>) -> Result<Run, &'static str> {
-        match named {
-            Some(id) => self.kernel.running_run(agent, id).await.ok_or(RUN_ENDED),
-            None => self.kernel.run_in_progress(agent).await.ok_or(NO_RUN),
-        }
+        let Some(id) = named else {
+            let mut runs = self.kernel.runs_in_progress(agent).await;
+            return match runs.len() {
+                0 => Err(NO_RUN),
+                1 => Ok(runs.remove(0)),
+                _ => Err(SEVERAL_RUNS),
+            };
+        };
+        self.kernel.running_run(agent, id).await.ok_or(RUN_ENDED)
     }
 
     /// Calls the tool `name` for `agent` in the run it names, or its run
@@ -282,88 +301,57 @@ impl Surface {
                 .unwrap_or((name, ""))
         });
         let (feature, action) = (feature.to_string(), action.to_string());
-        // The gate (specs/093): the call takes its place in the sitting
-        // before it is made, or finds calls closed and is not made.
+        // The gate (specs/093; its one call, specs/117): the call takes
+        // its place in the sitting before it is made, or finds calls
+        // closed and is not made; what comes back is labelled there.
         let tool = observe::Tool::of(k.registry, &feature, &action, &args);
-        let place = match k.gate_before(&run, &tool).await {
-            Ok(Before::Go(place)) => place,
-            Ok(Before::Closed(why)) => return (true, k.shut_line(&record, &run, why)),
-            Err(_) => return (true, NO_RECORD.into()),
-        };
-        let hold = k.holds(&record, &run);
+        let room = self.settings.max_result_bytes;
         let who = Kernel::agent_in(agent.clone(), run.id);
         let kernel = k.clone();
         let written = args.to_string();
-        let act = tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
-        let Some(done) = self.watching(&run, act, cancelled, courtesy).await else {
-            return (true, "the request was cancelled".into());
+        let make = async {
+            let act = tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
+            let done = self.watching(&run, act, cancelled, courtesy).await?;
+            Some(match done {
+                Ok(Ok(o)) => Made::of(o),
+                Ok(Err(refused)) => Made::failed(refused.message),
+                Err(_) => Made::failed("the call failed".into()),
+            })
         };
-        let outcome = match done {
-            Ok(Ok(o)) => o,
-            Ok(Err(refused)) => {
-                return self
-                    .failed(&record, &run, &tool, place, refused.message)
-                    .await;
-            }
-            Err(_) => {
-                return self
-                    .failed(&record, &run, &tool, place, "the call failed".into())
-                    .await;
-            }
-        };
-        let mut body = json!({"result": outcome.result});
-        if !outcome.told.is_empty() {
-            let mut told: Vec<String> = vec![];
-            for t in outcome.told.iter().map(|w| w.text()) {
-                if !told.contains(&t) {
-                    told.push(t);
-                }
-            }
-            body["told"] = json!(told);
+        match k
+            .gated(&record, &run, &tool, Some(room), &written, make)
+            .await
+        {
+            Gated::Closed(line) => (true, line),
+            Gated::NoRecord => (true, NO_RECORD.into()),
+            Gated::Dropped => (true, "the request was cancelled".into()),
+            // A call that was refused or broke, as its agent reads it:
+            // the gate's lines, then why.
+            Gated::Back {
+                failed: true,
+                lines,
+                result,
+                ..
+            } => (
+                true,
+                observe::with_lines(&lines, result.as_str().unwrap_or_default()),
+            ),
+            // The gateway's lines come first, whole: only what follows
+            // the header is cut to the room.
+            Gated::Back {
+                lines,
+                result,
+                told,
+                notices,
+                ..
+            } => (
+                false,
+                observe::with_lines(
+                    &lines,
+                    &observe::shown(&tool, &result, &told, &notices, Some(room)),
+                ),
+            ),
         }
-        if !outcome.notices.is_empty() {
-            body["notices"] = json!(outcome.notices.iter().map(|w| w.text()).collect::<Vec<_>>());
-        }
-        let rest = format!("{UNTRUSTED_HEADER}\n{body}");
-        let back = Back {
-            failed: false,
-            asked: observe::asked(&outcome.result),
-            line: false,
-            cut: rest.len() > self.settings.max_result_bytes,
-            hold,
-            result: outcome.result,
-        };
-        let (_, lines) = k.gate_after(&record, &run, &tool, place, back).await;
-        // The gateway's lines come first, whole: only what follows the
-        // header is cut to the room.
-        let text = observe::with_lines(&lines, &cap_text(rest, self.settings.max_result_bytes));
-        // The addresses the agent read this turn, but none it wrote in the
-        // call: a link to one opens (specs/090 FR-003).
-        k.reads.note_except(run.id.0, &text, &written);
-        (false, text)
-    }
-
-    /// A call that was refused or broke, as its agent reads it: the
-    /// gate's lines, then why. A refusal of the tool that takes long
-    /// work is already the gateway's line and gets no label (FR-009).
-    async fn failed(
-        &self,
-        agent: &sesh_core::Agent,
-        run: &Run,
-        tool: &observe::Tool,
-        place: Place,
-        why: String,
-    ) -> (bool, String) {
-        let back = Back {
-            failed: true,
-            asked: false,
-            line: tool.takes,
-            cut: false,
-            hold: false,
-            result: Value::String(why.clone()),
-        };
-        let (_, lines) = self.kernel.gate_after(agent, run, tool, place, back).await;
-        (true, observe::with_lines(&lines, &why))
     }
 
     /// Runs `code` for `agent` in the run it names, or its run in
@@ -396,89 +384,94 @@ impl Surface {
         // A script is not a call of its own, but none starts once calls
         // are closed; each call it makes takes its own place.
         let tool = observe::Tool::script(code);
-        let place = match k.gate_before(&run, &tool).await {
-            Ok(Before::Go(place)) => place,
-            Ok(Before::Closed(why)) => return (true, k.shut_line(&record, &run, why)),
-            Err(_) => return (true, NO_RECORD.into()),
+        let room = self.settings.max_result_bytes;
+        // The lines its calls brought about the sitting.
+        let mut brought: Vec<String> = vec![];
+        let make = async {
+            let features = self.offered(&record, Some(&run));
+            let execution = new_execution_id();
+            // A sitting whose feature declares a script budget of its
+            // own may do its whole step in one script (specs/100 FR-008).
+            let (own, max_calls) = k
+                .script_budget(&run)
+                .unwrap_or((self.settings.deadline, self.settings.max_calls));
+            let deadline = own + k.settings.hold;
+            let cap = self
+                .caps
+                .issue(agent, &execution, run.id, deadline + GRACE, max_calls);
+            let script = Script {
+                execution: &execution,
+                capability: &cap,
+                code,
+                features: &features,
+                deadline,
+            };
+            // While the script runs: each ask it makes is pointed at.
+            let ran = self
+                .watching(
+                    &run,
+                    self.executor.run(&agent.0, &script),
+                    cancelled,
+                    courtesy,
+                )
+                .await;
+            let said = self.caps.revoke(&cap);
+            let ran = ran?;
+            let (failed, result) = match ran {
+                Ran::Completed { result, logs } => (
+                    false,
+                    json!({"status": "completed", "result": result, "logs": logs}),
+                ),
+                Ran::Error { error, logs } => (
+                    true,
+                    json!({"status": "error", "error": error, "logs": logs}),
+                ),
+                Ran::Timeout => (
+                    true,
+                    json!({"status": "timeout", "error": format!(
+                        "the script ran past its {} s deadline and was stopped", deadline.as_secs())}),
+                ),
+            };
+            let mut notices = said.notices;
+            notices.extend(k.notices(&run.owner, agent).await.iter().map(|w| w.text()));
+            brought = said.gate;
+            Some(Made {
+                failed,
+                result,
+                told: said.told,
+                notices,
+            })
         };
-        let features = self.offered(&record, Some(&run));
-        let execution = new_execution_id();
-        // A sitting whose feature declares a script budget of its own
-        // may do its whole step in one script (specs/100 FR-008).
-        let (own, max_calls) = k
-            .script_budget(&run)
-            .unwrap_or((self.settings.deadline, self.settings.max_calls));
-        let deadline = own + k.settings.hold;
-        let cap = self
-            .caps
-            .issue(agent, &execution, run.id, deadline + GRACE, max_calls);
-        let script = Script {
-            execution: &execution,
-            capability: &cap,
-            code,
-            features: &features,
-            deadline,
-        };
-        // While the script runs: each ask it makes is pointed at.
-        let ran = self
-            .watching(
-                &run,
-                self.executor.run(&agent.0, &script),
-                cancelled,
-                courtesy,
-            )
-            .await;
-        let said = self.caps.revoke(&cap);
-        let Some(ran) = ran else {
-            return (
+        // Labelled from how the script ended (FR-003).
+        let gated = k.gated(&record, &run, &tool, Some(room), "", make).await;
+        match gated {
+            Gated::Closed(line) => (true, line),
+            Gated::NoRecord => (true, NO_RECORD.into()),
+            Gated::Dropped => (
                 true,
                 "the request was cancelled; the script was stopped".into(),
-            );
-        };
-        let (is_error, mut body) = match ran {
-            Ran::Completed { result, logs } => (
-                false,
-                json!({"status": "completed", "result": result, "logs": logs}),
             ),
-            Ran::Error { error, logs } => (
-                true,
-                json!({"status": "error", "error": error, "logs": logs}),
-            ),
-            Ran::Timeout => (
-                true,
-                json!({"status": "timeout", "error": format!(
-                    "the script ran past its {} s deadline and was stopped", deadline.as_secs())}),
-            ),
-        };
-        if !said.told.is_empty() {
-            body["told"] = json!(said.told);
-        }
-        let mut notices = said.notices;
-        notices.extend(k.notices(&run.owner, agent).await.iter().map(|w| w.text()));
-        if !notices.is_empty() {
-            body["notices"] = json!(notices);
-        }
-        let rest = format!("{UNTRUSTED_HEADER}\n{body}");
-        // Labelled from how the script ended (FR-003); the lines its
-        // calls brought about the sitting follow its own.
-        let back = Back {
-            failed: is_error,
-            asked: false,
-            line: false,
-            cut: rest.len() > self.settings.max_result_bytes,
-            hold: false,
-            result: body,
-        };
-        let (_, mut lines) = k.gate_after(&record, &run, &tool, place, back).await;
-        for l in said.gate {
-            if !lines.contains(&l) {
-                lines.push(l);
+            Gated::Back {
+                failed,
+                mut lines,
+                result,
+                told,
+                notices,
+                ..
+            } => {
+                // The lines its calls brought follow its own.
+                for l in brought {
+                    if !lines.contains(&l) {
+                        lines.push(l);
+                    }
+                }
+                let text = observe::with_lines(
+                    &lines,
+                    &observe::shown(&tool, &result, &told, &notices, Some(room)),
+                );
+                (failed, text)
             }
         }
-        let text = observe::with_lines(&lines, &cap_text(rest, self.settings.max_result_bytes));
-        // A script's output is the agent's own: what it read is noted as
-        // each call returns (`agents/call.rs`).
-        (is_error, text)
     }
 }
 
@@ -527,10 +520,11 @@ impl ServerHandler for Tools {
         let Some(record) = s.kernel.directory.agent(&agent.0) else {
             return Ok(ListToolsResult::with_all_items(vec![]));
         };
-        let run = s.kernel.run_in_progress(&agent).await;
-        Ok(ListToolsResult::with_all_items(
-            s.listed(&record, run.as_ref()),
-        ))
+        // A chat's tools when a chat is in progress or no run is; else
+        // a background run's (a turn is sent the names of its own).
+        let runs = s.kernel.runs_in_progress(&agent).await;
+        let run = runs.iter().find(|r| r.is_chat()).or(runs.first());
+        Ok(ListToolsResult::with_all_items(s.listed(&record, run)))
     }
 
     async fn call_tool(

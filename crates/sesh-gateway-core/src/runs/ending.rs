@@ -15,7 +15,8 @@
 //! transaction commits: should the commit fail, the run goes on with
 //! nothing read, which only stops more of its links.
 
-use super::{End, RUN_COLS, Run, Why};
+use super::slot::Places;
+use super::{BY_CHAT, End, RUN_COLS, Run, Why};
 use crate::cx::RunId;
 use crate::data::{Error, Rows, Scope};
 use crate::kernel::Kernel;
@@ -25,6 +26,7 @@ use crate::links::Reads;
 /// was cancelled meanwhile keeps its end. True if it moved.
 pub(crate) async fn end(
     reads: &Reads,
+    places: &Places,
     rows: &Rows<'_>,
     run: RunId,
     end: &End,
@@ -36,23 +38,30 @@ pub(crate) async fn end(
         _ => None,
     };
     let moved = rows
-        .execute(
+        .query_opt(
             "UPDATE runs SET state = 'ended', end_state = $2, waiting_on = $3, why = $4, \
-             ended_at = $5 WHERE id = $1 AND state IN ('queued', 'running')",
+             ended_at = $5 WHERE id = $1 AND state IN ('queued', 'running') \
+             RETURNING agent::text AS agent, started_by",
             &[&run.0, &end.as_str(), &waiting, &why.map(Why::as_str), &now],
         )
-        .await?
-        == 1;
-    if moved {
-        reads.forget(run.0);
-    }
-    Ok(moved)
+        .await?;
+    let Some(moved) = moved else {
+        return Ok(false);
+    };
+    reads.forget(run.0);
+    // Whoever waits on this agent's runs is woken once this is stored
+    // (specs/117 FR-020).
+    let agent: String = moved.get("agent");
+    let by: String = moved.get("started_by");
+    places.ended(rows, &agent, by == BY_CHAT);
+    Ok(true)
 }
 
 /// Cancels every queued or running run of `feature`'s source `source`:
 /// nothing they did shows afterwards. The runs it ended.
 pub(crate) async fn cancel_of(
     reads: &Reads,
+    places: &Places,
     rows: &Rows<'_>,
     source: &str,
     feature: &str,
@@ -62,26 +71,28 @@ pub(crate) async fn cancel_of(
         .query(
             "UPDATE runs SET state = 'ended', end_state = 'cancelled', ended_at = $3, \
              effects = '[]'::jsonb WHERE source = $1 AND feature = $2 \
-             AND state IN ('queued', 'running') RETURNING id",
+             AND state IN ('queued', 'running') \
+             RETURNING id, agent::text AS agent, started_by",
             &[&source, &feature, &now],
         )
         .await?;
-    let ended: Vec<RunId> = ended.iter().map(|r| RunId(r.get("id"))).collect();
-    for run in &ended {
+    let mut out = vec![];
+    for r in &ended {
+        let run = RunId(r.get("id"));
         reads.forget(run.0);
+        let (agent, by): (String, String) = (r.get("agent"), r.get("started_by"));
+        places.ended(rows, &agent, by == BY_CHAT);
+        out.push(run);
     }
-    Ok(ended)
+    Ok(out)
 }
 
 /// Every run that was in progress and no longer can be ends failed, as
-/// interrupted, and is never run again: all of them at start (with
-/// `background_only`, only those the scheduler started), or `agent`'s
-/// when its runtime went away. The runs cut off, for their sources.
-pub(crate) async fn cut_off(
-    kernel: &Kernel,
-    background_only: bool,
-    agent: Option<&str>,
-) -> Result<Vec<Run>, Error> {
+/// interrupted, and is never run again: all of them at start, or `only`
+/// that run when its own task broke (its agent's other runs go on,
+/// specs/117 FR-026). The runs cut off, for their sources.
+pub(crate) async fn cut_off(kernel: &Kernel, only: Option<RunId>) -> Result<Vec<Run>, Error> {
+    let only = only.map(|r| r.0);
     let now = kernel.now();
     let mut conn = kernel.pool.sweep().await?;
     let tx = conn.begin(Scope::all_owners()).await?;
@@ -90,12 +101,15 @@ pub(crate) async fn cut_off(
         .all(
             &format!(
                 "UPDATE runs SET state = 'ended', end_state = 'failed', why = 'interrupted', \
-                 ended_at = $1 WHERE state = 'running' AND (NOT $2 OR started_by <> 'chat') \
-                 AND ($3::text IS NULL OR agent::text = $3::text) RETURNING {RUN_COLS}"
+                 ended_at = $1 WHERE state = 'running' \
+                 AND ($2::bigint IS NULL OR id = $2::bigint) RETURNING {RUN_COLS}"
             ),
-            &[&now, &background_only, &agent],
+            &[&now, &only],
         )
         .await?;
+    for run in &cut {
+        kernel.places.ended(&tx.rows(), &run.agent.0, run.is_chat());
+    }
     tx.commit().await?;
     for run in &cut {
         kernel.reads.forget(run.id.0);
@@ -182,10 +196,10 @@ mod tests {
             End::Cancelled,
         ] {
             let run = reading(&w).await;
-            let (reads, now, e2) = (k.reads.clone(), k.now(), e.clone());
+            let (reads, places, now, e2) = (k.reads.clone(), k.places.clone(), k.now(), e.clone());
             let moved = k
                 .in_tx(&ana(), |rows| {
-                    Box::pin(async move { end(&reads, &rows, run, &e2, None, now).await })
+                    Box::pin(async move { end(&reads, &places, &rows, run, &e2, None, now).await })
                 })
                 .await
                 .unwrap();
@@ -204,10 +218,10 @@ mod tests {
         // The runs of a source its feature cancels (`Cx::cancel_runs`
         // is this call, for the calling feature).
         let run = reading(&w).await;
-        let (reads, now) = (k.reads.clone(), k.now());
+        let (reads, places, now) = (k.reads.clone(), k.places.clone(), k.now());
         let ended = k
             .in_tx(&ana(), |rows| {
-                Box::pin(async move { cancel_of(&reads, &rows, "s1", "probe", now).await })
+                Box::pin(async move { cancel_of(&reads, &places, &rows, "s1", "probe", now).await })
             })
             .await
             .unwrap();
@@ -215,14 +229,16 @@ mod tests {
         assert!(!read(&w, run), "a source's cancelled run");
         // A run a restart cut off.
         let run = reading(&w).await;
-        let cut = k.recover_runs(true, None).await.unwrap();
+        let cut = k.recover_runs(None).await.unwrap();
         assert_eq!(cut.iter().map(|r| r.id).collect::<Vec<_>>(), vec![run]);
         assert!(!read(&w, run), "a run a restart cut off");
         // A run that had already ended keeps its end, and moves nothing.
-        let (reads, now) = (k.reads.clone(), k.now());
+        let (reads, places, now) = (k.reads.clone(), k.places.clone(), k.now());
         let moved = k
             .in_tx(&ana(), |rows| {
-                Box::pin(async move { end(&reads, &rows, run, &End::Finished, None, now).await })
+                Box::pin(async move {
+                    end(&reads, &places, &rows, run, &End::Finished, None, now).await
+                })
             })
             .await
             .unwrap();

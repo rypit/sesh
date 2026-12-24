@@ -94,7 +94,8 @@ pub(crate) fn household_stack() {
 }
 
 /// A file through Open WebUI, a document kept and read by the converter, a background
-/// run's post, a job from its plan to its Final Review and again from its
+/// run's post, two runs of one agent at once in its runtime (specs/117),
+/// a job from its plan to its Final Review and again from its
 /// recipe on a schedule, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
 /// nothing, an agent's name, and the household's rotations.
@@ -105,6 +106,7 @@ pub(crate) fn household_work_stack() {
     a_file_through_open_webui(&h);
     a_document_kept(&h);
     a_background_run_posts_to_its_owner(&h);
+    two_runs_of_one_agent_at_once(&h);
     a_job_from_its_plan_to_final_review(&h);
     a_login_through_the_secret_store(&h);
     a_calendar_through_a_grant(&h);
@@ -1093,6 +1095,135 @@ fn a_background_run_posts_to_its_owner(h: &H) {
     );
     assert_eq!(st, 200, "L-RUN-016: sam's reply in that chat: {body}");
     assert!(body.contains("Found: "), "L-RUN-016: {body}");
+}
+
+/// specs/117 FR-013, SC-008: the real runtime, asked for two turns of one
+/// agent at once over its one connection to the gateway.
+fn two_runs_of_one_agent_at_once(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/117 FR-007, FR-012, FR-013",
+        "two schedules of one agent, due together, are both in progress at once in its runtime; each run's calls are its own, and both results are posted",
+    );
+    // A second schedule beside the ferry's: one that only says who it is.
+    let before = s.notifications("sam").len();
+    let a = webui_chat(
+        &h.sam,
+        SAM,
+        "[agent:schedule-whoami] every few hours please",
+    );
+    assert!(a.contains("Schedule"), "the proposal waits for sam: {a}");
+    let ask = s.newest_ask("sam", before);
+    let (st, v) = ask.act("yes", json!({"choice_0": "main", "choice_1": false}));
+    assert_eq!(st, 200, "approving the schedule: {v}");
+    let listed: Value = serde_json::from_str(&s.sesh_ok(&["schedule", "list", "sam"])).unwrap();
+    let id_of = |name: &str| {
+        let id = listed
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["name"] == name))
+            .and_then(|x| x["id"].as_str().map(str::to_string))
+            .unwrap_or_else(|| panic!("no schedule {name}: {listed}"));
+        assert!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-')),
+            "a schedule's id: {id}"
+        );
+        id
+    };
+    let (ferry, roll) = (id_of("Ferry sailings"), id_of("Roll call"));
+    let settled = || {
+        s.sql(
+            "SELECT (SELECT count(*) FROM runs WHERE state <> 'ended' \
+             OR (post AND posted_at IS NULL)) \
+             + (SELECT count(*) FROM notes WHERE posted_at IS NULL)",
+        ) == "0"
+    };
+    // The newest run of a schedule: its id, or 0.
+    let newest = |id: &str| -> i64 {
+        s.sql(&format!(
+            "SELECT coalesce(max(id), 0) FROM runs WHERE feature = 'schedule' AND source = '{id}'"
+        ))
+        .parse()
+        .unwrap()
+    };
+    // Both are made due between two passes of the scheduler (20 s
+    // apart). Should a pass fall between the two commands, they are made
+    // due again: what is checked is a pass that found both.
+    let mut together = None;
+    for _ in 0..3 {
+        wait_until(120, "sam's runs have settled", settled);
+        let (f0, r0) = (newest(&ferry), newest(&roll));
+        s.sesh_ok(&["schedule", "run", "sam", "--id", &ferry]);
+        s.sesh_ok(&["schedule", "run", "sam", "--id", &roll]);
+        wait_until(120, "both schedules' runs have ended and posted", || {
+            newest(&ferry) != f0 && newest(&roll) != r0 && settled()
+        });
+        let (f, r) = (newest(&ferry), newest(&roll));
+        let apart = s.sql(&format!(
+            "SELECT abs((SELECT started_at FROM runs WHERE id = {f}) \
+             - (SELECT started_at FROM runs WHERE id = {r}))"
+        ));
+        if apart == "0" || apart == "1" {
+            together = Some((f, r));
+            break;
+        }
+    }
+    let (f, r) = together.expect("three times a pass fell between the two commands");
+    // In progress at once: neither had ended before the other started,
+    // which one run at a time cannot give.
+    let overlapped = s.sql(&format!(
+        "SELECT (SELECT ended_at FROM runs WHERE id = {f}) >= (SELECT started_at FROM runs WHERE id = {r}) \
+         AND (SELECT ended_at FROM runs WHERE id = {r}) >= (SELECT started_at FROM runs WHERE id = {f})"
+    ));
+    assert_eq!(
+        overlapped, "t",
+        "FR-007: the two runs were not in progress at once"
+    );
+    let agents = s.sql(&format!(
+        "SELECT count(DISTINCT agent) FROM runs WHERE id IN ({f}, {r})"
+    ));
+    assert_eq!(agents, "1", "both are sam's one agent's");
+    // Each run's calls are its own (FR-012): the ferry's run made its
+    // calls in its own record, and the roll call, which makes none, has
+    // none of them.
+    let calls = |run: i64| -> u64 {
+        s.sql(&format!("SELECT count(*) FROM run_calls WHERE run = {run}"))
+            .parse()
+            .unwrap()
+    };
+    assert!(calls(f) >= 1, "FR-012: the ferry's run recorded no call");
+    assert_eq!(
+        calls(r),
+        0,
+        "FR-012: another run's call in the roll call's record"
+    );
+    let audited = |run: i64| s.audit_count(&format!("run = {run} AND actor = 'agent'"));
+    assert!(
+        audited(f) >= 1,
+        "FR-012: none of the ferry's calls is audited in its run"
+    );
+    assert_eq!(
+        audited(r),
+        0,
+        "FR-012: a call audited in the roll call's run"
+    );
+    // Both ended as a run alone would, and both results were posted.
+    for (run, name) in [(f, "the ferry's"), (r, "the roll call's")] {
+        let row = s.sql(&format!(
+            "SELECT end_state || ' ' || (posted_at IS NOT NULL) FROM runs WHERE id = {run}"
+        ));
+        assert!(
+            (row.starts_with("finished ") || row.starts_with("waiting ")) && row.ends_with(" true"),
+            "FR-013: {name} run: {row}"
+        );
+    }
+    let msgs = chat_messages(&h.sam, SAM.0)
+        .map(|c| c.1)
+        .unwrap_or_default();
+    assert!(
+        msgs.iter().any(|(text, _)| text.contains("I am ")),
+        "FR-013: the roll call's result isn't in sam's chat: {msgs:?}"
+    );
 }
 
 /// sam's jobs, as the operator's `job list` has them.

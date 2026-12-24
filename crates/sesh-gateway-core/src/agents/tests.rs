@@ -315,7 +315,13 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     .to_string();
     let pointed = Pointed::default();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending(), &pointed)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending(),
+            &pointed,
+        )
         .await;
     let b = body(&out);
     assert!(!err, "{out}");
@@ -354,7 +360,13 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
         .unwrap();
     let pointed = Pointed::default();
     let (_, out) = s
-        .execute(&a1, None, "[]", std::future::pending(), &pointed)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            "[]",
+            std::future::pending(),
+            &pointed,
+        )
         .await;
     let b = body(&out);
     assert!(
@@ -366,7 +378,13 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     );
     assert!(pointed.1.lock().unwrap().contains(&ask));
     let (_, out) = s
-        .execute(&a1, None, "[]", std::future::pending(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            "[]",
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(body(&out).get("notices").is_none());
 }
@@ -383,8 +401,14 @@ async fn an_ask_past_its_time_is_settled_to_the_chats_courtesy_notice() {
     let a1 = AgentId(A1.into());
     let script = json!([call("probe", "remove", json!({"text": "milk"}))]).to_string();
     let pointed = Pointed::default();
-    s.execute(&a1, None, &script, std::future::pending(), &pointed)
-        .await;
+    s.execute(
+        &a1,
+        newest(&s, &a1).await,
+        &script,
+        std::future::pending(),
+        &pointed,
+    )
+    .await;
     let ask = w.channel.last();
     assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
     assert!(pointed.1.lock().unwrap().is_empty(), "it still waits");
@@ -394,8 +418,14 @@ async fn an_ask_past_its_time_is_settled_to_the_chats_courtesy_notice() {
             .await;
     assert_eq!(rows[0].get::<_, String>("state"), "pending", "no sweep ran");
     let pointed = Pointed::default();
-    s.execute(&a1, None, "[]", std::future::pending(), &pointed)
-        .await;
+    s.execute(
+        &a1,
+        newest(&s, &a1).await,
+        "[]",
+        std::future::pending(),
+        &pointed,
+    )
+    .await;
     assert_eq!(*pointed.1.lock().unwrap(), vec![ask]);
 }
 
@@ -413,7 +443,7 @@ async fn without_a_run_in_progress_nothing_runs() {
     let (err, out) = s
         .execute(
             &AgentId(A2.into()),
-            None,
+            newest(&s, &AgentId(A2.into())).await,
             &script,
             std::future::pending(),
             &Plain,
@@ -433,7 +463,7 @@ async fn a_cancelled_request_stops_waiting_at_once() {
     let (err, out) = s
         .execute(
             &AgentId(A1.into()),
-            None,
+            newest(&s, &AgentId(A1.into())).await,
             "[]",
             tokio::time::sleep(Duration::from_millis(50)),
             &Plain,
@@ -455,7 +485,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_add",
             json!({"text": "milk"}),
             never(),
@@ -464,7 +494,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .await;
     assert!(!err, "{out}");
     let (err, out) = s
-        .direct(&a1, None, "probe_list", json!({}), never(), &Plain)
+        .direct(
+            &a1,
+            newest(&s, &a1).await,
+            "probe_list",
+            json!({}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -474,7 +511,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (_, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_show",
             json!({"card": "items"}),
             never(),
@@ -495,7 +532,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_remove",
             json!({"text": "milk"}),
             never(),
@@ -513,7 +550,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .unwrap();
     let pointed = Pointed::default();
     let (_, out) = s
-        .direct(&a1, None, "probe_list", json!({}), never(), &pointed)
+        .direct(
+            &a1,
+            newest(&s, &a1).await,
+            "probe_list",
+            json!({}),
+            never(),
+            &pointed,
+        )
         .await;
     assert!(
         body(&out)["notices"][0]
@@ -533,7 +577,9 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         ("ghost_list", json!({}), ""),
         ("nounderscore", json!({}), ""),
     ] {
-        let (err, out) = s.direct(&a1, None, name, args, never(), &Plain).await;
+        let (err, out) = s
+            .direct(&a1, newest(&s, &a1).await, name, args, never(), &Plain)
+            .await;
         assert!(err && out.contains(says), "{name}: {out}");
         assert!(!out.starts_with(UNTRUSTED_HEADER));
     }
@@ -548,7 +594,7 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     let (err, _) = s
         .direct(
             &AgentId(A2.into()),
-            None,
+            newest(&s, &AgentId(A2.into())).await,
             "probe_list",
             json!({}),
             never(),
@@ -566,7 +612,14 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         },
     ));
     let (_, out) = small
-        .direct(&a1, None, "probe_list", json!({}), never(), &Plain)
+        .direct(
+            &a1,
+            newest(&small, &a1).await,
+            "probe_list",
+            json!({}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(out.contains("truncated"), "{out}");
 }
@@ -592,7 +645,7 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "probe_pin",
             json!({"text": "milk"}),
             std::future::pending(),
@@ -617,7 +670,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let (err, out) = s
         .direct(
             &AgentId(A1.into()),
-            None,
+            newest(&s, &AgentId(A1.into())).await,
             "probe_remove",
             json!({"text": "milk"}),
             tokio::time::sleep(Duration::from_millis(100)),
@@ -633,7 +686,7 @@ async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
     let (err, out) = s
         .direct(
             &AgentId(A2.into()),
-            None,
+            newest(&s, &AgentId(A2.into())).await,
             "probe_list",
             json!({}),
             std::future::pending(),
@@ -653,7 +706,13 @@ async fn scripts_are_a_grant() {
     let a1 = AgentId(A1.into());
     let script = json!([call("probe", "list", json!({}))]).to_string();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(err && out == super::mcp::NO_SCRIPTS, "{out}");
     // A capability made before the grant was taken away opens nothing.
@@ -687,7 +746,13 @@ async fn scripts_are_a_grant() {
     ])
     .to_string();
     let (err, out) = s
-        .execute(&a1, None, &two, std::future::pending(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &two,
+            std::future::pending(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -945,7 +1010,7 @@ async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
     let (err, out) = s
         .direct(
             &a1,
-            None,
+            newest(&s, &a1).await,
             "two_words_read_it",
             json!({}),
             std::future::pending::<()>(),
@@ -1037,6 +1102,112 @@ async fn a_call_runs_only_in_the_run_it_names() {
         .await;
     assert!(!err, "{out}");
     assert_eq!(body(&out)["result"][0]["status"], 200, "{out}");
+}
+
+/// A background run of a1's for `source`, in progress, given its place
+/// as the scheduler's are.
+async fn background_run(w: &World, source: &str) -> i64 {
+    use crate::runs::{BY_SOURCE, NewRun};
+    let (k, source) = (w.kernel.clone(), source.to_string());
+    w.kernel
+        .in_tx(&Owner("ana".into()), |rows| {
+            Box::pin(async move {
+                let new = NewRun {
+                    owner: "ana",
+                    agent: A1,
+                    started_by: BY_SOURCE,
+                    source: &source,
+                    feature: Some("probe"),
+                    chat: None,
+                    ask: None,
+                    follows: None,
+                    state: "queued",
+                    now: 1,
+                };
+                k.places.start(&rows, &new).await
+            })
+        })
+        .await
+        .unwrap()
+        .expect("the agent had a place for it")
+        .0
+}
+
+/// A read of a1's that names no run.
+async fn unnamed(s: &Surface) -> (bool, String) {
+    s.direct(
+        &AgentId(A1.into()),
+        None,
+        "probe_list",
+        json!({}),
+        std::future::pending::<()>(),
+        &Plain,
+    )
+    .await
+}
+
+async fn end_run(w: &World, run: i64) {
+    w.db.admin(&format!(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 2 WHERE id = {run}"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn with_several_runs_in_progress_a_call_is_the_run_it_names_or_nobodys() {
+    // specs/117 FR-012, US1 scenario 5 (ADR 0111 d6).
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    w.db.admin(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id < 1000",
+    )
+    .await;
+    let (one, two) = (
+        background_run(&w, "s1").await,
+        background_run(&w, "s2").await,
+    );
+    // Each call is counted and recorded in the run it names, also when
+    // both are made at the same moment.
+    let (a, b) = tokio::join!(
+        tool(&s, Some(one), "probe_list", json!({})),
+        tool(&s, Some(two), "probe_list", json!({})),
+    );
+    assert!(!a.0 && !b.0, "{a:?} {b:?}");
+    assert_eq!(
+        (record(&w, one).await.len(), record(&w, two).await.len()),
+        (1, 1)
+    );
+    // A call that names no run is nobody's: refused, nothing run, and
+    // counted in neither. A script's the same.
+    let (err, out) = unnamed(&s).await;
+    assert!(err && out == super::mcp::SEVERAL_RUNS, "{out}");
+    let (err, out) = s
+        .execute(
+            &AgentId(A1.into()),
+            None,
+            "[]",
+            std::future::pending(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out == super::mcp::SEVERAL_RUNS, "{out}");
+    assert_eq!(
+        (record(&w, one).await.len(), record(&w, two).await.len()),
+        (1, 1)
+    );
+    // With one run in progress, it is that run's.
+    end_run(&w, two).await;
+    let (err, out) = unnamed(&s).await;
+    assert!(!err, "{out}");
+    assert_eq!(record(&w, one).await.len(), 2);
+    // A call that names the run that ended is refused, as ever.
+    let (err, out) = tool(&s, Some(two), "probe_list", json!({})).await;
+    assert!(err && out.contains("that run has ended"), "{out}");
+    // With none in progress, there is no run to call in.
+    end_run(&w, one).await;
+    let (err, out) = unnamed(&s).await;
+    assert!(err && out.contains("no run in progress"), "{out}");
 }
 
 #[test]
@@ -1133,17 +1304,22 @@ static TAKING: &[&Feature] = &[&PROBE, &PROBE_WORK, &TAKER];
 const PLAIN_CLOSED: &str = "No more calls this sitting. Reply with what you have.";
 const PLAIN_HAND_OVER: &str = "This is taking more than one sitting. Reply with what you have.";
 
+/// The newest of `agent`'s runs in progress, for a call to name as a
+/// turn names its run: with several in progress, a call that names none
+/// is nobody's (specs/117 FR-012).
+async fn newest(s: &Surface, agent: &AgentId) -> Option<RunId> {
+    s.kernel.run_in_progress(agent).await.map(|r| r.id)
+}
+
 /// One tool call of a1's, in run `run` of its nine (none: the newest).
 async fn tool(s: &Surface, run: Option<i64>, name: &str, args: Value) -> (bool, String) {
-    s.direct(
-        &AgentId(A1.into()),
-        run.map(RunId),
-        name,
-        args,
-        std::future::pending::<()>(),
-        &Plain,
-    )
-    .await
+    let a1 = AgentId(A1.into());
+    let run = match run {
+        Some(run) => Some(RunId(run)),
+        None => newest(s, &a1).await,
+    };
+    s.direct(&a1, run, name, args, std::future::pending::<()>(), &Plain)
+        .await
 }
 
 async fn add(s: &Surface, run: Option<i64>, text: &str) -> (bool, String) {
@@ -1254,6 +1430,268 @@ async fn every_result_gets_one_label_and_its_line_before_the_header() {
         kept[5].get("call"),
     );
     assert_eq!((f.as_str(), a.as_str(), c.len()), ("", "", 64));
+}
+
+/// Runs `calls` as one script of a1's in its run `run`: each call's
+/// status and body, as the script read them, and the script's reply.
+async fn scripted(s: &Surface, run: i64, calls: Vec<Value>) -> (Vec<Value>, String) {
+    let (err, out) = s
+        .execute(
+            &AgentId(A1.into()),
+            Some(RunId(run)),
+            &Value::Array(calls).to_string(),
+            std::future::pending::<()>(),
+            &Plain,
+        )
+        .await;
+    assert!(!err, "{out}");
+    (body(&out)["result"].as_array().unwrap().clone(), out)
+}
+
+/// What the gate kept of a run's calls, the script's own row aside:
+/// each call's feature, action, whether it reads and counts, its label
+/// and whether its first part was kept.
+async fn kept(w: &World, run: i64) -> Vec<(String, String, bool, bool, Option<String>, bool)> {
+    w.db.admin_rows(&format!(
+        "SELECT feature, action, reads, counts, label, held IS NOT NULL AS held \
+         FROM run_calls WHERE run = {run} AND feature <> '' ORDER BY id"
+    ))
+    .await
+    .iter()
+    .map(|r| {
+        (
+            r.get("feature"),
+            r.get("action"),
+            r.get("reads"),
+            r.get("counts"),
+            r.get("label"),
+            r.get("held"),
+        )
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_call_is_gated_the_same_made_directly_or_by_a_script() {
+    // specs/117 FR-017, FR-018, US3 scenarios 1 to 4, SC-004: the same
+    // call, in two of the agent's runs, made directly in one and by a
+    // script in the other.
+    let w = world(TAKING, |s| s.hold = Duration::ZERO).await;
+    grant(&w, A1);
+    w.dir.change(|a, _| {
+        for x in a.agents.iter_mut().filter(|x| x.id == A1) {
+            x.features.push("taker".into());
+        }
+    });
+    let s = surface(&w, Duration::ZERO);
+    // 1. A read that finds nothing: labelled empty, with the same line
+    // and the same row in the gate's record.
+    let (_, direct) = tool(&s, Some(1), "probe_list", json!({})).await;
+    let (calls, _) = scripted(&s, 2, vec![call("probe", "list", json!({}))]).await;
+    assert_eq!(gate(&direct), vec![observe::EMPTY]);
+    assert_eq!(calls[0]["body"]["gate"], json!([observe::EMPTY]));
+    assert_eq!(kept(&w, 1).await, kept(&w, 2).await);
+    assert_eq!(
+        kept(&w, 1).await,
+        vec![(
+            "probe".to_string(),
+            "list".to_string(),
+            true,
+            true,
+            Some("empty".to_string()),
+            true
+        )]
+    );
+    // 3. An outcome that tells the same thing twice (a card the feature
+    // never declared, shown twice) reaches the agent once, each way.
+    let twice = json!({"card": "nope", "twice": true});
+    let raw = w
+        .kernel
+        .act(&w.agent("a1", 3), "probe", "show", twice.clone())
+        .await
+        .unwrap();
+    let said: Vec<String> = raw.told.iter().map(|t| t.text()).collect();
+    assert!(
+        said.len() == 2 && said[0] == said[1],
+        "the outcome tells one thing twice: {said:?}"
+    );
+    let (_, direct) = tool(&s, Some(1), "probe_show", twice.clone()).await;
+    assert_eq!(body(&direct)["told"], json!([said[0]]));
+    let (_, out) = scripted(&s, 2, vec![call("probe", "show", twice)]).await;
+    assert_eq!(body(&out)["told"], json!([said[0]]));
+    // 4. A refused call of the tool that takes long work carries its
+    // own words and no failed label, each way; a refused call of any
+    // other tool is labelled failed, each way.
+    let (err, direct) = tool(&s, Some(1), "taker_start", json!({"refuse": true})).await;
+    assert!(err && !direct.contains(observe::FAILED), "{direct}");
+    let (calls, _) = scripted(
+        &s,
+        2,
+        vec![
+            call("taker", "start", json!({"refuse": true})),
+            call("probe", "later", json!({"item": "x", "fail": true})),
+        ],
+    )
+    .await;
+    assert_eq!(calls[0]["body"]["ok"], false);
+    assert_eq!(calls[0]["body"]["gate"], json!([]));
+    assert!(
+        direct.ends_with(calls[0]["body"]["error"].as_str().unwrap()),
+        "{direct} / {}",
+        calls[0]["body"]
+    );
+    assert_eq!(calls[1]["body"]["gate"], json!([observe::FAILED]));
+    let (err, direct) = tool(
+        &s,
+        Some(1),
+        "probe_later",
+        json!({"item": "x", "fail": true}),
+    )
+    .await;
+    assert!(err && gate(&direct) == vec![observe::FAILED], "{direct}");
+    // The two records hold the same rows, call for call.
+    let (one, two) = (kept(&w, 1).await, kept(&w, 2).await);
+    assert_eq!(one.len(), 4);
+    assert_eq!(one, two);
+}
+
+#[tokio::test]
+async fn a_result_is_cut_only_where_it_is_cut_to_a_room() {
+    // specs/117 US3 scenario 2, FR-018: a direct result longer than the
+    // reply's room is labelled cut; a script's own call's is cut by
+    // nothing and is not.
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    // The same surface but for the room its replies have.
+    let small = Arc::new(Surface::new(
+        w.kernel.clone(),
+        s.executor.clone(),
+        Settings {
+            max_result_bytes: 150,
+            ..Settings::default()
+        },
+    ));
+    for i in 0..4 {
+        add(&small, Some(1), &format!("item number {i}")).await;
+    }
+    let (_, direct) = tool(&small, Some(1), "probe_list", json!({})).await;
+    assert_eq!(direct.lines().next(), Some(observe::CUT), "{direct}");
+    let (calls, _) = scripted(&s, 2, vec![call("probe", "list", json!({}))]).await;
+    assert_eq!(calls[0]["body"]["gate"], json!([]));
+    assert_eq!(
+        calls[0]["body"]["result"].as_array().map(Vec::len),
+        Some(4),
+        "the script read all of it"
+    );
+    assert_eq!(kept(&w, 1).await.last().unwrap().4.as_deref(), Some("cut"));
+    assert_eq!(kept(&w, 2).await[0].4.as_deref(), Some("none"));
+}
+
+#[tokio::test]
+async fn the_gate_notes_what_a_result_held_as_read_for_every_caller() {
+    // specs/117 FR-018 (contracts/gate.md step 5): the addresses a
+    // result holds are read in its run, whoever made the call (a direct
+    // call, a script's, a run's look); none the call itself wrote; and
+    // none of a script's own reply, whose calls each noted their own.
+    use observe::{Gated, Made, Tool};
+    let w = world(REG, |s| s.hold = Duration::ZERO).await;
+    let k = &w.kernel;
+    let record = k.directory.agent(A1).unwrap();
+    let ana = Owner("ana".into());
+    let read = |run: i64, address: &str| {
+        k.with_judge(RunId(run), |j| {
+            crate::links::check(address, j)
+                .iter()
+                .all(|p| matches!(p, crate::links::Piece::Text(_)))
+        })
+    };
+    let made = |text: &str| {
+        let result = json!([{"text": text}]);
+        async move {
+            Some(Made {
+                failed: false,
+                result,
+                told: vec![],
+                notices: vec![],
+            })
+        }
+    };
+    let run = k.run_by_id(&ana, RunId(1)).await.unwrap().unwrap();
+    let tool = Tool::of(k.registry, "probe", "list", &json!({}));
+    let wrote = "https://wrote.example/a";
+    let back = k
+        .gated(
+            &record,
+            &run,
+            &tool,
+            None,
+            &json!({"url": wrote}).to_string(),
+            made("see https://read.example/tide and https://wrote.example/a"),
+        )
+        .await;
+    assert!(matches!(back, Gated::Back { failed: false, .. }));
+    assert!(read(1, "https://read.example/tide"));
+    assert!(!read(1, wrote), "what the call wrote counts as read");
+    assert!(!read(2, "https://read.example/tide"), "read in another run");
+    // A script's own reply notes nothing.
+    let run2 = k.run_by_id(&ana, RunId(2)).await.unwrap().unwrap();
+    let script = Tool::script("[]");
+    let back = k
+        .gated(&record, &run2, &script, Some(8000), "", async {
+            Some(Made {
+                failed: false,
+                result: json!({"status": "completed", "result": "https://script.example/x"}),
+                told: vec![],
+                notices: vec![],
+            })
+        })
+        .await;
+    assert!(matches!(back, Gated::Back { .. }));
+    assert!(!read(2, "https://script.example/x"));
+    // A call that was given up settles nothing and reads nothing.
+    let back = k
+        .gated(&record, &run, &tool, None, "", async { None })
+        .await;
+    assert!(matches!(back, Gated::Dropped));
+}
+
+#[tokio::test]
+async fn with_calls_closed_no_call_is_made_whoever_makes_it() {
+    // specs/117 US3 scenario 5: the closed line, each way, and nothing
+    // made.
+    let w = world(REG, |s| {
+        s.hold = Duration::ZERO;
+        s.calls = 1;
+    })
+    .await;
+    grant(&w, A1);
+    let s = surface(&w, Duration::ZERO);
+    for run in [1, 2] {
+        let (err, out) = add(&s, Some(run), "the one call").await;
+        assert!(!err, "{out}");
+    }
+    let before = items(&w).await;
+    let (err, direct) = add(&s, Some(1), "one too many").await;
+    assert!(err && direct == PLAIN_CLOSED, "{direct}");
+    // No script starts once calls are closed, and a script's call that
+    // finds them closed is answered and not made.
+    let (err, out) = s
+        .execute(
+            &AgentId(A1.into()),
+            Some(RunId(2)),
+            &json!([call("probe", "add", json!({"text": "one too many"}))]).to_string(),
+            std::future::pending::<()>(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out == PLAIN_CLOSED, "{out}");
+    assert_eq!(items(&w).await, before, "a closed call was made");
+    let closed = |rows: Vec<(Option<String>, bool)>| {
+        rows.last()
+            .is_some_and(|r| r.0.as_deref() == Some("closed") && !r.1)
+    };
+    assert!(closed(record(&w, 1).await) && closed(record(&w, 2).await));
 }
 
 #[tokio::test]
@@ -1416,7 +1854,13 @@ async fn a_scripts_calls_take_their_places_and_its_reply_says_where_the_sitting_
     ])
     .to_string();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     // The script reads each call's lines in `gate`, beside `ok`.
@@ -1448,7 +1892,13 @@ async fn a_scripts_calls_take_their_places_and_its_reply_says_where_the_sitting_
     assert_eq!(rec[0], (Some("none".to_string()), false));
     // No script starts once calls are closed.
     let (err, out) = s
-        .execute(&a1, None, "[]", std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            "[]",
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(err, "{out}");
     assert_eq!(out, PLAIN_CLOSED);
@@ -1477,7 +1927,13 @@ async fn in_a_jobs_run_a_scripts_calls_take_no_place_in_the_sitting() {
     )
     .to_string();
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(!err, "{out}");
     let b = body(&out);
@@ -1497,7 +1953,13 @@ async fn in_a_jobs_run_a_scripts_calls_take_no_place_in_the_sitting() {
     }
     // Once they are spent, a script's calls are refused as before.
     let (err, out) = s
-        .execute(&a1, None, &script, std::future::pending::<()>(), &Plain)
+        .execute(
+            &a1,
+            newest(&s, &a1).await,
+            &script,
+            std::future::pending::<()>(),
+            &Plain,
+        )
         .await;
     assert!(err, "{out}");
 }

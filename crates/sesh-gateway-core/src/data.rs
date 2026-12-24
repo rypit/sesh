@@ -303,6 +303,7 @@ impl Conn {
             tx,
             owner,
             changed: std::sync::atomic::AtomicBool::new(false),
+            woken: std::sync::Mutex::default(),
         })
     }
 
@@ -408,6 +409,9 @@ pub struct Tx<'c> {
     /// A statement that writes has run in it (contract §4: no model or
     /// outside call while a handler holds rows it has changed).
     changed: std::sync::atomic::AtomicBool,
+    /// Who is woken once it has committed ([`Rows::wake`]): a rollback,
+    /// or a commit that fails, wakes nobody (specs/117, ADR 0111 d4).
+    woken: std::sync::Mutex<Vec<Arc<tokio::sync::Notify>>>,
 }
 
 impl<'c> Tx<'c> {
@@ -417,11 +421,17 @@ impl<'c> Tx<'c> {
             tx: &self.tx,
             owner: self.owner.as_deref(),
             changed: &self.changed,
+            woken: &self.woken,
         }
     }
 
     pub async fn commit(self) -> Result<(), Error> {
-        self.tx.commit().await.map_err(Error::from_pg)
+        self.tx.commit().await.map_err(Error::from_pg)?;
+        // What waits on what this transaction stored can read it now.
+        for wake in self.woken.into_inner().unwrap_or_else(|p| p.into_inner()) {
+            wake.notify_waiters();
+        }
+        Ok(())
     }
 
     pub async fn rollback(self) -> Result<(), Error> {
@@ -439,6 +449,7 @@ pub struct Rows<'a> {
     tx: &'a Transaction<'a>,
     owner: Option<&'a str>,
     changed: &'a std::sync::atomic::AtomicBool,
+    woken: &'a std::sync::Mutex<Vec<Arc<tokio::sync::Notify>>>,
 }
 
 /// Whether `sql` may write: anything but a plain `SELECT`.
@@ -460,6 +471,16 @@ impl Rows<'_> {
     /// Whether a statement that may write has run in this transaction.
     pub fn changed(&self) -> bool {
         self.changed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Wakes whoever waits on `wake` once this transaction has
+    /// committed, and not before: a waiter that reads then sees what it
+    /// stored. Only the core registers one.
+    pub(crate) fn wake(&self, wake: Arc<tokio::sync::Notify>) {
+        self.woken
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(wake);
     }
 
     fn mark(&self, sql: &str) {
@@ -1074,5 +1095,55 @@ mod tests {
             );
         }
         assert_eq!(uuid_text(&[0; 15]), None);
+    }
+
+    /// A wake-up armed now, and whether it has fired.
+    fn armed(
+        n: &Arc<tokio::sync::Notify>,
+    ) -> std::pin::Pin<Box<tokio::sync::futures::Notified<'_>>> {
+        let mut w = Box::pin(n.notified());
+        w.as_mut().enable();
+        w
+    }
+
+    async fn fired(w: std::pin::Pin<Box<tokio::sync::futures::Notified<'_>>>) -> bool {
+        tokio::time::timeout(Duration::from_millis(50), w)
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_transactions_wake_ups_fire_when_it_commits_and_only_then() {
+        // specs/117 FR-020 (data-model.md, "The transaction's wake-ups").
+        let pool = seeded().await;
+        let (one, two) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let mut c = pool.conn().await.unwrap();
+        // Registered, not yet committed: nobody is woken.
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let (w1, w2) = (armed(&one), armed(&two));
+        tx.rows().wake(one.clone());
+        tx.rows().wake(two.clone());
+        let early = armed(&one);
+        assert!(!fired(early).await, "woken before the commit");
+        // Committed: each is woken.
+        tx.commit().await.unwrap();
+        assert!(
+            fired(w1).await && fired(w2).await,
+            "not woken at the commit"
+        );
+        // Rolled back, and dropped: none.
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let w = armed(&one);
+        tx.rows().wake(one.clone());
+        tx.rollback().await.unwrap();
+        assert!(!fired(w).await, "woken by a rollback");
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let w = armed(&one);
+        tx.rows().wake(one.clone());
+        drop(tx);
+        assert!(!fired(w).await, "woken by a dropped transaction");
     }
 }

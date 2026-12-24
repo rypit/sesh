@@ -90,6 +90,12 @@ pub struct Settings {
     pub per_reply: usize,
     /// How long a background run may take before it is cut short.
     pub run_secs: u64,
+    /// How many background runs one agent may have in progress at once
+    /// (specs/117, ADR 0111 d5).
+    pub runs_at_once: usize,
+    /// How often a wait looks again without having been woken
+    /// (`runs::slot::LOOK_AGAIN`; a test's own).
+    pub look_again: Duration,
     /// The calls a sitting (one run) may make before tool calls close,
     /// and the call whose result says the work is taking more than one
     /// sitting (specs/093 FR-007, FR-033).
@@ -166,6 +172,8 @@ impl Default for Settings {
             admin_token: None,
             per_reply: 6,
             run_secs: 300,
+            runs_at_once: 3,
+            look_again: super::runs::slot::LOOK_AGAIN,
             calls: 10,
             hand_over: 6,
             zone: None,
@@ -400,9 +408,6 @@ pub struct Kernel {
     pub(crate) deferred_added: Notify,
     /// Woken when a run gains a delivery: the relay sends its cards.
     pub(crate) delivered: Notify,
-    /// Each agent's call to make way: a chat with it stops its background
-    /// run (specs/104 FR-001).
-    pub(crate) way: std::sync::Mutex<std::collections::HashMap<String, Arc<Notify>>>,
     /// Sessions given back, for the agents' next notices.
     pub(crate) sessions: Sessions,
     /// Who drives each live session (`core/sessions.rs`).
@@ -424,6 +429,8 @@ pub struct Kernel {
     pub(crate) slots: Slots,
     /// The addresses each run read, until it ends (`core/links`).
     pub(crate) reads: super::links::Reads,
+    /// Which runs each agent may be in (`core/runs/slot.rs`).
+    pub(crate) places: Arc<super::runs::slot::Places>,
 }
 
 /// The most calls one agent has holding a connection at once: well under
@@ -649,7 +656,12 @@ impl Kernel {
         settings: Settings,
         clock: Clock,
     ) -> Kernel {
+        let places = Arc::new(super::runs::slot::Places::new(
+            settings.runs_at_once,
+            settings.look_again,
+        ));
         Kernel {
+            places,
             pool,
             audit,
             directory,
@@ -661,7 +673,6 @@ impl Kernel {
             decided: Notify::new(),
             deferred_added: Notify::new(),
             delivered: Notify::new(),
-            way: Default::default(),
             sessions: Sessions::default(),
             live: Default::default(),
             egress: Default::default(),

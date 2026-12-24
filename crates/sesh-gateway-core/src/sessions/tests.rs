@@ -232,6 +232,93 @@ async fn a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_
     assert!(drive_as(&w, B1).await.unwrap().notices.is_empty());
 }
 
+/// Drives the session as `agent` in its run `run`.
+async fn drive_in(w: &World, agent: &str, run: i64) -> Result<Outcome, Refused> {
+    w.kernel
+        .act(&w.agent(agent, run), "bench", "drive", json!({}))
+        .await
+}
+
+/// Ends `owner`'s `run` as the gateway does, so whoever waits is woken.
+async fn end_run(w: &World, owner: &str, run: i64) {
+    let k = w.kernel.clone();
+    let moved = w
+        .kernel
+        .in_tx(&Owner(owner.into()), |rows| {
+            Box::pin(async move {
+                crate::runs::ending::end(
+                    &k.reads,
+                    &k.places,
+                    &rows,
+                    RunId(run),
+                    &crate::runs::End::Finished,
+                    None,
+                    k.now(),
+                )
+                .await
+            })
+        })
+        .await
+        .unwrap();
+    assert!(moved);
+}
+
+#[tokio::test]
+async fn an_agents_session_is_one_runs_at_a_time() {
+    // specs/117 FR-015 (ADR 0111 d7): several runs of an agent share its
+    // one session, each for as long as it is in progress. (The world
+    // keeps nine runs of each agent in progress.)
+    let w = world(REG, |s| {
+        s.egress_at = "http://gw-box-{agent}:7004".into();
+        s.session_wait = Duration::from_millis(300);
+        s.look_again = Duration::from_secs(600);
+    })
+    .await;
+    // A run that used it finds it its own.
+    drive_in(&w, A1, 1).await.unwrap();
+    drive_in(&w, A1, 1).await.unwrap();
+    // Another run of the agent, with that one still in progress, waits
+    // and is then refused in the core's words; nothing is driven.
+    let start = std::time::Instant::now();
+    let e = drive_in(&w, A1, 2).await.unwrap_err();
+    assert!(start.elapsed() >= Duration::from_millis(250), "it waited");
+    assert_eq!(e.status, 409);
+    assert_eq!(e.message, IN_USE.text());
+    // Another agent's session is its own.
+    drive_in(&w, B1, 1).await.unwrap();
+    // The first run ends while another waits: that one is woken and
+    // goes on, long before it would look again, and has the session.
+    let w = world(REG, |s| {
+        s.egress_at = "http://gw-box-{agent}:7004".into();
+        s.session_wait = Duration::from_secs(30);
+        s.look_again = Duration::from_secs(600);
+    })
+    .await;
+    drive_in(&w, A1, 1).await.unwrap();
+    let start = std::time::Instant::now();
+    let (waited, ()) = tokio::join!(drive_in(&w, A1, 2), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        end_run(&w, "ana", 1).await;
+    });
+    waited.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5), "it was not woken");
+    drive_in(&w, A1, 2).await.unwrap();
+    // A later run finds it free once that one has ended too, with
+    // nothing to release it.
+    end_run(&w, "ana", 2).await;
+    let start = std::time::Instant::now();
+    drive_in(&w, A1, 3).await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    // While the person is in control every run waits on them first.
+    w.kernel.take_over_for_test("bench", A1, "g1");
+    let w2 = &w;
+    let e = tokio::time::timeout(Duration::from_millis(400), drive_in(w2, A1, 3)).await;
+    assert!(
+        e.is_err(),
+        "the holder's own call went on beside the person"
+    );
+}
+
 #[tokio::test]
 async fn a_handler_without_an_agent_or_a_session_has_none() {
     let w = bench().await;

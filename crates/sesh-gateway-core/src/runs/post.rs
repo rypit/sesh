@@ -91,6 +91,9 @@ impl Scheduler {
     /// can't be reached keeps theirs, in order, for the next pass. How
     /// many were posted.
     pub async fn post_pending(&self) -> usize {
+        // One at a time: each waiting result is read and posted once,
+        // however many runs end together.
+        let _one = self.posting.lock().await;
         let Ok(waiting) = self.waiting().await else {
             return 0;
         };

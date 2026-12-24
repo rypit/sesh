@@ -836,6 +836,384 @@ fn a_turn_is_put_together_in_one_place() {
     }
 }
 
+/// What only the places do (specs/117 FR-001, FR-002; ADR 0111 d1), each
+/// with the gateway's modules that may name it: taking the agent's lock,
+/// and writing a run's row as running. The chat relay, the test stack's
+/// chat route and the scheduler ask `core/runs/slot.rs`.
+const PLACE_ONLY: &[(&str, &[&str])] = &[
+    ("lock_agent(", &["core/runs/slot.rs"]),
+    ("state: \"running\",", &["core/runs/slot.rs"]),
+    ("UPDATE runs SET state = 'running'", &["core/runs/slot.rs"]),
+];
+
+/// What kept its own note of which agent is running, or carried "make
+/// way" beside the places: gone, and not to come back by name.
+const PLACE_GONE: &[&str] = &[
+    "turn_lock",
+    "way_for(",
+    "make_way(",
+    "busy_background(",
+    "fn busy(",
+];
+
+/// Each of [`PLACE_ONLY`] named outside its module, and each of
+/// [`PLACE_GONE`] named anywhere, in the gateway.
+fn places_elsewhere(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        for (what, may) in PLACE_ONLY {
+            if code.contains(what) && !allowed(file, may) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+        for what in PLACE_GONE {
+            if code.contains(what) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn an_agents_place_in_a_run_is_decided_in_one_place() {
+    // specs/117 FR-001, FR-002 (ADR 0111 d1): the stored runs under the
+    // agent's lock are the only truth, read and written by one module.
+    let gateway = sources("sesh-gateway");
+    let found = places_elsewhere(&gateway);
+    assert!(
+        found.is_empty(),
+        "an agent's place decided outside the places: {found:#?}"
+    );
+    assert!(
+        gateway.iter().any(|(f, _)| f == "core/runs/slot.rs"),
+        "no core/runs/slot.rs"
+    );
+
+    // Each rule fails on a planted violation, and only outside the
+    // places' own module.
+    let planted = |line: &str| -> Sources {
+        vec![
+            ("core/relay/mod.rs".to_string(), line.to_string()),
+            ("core/runs/scheduler.rs".to_string(), line.to_string()),
+            ("core/runs/slot.rs".to_string(), line.to_string()),
+            // A comment may name what the code may not.
+            ("core/ports.rs".to_string(), format!("// {line}")),
+        ]
+    };
+    for (what, _) in PLACE_ONLY {
+        assert_eq!(
+            places_elsewhere(&planted(&format!("    let x = {what} y);\n"))),
+            ["core/relay/mod.rs", "core/runs/scheduler.rs"]
+                .map(|f| format!("{what} in sesh-gateway/src/{f}")),
+            "{what}"
+        );
+    }
+    for what in PLACE_GONE {
+        assert_eq!(
+            places_elsewhere(&planted(&format!("    let x = {what} y);\n"))),
+            [
+                "core/relay/mod.rs",
+                "core/runs/scheduler.rs",
+                "core/runs/slot.rs"
+            ]
+            .map(|f| format!("{what} in sesh-gateway/src/{f}")),
+            "{what}"
+        );
+    }
+}
+
+/// The gate's own steps (specs/117 FR-017; ADR 0111 d10): private to
+/// `core/agents/observe.rs`, where `Kernel::gated` alone calls them.
+const GATE_STEPS: &[&str] = &[
+    "fn reserve(",
+    "fn settle(",
+    "fn gate_before(",
+    "fn gate_after(",
+    "fn shut_line(",
+];
+
+/// What no other module may name: a call around the gate's one call.
+const GATE_ONLY: &[&str] = &[
+    "gate_before(",
+    "gate_after(",
+    "shut_line(",
+    "observe::reserve",
+    "observe::settle",
+];
+
+/// What is wrong with the gate: a step of it that another module could
+/// call, no one call, or a step named outside its module.
+fn gate_wrong(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        if file == "core/agents/observe.rs" {
+            for step in GATE_STEPS {
+                for line in code.lines().filter(|l| l.contains(step)) {
+                    if line.trim_start().starts_with("pub") {
+                        out.push(format!("{step} is not private to the gate"));
+                    }
+                }
+                if !code.contains(step) {
+                    out.push(format!("no {step} in the gate"));
+                }
+            }
+            if !code.contains("fn gated") {
+                out.push("no fn gated in the gate".to_string());
+            }
+            continue;
+        }
+        for what in GATE_ONLY {
+            if code.contains(what) {
+                out.push(format!("{what} in sesh-gateway/src/{file}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_tool_result_passes_one_gate_call() {
+    // specs/117 FR-017 to FR-019 (ADR 0111 d10; ADR 0089 d1): a call's
+    // place, its label and its lines are one call's, for every caller.
+    let gateway = sources("sesh-gateway");
+    let found = gate_wrong(&gateway);
+    assert!(found.is_empty(), "{found:#?}");
+
+    // It fails on each planted case.
+    let gate: String = GATE_STEPS
+        .iter()
+        .map(|s| format!("    async {s}) {{}}\n"))
+        .collect::<String>()
+        + "    pub(in crate::core) async fn gated() {}\n";
+    let planted = |gate: &str, other: &str| -> Sources {
+        vec![
+            ("core/agents/observe.rs".to_string(), gate.to_string()),
+            ("core/agents/mcp.rs".to_string(), other.to_string()),
+        ]
+    };
+    assert_eq!(gate_wrong(&planted(&gate, "")), Vec::<String>::new());
+    for step in GATE_STEPS {
+        let public = gate.replace(
+            &format!("    async {step}"),
+            &format!("    pub(in crate::core) async {step}"),
+        );
+        assert_eq!(
+            gate_wrong(&planted(&public, "")),
+            [format!("{step} is not private to the gate")],
+            "{step}"
+        );
+        let gone = gate.replace(&format!("    async {step}) {{}}\n"), "");
+        assert_eq!(
+            gate_wrong(&planted(&gone, "")),
+            [format!("no {step} in the gate")],
+            "{step}"
+        );
+    }
+    assert_eq!(
+        gate_wrong(&planted(&gate.replace("fn gated", "fn other"), "")),
+        ["no fn gated in the gate"]
+    );
+    for what in GATE_ONLY {
+        assert_eq!(
+            gate_wrong(&planted(&gate, &format!("    let x = k.{what} y);\n"))),
+            [format!("{what} in sesh-gateway/src/core/agents/mcp.rs")],
+            "{what}"
+        );
+        // A comment may name what the code may not.
+        assert_eq!(
+            gate_wrong(&planted(&gate, &format!("    // {what}\n"))),
+            Vec::<String>::new()
+        );
+    }
+}
+
+/// The modules whose waits are woken (specs/117 FR-020 to FR-023): a
+/// chat's wait for its agent, background model work's wait for the
+/// chats, the relay's and the ask watcher's wait for something delivered.
+const WOKEN: &[&str] = &[
+    "core/relay/mod.rs",
+    "core/channel.rs",
+    "core/agents/mcp.rs",
+    "core/runs/slot.rs",
+];
+
+/// What is wrong with the woken waits: a timer counted in milliseconds,
+/// a sleep that is not the slow look, or a slow look under two seconds.
+fn waits_wrong(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        if !WOKEN.contains(&file.as_str()) {
+            continue;
+        }
+        let code = without_comments(code);
+        if code.contains("from_millis(") {
+            out.push(format!("from_millis( in sesh-gateway/src/{file}"));
+        }
+        for line in code.lines().filter(|l| l.contains("time::sleep(")) {
+            if !line.contains("look") {
+                out.push(format!(
+                    "a sleep that is not the slow look in sesh-gateway/src/{file}"
+                ));
+            }
+        }
+        if file == "core/runs/slot.rs" {
+            let secs = code
+                .split("pub const LOOK_AGAIN: Duration = Duration::from_secs(")
+                .nth(1)
+                .and_then(|r| r.split(')').next())
+                .and_then(|n| n.trim().parse::<u64>().ok());
+            if !secs.is_some_and(|s| s >= 2) {
+                out.push(format!("LOOK_AGAIN is {secs:?} seconds, not two or more"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_wait_is_woken_and_looks_again_slowly() {
+    // specs/117 FR-020 to FR-023, SC-003 (ADR 0111 d3, d4): nothing in
+    // these modules polls; each wait is woken, and looks again on its own
+    // only as a guard, no more often than every two seconds.
+    let gateway = sources("sesh-gateway");
+    for file in WOKEN {
+        assert!(gateway.iter().any(|(f, _)| f == file), "no {file}");
+    }
+    let found = waits_wrong(&gateway);
+    assert!(found.is_empty(), "{found:#?}");
+    // The kernel's setting for the look is the constant, by default.
+    let (_, kernel) = gateway
+        .iter()
+        .find(|(f, _)| f == "core/kernel/mod.rs")
+        .expect("core/kernel/mod.rs");
+    assert!(
+        without_comments(kernel).contains("look_again: super::runs::slot::LOOK_AGAIN"),
+        "Settings::look_again is not LOOK_AGAIN by default"
+    );
+
+    // It fails on each planted case, and only in these modules.
+    let slot = "pub const LOOK_AGAIN: Duration = Duration::from_secs(2);\n";
+    let planted = |file: &str, line: &str| -> Sources {
+        vec![
+            ("core/runs/slot.rs".to_string(), slot.to_string()),
+            (file.to_string(), line.to_string()),
+            // Another module's timers are its own.
+            ("core/sessions.rs".to_string(), line.to_string()),
+        ]
+    };
+    assert_eq!(
+        waits_wrong(&planted("core/relay/mod.rs", "")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        waits_wrong(&planted(
+            "core/relay/mod.rs",
+            "    () = tokio::time::sleep(k.settings.look_again) => None,\n"
+        )),
+        Vec::<String>::new()
+    );
+    for file in ["core/relay/mod.rs", "core/channel.rs", "core/agents/mcp.rs"] {
+        assert_eq!(
+            waits_wrong(&planted(
+                file,
+                "    let every = Duration::from_millis(500);\n"
+            )),
+            [format!("from_millis( in sesh-gateway/src/{file}")]
+        );
+        assert_eq!(
+            waits_wrong(&planted(
+                file,
+                "    tokio::time::sleep(Duration::from_secs(1)).await;\n"
+            )),
+            [format!(
+                "a sleep that is not the slow look in sesh-gateway/src/{file}"
+            )]
+        );
+        // A comment may name what the code may not.
+        assert_eq!(
+            waits_wrong(&planted(file, "    // from_millis(500)\n")),
+            Vec::<String>::new()
+        );
+    }
+    let fast: Sources = vec![(
+        "core/runs/slot.rs".to_string(),
+        slot.replace("from_secs(2)", "from_secs(1)"),
+    )];
+    assert_eq!(
+        waits_wrong(&fast),
+        ["LOOK_AGAIN is Some(1) seconds, not two or more"]
+    );
+    let gone: Sources = vec![("core/runs/slot.rs".to_string(), String::new())];
+    assert_eq!(
+        waits_wrong(&gone),
+        ["LOOK_AGAIN is None seconds, not two or more"]
+    );
+}
+
+/// What the scheduler's second way to make a pass was made of, and its
+/// own note of which agent had a run: gone from `core/runs/scheduler.rs`
+/// (specs/117 FR-024; ADR 0111 d9).
+const PASS_GONE: &[&str] = &["fn tick", "going", "give_back", "is_going"];
+
+/// What is wrong with the scheduler's source: more or fewer than one
+/// call of `due_now(` (its definition aside), or one of [`PASS_GONE`].
+fn passes_wrong(code: &str) -> Vec<String> {
+    let code = without_comments(code);
+    let calls = code.matches("due_now(").count() - code.matches("fn due_now(").count();
+    let mut out = vec![];
+    if calls != 1 {
+        out.push(format!("due_now( is called {calls} times"));
+    }
+    for what in PASS_GONE {
+        if code.contains(what) {
+            out.push(format!("{what} in the scheduler"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_scheduler_has_one_pass() {
+    // specs/117 FR-024 (ADR 0111 d9): what is due is picked and started
+    // by one function, which the gateway's loop and every test drive.
+    let gateway = sources("sesh-gateway");
+    let (_, scheduler) = gateway
+        .iter()
+        .find(|(f, _)| f == "core/runs/scheduler.rs")
+        .expect("core/runs/scheduler.rs");
+    let found = passes_wrong(scheduler);
+    assert!(found.is_empty(), "{found:#?}");
+
+    // It fails on each planted case.
+    let one = "async fn due_now(&self) {}\nasync fn pass(&self) { self.due_now().await; }\n";
+    assert_eq!(passes_wrong(one), Vec::<String>::new());
+    assert_eq!(
+        passes_wrong(&format!(
+            "{one}async fn other(&self) {{ self.due_now().await; }}\n"
+        )),
+        ["due_now( is called 2 times"]
+    );
+    assert_eq!(
+        passes_wrong("async fn due_now(&self) {}\n"),
+        ["due_now( is called 0 times"]
+    );
+    for what in PASS_GONE {
+        assert!(
+            passes_wrong(&format!("{one}    let x = {what};\n"))
+                .contains(&format!("{what} in the scheduler")),
+            "{what}"
+        );
+        // A comment may name what the code may not.
+        assert_eq!(
+            passes_wrong(&format!("{one}// {what}\n")),
+            Vec::<String>::new()
+        );
+    }
+}
+
 #[test]
 fn the_context_heading_is_one_text_everywhere() {
     // specs/037: the gateway writes the turn's context under it, and the

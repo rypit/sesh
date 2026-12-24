@@ -22,6 +22,7 @@ pub mod handed;
 pub mod handle;
 pub mod post;
 pub mod scheduler;
+pub mod slot;
 pub mod source;
 pub mod status;
 #[cfg(test)]
@@ -239,39 +240,6 @@ pub(crate) async fn get(rows: &Rows<'_>, run: RunId) -> Result<Option<Run>, Erro
     .await
 }
 
-/// Whether `agent` has a run in progress.
-pub(crate) async fn busy(rows: &Rows<'_>, agent: &str) -> Result<bool, Error> {
-    Ok(rows
-        .query_opt(
-            "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' LIMIT 1",
-            &[&AgentRef(agent)],
-        )
-        .await?
-        .is_some())
-}
-
-/// Holds `agent`'s runs for this transaction: whoever starts a run for it
-/// takes this first, then checks what is in progress.
-pub(crate) async fn lock_agent(rows: &Rows<'_>, agent: &str) -> Result<(), Error> {
-    rows.execute(
-        "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)",
-        &[&agent],
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Whether `agent` has a background run in progress.
-pub(crate) async fn busy_background(rows: &Rows<'_>, agent: &str) -> Result<bool, Error> {
-    Ok(rows
-        .query_opt(
-            "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' AND started_by <> 'chat' LIMIT 1",
-            &[&AgentRef(agent)],
-        )
-        .await?
-        .is_some())
-}
-
 // ---------------------------------------------------------------------------
 // The record
 
@@ -472,72 +440,29 @@ impl Kernel {
         agent: &AgentId,
         chat: Option<&str>,
     ) -> Result<Started, Refused> {
-        let refused = |m: &str| Refused {
-            status: 403,
-            message: m.to_string(),
-        };
-        let a = self
-            .directory
-            .agent(&agent.0)
-            .ok_or_else(|| refused("agent no longer exists"))?;
-        let u = self
-            .directory
-            .user(&a.owner)
-            .ok_or_else(|| refused("this agent's owner was removed"))?;
-        let owner = Owner(u.name);
-        let now = self.now();
-        let (o, ag, c) = (owner.0.clone(), agent.0.clone(), chat.map(str::to_string));
-        let row = self
-            .in_tx(&owner, |rows| {
-                Box::pin(async move {
-                    // One run of an agent at a time: a chat waits for a
-                    // background run to end (the relay asks again).
-                    lock_agent(&rows, &ag).await?;
-                    if busy_background(&rows, &ag).await? {
-                        return Ok(None);
-                    }
-                    let id = insert(
-                        &rows,
-                        &NewRun {
-                            owner: &o,
-                            agent: &ag,
-                            started_by: BY_CHAT,
-                            source: c.as_deref().unwrap_or(""),
-                            feature: None,
-                            chat: c.as_deref(),
-                            ask: None,
-                            follows: None,
-                            state: "running",
-                            now,
-                        },
-                    )
-                    .await?;
-                    get(&rows, id).await
-                })
-            })
-            .await
-            .map_err(|_| Refused {
-                status: 503,
-                message: "the database is unavailable; nothing was done".into(),
-            })?
-            .ok_or_else(|| Refused {
-                status: 409,
-                message: BUSY.into(),
-            })?;
-        // What the agent is told first is taken where its turn begins
-        // (`turn::Turns::begin`), not here (specs/114).
-        Ok(Started {
-            run: row.id,
-            owner,
-            row,
-        })
+        // The places decide (`slot.rs`): with no wait, a background run
+        // in progress refuses it at once.
+        self.places.chat(self, agent, chat, None).await
+    }
+
+    /// Starts a person's chat with `agent`: it has the agent to itself.
+    /// The agent's background runs give way, and it starts when no run
+    /// of the agent is in progress, waiting for background runs at most
+    /// `wait` (specs/117 FR-003 to FR-006).
+    pub async fn chat(
+        &self,
+        agent: &AgentId,
+        chat: Option<&str>,
+        wait: std::time::Duration,
+    ) -> Result<Started, Refused> {
+        self.places.chat(self, agent, chat, Some(wait)).await
     }
 
     /// Ends a chat's run when its reply has ended: waiting if one of its
     /// asks is still unanswered, failed if the reply failed. Its
     /// deliveries stay for the relay; nothing is posted.
     pub async fn end_chat(&self, owner: &Owner, run: RunId, failed: bool) -> Result<End, Error> {
-        let (reads, now) = (self.reads.clone(), self.now());
+        let (reads, places, now) = (self.reads.clone(), self.places.clone(), self.now());
         self.in_tx(owner, |rows| {
             Box::pin(async move {
                 let end = match (failed, pending_ask(&rows, run).await?) {
@@ -546,7 +471,7 @@ impl Kernel {
                     (false, None) => End::Finished,
                 };
                 // What the run read goes with it (specs/090 FR-003).
-                ending::end(&reads, &rows, run, &end, None, now).await?;
+                ending::end(&reads, &places, &rows, run, &end, None, now).await?;
                 Ok(end)
             })
         })
@@ -558,11 +483,12 @@ impl Kernel {
     /// asks are withdrawn, and no run follows it. False if there was
     /// nothing to cancel.
     pub async fn cancel_run(&self, owner: &Owner, run: RunId) -> Result<bool, Error> {
-        let (reads, now) = (self.reads.clone(), self.now());
+        let (reads, places, now) = (self.reads.clone(), self.places.clone(), self.now());
         let moved = self
             .in_tx(owner, |rows| {
                 Box::pin(async move {
-                    if !ending::end(&reads, &rows, run, &End::Cancelled, None, now).await? {
+                    if !ending::end(&reads, &places, &rows, run, &End::Cancelled, None, now).await?
+                    {
                         return Ok(false);
                     }
                     for id in super::asks::waiting_of_run(&rows, run.0).await? {
@@ -580,47 +506,14 @@ impl Kernel {
         Ok(moved)
     }
 
-    /// The run `agent` has in progress, which its calls belong to: the
-    /// core keeps an agent to one run at a time (a chat's run waits for a
-    /// background run to end, the scheduler starts none beside any run,
-    /// and the relay forwards one chat of an agent at a time), so this is
-    /// the one. The newest, should there be more.
-    /// What `agent`'s background run waits on to make way for a chat.
-    pub(crate) fn way_for(&self, agent: &AgentId) -> std::sync::Arc<tokio::sync::Notify> {
-        self.way
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .entry(agent.0.clone())
-            .or_default()
-            .clone()
-    }
-
-    /// A chat with `agent` is waiting: its background run in progress, if
-    /// any, makes way (specs/104 FR-001). Nothing is kept for a run that
-    /// starts later.
-    pub fn make_way(&self, agent: &AgentId) {
-        self.way_for(agent).notify_waiters();
-    }
-
-    pub async fn run_in_progress(&self, agent: &AgentId) -> Option<Run> {
-        let a = self.directory.agent(&agent.0)?;
-        let owner = Owner(a.owner);
-        let id = agent.0.clone();
-        self.in_tx(&owner, |rows| {
-            Box::pin(async move {
-                rows.opt(
-                    &format!(
-                        "SELECT {RUN_COLS} FROM runs WHERE agent = $1 AND state = 'running' \
-                         ORDER BY id DESC LIMIT 1"
-                    ),
-                    &[&AgentRef(&id)],
-                )
-                .await
-            })
-        })
-        .await
-        .ok()
-        .flatten()
+    /// The runs `agent` has in progress, newest first: a chat's alone,
+    /// or as many background runs as the install allows (`runs::slot`).
+    /// A call belongs to the one it names.
+    pub async fn runs_in_progress(&self, agent: &AgentId) -> Vec<Run> {
+        let Some(a) = self.directory.agent(&agent.0) else {
+            return vec![];
+        };
+        self.places.in_progress(self, &Owner(a.owner), agent).await
     }
 
     /// `run`, while it is `agent`'s and running: the run a call that
@@ -759,15 +652,11 @@ impl Kernel {
             .await;
     }
 
-    /// At start: every run a restart cut off ends failed, as interrupted,
-    /// and is never run again (with `background_only`, only those the
-    /// scheduler started). The runs cut off, for their sources.
-    pub(crate) async fn recover_runs(
-        &self,
-        background_only: bool,
-        agent: Option<&str>,
-    ) -> Result<Vec<Run>, Error> {
-        ending::cut_off(self, background_only, agent).await
+    /// Every run a restart cut off ends failed, as interrupted, and is
+    /// never run again; or `only` that run, when its own task broke.
+    /// The runs cut off, for their sources.
+    pub(crate) async fn recover_runs(&self, only: Option<RunId>) -> Result<Vec<Run>, Error> {
+        ending::cut_off(self, only).await
     }
 
     /// Housekeeping: deletes ended runs older than the setting, with their
