@@ -4,8 +4,11 @@ members = [
   "crates/sesh-cli",
   "crates/sesh-converter",
   "crates/sesh-core",
+  "crates/features/*",
   "crates/sesh-executor-supervisor",
+  "crates/sesh-features",
   "crates/sesh-gateway",
+  "crates/sesh-gateway-core",
   "crates/sesh-stub-llm",
 ]
 
@@ -33,7 +36,31 @@ axum = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "form", "multipart", "stream"] }
 rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server", "elicitation"] }
 sesh-core = { path = "crates/sesh-core", version = "0.1.0" }
+# One line a feature's crate (specs/116, ADR 0110): its folder under
+# crates/features/ is the feature's id.
+sesh-feature-browser = { path = "crates/features/browser", version = "0.1.0" }
+sesh-feature-directions = { path = "crates/features/directions", version = "0.1.0" }
+sesh-feature-files = { path = "crates/features/files", version = "0.1.0" }
+sesh-feature-google-calendar = { path = "crates/features/google_calendar", version = "0.1.0" }
+sesh-feature-google-contacts = { path = "crates/features/google_contacts", version = "0.1.0" }
+sesh-feature-google-docs = { path = "crates/features/google_docs", version = "0.1.0" }
+sesh-feature-google-mail = { path = "crates/features/google_mail", version = "0.1.0" }
+sesh-feature-google-sheets = { path = "crates/features/google_sheets", version = "0.1.0" }
+sesh-feature-google-slides = { path = "crates/features/google_slides", version = "0.1.0" }
+sesh-feature-job = { path = "crates/features/job", version = "0.1.0" }
+sesh-feature-library = { path = "crates/features/library", version = "0.1.0" }
+sesh-feature-memory = { path = "crates/features/memory", version = "0.1.0" }
+sesh-feature-news = { path = "crates/features/news", version = "0.1.0" }
+sesh-feature-places = { path = "crates/features/places", version = "0.1.0" }
+sesh-feature-schedule = { path = "crates/features/schedule", version = "0.1.0" }
+sesh-feature-testcred = { path = "crates/features/testcred", version = "0.1.0" }
+sesh-feature-testgate = { path = "crates/features/testgate", version = "0.1.0" }
+sesh-feature-weather = { path = "crates/features/weather", version = "0.1.0" }
+sesh-feature-web = { path = "crates/features/web", version = "0.1.0" }
+sesh-feature-wiki = { path = "crates/features/wiki", version = "0.1.0" }
+sesh-features = { path = "crates/sesh-features", version = "0.1.0" }
 sesh-gateway = { path = "crates/sesh-gateway", version = "0.1.0" }
+sesh-gateway-core = { path = "crates/sesh-gateway-core", version = "0.1.0" }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 flate2 = "1.1"

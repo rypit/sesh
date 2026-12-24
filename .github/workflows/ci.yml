@@ -242,7 +242,7 @@ jobs:
           fi
           base=$(git merge-base origin/main HEAD)
           files=$(git diff --name-only "$base" HEAD)
-          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway/src/core/cards/|crates/sesh-gateway/src/features/[^/]+/cards\.rs$|crates/sesh-gateway/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|Makefile$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway-core/src/cards/|crates/sesh-gateway-core/assets/|crates/features/[^/]+/src/cards\.rs$|crates/features/files/assets/|crates/sesh-features/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|Makefile$)'; then
             echo "cards=true" >> "$GITHUB_OUTPUT"
           else
             echo "cards=false" >> "$GITHUB_OUTPUT"
@@ -387,7 +387,7 @@ jobs:
           (xargs -P 6 -n 1 docker pull -q < /tmp/adopted-images || true) &
           cargo test --locked -p sesh-cli --test stack --no-run
           if [ "$BROWSER" = true ]; then
-            cargo test --locked -p sesh-gateway --test browser_chrome --no-run
+            cargo test --locked -p sesh-feature-browser --test browser_chrome --no-run
           fi
           wait
       - name: Wait for sesh's images

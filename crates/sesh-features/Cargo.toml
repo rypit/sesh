@@ -1,0 +1,62 @@
+[package]
+name = "sesh-features"
+version = "0.1.0"
+description = "The features a sesh gateway serves, listed once"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sesh-gateway-core.workspace = true
+sesh-feature-browser.workspace = true
+sesh-feature-directions.workspace = true
+sesh-feature-files.workspace = true
+sesh-feature-google-calendar.workspace = true
+sesh-feature-google-contacts.workspace = true
+sesh-feature-google-docs.workspace = true
+sesh-feature-google-mail.workspace = true
+sesh-feature-google-sheets.workspace = true
+sesh-feature-google-slides.workspace = true
+sesh-feature-job.workspace = true
+sesh-feature-library.workspace = true
+sesh-feature-memory.workspace = true
+sesh-feature-news.workspace = true
+sesh-feature-places.workspace = true
+sesh-feature-schedule.workspace = true
+sesh-feature-testcred.workspace = true
+sesh-feature-testgate.workspace = true
+sesh-feature-weather.workspace = true
+sesh-feature-web.workspace = true
+sesh-feature-wiki.workspace = true
+
+[dev-dependencies]
+# The card gallery's example (`make screenshots`).
+anyhow.workspace = true
+sesh-core.workspace = true
+tokio.workspace = true
+sesh-gateway-core = { workspace = true, features = ["testing"] }
+sesh-feature-browser = { workspace = true, features = ["testing"] }
+sesh-feature-directions = { workspace = true, features = ["testing"] }
+sesh-feature-files = { workspace = true, features = ["testing"] }
+sesh-feature-google-calendar = { workspace = true, features = ["testing"] }
+sesh-feature-google-contacts = { workspace = true, features = ["testing"] }
+sesh-feature-google-docs = { workspace = true, features = ["testing"] }
+sesh-feature-google-mail = { workspace = true, features = ["testing"] }
+sesh-feature-google-sheets = { workspace = true, features = ["testing"] }
+sesh-feature-google-slides = { workspace = true, features = ["testing"] }
+sesh-feature-job = { workspace = true, features = ["testing"] }
+sesh-feature-library = { workspace = true, features = ["testing"] }
+sesh-feature-memory = { workspace = true, features = ["testing"] }
+sesh-feature-news = { workspace = true, features = ["testing"] }
+sesh-feature-places = { workspace = true, features = ["testing"] }
+sesh-feature-schedule = { workspace = true, features = ["testing"] }
+sesh-feature-testcred = { workspace = true, features = ["testing"] }
+sesh-feature-testgate = { workspace = true, features = ["testing"] }
+sesh-feature-weather = { workspace = true, features = ["testing"] }
+sesh-feature-web = { workspace = true, features = ["testing"] }
+sesh-feature-wiki = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

@@ -38,7 +38,7 @@ person's yes. See [Status](#status) for what works today.
 
 An operator grants each agent the features it may use (`sesh agent add
 <id> --features web,news,…`). Each is one folder under
-[`crates/sesh-gateway/src/features/`](crates/sesh-gateway/src/features/).
+[`crates/features/`](crates/features/).
 
 | Feature | What the agent can do | What waits for your yes |
 | --- | --- | --- |

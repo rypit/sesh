@@ -72,7 +72,7 @@ jobs:
           # Whole percent, rounded down: the badge never says more than
           # was measured.
           coverage=$(jq -r '.data[0].totals.lines.percent | floor' target/coverage.json)
-          # The one list of features (`features::REGISTRY`), as the
+          # The one list of features (`sesh_features::REGISTRY`), as the
           # gateway prints it for the CLI and the eval.
           features=$(cargo run --locked --quiet -p sesh-gateway -- features | jq -r '.features | length')
           # The eval suite's tasks, one id a line.

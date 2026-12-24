@@ -1,7 +1,7 @@
 //! `browser_chrome_stack`: the browser feature's seam against the real
 //! Chromium of the `sesh-browser:dev` image (ADR 0043 d23; ledger
 //! L-OTH-017, L-EGR-018, L-FIL-025, L-CRD-044, L-CNT-033, L-SEC-013): the
-//! gateway's own test, `crates/sesh-gateway/tests/browser_chrome.rs`, run
+//! browser feature's own test, `crates/features/browser/tests/browser_chrome.rs`, run
 //! with the image. It starts no stack. A missing image or Docker fails
 //! it; it never passes by doing nothing. `SESH_TEST_CHROME` (a Chromium
 //! on this machine) runs it without the image.
@@ -16,7 +16,7 @@ pub(crate) fn browser_chrome_stack() {
         "test",
         "--locked",
         "-p",
-        "sesh-gateway",
+        "sesh-feature-browser",
         "--test",
         "browser_chrome",
         "--",
