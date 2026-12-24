@@ -136,7 +136,7 @@ SC-004).
 
 - [x] T027 Run `make check` and show its result; fix what it finds (fmt, clippy's unused items left by the removal, cargo-deny, the diagram check)
 - [x] T028 Run quickstart.md from the top
-- [ ] T029 Open the draft pull request with the choices for the owner, watch it, and keep going until every check is green on its latest commit, also after a merge with main: a failing or flaky check gets its cause found
+- [x] T029 Open the draft pull request with the choices for the owner, watch it, and keep going until every check is green on its latest commit, also after a merge with main: a failing or flaky check gets its cause found
 
 ---
 
