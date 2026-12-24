@@ -33,6 +33,14 @@ a page left in the gateway goes with it.
   only user. No feature can declare a public host; the only way from
   sesh to an arbitrary web page is the agent's browser through the
   egress port (FR-005, FR-013).
+- Q: When should a scheduled run be handed a note of what it reported
+  last time, which is what it would take for a timed schedule to say
+  what changed on a page: in this change, in the next, or not at all? →
+  A: Not in this change. The owner: "I'd like to split this topic for
+  now as well. 1 deletion - 2 schedules and jobs that need to track
+  "updates or changes"". This change only removes. How a schedule or a
+  job follows something from one time to the next is a topic of its
+  own (Assumptions).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -297,16 +305,15 @@ that watches a page, and every check passes.
 - **The core's "any public host" goes too**: settled by the owner in
   the clarification session. The other answer considered was to keep
   it, unused, for a later feature to declare.
-- **Nothing replaces the watcher in this change.** A person who wants
-  to know about a page gets a timed schedule in which the agent reads
-  the page. A scheduled run starts fresh, so it cannot say what changed
-  since its last run; it can say what the page says now and judge
-  whether that is worth telling. Handing a scheduled run what it
-  reported last time would close that gap for every recurring request,
-  not only pages; a job already keeps a short note of each step's
-  reply, and a schedule keeps none. It is a new thing a schedule keeps
-  and hands back to an agent, so this draft leaves it to a change of
-  its own.
+- **Nothing replaces the watcher in this change**: settled by the owner
+  in the clarification session. A person who wants to know about a
+  page gets a timed schedule in which the agent reads the page. A
+  scheduled run starts fresh, and so does a job begun from a recipe, so
+  neither can say what changed since last time; each can say what the
+  page says now and judge whether that is worth telling. How schedules
+  and jobs track updates or changes is its own topic, set apart by the
+  owner. The other answers considered were to keep a short note of a
+  schedule's last report in this change, and never to.
 - **Feature events are apart.** The owner split them from this: their
   spec draft and his two answers on it are kept outside the repository
   for when a first use is chosen. The README's open item on schedules
