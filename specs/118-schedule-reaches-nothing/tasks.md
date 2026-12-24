@@ -42,7 +42,7 @@ documents (US3).
 **Purpose**: none of the stories shares new code: nothing is added. The
 phase holds only the decision's record, which every later task cites.
 
-- [ ] T002 Write ADR 0112, "The gateway reads no page for a schedule, and a feature reaches only services at one address", in `docs/decisions/0112-the-gateway-reads-no-page-for-a-schedule.md` (status Proposed, feature `specs/118-schedule-reaches-nothing`; replaces ADR 0029 decision 6, amends ADR 0043 decision 5; the only way from sesh to an arbitrary web page is the agent's browser through the egress port; alternatives: keep the watcher, read the page through the browser from the gateway, keep the public reach for a later use); mark decision 6 of `docs/decisions/0029-schedules.md` as replaced by it; add its row to `docs/decisions/README.md` and note the amendment on the rows of 0029 and 0043 (FR-012)
+- [x] T002 Write ADR 0112, "The gateway reads no page for a schedule, and a feature reaches only services at one address", in `docs/decisions/0112-the-gateway-reads-no-page-for-a-schedule.md` (status Proposed, feature `specs/118-schedule-reaches-nothing`; replaces ADR 0029 decision 6, amends ADR 0043 decision 8; the only way from sesh to an arbitrary web page is the agent's browser through the egress port; alternatives: keep the watcher, read the page through the browser from the gateway, keep the public reach for a later use); mark decision 6 of `docs/decisions/0029-schedules.md` as replaced by it; add its row to `docs/decisions/README.md` and note the amendment on the rows of 0029 and 0043 (FR-012)
 
 **Checkpoint**: the decision is written; removal can start.
 

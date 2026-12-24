@@ -81,7 +81,7 @@ before anything is removed.
 threat model's picture of the gateway's ways out. **ADR 0112, "The
 gateway reads no page for a schedule, and a feature reaches only
 services at one address"**, in `docs/decisions/`, replaces ADR 0029's
-decision 6 and amends ADR 0043 (decision 5: a feature's way out has no
+decision 6 and amends ADR 0043 (decision 8: a feature's way out has no
 "public internet" kind); it is written in its task (tasks.md), not
 here. No amendment to the constitution: no principle changes and no
 check is weakened.

@@ -83,7 +83,7 @@ choices the removal forced, read from main at `2e40160`.
 
 - **Finding**: ADR 0029 d6 says a watched page is read by the gateway
   through the agent's browser; the code since the features-and-core
-  rework reads it directly. ADR 0043 d5 gives a feature's way out its
-  two kinds.
-- **Decision**: one ADR, 0112, replaces 0029 d6 and amends 0043 d5; it
+  rework reads it directly. ADR 0043 d8 has the core own what a feature declares into,
+  and specs/037's contract gave an outside service its two kinds.
+- **Decision**: one ADR, 0112, replaces 0029 d6 and amends 0043 d8; it
   names this spec, and the plan and tasks name it (ADR 0106).

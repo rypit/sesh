@@ -4,7 +4,7 @@
 - **Date**: 2026-12-01
 - **Feature**: specs/022-schedules
 - **Supersedes / Amends**: ADR 0025 (Open WebUI's API keys are switched on, limited to its chat routes; its automations stay off); ADR 0014 (the `chat` network now carries calls both ways)
-- **Amended by**: ADR 0043 (decision 7: a scheduled run is a run that the core's scheduler starts, records and posts; `schedule` is an ordinary feature with its tools, cards, commands and table)
+- **Amended by**: ADR 0043 (decision 7: a scheduled run is a run that the core's scheduler starts, records and posts; `schedule` is an ordinary feature with its tools, cards, commands and table); ADR 0112 (decision 6 is replaced: a schedule starts on a time only, and the gateway reads no page for it)
 
 ## Context
 
@@ -61,7 +61,8 @@ requests: "check this page every 4 hours and tell me if it changes"
    the daily limit and whether results notify are set there, by the
    person only; the gateway applies them, and no connector method reads
    or changes them.
-6. **A watched page is read by the gateway**, through the agent's own
+6. *(Replaced by ADR 0112: a schedule starts on a time only.)*
+   **A watched page is read by the gateway**, through the agent's own
    browser (ADR 0013), so through the egress proxy. Only a digest of
    its text is kept, and an unchanged page starts no run.
 
