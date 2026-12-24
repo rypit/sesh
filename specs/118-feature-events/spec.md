@@ -57,13 +57,6 @@ broadcast can be read back as a record.
   what kind of thing it is about and which facts it carries. Whether
   each subscriber heard an event is tracked apart from the event's
   status (FR-001 to FR-003, FR-014, FR-016).
-- Q: Who should be able to read the record of events in this change:
-  the operator alone, the person too on a page of their own, or the
-  person and their agent? → A: "Operator only for now". One command
-  lists a person's events and what heard them. The person's own history
-  page and a read for their agent are each a later change of its own;
-  the one shape every event has is what keeps them small (FR-024,
-  FR-031).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -552,10 +545,6 @@ broadcast with no field's content.
 - **FR-024**: The operator MUST be able to list a person's events and
   their deliveries, filtered by feature, name and time, and the doctor
   MUST report stuck deliveries.
-- **FR-031**: Only the operator MUST be able to read the record in this
-  change: no card shows it to the person and no tool hands it to an
-  agent. The record MUST be kept so that both can be added later
-  without changing an event's shape or any feature that broadcasts.
 - **FR-025**: The audit log MUST hold a row for each event broadcast
   and for each delivery that ended stuck, naming the event, its feature
   its status and its subscriber, with its reference and facts
@@ -668,13 +657,13 @@ broadcast with no field's content.
   happened after the fact; the audit log is written before a change
   acts and stays the one proof of who did what. Events feed a history,
   not the audit log.
-- **Who reads the record**: settled by the owner in the clarification
-  session: the operator only, for now. The other answers considered
-  were a history page for the person in this change, and that page
-  with a read for their agent as well (an agent's read would pass the
-  gate like any other, hand a fact's words over as content sesh did not
-  write, need its own adversarial eval task and add to a tool list that
-  is close to its bound). Each is a later change of its own.
+- **Who reads the record**: the operator, here. The owner asked that
+  the person and their agent be considered as readers too; that is his
+  choice, asked in the clarification session. If either reads it, the
+  person reads only their own events on a card, and an agent reads only
+  its own person's, of features it is granted, as a read that passes
+  the gate like any other, with what an event carries handed over as
+  content sesh did not write.
 - **First events**: only the page-changed event is real here; the test
   stack's features declare events to prove the rest. Mail, calendar,
   feed and browser events (a finished download, a sign-in needed) come
