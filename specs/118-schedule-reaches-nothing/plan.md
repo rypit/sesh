@@ -28,7 +28,7 @@ This plan only removes:
   go, with the branch that pinned a public name's addresses;
 - what the watcher left elsewhere: the stub's scripted conversation and
   its fake page, the eval's label, the doctor's list of features that
-  reach public addresses, the four pictures of the ask with a page, and
+  reach public addresses, the pictures of the ask and the list with a page, and
   the lines in the README, the architecture document and AGENTS.md;
 - and records the decision as ADR 0112, which replaces ADR 0029's
   decision 6.
@@ -57,7 +57,7 @@ before anything is removed.
 
 **Constraints**: nothing is added but tests, the check and the ADR (SC-005). Everything else about schedules is unchanged (FR-009). The public-address rule and its three users are untouched (FR-006).
 
-**Scale/Scope**: `crates/features/schedule/src/` (`watch.rs` deleted; `lib.rs`, `actions.rs`, `trigger.rs`, `source.rs`, `store.rs`, `cards.rs`, `schema.sql`, `tests.rs`); `crates/sesh-gateway-core/src/` (`declare.rs`, `outside.rs`, `seams/mod.rs`, `seams/geocode.rs`, `seams/google_drive.rs`, `kernel/mod.rs` (a comment), `testing/handles.rs`, `testing/probe.rs`, `testing/linked.rs`, `testing/world.rs`, `testing/conformance.rs`); every feature's declaration of an outside service (one field's name); `crates/sesh-features/src/lib.rs` and `src/together/`; `crates/sesh-stub-llm/src/main.rs` and `src/fakes/browser.rs`; `crates/sesh-cli/src/doctor/own_addresses.rs`, `src/eval/mod.rs`, `tests/principles.rs`; `docs/screenshots/cards/schedule/` (four pictures out); `README.md`, `AGENTS.md`, `docs/architecture/solutions-architecture.md`, `.claude/skills/create-feature/SKILL.md`; ADR 0112, ADR 0029 and the decisions' index.
+**Scale/Scope**: `crates/features/schedule/src/` (`watch.rs` deleted; `lib.rs`, `actions.rs`, `trigger.rs`, `source.rs`, `store.rs`, `cards.rs`, `schema.sql`, `tests.rs`); `crates/sesh-gateway-core/src/` (`declare.rs`, `outside.rs`, `seams/mod.rs`, `seams/geocode.rs`, `seams/google_drive.rs`, `kernel/mod.rs` (a comment), `testing/handles.rs`, `testing/probe.rs`, `testing/linked.rs`, `testing/world.rs`, `testing/conformance.rs`); every feature's declaration of an outside service (one field's name); `crates/sesh-features/src/lib.rs` and `src/together/`; `crates/sesh-stub-llm/src/main.rs` and `src/fakes/browser.rs`; `crates/sesh-cli/src/doctor/own_addresses.rs`, `src/eval/mod.rs`, `tests/principles.rs`; `docs/screenshots/cards/schedule/` (the ask's and the list's pictures redrawn); `README.md`, `AGENTS.md`, `docs/architecture/solutions-architecture.md`, `.claude/skills/create-feature/SKILL.md`; ADR 0112, ADR 0029 and the decisions' index.
 
 ## Constitution Check
 
@@ -137,10 +137,13 @@ check is weakened.
 - **D9. The doctor.** `own-addresses` names `browser` and `news` as
   the features that reach public addresses an agent gives; `schedule`
   leaves the list and the comment.
-- **D10. The pictures.** The sample `watch` goes from `propose`, so
-  the gallery's four `ask-propose-watch-*` pictures are deleted; no
-  other card's fixture held a page, so no other picture changes
-  (`make screenshots`, and CI's `card-screenshots`, say so).
+- **D10. The pictures.** `propose`'s sample `watch` becomes `every`
+  (the ask made outside a stored chat, on an interval), so the
+  gallery's four `ask-propose-watch-*` pictures give way to four
+  `ask-propose-every-*`; the list card's paused schedule runs on an
+  interval, so that card's pictures are redrawn. No picture outside
+  `schedule`'s changes (`make screenshots`, and CI's
+  `card-screenshots`, say so). (research R6)
 - **D11. The documents.** README's `schedule` row, the architecture
   document's bullet and acceptance line, AGENTS.md (a new hard rule:
   a feature reaches only services at one address, and `schedule`
@@ -170,12 +173,12 @@ specs/118-schedule-reaches-nothing/
 ```text
 crates/features/schedule/src/
 ├── watch.rs             # deleted
-├── lib.rs               # no `mod watch`, no outside service, no `watch` key or sample
+├── lib.rs               # no `mod watch`, no outside service, no `watch` key; the sample is `every`
 ├── actions.rs           # `Propose` without `watch`
 ├── trigger.rs           # two triggers
 ├── source.rs            # no pre-read, no digest
 ├── store.rs             # no digest fields
-├── cards.rs             # no "Watches" line
+├── cards.rs             # no "Watches" line; the fixture's paused schedule is on an interval
 ├── schema.sql           # two columns out
 └── tests.rs             # the watcher's test out; the declaration test
 
@@ -201,7 +204,7 @@ crates/sesh-cli/
 
 docs/decisions/0112-*.md, 0029-schedules.md, README.md
 docs/architecture/solutions-architecture.md
-docs/screenshots/cards/schedule/ask-propose-watch-*.png   # deleted
+docs/screenshots/cards/schedule/   # ask-propose-watch-* out, ask-propose-every-* in, list redrawn
 README.md, AGENTS.md, .claude/skills/create-feature/SKILL.md
 ```
 

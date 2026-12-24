@@ -25,7 +25,7 @@ CREATE TABLE schedules (
     chat           text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
     state          text NOT NULL CHECK (state IN ('active', 'paused', 'cancelled', 'ended')),
     -- Why it is paused: by the person, by the operator, after failures in
-    -- a row, its agent gone, its page unreadable, or its recipe gone.
+    -- a row, its agent gone, or its recipe gone.
     paused_why     text NOT NULL DEFAULT ''
                    CHECK (paused_why IN ('', 'person', 'operator', 'failures', 'agent_gone',
                                          'recipe_gone')),
@@ -39,10 +39,6 @@ CREATE TABLE schedules (
     extend_offered boolean NOT NULL DEFAULT false,
     failures       int NOT NULL DEFAULT 0,
     skipped        int NOT NULL DEFAULT 0,
-    -- A watched page: only digests of its text, never the text.
-    page_digest    text NOT NULL DEFAULT '' CHECK (page_digest ~ '^([0-9a-f]{64})?$'),
-    -- A changed page's digest, kept once its run has happened.
-    seen_digest    text NOT NULL DEFAULT '' CHECK (seen_digest ~ '^([0-9a-f]{64})?$'),
     last_run_at    bigint,
     last_end       text,
     -- The operator asked for a run now, whatever the time.

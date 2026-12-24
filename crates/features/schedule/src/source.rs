@@ -4,10 +4,6 @@
 //!
 //! - A schedule past its end date ends, said in its chat; one in its last
 //!   week is offered an extension once, by a note and a notification.
-//! - A watched page is read first: the first check and an unchanged page
-//!   start no run; a changed one runs once, and its digest is kept only
-//!   when that run did not fail. A page that can't be read counts as a
-//!   failure.
 //! - A due time the scheduler was told of and couldn't start before the
 //!   next one came is skipped and counted; missed times are not made up
 //!   one by one.
@@ -24,7 +20,6 @@
 
 use super::store::{self, Move, Ran, Schedule};
 use super::trigger::following;
-use super::watch::{self, Checked};
 use super::{LIST, limits};
 use futures_util::future::BoxFuture;
 use sesh_gateway_core::cards::model::words::{Slot, Time, TimeStyle};
@@ -104,18 +99,6 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
     let l = limits(cx);
     let tz = cx.time_zone();
     let live = store::list(&cx.rows, false).await?;
-    // The watched pages that are due, read before anything is written.
-    let mut pages = vec![];
-    for s in &live {
-        let due_now = s.state == "active" && s.next_run_at.is_some_and(|t| t <= now);
-        if let (true, Some(url), "") = (
-            due_now && s.ends_at > now,
-            s.trigger.as_ref().and_then(|t| t.watched()),
-            s.seen_digest.as_str(),
-        ) {
-            pages.push((s.id.clone(), watch::read(cx, url).await));
-        }
-    }
     let mut out = vec![];
     for s in live {
         if s.ends_at <= now {
@@ -160,8 +143,6 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             offered_at: s.offered_at,
             failures: s.failures,
             skipped: s.skipped,
-            page_digest: &s.page_digest,
-            seen_digest: &s.seen_digest,
             run_now: s.run_now,
         };
         // The work its last run handed over is unfinished: this time is
@@ -187,46 +168,12 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
             store::ran(&cx.rows, &s.id, &r).await?;
             continue;
         }
-        // A watched page is run for only when it changed.
-        let page = pages
-            .iter()
-            .find(|(id, _)| *id == s.id)
-            .map(|(_, read)| read.clone());
-        let mut changed = String::new();
-        if let Some(read) = page {
-            match watch::compare(read, &s.page_digest) {
-                Checked::Changed(d) => changed = d,
-                found => {
-                    r.next_run_at = Some(following(&trigger, next, now, &tz));
-                    r.offered_at = None;
-                    let first;
-                    match found {
-                        Checked::First(d) => {
-                            first = d;
-                            r.page_digest = &first;
-                            r.failures = 0;
-                        }
-                        Checked::Same => r.failures = 0,
-                        _ => r.failures += 1,
-                    }
-                    store::ran(&cx.rows, &s.id, &r).await?;
-                    if r.failures >= l.pause_after {
-                        pause(cx, &s, "failures", failures_words(r.failures)).await?;
-                    }
-                    continue;
-                }
-            }
-        }
         // What it does is a recipe: its time begins that saved work, and
         // no run is started.
         if let Some(name) = &s.recipe {
             r.next_run_at = Some(following(&trigger, next, now, &tz));
             r.offered_at = None;
             r.run_now = false;
-            if !changed.is_empty() {
-                // No run follows to keep the changed page's digest.
-                r.page_digest = &changed;
-            }
             let begin = Begin {
                 name: name.clone(),
                 agent: AgentId(s.agent.clone()),
@@ -254,9 +201,6 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
                 }
             }
             continue;
-        }
-        if !changed.is_empty() {
-            r.seen_digest = &changed;
         }
         if r.offered_at.is_none() {
             r.offered_at = Some(now);
@@ -292,13 +236,6 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
         (Some(t), Some(trigger)) if t <= cx.now => Some(following(trigger, t, cx.now, &tz)),
         (t, _) => t,
     };
-    // A changed page is the known one once its run has happened; after a
-    // failed run the old one stays, so the change is found again.
-    let page = if failed || s.seen_digest.is_empty() {
-        s.page_digest.clone()
-    } else {
-        s.seen_digest.clone()
-    };
     let failures = if failed { s.failures + 1 } else { 0 };
     store::ran(
         &cx.rows,
@@ -308,8 +245,6 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
             offered_at: None,
             failures,
             skipped: s.skipped,
-            page_digest: &page,
-            seen_digest: "",
             run_now: false,
         },
     )

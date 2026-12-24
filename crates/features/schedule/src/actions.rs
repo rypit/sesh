@@ -15,7 +15,7 @@
 
 use super::store::{self, Move, New, Schedule};
 use super::trigger::{self, Asked, Day, Trigger};
-use super::{LIST, Limits, limits, watch};
+use super::{LIST, Limits, limits};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -38,8 +38,8 @@ pub const RINGS: &str = "rings";
 // -- Arguments ----------------------------------------------------------------
 
 /// `propose`'s arguments: a name, what it does (the request, or one of
-/// the owner's recipes by name) and one of three triggers
-/// (`every_minutes`; `at` with `days`; `watch` with `every_minutes`).
+/// the owner's recipes by name) and one of two triggers
+/// (`every_minutes`; `at` with `days`).
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Propose {
@@ -52,7 +52,7 @@ pub struct Propose {
     /// In place of `request`: one of your owner's recipes, by name, to start each time.
     #[schemars(length(min = 1, max = 60))]
     pub recipe: Option<String>,
-    /// Run every this many minutes; with `watch`, check the page this often.
+    /// Run every this many minutes.
     #[schemars(range(min = 1, max = 10080))]
     pub every_minutes: Option<u32>,
     /// Run at this local time of day, like 07:00.
@@ -61,9 +61,6 @@ pub struct Propose {
     /// With `at`: the days it runs on (every day if left out).
     #[schemars(length(max = 7))]
     pub days: Option<Vec<Day>>,
-    /// Run only when this public web page's text changes.
-    #[schemars(length(min = 1, max = 2000))]
-    pub watch: Option<String>,
     /// The last day it runs, like 2026-12-31.
     #[schemars(length(min = 1, max = 40))]
     pub ends: Option<String>,
@@ -174,7 +171,6 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
             every_minutes: a.every_minutes,
             at: a.at.as_deref(),
             days: a.days.as_deref(),
-            watch: a.watch.as_deref(),
         },
         l.min_minutes,
     )
@@ -190,9 +186,6 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
             end.min(latest)
         }
     };
-    if let Some(url) = trigger.watched() {
-        watch::address_ok(url).await.map_err(Refusal::Invalid)?;
-    }
     if !cx.owner_linked() {
         return Err(Refusal::Invalid(UNLINKED));
     }
@@ -289,7 +282,6 @@ fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
         // stored text.
         v["request"] = json!(s.request);
         v["recipe"] = json!(s.recipe);
-        v["watches"] = json!(s.trigger.as_ref().and_then(Trigger::watched));
     }
     v
 }

@@ -11,9 +11,10 @@ Nothing is added. Two things get smaller.
 | `seen_digest` | the digest the last run was started for | removed |
 
 - The rights the feature's role holds on the table name neither column.
-- A stored trigger that names a page does not read (`Trigger::stored`
-  answers none), as any unknown trigger does not; there is no such row
-  on a fresh install, and no migration (ADR 0043 d30).
+- `Trigger::stored` reads an interval or a time of day and no other
+  key, so a page alone is no trigger, as any unknown trigger is none.
+  No row names a page on a fresh install, and there is no migration
+  (ADR 0043 d30).
 - Every other column, the owner column and forced row-level security
   are unchanged.
 

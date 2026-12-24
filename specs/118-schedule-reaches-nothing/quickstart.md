@@ -20,9 +20,11 @@ Prerequisites: `make test-db` (the tests' Postgres on
      planted cases fail it.
 5. **The stub.** `cargo test -p sesh-stub-llm`
 6. **Everything.** `make check`
-7. **The pictures.** `make screenshots`: only the four
-   `docs/screenshots/cards/schedule/ask-propose-watch-*` pictures are
-   gone; `git status docs/screenshots` shows nothing else.
+7. **The pictures.** `make screenshots`: under
+   `docs/screenshots/cards/schedule/` the four `ask-propose-watch-*`
+   pictures are gone, four `ask-propose-every-*` are new and the list
+   card's are redrawn; `git status docs/screenshots` shows nothing
+   outside that folder.
 8. **No trace.** `git grep -n -i "watch" -- crates/features/schedule
    README.md AGENTS.md docs/architecture` and `git grep -n
    "Hosts::\|page_digest\|seen_digest\|schedule-watch\|/pier" --

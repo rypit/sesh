@@ -70,14 +70,17 @@ choices the removal forced, read from main at `2e40160`.
 ## R6. The pictures
 
 - **Finding**: the gallery draws one picture set for each sample of an
-  asking action. `propose` has a sample named `watch`
-  (`ask-propose-watch-{desktop,mobile}-{dark,light}.png`). The list
-  card's fixtures set the digest fields empty and show no "Watches"
-  line.
-- **Decision**: the sample goes and its four pictures are deleted. No
-  sample is added in its place: the others already cover an interval, a
-  time of day and a recipe. `make screenshots` must leave every other
-  picture byte for byte as it is.
+  asking action. `propose` has two samples: `weekly` (a time of day,
+  asked in a chat) and `watch` (a page, asked elsewhere, so only the
+  main chat is offered). The list card's fixtures hold a paused
+  schedule that watches a parcel's page, whose row says "checks a
+  page".
+- **Decision**: the `watch` sample becomes `every`: the same card
+  asked elsewhere, on an interval, so the ask's two places and the
+  interval's line are still pictured. Its four pictures are renamed
+  with it and redrawn. The list's paused schedule runs every four
+  hours; the list card's pictures are redrawn. `make screenshots` must
+  leave every picture that isn't `schedule`'s byte for byte as it is.
 
 ## R7. Where the decision is recorded
 
