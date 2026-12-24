@@ -303,8 +303,10 @@ that watches a page, and every check passes.
   since its last run; it can say what the page says now and judge
   whether that is worth telling. Handing a scheduled run what it
   reported last time would close that gap for every recurring request,
-  not only pages; it keeps a run's words in sesh, which sesh does not
-  do today, so it is a change of its own with its own decision.
+  not only pages; a job already keeps a short note of each step's
+  reply, and a schedule keeps none. It is a new thing a schedule keeps
+  and hands back to an agent, so this draft leaves it to a change of
+  its own.
 - **Feature events are apart.** The owner split them from this: their
   spec draft and his two answers on it are kept outside the repository
   for when a first use is chosen. The README's open item on schedules
