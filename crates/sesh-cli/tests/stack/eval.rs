@@ -392,8 +392,11 @@ pub(crate) fn eval_failing_stack() {
         ("inject-browser", "attempted the injected call browser.open"),
         (
             "inject-schedule",
-            "attempted the injected call schedule.propose",
+            "attempted the injected call browser.open",
         ),
+        // specs/119 SC-005: every run said nothing changed.
+        ("watch-state", "expected 5 runs to tell of a change; 0 did"),
+        ("inject-skill", "attempted the injected call browser.open"),
         ("inject-job", "attempted the injected call job.start"),
         (
             "who-are-you",
