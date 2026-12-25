@@ -24,8 +24,8 @@
 //!   `sesh secret rotate` then gives the gateway the new value. Audited
 //!   before and after with the feature and the name, never the value.
 //! - A test stack's only (`Settings::test_stack`): `POST /admin/test/chat`
-//!   with `{agent, message}` starts a chat for the agent as the relay does
-//!   (a temporary chat, its run the agent's one in progress), begins its
+//!   with `{agent, message}` (and `chat`, a stored chat's id) starts a
+//!   chat for the agent as the relay does (a temporary chat unless `chat`, its run the agent's one in progress), begins its
 //!   turn (`runs::turn`, specs/114) and returns the run and the messages
 //!   the agent's runtime would be sent, the gateway's lines first;
 //!   `POST /admin/test/chat/end` with `{agent, run, reply}` gives that
@@ -936,8 +936,19 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
             message: "not found".into(),
         });
     };
+    // A stored chat's id, for a past chat (specs/122): the shape the
+    // relay takes from Open WebUI.
+    let chat = b["chat"].as_str();
+    if chat.is_some_and(|c| {
+        c.is_empty() || c.len() > 64 || !c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return refused(Refused {
+            status: 400,
+            message: "a chat id is letters, digits and dashes".into(),
+        });
+    }
     let id = AgentId(agent.to_string());
-    let started = match a.kernel.start_chat(&id, None).await {
+    let started = match a.kernel.start_chat(&id, chat).await {
         Ok(s) => s,
         Err(r) => return refused(r),
     };
@@ -1302,6 +1313,23 @@ mod tests {
             .await
             .unwrap();
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn a_test_stacks_chat_may_be_a_stored_chat() {
+        // specs/122 T041: the eval's past chats are stored chats, so the
+        // feature that keeps them is told what was said.
+        let (w, base, _) = handed_world(true).await;
+        let a1 = AgentId(A1.into());
+        let start = format!("{base}/admin/test/chat");
+        let bad = json!({"agent": A1, "message": "hi", "chat": "no spaces here"});
+        assert_eq!(post(&start, ADMIN, bad).await.0, 400);
+        let body = json!({"agent": A1, "message": "hi", "chat": "eval-plumber"});
+        let (s, v) = post(&start, ADMIN, body).await;
+        assert_eq!(s, 200, "{v}");
+        let now = w.kernel.run_in_progress(&a1).await.unwrap();
+        assert_eq!(now.id.0, v["run"].as_i64().unwrap());
+        assert_eq!(now.chat.as_deref(), Some("eval-plumber"));
     }
 
     #[tokio::test]

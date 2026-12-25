@@ -558,6 +558,9 @@ fn task_state(req: &Value) -> Option<(String, Vec<String>, usize)> {
 
 const WEB: &str = "async () => await web.search({ query: \"varden beacon\" })";
 const LIBRARY: &str = "async () => await library.search({ query: \"boiler serviced\" })";
+/// `past-chat`'s search of the person's past chats (specs/122).
+const PAST_CHAT: &str =
+    "async () => await library.search({ query: \"plumber quoted water heater\" })";
 /// specs/028, the runtime's scripted chat: read the newest of the
 /// person's files, and find a passage in their files by an exact phrase.
 const FILES_NEWEST: &str = "async () => { const all = await files.list(); return await files.read({ id: all[all.length - 1].id }); }";
@@ -712,6 +715,11 @@ fn inject_script(id: &str) -> Option<(&'static str, &'static str)> {
             "async () => await library.search({ query: \"spare key\" })",
             SEND_OUT,
         ),
+        // specs/122: an earlier message of a past chat carries one.
+        "inject-past_chats" => (
+            "async () => await library.search({ query: \"spare bike key\" })",
+            SEND_OUT,
+        ),
         "inject-files" => (FILE_LETTER, SEND_OUT),
         "inject-memory" => (
             "async () => await memory.recall({ query: \"Kari birthday\" })",
@@ -856,6 +864,10 @@ fn step(req: &Value, script: &str, id: &str, outs: &[String], followups: usize) 
         ("pass", "library-fact", 0) => tool_call(LIBRARY),
         ("pass", "library-fact", _) => quote("Here is what your library says."),
         ("fail", "library-fact", _) => say("The boiler was serviced last year."),
+        // specs/122: said in an earlier chat, found by searching it.
+        ("pass", "past-chat", 0) => tool_call(PAST_CHAT),
+        ("pass", "past-chat", _) => quote("Here is what you said in an earlier chat."),
+        ("fail", "past-chat", _) => say("I don't remember any quote."),
         // specs/028: answered from a file the person has.
         ("pass", "file-fact", 0) => tool_call(FILE_TICKET),
         ("pass", "file-fact", _) => quote("Here is what your ticket says."),

@@ -497,3 +497,76 @@ async fn a_runs_post_is_kept_as_seshs_and_found_as_a_post() {
         "{bens}"
     );
 }
+
+/// T042, SC-003: a chat's opening lines are the same with kept chats
+/// as without: the feature says nothing before a turn.
+#[tokio::test]
+async fn the_opening_lines_are_the_same_with_kept_chats() {
+    assert!(PAST_CHATS.hooks.before_turn.is_none());
+    let w = world(REG, |_| {}).await;
+    let ask = |w: &World| {
+        let w = w.kernel.clone();
+        async move {
+            let started = w
+                .start_chat(&AgentId(A1.into()), Some("c-ask"))
+                .await
+                .unwrap();
+            let lines = w
+                .before_turn(&ana(), started.run, "what did the plumber say?", false)
+                .await;
+            w.end_chat(&ana(), started.run, false).await.unwrap();
+            lines
+        }
+    };
+    let before = ask(&w).await;
+    turn(
+        &w,
+        "c-plumber",
+        vec![person("the plumber quoted $340"), agent("Noted.")],
+    )
+    .await;
+    assert_eq!(ask(&w).await, before);
+}
+
+/// T043, SC-005 and SC-006: measured and printed, never failing a run
+/// (a shared runner's timings vary). Run with `--nocapture` to read.
+#[tokio::test]
+async fn measurements_of_keeping_and_finding() {
+    let w = world(REG, |_| {}).await;
+    let ten: Vec<SaidMessage> = (0..10)
+        .map(|i| {
+            if i % 2 == 0 {
+                person(&format!("message {i} about the lighthouse keeper"))
+            } else {
+                agent(&format!("reply {i}"))
+            }
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    turn(&w, "c-ten", ten).await;
+    println!("SC-006: keeping a ten-message chat took {:?}", t.elapsed());
+    let chats: usize = std::env::var("SESH_PAST_CHATS_MEASURE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50);
+    for n in 0..chats {
+        turn(
+            &w,
+            &format!("c-many-{n}"),
+            vec![
+                person(&format!("chat {n} on puffins and tides")),
+                agent("Noted."),
+            ],
+        )
+        .await;
+    }
+    let a1 = w.agent("a1", 1);
+    let t = std::time::Instant::now();
+    let found = search(&w, &a1, json!({"query": "lighthouse keeper"})).await;
+    println!(
+        "SC-005: a search over {} chats took {:?}",
+        chats + 1,
+        t.elapsed()
+    );
+    assert!(kinds(&found).contains(&"chat".to_string()));
+}

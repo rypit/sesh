@@ -228,7 +228,10 @@ async fn an_entry_with_no_place_goes_to_todays_note_with_its_time() {
     let r = remember(&w, &a1, json!({"fact": "The ferry leaves at noon"})).await;
     assert_eq!(r["status"], "added");
     let (day, time) = today(&w);
-    assert_eq!(r["file"], super::store::short(&super::store::note_path(&day)).to_string());
+    assert_eq!(
+        r["file"],
+        super::store::short(&super::store::note_path(&day)).to_string()
+    );
     let note = file(&w, "ana", &note_path(&w)).unwrap();
     assert_eq!(note, format!("- {time} The ferry leaves at noon (chat)\n"));
     assert_eq!(files(&w, "ana"), vec![note_path(&w)]);
@@ -849,7 +852,10 @@ async fn a_background_run_adds_to_todays_note_and_changes_nothing_else() {
     ] {
         let r = remember(&w, &alone, args.clone()).await;
         assert_eq!(r["noted_only"], true, "{args}");
-        assert_eq!(r["file"], super::store::short(&super::store::note_path(&today(&w).0)).to_string());
+        assert_eq!(
+            r["file"],
+            super::store::short(&super::store::note_path(&today(&w).0)).to_string()
+        );
         assert!(r["note"].as_str().unwrap().contains("today's note only"));
     }
     let plain = remember(&w, &alone, json!({"fact": "The post came at ten"})).await;
@@ -983,7 +989,10 @@ async fn the_turns_notes_are_lines_of_the_files_within_their_bounds() {
     let found = block.split("Found for this message:\n").nth(1).unwrap();
     let entries = found.lines().filter(|l| l.starts_with("- ")).count();
     assert!((1..=5).contains(&entries), "{found}");
-    assert!(found.contains("In daily-notes/2027/01/2027-01-16.md:"), "{found}");
+    assert!(
+        found.contains("In daily-notes/2027/01/2027-01-16.md:"),
+        "{found}"
+    );
     assert!(found.contains("The ferry leaves at noon"), "{found}");
     assert!(!found.contains("Lives in Lauvik"));
     // A slight message finds nothing; ben is given nothing of ana's.
@@ -1416,7 +1425,10 @@ async fn the_operator_lists_reads_and_forgets_everything() {
         .iter()
         .map(|f| f["file"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["people/sam.md", "daily-notes/2027/01/2027-01-15.md"]);
+    assert_eq!(
+        names,
+        vec!["people/sam.md", "daily-notes/2027/01/2027-01-15.md"]
+    );
     let r = call(&w, &op, "read", json!({"file": "people/sam.md"}))
         .await
         .unwrap();
@@ -1781,7 +1793,12 @@ async fn an_agent_cannot_change_the_gateways_lines_and_the_person_can() {
     // The person may edit it.
     let date = today(&w).0;
     let key = super::store::key(&super::store::note_path(&date));
-    let version = version_of(&w, "ana", super::store::short(&super::store::note_path(&date))).await;
+    let version = version_of(
+        &w,
+        "ana",
+        super::store::short(&super::store::note_path(&date)),
+    )
+    .await;
     let card = w.card("ana", "memory", FILE, Some(&key), None).await;
     let text = after.replace(&format!("{line}\n"), "");
     w.press(
