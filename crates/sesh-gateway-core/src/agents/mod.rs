@@ -163,8 +163,11 @@ pub const EXECUTE: &str = "execute";
 /// feature that would pass the bound shortens its words before the
 /// bound is raised. It rose to 41 KiB with `directions` (specs/098):
 /// the list was 34 bytes from 40 KiB, and its one tool, written to the
-/// contract, weighs about 660 bytes (41,613 bytes in all).
-pub const MAX_TOOL_LIST_BYTES: usize = 41 * 1024;
+/// contract, weighs about 660 bytes (41,613 bytes in all). It rose to
+/// 42 KiB with `chats` (specs/122): the list was 47 bytes from 41 KiB,
+/// and its one tool, its words cut to a line, with the library's words
+/// naming the two new kinds, weighs about 400 bytes.
+pub const MAX_TOOL_LIST_BYTES: usize = 42 * 1024;
 
 /// A tool's name for `feature`'s `action`.
 pub fn tool_name(feature: &str, action: &str) -> String {

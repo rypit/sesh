@@ -51,6 +51,10 @@
 //!   kind of change and where it came from, and its state. A started row
 //!   is committed before the disk is touched and settled after; a file's
 //!   history is its settled rows. Never a file's text.
+//! - `posted` (specs/122) marks what the core posted into a person's
+//!   chat: the digest of its text, the run, the source's words and when,
+//!   never the text, so that a past chat keeps a run's post as sesh's.
+//!   A row a year old goes with the core's housekeeping.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -83,6 +87,7 @@ pub static SCHEMA: Schema = Schema {
         "site_logins",
         "confirmations",
         "folder_changes",
+        "posted",
     ],
     grants: &[
         Rights {
@@ -134,6 +139,7 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE site_logins"),
         Rights::all("TABLE confirmations"),
         Rights::all("TABLE folder_changes"),
+        Rights::all("TABLE posted"),
     ],
 };
 
@@ -562,7 +568,7 @@ CREATE TABLE folder_changes (
   kind         text NOT NULL CHECK (kind IN
     ('made', 'changed', 'put_back', 'forgot', 'moved', 'removed', 'logged')),
   origin       text NOT NULL CHECK (origin IN
-    ('person', 'chat', 'run', 'operator', 'core', 'outside')),
+    ('person', 'chat', 'run', 'operator', 'core', 'outside', 'chat_app')),
   source       text CHECK (source IS NULL OR char_length(source) <= 60),
   agent        uuid,
   run          bigint,
@@ -574,4 +580,16 @@ CREATE INDEX folder_changes_path ON folder_changes (owner, path_digest, id DESC)
   WHERE state = 'settled';
 CREATE INDEX folder_changes_started ON folder_changes (owner) WHERE state = 'started';
 REVOKE ALL ON folder_changes FROM PUBLIC;
+
+-- What the core posted into a person's chat (specs/122): the digest of
+-- its text, never the text.
+CREATE TABLE posted (
+  owner  text NOT NULL,
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  run    bigint,
+  called text NOT NULL CHECK (char_length(called) BETWEEN 1 AND 80),
+  at     bigint NOT NULL
+);
+CREATE INDEX posted_digest ON posted (owner, digest);
+REVOKE ALL ON posted FROM PUBLIC;
 "#;

@@ -658,6 +658,20 @@ impl Shelf for Webui {
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>> {
         Box::pin(self.shelf_bytes(owner, id, limit))
     }
+    fn chat_held<'a>(
+        &'a self,
+        owner: &'a str,
+        chat: &'a str,
+    ) -> BoxFuture<'a, Result<bool, ShelfError>> {
+        Box::pin(async move {
+            let key = self.key_of(owner)?;
+            match self.read(&key, chat).await {
+                Ok(_) => Ok(true),
+                Err(Error::Gone) => Ok(false),
+                Err(e) => Err(e.into()),
+            }
+        })
+    }
 }
 
 impl Chats for Webui {

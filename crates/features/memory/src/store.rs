@@ -56,11 +56,10 @@ pub fn kind_of(path: &str) -> Option<FileKind> {
     if path == LONG {
         return Some(FileKind::Long);
     }
-    for (dir, kind) in [
-        (PEOPLE, FileKind::Person),
-        (SUBJECTS, FileKind::Subject),
-        (NOTES, FileKind::Note),
-    ] {
+    if path.starts_with(NOTES) {
+        return note_day(path).map(|_| FileKind::Note);
+    }
+    for (dir, kind) in [(PEOPLE, FileKind::Person), (SUBJECTS, FileKind::Subject)] {
         let Some(name) = path.strip_prefix(dir) else {
             continue;
         };
@@ -68,14 +67,28 @@ pub fn kind_of(path: &str) -> Option<FileKind> {
             return None;
         }
         if name == LIST {
-            return (kind != FileKind::Note).then_some(FileKind::List);
-        }
-        if kind == FileKind::Note && !is_date(name.trim_end_matches(".md")) {
-            return None;
+            return Some(FileKind::List);
         }
         return Some(kind);
     }
     None
+}
+
+/// Where the note of `day` (`YYYY-MM-DD`) is: in its year's and
+/// month's folders (specs/122 FR-025).
+pub fn note_path(day: &str) -> String {
+    let (y, m) = (day.get(..4).unwrap_or(""), day.get(5..7).unwrap_or(""));
+    format!("{NOTES}{y}/{m}/{day}.md")
+}
+
+/// The day a note at `path` is for, read from its name: only a note in
+/// its own year's and month's folders is one (specs/122 FR-027).
+pub fn note_day(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix(NOTES)?;
+    let (y, rest) = rest.split_once('/')?;
+    let (m, name) = rest.split_once('/')?;
+    let day = name.strip_suffix(".md")?;
+    (is_date(day) && day.get(..4) == Some(y) && day.get(5..7) == Some(m)).then_some(day)
 }
 
 /// `YYYY-MM-DD`, as a note is named.
@@ -120,12 +133,7 @@ pub fn about(r: &str, title: &str, _: &serde_json::Value) -> serde_json::Value {
         Some(FileKind::Person) => json!({"person": title, "file": file}),
         Some(FileKind::Subject) => json!({"subject": title, "file": file}),
         Some(FileKind::Note) => {
-            let day = file
-                .strip_prefix("daily-notes/")
-                .and_then(|n| n.strip_suffix(".md"))
-                .unwrap_or_default()
-                .to_string();
-            json!({"day": day, "file": file})
+            json!({"day": note_day(&path).unwrap_or_default(), "file": file})
         }
         _ => json!({"file": file}),
     }
@@ -338,11 +346,7 @@ pub fn about_run(r: &str, title: &str, fields: &serde_json::Value) -> serde_json
         return json!({"run": title});
     };
     let file = short(&path).to_string();
-    let day = file
-        .strip_prefix("daily-notes/")
-        .and_then(|n| n.strip_suffix(".md"))
-        .unwrap_or_default()
-        .to_string();
+    let day = note_day(&path).unwrap_or_default().to_string();
     let time = fields["minute"]
         .as_i64()
         .map(|m| format!("{:02}:{:02}", m / 60, m % 60))
@@ -751,6 +755,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_days_note_is_in_its_year_and_month() {
+        // specs/122 FR-025, FR-026.
+        assert_eq!(
+            note_path("2026-12-31"),
+            "memory/daily-notes/2026/12/2026-12-31.md"
+        );
+        assert_eq!(
+            note_path("2027-01-01"),
+            "memory/daily-notes/2027/01/2027-01-01.md"
+        );
+        assert_eq!(
+            note_day("memory/daily-notes/2027/01/2027-01-01.md"),
+            Some("2027-01-01")
+        );
+        assert_eq!(note_day("memory/daily-notes/2027-01-01.md"), None);
+        let r = reference(&note_path("2027-01-01"), "- a line");
+        assert_eq!(
+            about(&r, "", &serde_json::Value::Null),
+            serde_json::json!({"day": "2027-01-01", "file": "daily-notes/2027/01/2027-01-01.md"})
+        );
+    }
+
+    #[test]
     fn a_path_is_one_of_memorys_kinds_or_nothing() {
         assert_eq!(kind_of("memory/MEMORY.md"), Some(FileKind::Long));
         assert_eq!(kind_of("memory/people/sam.md"), Some(FileKind::Person));
@@ -760,10 +787,16 @@ mod tests {
             Some(FileKind::Subject)
         );
         assert_eq!(
-            kind_of("memory/daily-notes/2026-12-24.md"),
+            kind_of("memory/daily-notes/2026/12/2026-12-24.md"),
             Some(FileKind::Note)
         );
         for no in [
+            // specs/122 FR-027: straight under daily-notes/, or in a
+            // month that isn't its date's, a file is no note.
+            "memory/daily-notes/2026-12-24.md",
+            "memory/daily-notes/2026/11/2026-12-24.md",
+            "memory/daily-notes/2025/12/2026-12-24.md",
+            "memory/daily-notes/2026/12/x/2026-12-24.md",
             "memory/other.md",
             "memory/people/x/y.md",
             "memory/people/sam.txt",

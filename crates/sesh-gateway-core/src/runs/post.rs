@@ -77,6 +77,8 @@ struct Note {
 
 struct Waiting {
     run: RunId,
+    /// The feature that started it: its source's words mark the post.
+    feature: Option<String>,
     owner: Owner,
     agent: AgentId,
     chat: Option<String>,
@@ -149,6 +151,9 @@ impl Scheduler {
             }
             let now = self.kernel.now();
             let (run, chat) = (w.run, to.chat.clone());
+            let mark = digest(&post.text);
+            let called = self.called(w.feature.as_deref());
+            let who = w.owner.0.clone();
             let marked = self
                 .kernel
                 .in_tx(&w.owner, |rows| {
@@ -158,7 +163,8 @@ impl Scheduler {
                              effects = '[]'::jsonb WHERE id = $1 AND posted_at IS NULL",
                             &[&run.0, &now, &chat],
                         )
-                        .await
+                        .await?;
+                        mark_posted(&rows, &who, &mark, Some(run), &called, now).await
                     })
                 })
                 .await;
@@ -243,6 +249,9 @@ impl Scheduler {
                 self.set_main_chat(&n.owner, &n.agent, &to.chat).await;
             }
             let (id, now) = (n.id, k.now());
+            let mark = digest(&post.text);
+            let called = self.called(Some(&n.feature));
+            let who = n.owner.0.clone();
             let marked = k
                 .in_tx(&n.owner, |rows| {
                     Box::pin(async move {
@@ -251,7 +260,8 @@ impl Scheduler {
                              WHERE id = $1 AND posted_at IS NULL",
                             &[&id, &now],
                         )
-                        .await
+                        .await?;
+                        mark_posted(&rows, &who, &mark, None, &called, now).await
                     })
                 })
                 .await;
@@ -271,6 +281,16 @@ impl Scheduler {
             }
         }
         posted
+    }
+
+    /// The words a post of `feature`'s is kept under in a past chat: what
+    /// its runs are called ("Your schedule"), or "sesh".
+    fn called(&self, feature: Option<&str>) -> String {
+        feature
+            .and_then(|id| self.kernel.registry.iter().find(|f| f.id == id))
+            .and_then(|f| f.background.runs)
+            .map(|r| r.called.text().to_string())
+            .unwrap_or_else(|| "sesh".into())
     }
 
     /// Every note waiting to be posted, oldest first: the core's read
@@ -347,7 +367,7 @@ impl Scheduler {
         let rows = tx
             .rows()
             .query(
-                "SELECT id, owner, agent, chat, result, effects::text AS effects, rings FROM runs \
+                "SELECT id, owner, agent, feature, chat, result, effects::text AS effects, rings FROM runs \
                  WHERE state = 'ended' AND post AND posted_at IS NULL ORDER BY id",
                 &[],
             )
@@ -357,6 +377,7 @@ impl Scheduler {
                 let effects: String = data::col(r, "effects")?;
                 Ok(Waiting {
                     run: RunId(data::col(r, "id")?),
+                    feature: data::col(r, "feature")?,
                     owner: Owner(data::col(r, "owner")?),
                     agent: data::col(r, "agent")?,
                     chat: data::col(r, "chat")?,
@@ -367,4 +388,52 @@ impl Scheduler {
             })
             .collect()
     }
+}
+
+/// The digest a post is known by in `posted` (specs/122): the SHA-256 of
+/// its text, as hex. The text itself is never kept.
+pub fn digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.trim().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Writes down that the core posted a text with `digest` for `run`.
+async fn mark_posted(
+    rows: &data::Rows<'_>,
+    owner: &str,
+    digest: &str,
+    run: Option<RunId>,
+    called: &str,
+    at: i64,
+) -> Result<u64, data::Error> {
+    let called: String = called.chars().take(80).collect();
+    rows.execute(
+        "INSERT INTO posted (owner, digest, run, called, at) VALUES ($1, $2, $3, $4, $5)",
+        &[&owner, &digest, &run.map(|r| r.0), &called, &at],
+    )
+    .await
+}
+
+/// Of the texts `digests`, those the core posted for `owner`, with the
+/// words each is kept under (specs/122 contracts/said.md).
+pub(crate) async fn posted_of(
+    rows: &data::Rows<'_>,
+    digests: &[String],
+) -> Result<std::collections::HashMap<String, String>, data::Error> {
+    if digests.is_empty() {
+        return Ok(Default::default());
+    }
+    let found = rows
+        .query(
+            "SELECT digest, called FROM posted WHERE digest = ANY($1)",
+            &[&digests],
+        )
+        .await?;
+    found
+        .iter()
+        .map(|r| Ok((data::col(r, "digest")?, data::col(r, "called")?)))
+        .collect()
 }

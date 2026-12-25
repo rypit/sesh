@@ -1,12 +1,13 @@
 //! What the features reach, taken together (specs/118, ADR 0112).
 
-/// Four features reach nothing outside sesh, and no model: `job`,
-/// `library`, `memory` and `schedule` declare no outside service, no
-/// credential (so no grant), no purpose on the model channel and no
-/// session. Every other feature declares what it reaches (specs/118
-/// SC-002).
+/// Five features reach nothing outside sesh, and no model: `job`,
+/// `library`, `memory`, `past_chats` and `schedule` declare no outside
+/// service, no credential (so no grant), no purpose on the model channel
+/// and no session. Every other feature declares what it reaches
+/// (specs/118 SC-002). `past_chats` asks the core which chats the chat app
+/// still holds (`cx.chats()`, specs/122), and the core asks.
 #[test]
-fn four_features_reach_nothing_outside_sesh() {
+fn five_features_reach_nothing_outside_sesh() {
     let mut none: Vec<&str> = crate::REGISTRY
         .iter()
         .filter(|f| {
@@ -19,5 +20,5 @@ fn four_features_reach_nothing_outside_sesh() {
         .map(|f| f.id)
         .collect();
     none.sort_unstable();
-    assert_eq!(none, ["job", "library", "memory", "schedule"]);
+    assert_eq!(none, ["job", "library", "memory", "past_chats", "schedule"]);
 }
