@@ -424,6 +424,20 @@ impl<'a> Index<'a> {
             .collect())
     }
 
+    /// This owner's references of one of its kinds that start with
+    /// `prefix` (a directory's items, say), by reference.
+    pub async fn held_under(&self, kind: &str, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.own(kind)?;
+        let rows = self
+            .rows
+            .query(
+                "SELECT ref FROM index_items WHERE kind = $1 AND starts_with(ref, $2) ORDER BY ref",
+                &[&kind, &prefix],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get::<_, String>("ref")).collect())
+    }
+
     /// The short fields of this owner's item of one of its kinds, as it
     /// was last put; none if it holds no such item.
     pub async fn fields(&self, kind: &str, r#ref: &str) -> Result<Option<Value>, Refusal> {

@@ -56,13 +56,13 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 2
 
-- [ ] T008 [P] [US2] Failing tests in `crates/features/schedule/src/tests.rs`: an approved schedule's brief is found as `schedule-brief` with its name and `about`; a change on the person's yes finds the new words and not the old; a cancelled schedule's brief is found with `ended: true` under `schedules/ended/`; a file edited outside sesh that no longer reads is found as written once the folder check runs; a skill schedule's `Skill:` line is found; another file in a schedule's directory is found as `schedule-other`
+- [x] T008 [P] [US2] Failing tests in `crates/features/schedule/src/tests.rs`: an approved schedule's brief is found as `schedule-brief` with its name and `about`; a change on the person's yes finds the new words and not the old; a cancelled schedule's brief is found with `ended: true` under `schedules/ended/`; a file edited outside sesh that no longer reads is found as written once the folder check runs; a skill schedule's `Skill:` line is found; another file in a schedule's directory is found as `schedule-other`
 - [ ] T009 [P] [US2] Failing tests in `crates/features/job/src/tests.rs`: a saved skill is found as `skill` by its name, request and steps; a changed skill finds the new words only; a removed skill is not found; a skill file edited outside sesh is found as it stands after the check; another file under `skills/` is found as `skill-other`
 
 ### Implementation for User Story 2
 
-- [ ] T010 [US2] Add `crates/features/schedule/src/search.rs`: the kinds `schedule-brief`, `schedule-state`, `schedule-log`, `schedule-other` (group `schedule`, and `other` for the last), their `about`, and `sync(cx, dir)` / `sync_all(cx)` that read a schedule's directory and put and remove its items; declare the kinds in `crates/features/schedule/src/lib.rs`
-- [ ] T011 [US2] Call `search::sync` after every write of a schedule's files in `crates/features/schedule/src/actions.rs` and `source.rs` (approve, change, pause and end, move to `ended/`, state, log), and give the schedule place a `changed` that calls `sync_all`
+- [x] T010 [US2] Add `crates/features/schedule/src/search.rs`: the kinds `schedule-brief`, `schedule-state`, `schedule-log`, `schedule-other` (group `schedule`, and `other` for the last), their `about`, and `sync(cx, dir)` / `sync_all(cx)` that read a schedule's directory and put and remove its items; declare the kinds in `crates/features/schedule/src/lib.rs`
+- [x] T011 [US2] Call `search::sync` after every write of a schedule's files in `crates/features/schedule/src/actions.rs` and `source.rs` (approve, change, pause and end, move to `ended/`, state, log), and give the schedule place a `changed` that calls `sync_all`
 - [ ] T012 [US2] Add `crates/features/job/src/search.rs`: the kinds `skill` and `skill-other` (group `other`), their `about`, and `sync(cx, path, text)` / `sync_all(cx)`; declare them in `crates/features/job/src/lib.rs`
 - [ ] T013 [US2] Call the job's `search::sync` after every write and removal of a skill in `crates/features/job/src/actions.rs`, and from its place's `changed`
 
@@ -76,11 +76,11 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 3
 
-- [ ] T014 [US3] Failing tests in `crates/features/schedule/src/tests.rs`: after runs that end nothing, changed, cannot_check and finished, each log line is a `schedule-log` item with the schedule's name; a run that writes a new state leaves only the new state findable; a line that falls off the end of a full log leaves search; a hostile state found by search comes back as data in the library's reply; before a turn holds no state or log line
+- [x] T014 [US3] Failing tests in `crates/features/schedule/src/tests.rs`: after runs that end nothing, changed, cannot_check and finished, each log line is a `schedule-log` item with the schedule's name; a run that writes a new state leaves only the new state findable; a line that falls off the end of a full log leaves search; a hostile state found by search comes back as data in the library's reply; before a turn holds no state or log line
 
 ### Implementation for User Story 3
 
-- [ ] T015 [US3] Put the state and the log's lines in `search::sync` (`crates/features/schedule/src/search.rs`), called from the log's and the state's writes in `crates/features/schedule/src/source.rs` and `actions.rs`
+- [x] T015 [US3] Put the state and the log's lines in `search::sync` (`crates/features/schedule/src/search.rs`), called from the log's and the state's writes in `crates/features/schedule/src/source.rs` and `actions.rs`
 
 **Checkpoint**: what runs found can be found.
 

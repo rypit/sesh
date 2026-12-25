@@ -1702,6 +1702,10 @@ async fn a_schedule_with_a_skill_begins_its_job_with_no_run_and_pauses_when_it_i
         START + 60
     ))
     .await;
+    // Its brief is the skill's name, found as the schedule's (specs/120).
+    let briefs = items(&w, "ana", "schedule-brief").await;
+    assert_eq!(briefs.len(), 1, "{briefs:?}");
+    assert!(briefs[0].2.contains("Skill:"), "{briefs:?}");
     // Its time comes: the job begins from the skill's plan. No run of
     // the schedule's is started to plan it, and nobody is asked again.
     w.clock.set(START + 60);
@@ -2549,4 +2553,187 @@ async fn ending_files_the_directory_away_and_a_one_off_runs_once() {
             .unwrap()
             .contains(&line)
     );
+}
+
+// -- specs/120: a schedule's files are searchable, each labelled -----------------
+
+/// `owner`'s index items of `kind`: (ref, title, body text), by ref.
+async fn items(w: &World, owner: &str, kind: &str) -> Vec<(String, String, String)> {
+    w.db.admin_rows(&format!(
+        "SELECT i.ref, i.title, string_agg(p.text, '\n' ORDER BY p.seq) FILTER (WHERE p.seq > 0) AS text \
+         FROM index_items i LEFT JOIN index_passages p ON p.item = i.id \
+         WHERE i.owner = '{owner}' AND i.kind = '{kind}' GROUP BY i.ref, i.title ORDER BY i.ref"
+    ))
+    .await
+    .iter()
+    .map(|r| {
+        (
+            r.get("ref"),
+            r.get("title"),
+            r.get::<_, Option<String>>("text").unwrap_or_default(),
+        )
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_schedules_brief_is_found_and_stays_in_step_with_its_file() {
+    // specs/120 US2, FR-005, FR-010, FR-012, FR-013.
+    let w = world(REG, |_| {}).await;
+    end_chats(&w).await;
+    let id = approve(&w, "ana", A1, ferry()).await;
+    let briefs = items(&w, "ana", "schedule-brief").await;
+    assert_eq!(briefs.len(), 1, "{briefs:?}");
+    let (r, title, body) = &briefs[0];
+    assert_eq!((r.as_str(), title.as_str()), ("schedules/ferry/", "Ferry"));
+    assert!(body.contains("Tell me the first sailing."), "{body}");
+    // Changed on the person's yes: the new words, not the old.
+    let r = w
+        .kernel
+        .act(
+            &chat(&w, "a1", true).await,
+            "schedule",
+            "change",
+            json!({"id": id, "each_time": "Tell me the last sailing of the day."}),
+        )
+        .await
+        .unwrap()
+        .result;
+    yes(&w, &r).await;
+    chat(&w, "a1", false).await;
+    let body = &items(&w, "ana", "schedule-brief").await[0].2;
+    assert!(
+        body.contains("last sailing") && !body.contains("first sailing"),
+        "{body}"
+    );
+    // Edited by hand so it no longer reads as a schedule: its text as
+    // written, once the folder is checked; another file beside it too.
+    let root = w.folder_of("ana");
+    std::fs::write(
+        root.join("schedules/ferry/schedule.md"),
+        "Ferry to the island, by hand\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("schedules/ferry/notes.md"),
+        "Ask about the winter timetable\n",
+    )
+    .unwrap();
+    assert!(w.kernel.folders_check().await >= 1);
+    let briefs = items(&w, "ana", "schedule-brief").await;
+    assert!(briefs[0].2.contains("by hand"), "{briefs:?}");
+    let others = items(&w, "ana", "schedule-other").await;
+    assert_eq!(others.len(), 1, "{others:?}");
+    assert_eq!(others[0].0, "schedules/ferry/notes.md");
+    assert!(others[0].2.contains("winter timetable"));
+    // Removed by hand: it leaves.
+    std::fs::remove_file(root.join("schedules/ferry/notes.md")).unwrap();
+    assert!(w.kernel.folders_check().await >= 1);
+    assert!(items(&w, "ana", "schedule-other").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_ended_schedule_is_found_as_ended_under_its_new_place() {
+    // specs/120 US2 scenario 5.
+    let s = s().await;
+    let w = &s.w;
+    let one = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    let card = w
+        .card("ana", "schedule", "list", Some(&one), Some(A1))
+        .await;
+    w.press(&card, "cancel", json!({"id": one})).await.unwrap();
+    let filed = col(w, &one, "folder").await.unwrap();
+    let briefs = items(w, "ana", "schedule-brief").await;
+    assert_eq!(briefs.len(), 1, "{briefs:?}");
+    assert_eq!(briefs[0].0, format!("schedules/{filed}/"));
+    let ended: bool =
+        w.db.admin_rows(
+            "SELECT (fields->>'ended')::bool AS e FROM index_items WHERE kind = 'schedule-brief'",
+        )
+        .await[0]
+            .get("e");
+    assert!(ended);
+    let about =
+        (super::search::BRIEF.about.unwrap())(&briefs[0].0, &briefs[0].1, &json!({"ended": true}));
+    assert_eq!(about, json!({"schedule": "Ferry", "ended": true}));
+}
+
+#[tokio::test]
+async fn a_schedules_state_and_each_log_line_are_found() {
+    // specs/120 US3, FR-006, FR-007.
+    let s = s().await;
+    let w = &s.w;
+    schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    let mut at = START + 60;
+    w.clock.set(at);
+    s.rt.then(
+        A1,
+        calls(
+            w,
+            A1,
+            vec![(
+                "done",
+                json!({"outcome": "changed", "state": "Ready for collection", "note": "Status moved to ready"}),
+            )],
+            "It moved.",
+        ),
+    );
+    s.sched.pass().await.settled().await;
+    let state = items(w, "ana", "schedule-state").await;
+    assert_eq!(state.len(), 1, "{state:?}");
+    assert_eq!(state[0].0, "schedules/ferry/state.md");
+    assert_eq!(state[0].1, "Ferry");
+    assert!(state[0].2.contains("Ready for collection"));
+    let log = items(w, "ana", "schedule-log").await;
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].0.starts_with("schedules/ferry/log.md:"), "{log:?}");
+    assert!(log[0].2.contains("Status moved to ready"), "{log:?}");
+    // A new state replaces the old; each run adds its line.
+    at += 3600;
+    w.clock.set(at);
+    s.rt.then(
+        A1,
+        calls(
+            w,
+            A1,
+            vec![(
+                "done",
+                json!({"outcome": "changed", "state": "Collected on Friday", "note": "Picked up"}),
+            )],
+            "Collected.",
+        ),
+    );
+    s.sched.pass().await.settled().await;
+    let state = items(w, "ana", "schedule-state").await;
+    assert_eq!(state.len(), 1);
+    assert!(
+        state[0].2.contains("Collected") && !state[0].2.contains("Ready"),
+        "{state:?}"
+    );
+    assert_eq!(items(w, "ana", "schedule-log").await.len(), 2);
+    // Nothing of it before a turn: those are memory's lines alone, and
+    // this world has no memory; the items carry the schedule's kinds only.
+    let other =
+        w.db.admin_rows("SELECT DISTINCT kind FROM index_items ORDER BY kind")
+            .await
+            .iter()
+            .map(|r| r.get::<_, String>("kind"))
+            .collect::<Vec<_>>();
+    assert_eq!(other, ["schedule-brief", "schedule-log", "schedule-state"]);
 }

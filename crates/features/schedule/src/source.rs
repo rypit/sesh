@@ -351,6 +351,7 @@ async fn log_note(
             Ok(Some(out))
         })
         .await?;
+    super::search::sync(cx, &s.dir()).await?;
     Ok(())
 }
 

@@ -503,6 +503,7 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
             )
             .await?
             .remove(0);
+        super::search::sync(cx, &format!("{}{dir}/", file::TOP)).await?;
         let next = p
             .def
             .whens
@@ -683,6 +684,7 @@ async fn write_approved(
             Ok((vec![Edit::put(p, text)], ()))
         })
         .await?;
+    super::search::sync(cx, &s.dir()).await?;
     let version = written
         .into_iter()
         .next()
@@ -817,6 +819,7 @@ pub fn edit<'a>(cx: &'a mut Cx<'_>, a: EditFile) -> Run<'a> {
             // The log is the gateway's: lines are forgotten, not written.
             _ => return Err(Refusal::Invalid(NO_FILE)),
         }
+        super::search::sync(cx, &s.dir()).await?;
         Ok(Outcome::result(json!({"id": s.id, "edited": f})).saying(Words::new("Saved.")))
     })
 }
@@ -872,6 +875,7 @@ pub fn put_back<'a>(cx: &'a mut Cx<'_>, a: FileAt) -> Run<'a> {
         } else {
             return Err(Refusal::Invalid(NO_FILE));
         }
+        super::search::sync(cx, &s.dir()).await?;
         Ok(Outcome::result(json!({"id": s.id, "put_back": f})).saying(Words::new("Put back.")))
     })
 }
@@ -940,6 +944,7 @@ pub fn forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> Run<'a> {
             })
             .await?;
         let _ = written;
+        super::search::sync(cx, &s.dir()).await?;
         Ok(Outcome::result(json!({"id": s.id, "forgotten": f})).saying(Words::new("Forgotten.")))
     })
 }
@@ -965,6 +970,7 @@ pub fn remove<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
                 ))
             })
             .await?;
+        super::search::sync(cx, &dir).await?;
         store::forget_ended(&cx.rows, &s.id).await?;
         Ok(Outcome::result(json!({"id": s.id, "removed": true})).saying(Words::new("Removed.")))
     })
@@ -1004,6 +1010,7 @@ pub fn done<'a>(cx: &'a mut Cx<'_>, a: Done) -> Run<'a> {
             cx.folder()?
                 .update(&p, Kind::Changed, move |_| Ok(Some(text)))
                 .await?;
+            super::search::sync(cx, &s.dir()).await?;
             wrote = true;
         }
         store::say_end(
@@ -1281,6 +1288,8 @@ pub async fn file_away(cx: &Cx<'_>, s: &Schedule) -> Result<(), Refusal> {
             continue;
         }
         folder.move_to(&s.dir(), &dir).await?;
+        super::search::sync(cx, &s.dir()).await?;
+        super::search::sync(cx, &dir).await?;
         store::moved(&cx.rows, &s.id, &to).await?;
         return Ok(());
     }
