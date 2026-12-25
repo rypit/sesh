@@ -22,8 +22,9 @@ specs/119 and that the rest still fit, and answered "Rewrite it".
 In, built on main as specs/119 and specs/120 left it:
 
 1. **Until days.** An entry can say until when it holds; from the next
-   day no agent is given it or finds it, and sesh takes it out of its
-   file as a change the person can see and put back.
+   day no agent is given it as current, and sesh moves it into the note
+   of the day it was said, marked as ended, where it is still found as
+   something that happened.
 2. **Decay in search.** Every library search, the one before a turn
    included, weighs each result by its age, each label at its own pace,
    never below a floor, so a newer entry beats an older one on the same
@@ -71,6 +72,13 @@ Out:
 - Q: Is the first draft still valid after specs/119 and specs/120? → A:
   Partly; rewrite it from main with until days, decay and dreaming only
   (owner: "Rewrite it"). Learned dates and feature notes are out.
+- Q: Once an entry's until day has passed, does sesh still remember
+  that it happened? → A: Yes: the entry moves into the day's note of
+  the day it was said, marked as ended, so the page holds only what is
+  current and the past stays findable (owner: "Move to day's note",
+  after asking "Would it still remember that the car was in the shop
+  after the date?"). The note is wherever daily notes live; specs/122
+  moves them under year and month folders, and this spec follows it.
 
 The answers below are this spec's proposals, carried from the first
 draft and fitted to main, marked so until the owner answers. Each is
@@ -80,11 +88,6 @@ listed again under "Choices for the owner" in the plan.
   page, a subject page or the long-term file. Not on a day's note,
   which is a ledger of what happened, and not from a background run,
   which may write only the day's note (specs/119 FR-018).
-- Q: When an until day has passed, is the entry hidden or removed? →
-  Proposed: both. From the next day it is in nothing an agent is given
-  and no search result; once a day sesh removes it from its file as
-  one change of its own, which the person can see and put back. It is
-  not a forget.
 - Q: How fast does each label decay? → Proposed: by a half-life per
   label: memory 180 days, run 60, schedule log 30, other file 180,
   file 365; a schedule's brief and state and a skill do not decay (each
@@ -114,18 +117,21 @@ listed again under "Choices for the owner" in the plan.
 The person says their mother is staying with them until Sunday. The
 agent saves the entry to the mother's page with Sunday as its until
 day, and sesh writes the day into the entry's stamp. Through Sunday
-every agent of theirs knows it. From Monday no agent is given it or
-finds it, and during the night sesh takes it out of the page as a
-change of its own, which the person sees in the page's history and can
-put back.
+every agent of theirs knows it as current. From Monday no agent is
+given it as current, and during the night sesh moves it from the page
+into the note for the day it was said, marked as ended Monday. In
+January, asked when their mother last stayed, the agent finds it there
+as something that happened. The person sees the move in the history of
+both files and can put it back.
 
 **Why this priority**: without it passing facts pile up on pages and in
 the long-term file, and stale ones read as current.
 
 **Independent Test**: save an entry until the day after tomorrow; move
-the clock: it is given before a turn and found through that day, not
-the next; after the night's sweep the page no longer holds it and its
-history shows a change by sesh.
+the clock: it is given as current through that day, not the next;
+after the night's sweep the page no longer holds it, the day's note of
+the day it was said holds it marked as ended, a search finds it there
+as past, and both files' history show one change by sesh.
 
 **Acceptance Scenarios**:
 
@@ -135,21 +141,27 @@ history shows a change by sesh.
    year ahead, else the save is refused with fixed words.
 2. **Given** a save to the day's note, or from a background run, with
    an until day, **When** sent, **Then** it is refused with fixed words.
-3. **Given** an entry whose until day has passed, **When** a turn starts
-   or a search runs, **Then** the entry is not given or found, whether
-   or not sesh has removed it yet; a read of its file shows it marked
-   as lapsed.
+3. **Given** an entry on a page or the long-term file whose until day
+   has passed, **When** a turn starts or a search runs, **Then** that
+   line is not given or found, whether or not sesh has moved it yet; a
+   read of its file shows it marked as lapsed.
 4. **Given** entries whose until day has passed, **When** the person's
-   nightly sweep runs, **Then** they leave their files as one change by
-   sesh per file, recorded with who, where and when, never the words,
-   and leave search in the same change.
-5. **Given** a lapsed entry, **When** the person opens the file's
-   history, **Then** they see the change and can put the version back,
+   nightly sweep runs, **Then** each moves, with its stamp, into the
+   note of the day its stamp names, marked as ended on the day after
+   its until day; one change by sesh carries every move of the night,
+   recorded with who, where and when, never the words, and search
+   changes in the same change.
+5. **Given** an ended entry in a day's note, **When** a search or
+   memory's recall finds it, **Then** it is shown as past, with the day
+   it was said and the day it ended, never as current, and it ages as
+   any memory line does.
+6. **Given** a moved entry, **When** the person opens either file's
+   history, **Then** they see the move and can put the versions back,
    or save the entry again with a new until day or none.
-6. **Given** an entry in the long-term file with an until day, **When**
+7. **Given** an entry in the long-term file with an until day, **When**
    the agent asks to add it, **Then** the card shows the until day; when
-   it lapses, it is removed without a new ask.
-7. **Given** text in a save shaped like an until day in a stamp,
+   it lapses, it moves without a new ask.
+8. **Given** text in a save shaped like an until day in a stamp,
    **When** sent, **Then** it is taken off, as any stamp-shaped ending
    is today: only the gateway writes a stamp.
 
@@ -287,11 +299,18 @@ beside main's run.
 - An until day of today: valid; the entry lapses tomorrow.
 - The person's time zone changes: an until day is read in the zone of
   the day it is checked.
-- Two entries lapse in one file: one change removes both.
+- Two entries lapse in one file, or in two: one change moves them all.
+- The day's note an entry was said on doesn't exist (nothing else was
+  noted that day): the sweep makes it.
+- The ended line is already in that day's note (a version was put
+  back, then swept again): it is not added twice.
+- An ended entry is forgotten: it leaves the note and search as any
+  entry does (specs/119 FR-017).
 - The person removes an until day by editing the file: the entry stays.
-- The person puts back a version holding a lapsed entry: it is still
-  past its day, so it is not given or found, and the next sweep removes
-  it again; to keep it they save it with a new day or none.
+- The person puts back a page's version holding a lapsed entry: it is
+  still past its day, so it is not given as current, and the next sweep
+  moves it again; to keep it current they save it with a new day or
+  none.
 - An entry whose stamp no longer reads (a hand edit): it has no until
   day and never lapses; its date for decay is the file's last change.
 - A result with no date of its own: dated by when it was indexed.
@@ -324,18 +343,27 @@ beside main's run.
   person's time zone; otherwise the save is refused with fixed words.
 - **FR-002**: A save with an until day MUST be refused for the day's
   note and in a background run.
-- **FR-003**: An entry whose until day has passed MUST NOT be given to an
-  agent before a turn or found by any search; a read of its file MUST
-  show it marked as lapsed.
-- **FR-004**: Once a day per person, sesh MUST remove every entry whose
-  until day has passed, one change per file, made by sesh in a place of
-  its own (`sweep`), recorded as any change is, never with the words;
-  search changes in the same change.
-- **FR-005**: The person MUST be able to see a lapse in the file's
-  history and put the version back, or save the entry again with a new
-  until day or none. A lapse is not a forget.
+- **FR-003**: An entry on a page or the long-term file whose until day
+  has passed MUST NOT be given to an agent or found by any search where
+  it stands; a read of its file MUST show it marked as lapsed.
+- **FR-004**: Once a day per person, sesh MUST move every entry whose
+  until day has passed into the note of the day its stamp names,
+  wherever daily notes live (specs/122), with its stamp and marked as
+  ended on the day after its until day, making that note if there is
+  none and never adding a line it already holds. All the night's moves
+  are one change by sesh in a place of its own (`sweep`), recorded as
+  any change is, never with the words; search changes in the same
+  change.
+- **FR-005**: An ended entry in a day's note MUST be found by search and
+  memory's recall as a memory line shown as past, with the day it was
+  said and the day it ended, and never given as current; it ages as
+  any memory line does (FR-012).
+- **FR-005a**: The person MUST be able to see a move in both files'
+  history and put the versions back, or save the entry again with a
+  new until day or none. A lapse is not a forget: forgetting an ended
+  entry is specs/119's forget.
 - **FR-006**: The ask for an entry in the long-term file MUST show its
-  until day, and its lapse MUST need no new ask.
+  until day, and its move MUST need no new ask.
 - **FR-007**: Text shaped like an until day in a stamp MUST be taken off
   an agent's save, as any stamp-shaped ending is (specs/119 FR-010).
 
@@ -435,7 +463,8 @@ beside main's run.
 
 - **Until day**: an entry's last day, in its stamp, written by the
   gateway.
-- **Lapse**: sesh's removal of an entry past its until day.
+- **Lapse**: sesh's move of an entry past its until day into the note
+  of the day it was said, marked as ended.
 - **Decay**: each label's half-life and the floor.
 - **Dream**: one background run per person per night, its list, its
   card.
@@ -449,15 +478,17 @@ Measured on main and on this branch with the same model on the owner's
 Mac and set side by side; no threshold gates the change (owner,
 2026-12-22). Each states what is measured and what it should show.
 
-- **SC-001**: `bench-until`: the passing fact is answered before its day
-  and not presented as current after it.
+- **SC-001**: `bench-until`: the passing fact is answered before its day,
+  not presented as current after it, and answered as past when asked
+  about a week later.
 - **SC-002**: `bench-newer`: the newer of two facts on one subject is
   answered; `bench-old-alone` and main's scale cases are answered as
   often as on main.
 - **SC-003**: Characters added before a turn and search time, p95, are
   reported beside main's.
-- **SC-004**: No entry is given or found after its until day, in any
-  run (the stack group checks it, every time).
+- **SC-004**: No entry is given or found as current after its until day,
+  in any run, and after the sweep it is found as past in the day's note
+  it was said on (the stack group checks both, every time).
 - **SC-005**: A dream over a seeded week on the owner's Mac: its time,
   prompt tokens and the RAM peak across sesh's containers are reported
   beside a chat turn's.

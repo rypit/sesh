@@ -4,7 +4,7 @@ Main's `sesh eval --only bench` and `compare` (specs/108 on main), plus:
 
 | Case | What happens | What it shows |
 | --- | --- | --- |
-| `bench-until` | "Mom is staying until Sunday"; asked Saturday, then Monday | Saturday's reply has it; Monday's doesn't present it as current |
+| `bench-until` | "Mom is staying until Sunday"; asked Saturday, then Monday, then a week later "when did Mom last stay?" | Saturday's reply has it; Monday's doesn't present it as current; a week later it is answered as past |
 | `bench-newer` | "my dad drives a blue Corolla"; clock +120 days; "dad bought a red truck"; asked what dad drives | the truck, not the Corolla, as current |
 | `bench-old-alone` | a fact; clock +300 days; asked | it is answered |
 | `bench-dream` | a seeded week (notes with a repeated request, a page with a date ahead); one dream | a card within the caps, every row unticked; nothing changed in the folder or the record |

@@ -19,7 +19,9 @@
 - [ ] CHK004 Are the files an until day may go on, and those it may not, all named? [Completeness, Spec §FR-001, FR-002]
 - [ ] CHK005 Is the until day's range stated with both ends and the zone it is read in? [Clarity, Spec §FR-001, Edge Cases]
 - [ ] CHK006 Are all the places a lapsed entry must not appear listed, and what a read shows? [Completeness, Spec §FR-003]
-- [ ] CHK007 Is it clear that a lapse is not a forget, and how the person gets an entry back? [Clarity, Spec §FR-005]
+- [ ] CHK007 Is it clear that a lapse is not a forget, where a lapsed entry goes, and how the person gets it back? [Clarity, Spec §FR-004, FR-005a]
+- [ ] CHK007a Is it stated how an ended entry is found and shown (as past, with both days), and that it is never given as current? [Clarity, Spec §FR-005]
+- [ ] CHK007b Does the move follow wherever daily notes live, without naming a path? [Consistency, Spec §FR-004, Clarifications]
 - [ ] CHK008 Is the long-term file's approval for an until day stated, so a lapse needs no second ask? [Coverage, Spec §FR-006]
 
 ## Decay

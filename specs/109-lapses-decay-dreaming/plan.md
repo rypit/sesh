@@ -61,7 +61,7 @@ night each.
   PASS.
 - **V. Side effects need approval**: a dream makes nothing; each ticked
   row is made through its own action on the person's yes (ADR 0098). A
-  lapse removes only an entry saved with that until day, which the ask
+  lapse moves only an entry saved with that until day, which the ask
   showed for the long-term file. PASS.
 - **VI. Agent content is data**: a dream's reasons are the agent's words
   on the card; what it reads arrives as notes that are not instructions
@@ -83,15 +83,25 @@ night each.
   words is taken off with the rest of a stamp-shaped ending (FR-007).
   Refused for `daily-notes/` and in a background run (FR-002).
 - **D2 Lapsed is read at use.** Memory's before-turn, recall, and the
-  index's memory items skip an entry whose until day is before today in
-  the owner's zone; `memory.read` marks it `(lapsed)` after its stamp.
-  The index item keeps the until day as a field so search can skip it
-  without reading the file.
-- **D3 The sweep is memory's housekeeping.** Once a day per owner: for
-  each memory file holding lapsed entries, one commit through
-  `core/folders` with the place `sweep`, the actor sesh; index and
+  index's memory items skip a page's or the long-term file's entry whose
+  until day is before today in the owner's zone; `memory.read` marks it
+  `(lapsed)` after its stamp. The index item keeps the until day as a
+  field so search can skip it without reading the file.
+- **D3 The sweep moves, as memory's housekeeping.** Once a day per
+  owner: each lapsed entry leaves its file and is added, with its stamp
+  and the mark `ended <date>` as the stamp's last field, to the note of
+  the day its stamp names, at the path specs/119's store gives a day's
+  note (specs/122 moves it under year and month; the sweep asks the
+  store, never builds the path). The note is made if missing; a line it
+  already holds is not added twice. All the night's moves are one
+  commit through `core/folders`, place `sweep`, actor sesh; index and
   audit as for any change. A file changed outside sesh is taken in
   first, as specs/119 FR-020 does.
+- **D3a An ended line is past.** The index puts an ended line as a
+  memory item with fields `ended` and its stamp day as `dated_at`, so it
+  decays from when it was said; memory's before-turn and recall show it
+  as past (`said <day>, ended <day>`), never as current. An agent's save
+  can't write an `ended` field: it is stamp-shaped and taken off.
 - **D4 Decay in `core/index`.** `Kind` gains `half_life: Option<u32>`
   (days); `Put` gains `dated_at`; the search weighs the fused or
   reranked score by `max(floor, 0.5^(age/half_life))` over the same
@@ -149,27 +159,28 @@ of its day (the owner's to run, on the reference Mac):
 2. **Decay** (Phase 4).
 3. **Dreaming** (Phase 5), which reads what the first two leave.
 
-The first two are independent and could be one pull request (choice 9).
+The first two are independent and could be one pull request (choice 8).
+Until days follow wherever daily notes live: if specs/122 (notes under
+year and month folders) merges first, the sweep uses its path through
+the store; nothing here names the path.
 
 ## Choices for the owner
 
 1. **Until days go on** pages and the long-term file only, never the
    day's note or from a background run.
-2. **A lapse removes** the entry (a change by sesh, put back from
-   history), or only hides it until the person clears it.
-3. **Half-lives**: memory 180 days, run 60, schedule log 30, other file
+2. **Half-lives**: memory 180 days, run 60, schedule log 30, other file
    180, file 365; brief, state and skill don't decay; floor 0.3.
-4. **Which agent dreams**: the one granted `dream`, at most one per
+3. **Which agent dreams**: the one granted `dream`, at most one per
    person (proposed), or the agent that last chatted with them.
-5. **What a dream reads**: the folder, jobs and the calendar (proposed),
+4. **What a dream reads**: the folder, jobs and the calendar (proposed),
    or also mail, or the folder only.
-6. **What a dream suggests**: page entries, jobs and schedules; never
+5. **What a dream suggests**: page entries, jobs and schedules; never
    the long-term file or a skill.
-7. **Caps and timing**: at most 5 entries and 3 tasks a night; every row
+6. **Caps and timing**: at most 5 entries and 3 tasks a night; every row
    unticked; the card waits until quiet hours end, expires after 7
    days; a declined suggestion stays out for 90 days.
-8. **The stamp** on an entry the person ticked: `a dream you approved`.
-9. **Pull requests**: three (until days, decay, dreaming), or until days
+7. **The stamp** on an entry the person ticked: `a dream you approved`.
+8. **Pull requests**: three (until days, decay, dreaming), or until days
    and decay together.
 
 ## Project Structure
@@ -205,6 +216,6 @@ docs/decisions/0114-*.md, docs/architecture/*  # ADR, architecture and diagram
 
 | Item | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
-| Lapsed read at use and swept | an entry past its day is never given (FR-003) | a sweep alone leaves up to a day |
+| Lapsed read at use and moved | an entry past its day is never given as current (FR-003) and is still found as past (FR-005) | a sweep alone leaves up to a day; removing forgets it happened |
 | A dream's every change listed | constitution V for a run nobody watches | asking per change would ring the person at night |
 | A held ask | the dream's card has a week; nothing about it is urgent | today's first ask in quiet hours rings through them |

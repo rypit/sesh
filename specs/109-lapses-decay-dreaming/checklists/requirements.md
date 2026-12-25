@@ -14,7 +14,7 @@
 
 - [ ] No open questions remain. **Open**: the proposed answers in the
       spec's 2026-12-25 session wait for the owner (plan, "Choices for
-      the owner").
+      the owner", eight left after the owner's answer on lapsed entries).
 - [x] Each requirement is testable.
 - [x] Success criteria are measured beside main with no bar, as the owner asked on 2026-12-22.
 - [x] Every user story has an independent test and acceptance scenarios.

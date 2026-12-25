@@ -12,7 +12,8 @@ specs/120 merged). The fixes it called for were made in the same commit.
 | FR-002 | T011 |
 | FR-003 | T012 |
 | FR-004 | T013 |
-| FR-005, FR-006 | T014 |
+| FR-005 | T014 |
+| FR-005a, FR-006 | T014a |
 | FR-010 to FR-013 | T020, T021, T022 |
 | FR-014 | T023 |
 | FR-020 | T040, T049 |
@@ -37,19 +38,21 @@ specs/120 merged). The fixes it called for were made in the same commit.
 | SC-007 | T062 (reported after launch) |
 
 Every edge case has a task: an until day of today (T011), a zone change,
-two lapses in one file and a hand edit (T015), a put-back lapsed entry
-(T014), an undated item and a clock moved back (T020), a busy night and
+lapses in two files, a line already in the note and a hand edit
+(T015), a missing day's note (T013), a put-back lapsed entry and a
+forgotten ended line (T014a), an undated item and a clock moved back (T020), a busy night and
 no dream agent (T042), no calendar (T049), a page that doesn't exist and
 a changed page (T047), no quiet hours (T046), a planted instruction
 (T051).
 
 Constrained fields: every field in data-model.md is cited by an
 implementing task: `Entry.until` T010; `Entry.lapsed` T012;
+`Entry.ended` T013;
 `IndexItem.dated_at`, `Kind.half_life`, `Search.decay_floor` T020;
 `DreamSeen.*`, `Dream.agent` T042; `Suggestion.action`, `Suggestion.why`
 T044; `Suggestion.state` T047; `DreamDeclined.*` T048.
 
-Totals: 30 functional requirements, 7 success criteria, 36 tasks; every
+Totals: 31 functional requirements, 7 success criteria, 37 tasks; every
 requirement has a task.
 
 ## Findings, fixed
@@ -62,9 +65,25 @@ requirement has a task.
    with no test; T047 now has one.
 3. **Pronouns** (low): wording about the owner says "the owner".
 
+## Re-run after the owner's answer of 2026-12-25
+
+The owner chose that a lapsed entry moves to the day's note it was said
+on ("Move to day's note"). The spec (clarify), plan, research, data
+model, contracts, tasks and this analysis were brought in line:
+
+- FR-003 to FR-005a, User Story 1 and SC-004 now say the entry is
+  skipped where it stands, moved with an ended mark, and found as past.
+- The plan's choice 2 (remove or hide) is answered and gone; eight
+  remain.
+- **Where daily notes live** (medium, dependency): specs/122, being
+  built, moves daily notes under year and month folders. The sweep asks
+  memory's store for a day's note's path and never builds it (plan D3,
+  T013), so either order of merging works.
+- No new conflict found.
+
 ## Findings, left for the owner
 
-- **The nine choices in plan.md.**
+- **The eight choices in plan.md.**
 - **A new stamp word** (low): "a dream you approved" joins the words a
   stamp may say (`stamp_words`), so an entry the person ticked is told
   apart from one they said in a chat.

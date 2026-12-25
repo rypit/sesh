@@ -6,8 +6,9 @@ Prerequisites: main with this spec built; `make test-db`; a stub stack
 1. **Until days**: in a chat, "Mom is staying with us until <the day
    after tomorrow>". `sesh memory read <owner>` on her page shows the
    entry with `until` in its stamp. Move the eval clock two days: still
-   given before a turn. Three days: not given, not found; after the
-   sweep the page's history shows a change by sesh.
+   given before a turn. Three days: not given as current; after the
+   sweep the day's note it was said on holds it marked ended, and
+   asking "when did Mom last stay?" finds it as past.
 2. **Decay**: `cargo test -p sesh-gateway-core index` runs
    `a_newer_hit_ranks_first_on_a_tie` and `an_old_hit_alone_is_found`.
 3. **Dreaming**: grant `dream` to one agent of a test person; `sesh eval

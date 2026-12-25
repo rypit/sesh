@@ -14,16 +14,24 @@ over the folder) merged.
 - **Alternative**: a table of until days by entry digest; rejected, as a
   hand edit of the file would leave it wrong.
 
-## R2. Lapse: hide, remove or both
+## R2. Lapse: what becomes of the entry
 
-- **Decision**: both: skipped at every use from the next day, and
-  removed nightly as a commit by sesh.
+- **Decision** (owner, 2026-12-25: "Move to day's note"): skipped where
+  it stands from the next day, and moved nightly, with its stamp and an
+  ended mark, into the note of the day it was said, as one commit by
+  sesh.
 - **Why**: skipping alone leaves stale lines in pages and in the
-  long-term file's word limit; removing alone leaves up to a day. The
-  removal is a plain edit, as a forget is under specs/119 (history
-  keeps it), so the person can put it back.
-- **Alternative**: hide only, with a "lapsed" list on the card for the
-  person to clear (choice 2).
+  long-term file's word limit; removing alone made sesh forget that it
+  ever happened, since search never reads history ("Would it still
+  remember that the car was in the shop after the date?"). The day's
+  note is the ledger of what happened (specs/119), so an ended fact
+  belongs there: the page holds what is current, and the past stays
+  findable and ages by decay.
+- **Not chosen**: removing it (the first proposal: forgotten by agents);
+  marking it ended where it stands (pages fill with old lines).
+- **Where the note is**: the store's own path for a day's note, so
+  specs/122's year and month folders, or any later layout, need nothing
+  from this spec.
 
 ## R3. Time decay
 
