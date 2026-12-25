@@ -106,6 +106,31 @@ pub fn path_of(named: &str) -> Option<String> {
     kind_of(&path).map(|_| path)
 }
 
+/// Where a memory line is, in words, for a search's result (specs/120
+/// FR-002): its page, and the file `memory.read` takes. From the item's
+/// reference and title alone: nothing of it is searched.
+pub fn about(r: &str, title: &str, _: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    let Some((path, _)) = parse_ref(r) else {
+        return json!({});
+    };
+    let file = short(&path).to_string();
+    match kind_of(&path) {
+        Some(FileKind::Long) => json!({"page": "long-term", "file": file}),
+        Some(FileKind::Person) => json!({"person": title, "file": file}),
+        Some(FileKind::Subject) => json!({"subject": title, "file": file}),
+        Some(FileKind::Note) => {
+            let day = file
+                .strip_prefix("daily-notes/")
+                .and_then(|n| n.strip_suffix(".md"))
+                .unwrap_or_default()
+                .to_string();
+            json!({"day": day, "file": file})
+        }
+        _ => json!({"file": file}),
+    }
+}
+
 /// A file's key on a card: its short name with `:` where a path has
 /// `/`, so it is safe as a row's id.
 pub fn key(path: &str) -> String {

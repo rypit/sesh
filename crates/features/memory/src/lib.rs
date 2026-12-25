@@ -411,7 +411,7 @@ file's name and entry count, to answer from.",
             ttl: None,
             read: None,
             group: None,
-            about: None,
+            about: Some(store::about),
         }],
         folder: &[Place {
             at: store::ROOT,

@@ -4020,6 +4020,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sesh-core",
+ "sesh-feature-library",
  "sesh-feature-schedule",
  "sesh-gateway-core",
  "tokio",

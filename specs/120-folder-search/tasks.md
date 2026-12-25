@@ -40,11 +40,11 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 1
 
-- [ ] T006 [US1] Failing tests in `crates/features/memory/src/tests.rs`: a library-style search of the memory kind gives `about` `{"page":"long-term"}`, `{"person":…}`, `{"subject":…}` and `{"day":…}`; a line on a person's page that doesn't hold their name is found by its words and names the person; before a turn and `recall` still give memory lines only
+- [x] T006 [US1] Failing tests in `crates/features/memory/src/tests.rs`: a library-style search of the memory kind gives `about` `{"page":"long-term"}`, `{"person":…}`, `{"subject":…}` and `{"day":…}`; a line on a person's page that doesn't hold their name is found by its words and names the person; before a turn and `recall` still give memory lines only
 
 ### Implementation for User Story 1
 
-- [ ] T007 [US1] Give memory's `memory` kind an `about` from the ref's path and the title in `crates/features/memory/src/lib.rs` and `store.rs`
+- [x] T007 [US1] Give memory's `memory` kind an `about` from the ref's path and the title in `crates/features/memory/src/lib.rs` and `store.rs`
 
 **Checkpoint**: memory results name their page.
 

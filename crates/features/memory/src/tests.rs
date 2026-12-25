@@ -1785,3 +1785,73 @@ async fn an_agent_cannot_change_the_gateways_lines_and_the_person_can() {
     .unwrap();
     assert_eq!(file(&w, "ana", &path).unwrap(), text);
 }
+
+// -- specs/120: each result says where it is ---------------------------------------
+
+/// With the library, so an agent searches as it would.
+static WITH_LIBRARY: &[&Feature] = &[&MEMORY, &sesh_feature_library::LIBRARY];
+
+async fn library(w: &World, who: &Authorised, args: Value) -> Value {
+    w.kernel
+        .act(who, "library", "search", args)
+        .await
+        .unwrap()
+        .result
+}
+
+#[tokio::test]
+async fn a_memory_result_is_labelled_memory_and_names_its_page() {
+    // specs/120 US1, FR-002: one label, each result naming its page and
+    // the file memory.read takes.
+    let w = world(WITH_LIBRARY, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    remember(
+        &w,
+        &a1,
+        json!({"fact": "Asked me to call back about the boat", "about": "Dana Lee"}),
+    )
+    .await;
+    remember(
+        &w,
+        &a1,
+        json!({"fact": "The boat needs paint", "subject": "Boat"}),
+    )
+    .await;
+    remember(&w, &a1, json!({"fact": "Saw the boat at the quay"})).await;
+    let r = remember(
+        &w,
+        &a1,
+        json!({"fact": "Keeps the boat at Lauvik", "lasting": true}),
+    )
+    .await;
+    yes(&w, &r).await;
+    let day = today(&w).0;
+    let found = library(&w, &a1, json!({"query": "boat"})).await;
+    let mut abouts: Vec<Value> = found["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            assert_eq!(h["kind"], "memory", "{h}");
+            h["about"].clone()
+        })
+        .collect();
+    abouts.sort_by_key(|v| v.to_string());
+    // A page's name is a passage of its own, so a page can match twice.
+    abouts.dedup();
+    let mut want = vec![
+        json!({"person": "Dana Lee", "file": "people/dana-lee.md"}),
+        json!({"subject": "Boat", "file": "subjects/boat.md"}),
+        json!({"day": day, "file": format!("daily-notes/{day}.md")}),
+        json!({"page": "long-term", "file": "MEMORY.md"}),
+    ];
+    want.sort_by_key(|v| v.to_string());
+    assert_eq!(abouts, want);
+    // A line that doesn't hold the person's name is found by its words,
+    // and names the person.
+    let found = library(&w, &a1, json!({"query": "call back", "kind": "memory"})).await;
+    assert_eq!(
+        found["results"][0]["about"]["person"], "Dana Lee",
+        "{found}"
+    );
+}
