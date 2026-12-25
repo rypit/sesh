@@ -461,3 +461,54 @@ async fn a_model_unset_embeds_nothing_and_asks_nobody() {
     let f = find(&w, "ana", "boat").await;
     assert_eq!((refs(&f).len(), f["meaning"].as_bool()), (0, Some(false)));
 }
+
+async fn find_kind(w: &World, who: &str, q: &str, kind: &str) -> Result<Value, ()> {
+    w.kernel
+        .act(
+            &w.operator(who).await,
+            "probe",
+            "find",
+            json!({"q": q, "kind": kind}),
+        )
+        .await
+        .map(|o| o.result)
+        .map_err(|_| ())
+}
+
+#[tokio::test]
+async fn a_search_may_name_a_group_and_each_hit_says_where_it_is() {
+    // specs/120 FR-002, FR-003: a kind's group reads every kind in it;
+    // a hit carries what its kind says of where it is.
+    let w = world(REG, |_| {}).await;
+    note(&w, "ana", "ferry", FERRY).await;
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "probe",
+            "note",
+            json!({"ref": "ferry-scrap", "body": "A ferry scrap.", "kind": "scrap"}),
+        )
+        .await
+        .unwrap();
+    let both = find_kind(&w, "ana", "ferry", "jots").await.unwrap();
+    let mut kinds: Vec<&str> = both["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["note", "scrap"]);
+    let one = find_kind(&w, "ana", "ferry", "scrap").await.unwrap();
+    assert_eq!(refs(&one), ["ferry-scrap"]);
+    // The note's kind says where a hit is; the scrap's says nothing.
+    let all = find(&w, "ana", "ferry").await;
+    for h in all["hits"].as_array().unwrap() {
+        match h["kind"].as_str().unwrap() {
+            "note" => assert_eq!(h["about"], json!({"note": "ferry"})),
+            _ => assert!(h["about"].is_null(), "{h}"),
+        }
+    }
+    // A name that is neither a kind nor a group is refused.
+    assert!(find_kind(&w, "ana", "ferry", "nope").await.is_err());
+}

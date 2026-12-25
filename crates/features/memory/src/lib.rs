@@ -410,6 +410,8 @@ file's name and entry count, to answer from.",
             id: KIND,
             ttl: None,
             read: None,
+            group: None,
+            about: None,
         }],
         folder: &[Place {
             at: store::ROOT,

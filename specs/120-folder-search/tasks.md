@@ -19,16 +19,16 @@ story's tests are written and seen failing before its code.
 
 ## Phase 1: Setup
 
-- [ ] T001 Start the tests' Postgres (`make test-db`) and build the workspace's tests on main to know the starting point
+- [x] T001 Start the tests' Postgres (`make test-db`) and build the workspace's tests on main to know the starting point
 
 ## Phase 2: Foundational (blocking)
 
 **Purpose**: the two optional parts of a kind every later label uses.
 
-- [ ] T002 Write failing core tests in `crates/sesh-gateway-core/src/index/tests.rs`: a search's `kind` naming a group reads every readable kind of that group and no other; a group is refused where no readable kind has it; a hit carries the `about` its kind gives from its ref, title and fields, and none where the kind gives none
-- [ ] T003 Add `group: Option<&'static str>` and `about: Option<fn(&str, &str, &Value) -> Value>` to `Kind` in `crates/sesh-gateway-core/src/index/mod.rs`, `about` to `Hit`, and the group reading to `Index::search`; give every existing `Kind` literal (memory, files, library, the probe and test kit) `group: None, about: None`
-- [ ] T004 Write a failing conformance check in `crates/sesh-gateway-core/src/testing/conformance.rs`: a group is lower-case letters and `-` and is no kind's id; then make it pass
-- [ ] T005 Return `about` with each result in `crates/features/library/src/lib.rs` `reply`, with a failing test first in `crates/features/library/src/tests.rs`
+- [x] T002 Write failing core tests in `crates/sesh-gateway-core/src/index/tests.rs`: a search's `kind` naming a group reads every readable kind of that group and no other; a group is refused where no readable kind has it; a hit carries the `about` its kind gives from its ref, title and fields, and none where the kind gives none
+- [x] T003 Add `group: Option<&'static str>` and `about: Option<fn(&str, &str, &Value) -> Value>` to `Kind` in `crates/sesh-gateway-core/src/index/mod.rs`, `about` to `Hit`, and the group reading to `Index::search`; give every existing `Kind` literal (memory, files, library, the probe and test kit) `group: None, about: None`
+- [x] T004 Write a failing conformance check in `crates/sesh-gateway-core/src/testing/conformance.rs`: a group is lower-case letters and `-` and is no kind's id; then make it pass
+- [x] T005 Return `about` with each result in `crates/features/library/src/lib.rs` `reply`, with a failing test first in `crates/features/library/src/tests.rs`
 
 **Checkpoint**: kinds can be grouped and say where a hit is.
 

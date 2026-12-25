@@ -107,6 +107,8 @@ static PAD: Feature = Feature {
             id: "pad",
             ttl: None,
             read: None,
+            group: None,
+            about: None,
         }],
         folder: &[Place {
             at: "pad/",

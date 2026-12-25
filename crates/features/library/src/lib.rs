@@ -124,6 +124,8 @@ questions, answers with numbers only and removes it again.",
             id: CHECK,
             ttl: Some(3600),
             read: None,
+            group: None,
+            about: None,
         }],
         searches: Searches::Every,
         ..Keeps::NONE
@@ -168,6 +170,9 @@ pub fn reply(found: &Found) -> Value {
             });
             if !h.title.as_data().is_empty() {
                 r["title"] = json!(h.title.as_data());
+            }
+            if let Some(about) = &h.about {
+                r["about"] = about.clone();
             }
             if let Some(read) = &h.read {
                 r["place"] = json!({"part": h.part, "from": h.from, "to": h.to});

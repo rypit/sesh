@@ -217,6 +217,36 @@ async fn a_reply_carries_the_place_only_where_there_is_more_to_read() {
     );
 }
 
+#[tokio::test]
+async fn a_reply_says_where_each_result_is_and_takes_a_group() {
+    // specs/120 FR-002, FR-003: a kind's `about` comes back with each
+    // result; a group's name reads every kind in it.
+    static WITH_PROBE: &[&Feature] = &[&PROBE, &LIBRARY];
+    let w = world(WITH_PROBE, |_| {}).await;
+    let op = w.operator("ana").await;
+    for (r, kind) in [("ferry", "note"), ("ferry-scrap", "scrap")] {
+        w.kernel
+            .act(
+                &op,
+                "probe",
+                "note",
+                json!({"ref": r, "body": "The ferry leaves at noon.", "kind": kind}),
+            )
+            .await
+            .unwrap();
+    }
+    let a1 = w.agent("a1", 1);
+    let v = search(&w, &a1, json!({"query": "ferry"})).await;
+    let r = v["results"].as_array().unwrap();
+    let note = r.iter().find(|h| h["kind"] == "note").unwrap();
+    assert_eq!(note["about"], json!({"note": "ferry"}));
+    let scrap = r.iter().find(|h| h["kind"] == "scrap").unwrap();
+    assert!(scrap.get("about").is_none(), "{scrap}");
+    let mut both = kinds(&search(&w, &a1, json!({"query": "ferry", "kind": "jots"})).await);
+    both.sort();
+    assert_eq!(both, ["note", "scrap"]);
+}
+
 #[test]
 fn the_set_is_forty_questions_each_with_its_one_passage() {
     // L-IDX-009 (the set itself)
