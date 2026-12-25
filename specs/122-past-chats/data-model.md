@@ -40,8 +40,9 @@ the post's words
   with the run's source words.
 - When: the day and time the message was first kept; the day is left
   out when it is the same as the message before.
-- Markers, each on a line of its own: `[card shown: <kind>]`, `[file
-  attached: <name>]`, `[cut: longer than sesh keeps]`.
+- Markers, each on a line of its own: `[card shown: <kind>]` (or
+  `[card shown]` where no kind can be read), `[file attached: <name>]`,
+  `[cut: longer than sesh keeps]`.
 - What a message says is data: a heading-like line inside a message is
   written with a leading space so it never reads as a message's
   heading when the part is read back.

@@ -38,7 +38,9 @@ pub struct SaidMessage {
   out. A text part is kept; every other part is left out, a removed
   file becoming `File { name }` where its name is known.
 - A card removed by the relay becomes `Card { kind }` on the message it
-  rode on, the kind being the card's declared id (never its address).
+  rode on, the kind being the card's declared id read from its address's
+  path (never the address itself); where no kind can be read, `Card {
+  kind: None }`, written `[card shown]`.
 - An answer to an ask's card is never there (the relay strips it).
 - Last, the reply: `Agent`, its text as the person saw it after the
   turn's link check, and a `Card { kind }` for each card delivered with
