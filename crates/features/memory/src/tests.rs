@@ -499,17 +499,42 @@ async fn a_yes_after_the_file_moved_on_writes_nothing_and_the_next_call_asks_aga
     )
     .await;
     assert_eq!(first["status"], "added");
-    // Asked from the file as it stands...
-    let r = remember(&w, &a1, json!({"fact": "Has a red boat", "lasting": true})).await;
+    // Two asks of the person's, answered one after the other: the second
+    // still goes in as it was shown, though the first moved the file on.
+    let boat = remember(&w, &a1, json!({"fact": "Has a red boat", "lasting": true})).await;
+    let ferry = remember(
+        &w,
+        &a1,
+        json!({"fact": "Takes the morning ferry", "lasting": true}),
+    )
+    .await;
+    assert_eq!(yes(&w, &boat).await.0, Answered::Ran("done"));
+    assert_eq!(yes(&w, &ferry).await.0, Answered::Ran("done"));
+    let both = file(&w, "ana", "memory/MEMORY.md").unwrap();
+    assert!(
+        both.contains("Has a red boat") && both.contains("Takes the morning ferry"),
+        "{both}"
+    );
+    // Asked to put a correction in the place of a line...
+    let r = remember(
+        &w,
+        &a1,
+        json!({"fact": "lives in lauvik.", "lasting": true}),
+    )
+    .await;
     assert_eq!(r["asked"], true);
-    // ...and the person edits it before they answer.
-    let now = file(&w, "ana", "memory/MEMORY.md").unwrap();
+    // ...and the person takes that line out before they answer.
     let version = version_of(&w, "ana", "MEMORY.md").await;
+    let without: String = both
+        .lines()
+        .filter(|l| !l.contains("Lives in Lauvik"))
+        .map(|l| format!("{l}\n"))
+        .collect();
     call(
         &w,
         &w.operator("ana").await,
         "edit",
-        json!({"file": "MEMORY.md", "version": version, "text": format!("# About Ana\n{now}")}),
+        json!({"file": "MEMORY.md", "version": version, "text": format!("# About Ana\n{without}")}),
     )
     .await
     .unwrap();
@@ -527,7 +552,7 @@ async fn a_yes_after_the_file_moved_on_writes_nothing_and_the_next_call_asks_aga
         &w,
         &a1,
         "remember",
-        json!({"fact": "Has a red boat", "lasting": true}),
+        json!({"fact": "lives in lauvik.", "lasting": true}),
     )
     .await
     .unwrap_err();
@@ -537,19 +562,27 @@ async fn a_yes_after_the_file_moved_on_writes_nothing_and_the_next_call_asks_aga
         "{}",
         e.message
     );
-    let r = remember(&w, &a1, json!({"fact": "Has a red boat", "lasting": true})).await;
+    let r = remember(
+        &w,
+        &a1,
+        json!({"fact": "lives in lauvik.", "lasting": true}),
+    )
+    .await;
     let id = r["ask"].as_str().unwrap().to_string();
     let html = w
         .draw(&w.card("ana", "core", "ask", Some(&id), Some(A1)).await)
         .await
         .unwrap();
-    assert!(html.contains("# About Ana"), "{html}");
+    assert!(
+        !html.contains("Lives in Lauvik"),
+        "the file as it stands: {html}"
+    );
     let (ran, _) = yes(&w, &r).await;
     assert_eq!(ran, Answered::Ran("done"));
     assert!(
         file(&w, "ana", "memory/MEMORY.md")
             .unwrap()
-            .ends_with("- Has a red boat (2027-01-15, chat)\n")
+            .ends_with("- lives in lauvik. (2027-01-15, chat)\n")
     );
 }
 

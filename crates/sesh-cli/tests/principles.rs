@@ -408,6 +408,15 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/folders/git.rs"],
         cli: &[],
     },
+    // specs/119 (research R9): a schedule's `when:` lines are systemd
+    // calendar lines, read by oncalendar through the schedule feature's
+    // one module.
+    Component {
+        name: "oncalendar",
+        markers: &["oncalendar::", "use oncalendar"],
+        gateway: &["features/schedule/when.rs"],
+        cli: &[],
+    },
 ];
 
 fn allowed(file: &str, modules: &[&str]) -> bool {

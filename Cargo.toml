@@ -29,6 +29,10 @@ all = { level = "warn", priority = -1 }
 # written by gix alone (core/folders/git.rs; research R2). No C library,
 # no git program.
 gix = { version = "0.91", default-features = false, features = ["sha1"] }
+# specs/119: a schedule's `when:` lines are systemd calendar lines, read
+# by oncalendar alone (features/schedule/when.rs; research R9). It
+# depends only on jiff, with the time zone given by the caller.
+oncalendar = { version = "0.2", default-features = false, features = ["jiff"] }
 # specs/028: the documents the gateway makes. flate2 and crc32fast were
 # already in the tree: the spreadsheet writer zips with them and the PDF
 # writer packs its font. pdf-writer writes a PDF's objects.

@@ -581,6 +581,11 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
         let near = close(cx, &l, &text).await?;
         let at_limit = cx.index.held(KIND).await?.len() as i64 >= l.max_entries;
         let folder = cx.folder()?;
+        // The file as the person was shown it, if it was there.
+        let shown = match seen.as_deref() {
+            Some(v) if v != NO_FILE_YET => folder.kept(v).await?,
+            _ => None,
+        };
         let stamp = folder.stamp();
         let (date, time) = today(cx);
         let reads = place.reads();
@@ -596,8 +601,17 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
                 let old = files.get(&path);
                 if let Some(seen) = &seen {
                     let now = old.map(|t| t.version.as_str()).unwrap_or(NO_FILE_YET);
+                    // The file moved on since the person was asked (an
+                    // edit, or another yes): theirs still stands if the
+                    // entry goes in as it was shown, in the place of the
+                    // same line or of none.
                     if now != seen {
-                        return Err(Refusal::Conflict(MOVED_ON));
+                        let at = |t: &str| placed(&path, kind, t, &text_in, &line, &near, alone).1;
+                        let then = at(shown.as_deref().unwrap_or(""));
+                        let is = at(old.map(|t| t.text.as_str()).unwrap_or(""));
+                        if then != is {
+                            return Err(Refusal::Conflict(MOVED_ON));
+                        }
                     }
                 }
                 let (new, replaced) = match (old, &place) {

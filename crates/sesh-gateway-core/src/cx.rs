@@ -441,6 +441,10 @@ pub struct RunOf {
     /// The work whose sitting it is, if it is one's: its feature's own id
     /// for it.
     work: Option<String>,
+    /// The id the source that started it gave it (a schedule's), if a
+    /// source did: told only to that source's feature
+    /// ([`Cx::own_source`]).
+    source: Option<String>,
 }
 
 impl RunOf {
@@ -610,6 +614,16 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The id this feature's own source gave the run this call is in (a
+    /// schedule's, for a run of that schedule): `None` in a chat, in no
+    /// run, and in a run another feature's source started.
+    pub fn own_source(&self) -> Option<&str> {
+        let run = self.run.as_ref()?;
+        (run.started_by.as_deref() == Some(self.feature.id))
+            .then_some(run.source.as_deref())
+            .flatten()
+    }
+
     /// The person's folder, for this feature's declared places
     /// (specs/119 contracts/folder.md): refused for a feature that
     /// declares none.
@@ -657,6 +671,7 @@ impl<'a> Cx<'a> {
             chat,
             under,
             work: work.map(|(_, id)| id),
+            source: (run.feature.is_some() && !run.source.is_empty()).then(|| run.source.clone()),
         });
         if self.agent.is_none() {
             self.agent = self.k.agent_of(self.owner, &run.agent.0);
