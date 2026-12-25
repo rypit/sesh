@@ -604,7 +604,7 @@ async fn every_label_of_a_folder_is_found_named_and_rebuilt_from_the_files() {
         .folder_command(&w.operator("ana").await, "reindex", &json!({}))
         .await
         .unwrap();
-    assert_eq!(r["places"], 3);
+    assert_eq!(r["rebuilt"], 3);
     for ((word, _), was) in cases.iter().zip(&before) {
         let v = search(&w, &a1, json!({ "query": word })).await;
         assert_eq!(&found(&v), was, "{word}");

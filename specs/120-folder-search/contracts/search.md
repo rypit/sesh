@@ -41,7 +41,7 @@ skill were written by an agent and approved by the person.
 
 The core's folder command: every place's feature brings its kinds in
 step with the files (`Place::changed` with every path of the place).
-Answers `{"places": n}`. `sesh memory reindex` is gone.
+Answers `{"rebuilt": n}`, the number of places rebuilt. `sesh memory reindex` is gone.
 
 ## Before a turn and `memory.recall`
 

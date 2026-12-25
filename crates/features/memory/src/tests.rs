@@ -1103,7 +1103,7 @@ async fn search_is_rebuilt_from_the_files_alone() {
         .folder_command(&op, "reindex", &json!({}))
         .await
         .unwrap();
-    assert_eq!(r["places"], 1);
+    assert_eq!(r["rebuilt"], 1);
     assert_eq!(indexed(&w, "ana").await, items);
     assert_eq!(
         (

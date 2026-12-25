@@ -359,15 +359,12 @@ impl Kernel {
                         }
                     })
                 });
-                let unit = if change == "reindex" {
-                    "places"
-                } else {
-                    "files"
-                };
+                let reindex = change == "reindex";
                 let done = self
                     .audit
                     .step(entry, step, |r| match r {
-                        Ok(n) => (Logged::Allowed, Some(format!("{n} {unit}"))),
+                        Ok(n) if reindex => (Logged::Allowed, Some(format!("{n} places rebuilt"))),
+                        Ok(n) => (Logged::Allowed, Some(format!("{n} files"))),
                         Err(_) => (Logged::Failed, None),
                     })
                     .await
@@ -375,7 +372,7 @@ impl Kernel {
                     .map_err(|l| super::kernel::refused_of(l.into()))?;
                 Ok(match change {
                     "remove" => json!({ "removed": done }),
-                    "reindex" => json!({ "places": done }),
+                    "reindex" => json!({ "rebuilt": done }),
                     _ => json!({ "taken_in": done }),
                 })
             }

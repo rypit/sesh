@@ -1370,7 +1370,7 @@ async fn reindex_tells_every_place_of_every_file_so_search_is_rebuilt() {
         .folder_command(&op, "reindex", &json!({}))
         .await
         .unwrap();
-    assert_eq!(r, json!({"places": 1}));
+    assert_eq!(r, json!({"rebuilt": 1}));
     assert_eq!(count("ana").await, before);
     assert_eq!(count("ben").await, 1, "ben's untouched");
     // Only the operator.
