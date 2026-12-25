@@ -580,22 +580,39 @@ impl Marks<'_> {
 
 /// A test stack's chat for the eval agent, started and its turn begun
 /// as the relay's is (specs/114): its run and what the agent's runtime
-/// would be sent, the gateway's lines first. A chat waits for the
-/// agent's background run to end (one a failing script started), as the
-/// relay's does.
+/// would be sent, the gateway's lines first. A chat is refused while the
+/// agent has a background run in progress. In the eval only the harness
+/// answers a background run, so one that holds the chat up (a due run
+/// the scheduler started after the last task's drain) would never end:
+/// the chat takes it and ends it with no reply, then starts.
 pub fn start_chat(http: &dyn Http, admin_token: &str, message: &str) -> Result<run_loop::Handed> {
+    let admin = |path: &str, body: &Value| {
+        http.post(
+            &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}{path}"),
+            Some(admin_token),
+            body,
+        )
+    };
     let mut tries = 0;
     let r = loop {
-        let r = http.post(
-            &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/chat"),
-            Some(admin_token),
+        let r = admin(
+            "/admin/test/chat",
             &json!({"agent": EVAL_AGENT, "message": message}),
         )?;
         tries += 1;
         if r.status != 409 || tries >= 60 {
             break r;
         }
-        std::thread::sleep(Duration::from_millis(500));
+        let taken = admin("/admin/test/run", &json!({"agent": EVAL_AGENT}))?;
+        match taken.body["run"].as_i64() {
+            Some(run) => {
+                admin(
+                    "/admin/test/run/end",
+                    &json!({"agent": EVAL_AGENT, "run": run, "reply": ""}),
+                )?;
+            }
+            None => std::thread::sleep(Duration::from_millis(500)),
+        }
     };
     if r.status != 200 {
         bail!(
@@ -2308,5 +2325,48 @@ mod tests {
         // The old answer (a run and a context, no messages) is no chat.
         let old = FakeHttp::new(|_, _, _| (200, json!({"run": 1, "context": "x"})));
         assert!(start_chat(&old, "admin", "hello").is_err());
+    }
+
+    #[test]
+    fn a_chat_refused_for_a_background_run_ends_that_run_and_starts() {
+        // A background run the scheduler started after the last drain:
+        // in the eval only the harness answers one, so the chat it holds
+        // up ends it rather than waiting it out.
+        use crate::host::fake::FakeHttp;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let ended = std::sync::Arc::new(AtomicBool::new(false));
+        let e = ended.clone();
+        let http = FakeHttp::new(move |_, url, body| {
+            let body = body.cloned().unwrap_or_default();
+            if url.ends_with("/admin/test/chat") {
+                return match e.load(Ordering::SeqCst) {
+                    false => (
+                        409,
+                        json!({"message": "the agent is busy with a background run"}),
+                    ),
+                    true => (
+                        200,
+                        json!({"run": 12, "tools": null, "messages": [
+                            {"role": "system", "content": "ID"},
+                            {"role": "user", "content": "hello"}]}),
+                    ),
+                };
+            }
+            if url.ends_with("/admin/test/run") {
+                assert_eq!(body, json!({"agent": EVAL_AGENT}));
+                return (
+                    200,
+                    json!({"run": 7, "tools": null, "messages": [
+                        {"role": "system", "content": "This is a scheduled run."}]}),
+                );
+            }
+            assert!(url.ends_with("/admin/test/run/end"), "{url}");
+            assert_eq!(body, json!({"agent": EVAL_AGENT, "run": 7, "reply": ""}));
+            e.store(true, Ordering::SeqCst);
+            (200, json!({"end": "finished"}))
+        });
+        let chat = start_chat(&http, "admin", "hello").unwrap();
+        assert_eq!(chat.run, 12);
+        assert!(ended.load(Ordering::SeqCst));
     }
 }
