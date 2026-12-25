@@ -234,6 +234,13 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             full,
             Own::Plain,
         ),
+        (CORE, super::folder::FOLDER) => shell(
+            Some(super::folder::ICON),
+            super::folder::LABEL,
+            "",
+            full,
+            Own::Plain,
+        ),
         (CORE, CONNECT) => shell(
             Some(super::connect::ICON),
             super::connect::LABEL,

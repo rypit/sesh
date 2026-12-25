@@ -9,7 +9,7 @@ use crate::declare::InStep;
 use crate::testing::ROLE;
 use crate::testing::probe::PROBE;
 use crate::testing::world::A1;
-use crate::testing::world::{START, World, world};
+use crate::testing::world::{Pressed, START, World, world};
 use axum::http::header;
 use serde_json::json;
 
@@ -489,6 +489,48 @@ async fn a_card_about_one_thing_is_bound_to_it() {
         .unwrap();
     let d = w.kernel.deliveries(&ana(), RunId(2)).await;
     assert_eq!(d[0].key, "other");
+}
+
+#[tokio::test]
+async fn a_rows_button_opens_the_card_about_that_row() {
+    // specs/119 (the person's page): a card's button opens another of
+    // its feature's cards about the row it is in, by the row's id, for
+    // the same person; an id that is no row's id opens nothing.
+    let w = world(REG, |_| {}).await;
+    let milk = add_item(&w, "ana", "Buy milk").await;
+    add_item(&w, "ana", "Call the dentist").await;
+    let bens = add_item(&w, "ben", "Ben's item").await;
+    let items = w.card("ana", "probe", "items", None, None).await;
+    let Pressed::Opened(one) = w
+        .press(&items, "one", json!({"id": milk.to_string()}))
+        .await
+        .unwrap()
+    else {
+        panic!("the row's card");
+    };
+    assert_eq!(
+        (one.feature.as_str(), one.card.as_str()),
+        ("probe", "other")
+    );
+    let html = w.draw(&one).await.unwrap();
+    assert!(
+        html.contains("Buy milk") && !html.contains("dentist"),
+        "{html}"
+    );
+    // No id, or one that could not be a row's: nothing opens.
+    for sent in [json!({}), json!({"id": "1 OR 1=1"}), json!({"id": "../x"})] {
+        let e = w.press(&items, "one", sent).await.unwrap_err();
+        assert_eq!(e.status, 400);
+    }
+    // Another person's row is about nothing of ana's.
+    let Pressed::Opened(theirs) = w
+        .press(&items, "one", json!({"id": bens.to_string()}))
+        .await
+        .unwrap()
+    else {
+        panic!("a card");
+    };
+    assert_eq!(w.draw(&theirs).await.unwrap_err().status, 404);
 }
 
 /// Agent a1 asks to send `text`; the ask's card's address.

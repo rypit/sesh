@@ -217,6 +217,7 @@ impl Kernel {
             created_at: now,
             expires_at: now + self.settings.list_ttl_secs,
             args: list_args(open.len()),
+            seen: None,
         });
         let waiting = runs::Entry {
             run: run.id,

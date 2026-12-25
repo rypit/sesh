@@ -20,18 +20,16 @@ use sesh_gateway_core::policy;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Events {
-    /// From when: a local date and time, 2026-04-30T10:00 (now if left out).
+    /// From when (now if left out).
     #[schemars(length(min = 1, max = 40))]
     pub from: Option<String>,
     /// Until when (a week after `from` if left out).
     #[schemars(length(min = 1, max = 40))]
     pub to: Option<String>,
-    /// The time zone the times are in, an IANA name (Europe/Zurich): only
-    /// when the person named one.
+    /// The time zone the times are in: only when the person named one.
     #[schemars(length(min = 1, max = 64))]
     pub zone: Option<String>,
-    /// The calendar's id, as google_calendar.calendars gives it (the
-    /// person's main calendar if left out).
+    /// The calendar's id (the person's main calendar if left out).
     #[schemars(length(min = 1, max = 254))]
     pub calendar: Option<String>,
     /// Only events with all of these words.
@@ -46,7 +44,7 @@ pub struct Events {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ById {
-    /// The event's id, as google_calendar.events gave it.
+    /// The event's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// Its calendar's id (the person's main calendar if left out).
@@ -96,7 +94,7 @@ pub struct Add {
     /// When it starts: a local date and time, 2026-04-30T10:00.
     #[schemars(length(min = 1, max = 40))]
     pub start: String,
-    /// When it ends. For whole days, midnight after the last day.
+    /// When it ends.
     #[schemars(length(min = 1, max = 40))]
     pub end: String,
     /// The time zone the times are in, an IANA name: only when the
@@ -127,7 +125,7 @@ pub struct Add {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
-    /// The event's id, as google_calendar.events gave it.
+    /// The event's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// Its calendar's id (the person's main calendar if left out).
@@ -173,7 +171,7 @@ pub enum Answer {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Respond {
-    /// The event's id, as google_calendar.events gave it.
+    /// The event's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// Its calendar's id (the person's main calendar if left out).

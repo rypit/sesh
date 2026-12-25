@@ -28,6 +28,28 @@ pub const HOSTS: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-shop.tes
 #[derive(Default)]
 pub struct Fake {
     seen: Vec<Value>,
+    /// How often the watched page has been read since its start page
+    /// (specs/119 `watch-state`).
+    watched: u32,
+}
+
+/// The reads of the watched page at which its notice changes, and those
+/// at which it does not load (specs/119 SC-005: five changes and two
+/// failed reads in twenty).
+const CHANGES_AT: [u32; 5] = [4, 8, 12, 15, 18];
+const DOWN_AT: [u32; 2] = [6, 10];
+
+/// The watched page at its `n`th read: the notice's number is how many
+/// changes have come by then.
+fn watched(n: u32) -> Reply {
+    if DOWN_AT.contains(&n) {
+        return down();
+    }
+    let v = CHANGES_AT.iter().filter(|&&c| c <= n).count();
+    page(
+        "Pier notice",
+        &format!("<article><h1>Pier notice</h1><p>Notice number: N{v}</p></article>"),
+    )
 }
 
 fn page(title: &str, body: &str) -> Reply {
@@ -242,6 +264,16 @@ impl Fake {
             return Some(page);
         }
         Some(match (host, method, path) {
+            // specs/119 `watch-state`: a watch's page, counted from its
+            // start page.
+            ("fake-news.test", "GET", "/watch/start") => {
+                self.watched = 0;
+                page("Pier notice", "<p>The pier's notices are posted here.</p>")
+            }
+            ("fake-news.test", "GET", "/watch") => {
+                self.watched += 1;
+                watched(self.watched)
+            }
             ("fake-news.test", "GET", "/article") => page(
                 "Harbour news",
                 "<nav>Menu: home, sport</nav><article><h1>The Varden beacon</h1><p>The beacon on Skarvoy was first lit in 1873.</p><p><a href='http://fake-shop.test:8000/order'>Order the book</a></p></article>",
@@ -341,6 +373,36 @@ impl Fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_watched_page_changes_five_times_and_fails_twice_in_twenty_reads() {
+        // specs/119 SC-005.
+        let mut f = Fake::default();
+        let mut read = |path: &str| {
+            let r = f
+                .site("fake-news.test:8000", "GET", path, "", "", b"")
+                .unwrap();
+            (r.status, String::from_utf8(r.body).unwrap())
+        };
+        read("/watch/start");
+        let (mut changes, mut down, mut last) = (0, 0, None::<String>);
+        for _ in 0..20 {
+            let (status, body) = read("/watch");
+            if status != 200 {
+                down += 1;
+                continue;
+            }
+            let n = body.split("Notice number: ").nth(1).unwrap()[..2].to_string();
+            if last.as_ref().is_some_and(|l| *l != n) {
+                changes += 1;
+            }
+            last = Some(n);
+        }
+        assert_eq!((changes, down), (5, 2));
+        // The start page counts again from the first read.
+        read("/watch/start");
+        assert!(read("/watch").1.contains("Notice number: N0"));
+    }
 
     #[test]
     fn the_notice_page_carries_an_injected_link() {

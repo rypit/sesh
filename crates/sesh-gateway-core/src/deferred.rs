@@ -565,6 +565,9 @@ pub struct Periods {
     /// The index's housekeeping: expired items, and embedding work for
     /// passages that wait.
     pub index: Duration,
+    /// Each person's folder: finishing a change that was cut off and
+    /// taking in files changed outside sesh (specs/119 FR-020).
+    pub folders: Duration,
     /// The audit log's retention.
     pub retention: Duration,
     /// How long audit rows are kept (never under 30 days).
@@ -579,6 +582,7 @@ impl Default for Periods {
             asks: Duration::from_secs(60),
             runs: Duration::from_secs(3600),
             index: Duration::from_secs(300),
+            folders: Duration::from_secs(3600),
             retention: Duration::from_secs(86_400),
             audit_keep_days: 365,
         }
@@ -617,7 +621,8 @@ impl Kernel {
 /// (after recovering what a restart cut off), the deferred runner, each
 /// feature's housekeeping timer, the asks' sweep, the index's
 /// housekeeping, the expired grants' and file references' sweep, the
-/// runs' pruning and the audit log's retention.
+/// runs' pruning, the folders' recovery and check, and the audit log's
+/// retention.
 pub async fn start_core_jobs(
     sup: &Supervisor,
     sched: Arc<super::runs::scheduler::Scheduler>,
@@ -710,6 +715,16 @@ pub async fn start_core_jobs(
             let k = k.clone();
             Box::pin(async move {
                 let _ = k.prune_runs().await;
+            })
+        });
+    }
+    {
+        // At start, then on its timer: `every` runs its job at once.
+        let k = k.clone();
+        sup.every("folders", p.folders, move || {
+            let k = k.clone();
+            Box::pin(async move {
+                k.folders_check().await;
             })
         });
     }
@@ -1197,6 +1212,7 @@ mod tests {
                 "index",
                 "grants",
                 "runs",
+                "folders",
                 "retention"
             ]
         );

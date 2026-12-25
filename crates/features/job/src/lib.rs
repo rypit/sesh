@@ -15,11 +15,15 @@
 //! - A job grants nothing: every change in one of its runs passes the
 //!   gate as it would in a chat, and is made only by the `do` step that
 //!   names its tool.
-//! - A job that ended with every step proven can be saved as a recipe,
-//!   by the person alone, under a name they type. A recipe is text an
-//!   agent wrote: a starting plan, checked as any plan is each time it
-//!   is used. An agent runs one by its name (`job.run`), which asks as
-//!   `job.start` does; a schedule runs one through `core/takes.rs`.
+//! - A job that ended with every step proven can be saved as a skill,
+//!   by the person alone, under a name they type: a file of theirs,
+//!   `skills/<slug>.md` (specs/119). A skill is text an agent or the
+//!   person wrote: a starting plan, read strictly and checked as any plan
+//!   is each time it is used. An agent runs one by its name (`job.run`),
+//!   which asks as `job.start` does, reads one (`job.skill`) and, in a
+//!   chat and on the person's yes to the lines that differ, says its plan
+//!   again (`job.change`). A schedule runs one through `core/takes.rs`,
+//!   only at the version the person last made or approved.
 //! - No tool reads a job. The card is where the person looks; the
 //!   operator reads its page (`sesh job page <owner> --id <id>`).
 //! - A request, a title, a note and a result an agent wrote reach the
@@ -36,6 +40,7 @@ mod plan;
 mod proof;
 #[cfg(any(test, feature = "testing"))]
 mod seed;
+mod skill;
 mod source;
 mod store;
 #[cfg(test)]
@@ -46,8 +51,8 @@ use sesh_gateway_core::cards::Opens;
 use sesh_gateway_core::cx::Cx;
 use sesh_gateway_core::declare::{
     Action, AfterTurnFn, Ask, Background, Button, CardDecl, Change, Does, Feature, Hooks, Icon,
-    InStep, Keeps, KeyField, Lifetime, Offers, Prompt, Rights, Runs, Sample, SampleAbout, Schema,
-    SchemaStep, Script, Setting, Shows, Sittings, Surfaces, Takes, ToolIn, Words,
+    InStep, Keeps, KeyField, Lifetime, Offers, Place, Prompt, Rights, Runs, Sample, SampleAbout,
+    Schema, SchemaStep, Script, Setting, Shows, Sittings, Surfaces, Takes, ToolIn, Words,
 };
 
 /// The card: one job's steps, each with its mark.
@@ -56,8 +61,8 @@ pub const TRACK: &str = "track";
 /// The card of a run that used up its calls, with Continue on it.
 pub const REST: &str = "continue";
 
-/// The card: the person's recipes.
-pub const RECIPES: &str = "recipes";
+/// The card: the person's skills, and one skill's page.
+pub const SKILLS: &str = "skills";
 
 /// A change of the person's or the operator's: never asks, no rule.
 const fn theirs(done: &'static str) -> Does {
@@ -168,25 +173,26 @@ Final Review",
             Action {
                 id: "run",
                 about: Words::new(
-                    "Start one of your owner's recipes (saved plans), only when they ask for it by \
-name. An unknown name returns the names there are.",
+                    "Start your owner's skill (a saved plan) by name, only when they ask. An unknown \
+name returns the names there are.",
                 ),
                 does: Does::Change(Change {
                     scope: &[],
-                    // A recipe's name is put to the person with its plan,
-                    // every time, and no standing rule is offered; a name
-                    // that is no recipe's starts nothing and asks nobody.
+                    // A skill's name is put to the person with its plan as
+                    // its file has it, every time, and no standing rule is
+                    // offered; a name whose file is none or no plan starts
+                    // nothing and asks nobody.
                     ask: Ask::Reading(
                         Prompt {
                             question: Words::new("Start this job?"),
                             note: Some(Words::new(
-                                "Your agent does each step of the recipe in turn, even while you're away, and asks what it would in a chat.",
+                                "Your agent does each step of the skill in turn, even while you're away, and asks what it would in a chat.",
                             )),
                             yes: Words::new("Start"),
                             no: Words::new("Not now"),
                             fields: &[KeyField {
                                 arg: "name",
-                                label: Words::new("Recipe"),
+                                label: Words::new("Skill"),
                                 kind: Shows::Line,
                             }],
                             choices: &[],
@@ -232,9 +238,85 @@ Final Review",
                 run: sesh_gateway_core::typed!(actions::run),
             },
             Action {
+                id: "skill",
+                about: Words::new("Read your owner's skill by name: its request and steps."),
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
+                },
+                run: sesh_gateway_core::typed!(actions::read_skill),
+            },
+            Action {
+                id: "change",
+                about: Words::new(
+                    "Change a skill your owner asks you to, saying its steps again whole; they see the \
+difference and are asked.",
+                ),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Reading(
+                        Prompt {
+                            question: Words::new("Change this skill?"),
+                            note: None,
+                            yes: Words::new("Change it"),
+                            no: Words::new("Keep it as it is"),
+                            fields: &[KeyField {
+                                arg: "name",
+                                label: Words::new("Skill"),
+                                kind: Shows::Internal,
+                            }],
+                            choices: &[],
+                            about: Some(sesh_gateway_core::about!(actions::about_change)),
+                            samples: &[Sample {
+                                name: "hike",
+                                args: || {
+                                    json!({"name": "Saturday hike", "steps": [
+                                        {"kind": "find", "title": "Check the weather", "about": "Saturday's forecast for the hills"},
+                                        {"kind": "ask", "title": "Choose the trail", "about": "You pick between the two", "question": "Which trail: the ridge, the lake or the coast?"}
+                                    ]})
+                                },
+                                about: &[
+                                    SampleAbout {
+                                        label: Words::new("Skill"),
+                                        value: "Saturday hike",
+                                        kind: Shows::Name,
+                                    },
+                                    SampleAbout {
+                                        label: Words::new("Takes out"),
+                                        value: "   question: Which trail: the ridge or the lake?",
+                                        kind: Shows::Quote,
+                                    },
+                                    SampleAbout {
+                                        label: Words::new("Puts in"),
+                                        value: "   question: Which trail: the ridge, the lake or the coast?",
+                                        kind: Shows::Quote,
+                                    },
+                                ],
+                                here: false,
+                                files: &[],
+                            }],
+                        },
+                        sesh_gateway_core::asks!(actions::asks_change),
+                    ),
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("changed"),
+                    check: None,
+                    counts: true,
+                    in_step: InStep::Bound,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::ChatRun),
+                    command: None,
+                },
+                run: sesh_gateway_core::typed!(actions::change),
+            },
+            Action {
                 id: "save",
                 about: Words::new(
-                    "Saves the plan of a job that ended with every step proven as a recipe, under \
+                    "Saves the plan of a job that ended with every step proven as a skill, under \
 the person's name for it.",
                 ),
                 does: theirs("saved"),
@@ -242,9 +324,37 @@ the person's name for it.",
                 run: sesh_gateway_core::typed!(actions::save),
             },
             Action {
+                id: "skill_edit",
+                about: Words::new(
+                    "The person's own text of a skill, over the version they were shown; a name \
+with no file makes the skill.",
+                ),
+                does: theirs("saved"),
+                surfaces: Surfaces::COMMAND,
+                run: sesh_gateway_core::typed!(actions::skill_edit),
+            },
+            Action {
+                id: "put_back",
+                about: Words::new(
+                    "Puts a skill back as one of its versions had it: the approved one if none is named.",
+                ),
+                does: theirs("put back"),
+                surfaces: Surfaces::CARD,
+                run: sesh_gateway_core::typed!(actions::put_back),
+            },
+            Action {
+                id: "approve",
+                about: Words::new(
+                    "Approves a skill's file as it stands, changed on disk: a schedule runs that one.",
+                ),
+                does: theirs("approved"),
+                surfaces: Surfaces::CARD,
+                run: sesh_gateway_core::typed!(actions::approve),
+            },
+            Action {
                 id: "remove",
                 about: Words::new(
-                    "Removes a recipe. A job it started keeps running; a schedule that runs it is \
+                    "Removes a skill. A job it started keeps running; a schedule that runs it is \
 paused when it next fires.",
                 ),
                 does: theirs("removed"),
@@ -252,13 +362,13 @@ paused when it next fires.",
                 run: sesh_gateway_core::typed!(actions::remove),
             },
             Action {
-                id: "recipes",
+                id: "skills",
                 about: Words::new(
-                    "The person's recipes: id, name, what each is for, its steps and how it has done.",
+                    "The person's skills: id, name, what each is for, its steps and how it has done.",
                 ),
                 does: Does::Read,
                 surfaces: Surfaces::COMMAND,
-                run: sesh_gateway_core::typed!(actions::recipes),
+                run: sesh_gateway_core::typed!(actions::skills),
             },
             Action {
                 id: "stop",
@@ -356,8 +466,9 @@ also the finished and stopped ones.",
                     },
                 ],
                 opens: &[Opens {
-                    verb: "recipes",
-                    card: RECIPES,
+                    verb: "skills",
+                    card: SKILLS,
+                    about: false,
                 }],
                 fixtures: cards::track_fixtures,
                 forecast: false,
@@ -365,18 +476,46 @@ also the finished and stopped ones.",
                 outs: &[],
             },
             CardDecl {
-                id: RECIPES,
+                id: SKILLS,
                 icon: Icon::CheckCircle,
-                label: cards::RECIPES_LABEL,
+                label: cards::SKILLS_LABEL,
                 lifetime: Lifetime(30 * 86_400),
-                draw: cards::draw_recipes,
-                buttons: &[Button {
-                    verb: "remove",
-                    action: "remove",
-                    confirm: true,
-                }],
-                opens: &[],
-                fixtures: cards::recipes_fixtures,
+                draw: cards::draw_skills,
+                buttons: &[
+                    Button {
+                        verb: "edit",
+                        action: "skill_edit",
+                        confirm: false,
+                    },
+                    Button {
+                        verb: "put_back",
+                        action: "put_back",
+                        confirm: false,
+                    },
+                    Button {
+                        verb: "approve",
+                        action: "approve",
+                        confirm: false,
+                    },
+                    Button {
+                        verb: "remove",
+                        action: "remove",
+                        confirm: true,
+                    },
+                ],
+                opens: &[
+                    Opens {
+                        verb: "open",
+                        card: SKILLS,
+                        about: true,
+                    },
+                    Opens {
+                        verb: "skills",
+                        card: SKILLS,
+                        about: false,
+                    },
+                ],
+                fixtures: cards::skills_fixtures,
                 forecast: false,
                 map: false,
                 outs: &[],
@@ -476,8 +615,8 @@ also the finished and stopped ones.",
                 max: 10.0,
             },
             Setting {
-                key: "recipes",
-                about: Words::new("The most recipes one person may keep."),
+                key: "skills",
+                about: Words::new("The most skills one person may keep."),
                 default: 30.0,
                 min: 1.0,
                 max: 200.0,
@@ -500,20 +639,26 @@ also the finished and stopped ones.",
                 n: 1,
                 sql: include_str!("schema.sql"),
             }],
-            owner_tables: &["job_recipes", "jobs", "job_steps", "job_runs", "job_rests"],
+            owner_tables: &[
+                "job_skill_counts",
+                "jobs",
+                "job_steps",
+                "job_runs",
+                "job_rests",
+            ],
             grants: &[
                 // What the person started never changes: its agent, request
                 // and chat, and a step's plan.
                 Rights {
                     on: "TABLE jobs",
                     rights: "SELECT, INSERT, DELETE, UPDATE (state, step, sittings, taken_run, \
-recipe, ended_why, moved_at, ended_at)",
+skill, ended_why, moved_at, ended_at)",
                 },
-                // A recipe's name, request and plan never change: only how
-                // it has done.
+                // A skill's plan is its file: here only the version the
+                // person stands behind and how it has done.
                 Rights {
-                    on: "TABLE job_recipes",
-                    rights: "SELECT, INSERT, DELETE, UPDATE (used, proven, fails)",
+                    on: "TABLE job_skill_counts",
+                    rights: "SELECT, INSERT, DELETE, UPDATE (approved, used, proven, fails, made_at)",
                 },
                 Rights {
                     on: "TABLE job_steps",
@@ -530,6 +675,13 @@ wait_run, wake_at, began_at)",
                 },
             ],
         },
+        folder: &[Place {
+            at: skill::TOP,
+            label: Words::new("Skills"),
+            edit: Some("skill_edit"),
+            card: Some(SKILLS),
+            changed: Some(actions::changed),
+        }],
         ..Keeps::NONE
     },
     background: Background {
@@ -577,7 +729,7 @@ pub struct Limits {
     pub wait_days: i64,
     pub look_minutes: i64,
     pub unfinished: i64,
-    pub recipes: i64,
+    pub skills: i64,
     pub keep_days: i64,
 }
 
@@ -593,7 +745,7 @@ pub fn limits(cx: &Cx<'_>) -> Limits {
         wait_days: s.get("wait_days") as i64,
         look_minutes: s.get("look_minutes") as i64,
         unfinished: s.get("unfinished") as i64,
-        recipes: s.get("recipes") as i64,
+        skills: s.get("skills") as i64,
         keep_days: s.get("keep_days") as i64,
     }
 }

@@ -88,8 +88,7 @@ pub struct Part {
 pub struct SheetIn {
     #[schemars(length(max = 100))]
     pub title: Option<String>,
-    /// Its rows; a cell is text, a number or true/false. Text is never a
-    /// formula.
+    /// Its rows; a cell is text, a number or true/false.
     #[schemars(length(max = 20000), inner(length(max = 200)))]
     pub rows: Vec<Vec<Cell>>,
 }

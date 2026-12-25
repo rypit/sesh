@@ -3,26 +3,35 @@
 //! - `propose` is the agent's, and only ever runs as the stored call of
 //!   the person's yes, with where results go as the person chose it
 //!   (`cx.chosen`): never from the arguments. It is checked before
-//!   anyone is asked, and again when it runs.
+//!   anyone is asked, and again when it runs. The yes writes the
+//!   schedule's file and keeps its version as the one approved.
+//! - `change` is the agent's in a chat: it always asks, showing the lines
+//!   that differ, and writes only if the file is still as the person saw
+//!   it (specs/119 FR-027).
 //! - `cancel` is also the agent's, when the person asks it to: it always
 //!   asks them, naming the schedule from its stored row (`about_cancel`),
 //!   and offers no standing rule. On the card and by the operator it
 //!   cancels at once (a gate applies only to an agent's change, d5).
-//! - `pause`, `resume`, `extend`, `run`, `ring` and `hush`, and the
-//!   person's notification settings, are the person's (on the card) and
-//!   the operator's (commands): no tool.
-//! - `nothing` is a scheduled run's "nothing worth telling this time".
+//! - `done` is a scheduled run's own word on how it went, and its state
+//!   for next time: the only write a scheduled run makes to `schedules/`.
+//! - `edit`, `approve`, `put_back`, `retime`, `forget`, `remove`, `pause`,
+//!   `resume`, `extend`, `run`, `ring` and `hush`, and the person's
+//!   notification settings, are the person's (on the card) and the
+//!   operator's (commands): no tool.
 
-use super::store::{self, Move, New, Schedule};
-use super::trigger::{self, Asked, Day, Trigger};
+use super::file::{self, Brief, Def, What};
+use super::store::{self, Move, New, Ran, RunEnd, Schedule};
+use super::when::Whens;
 use super::{LIST, Limits, limits};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sesh_gateway_core::cards::folder::differ;
 use sesh_gateway_core::cards::model::words::{Slot, Time, TimeStyle};
 use sesh_gateway_core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
-use sesh_gateway_core::declare::{Described, Words};
+use sesh_gateway_core::declare::{Described, Shows, Words};
+use sesh_gateway_core::folders::{Edit, Kind, Write, paths};
 use sesh_gateway_core::input::NoArgs;
 use sesh_gateway_core::notify::NotifySettings;
 use sesh_gateway_core::runs::Tell;
@@ -35,35 +44,64 @@ pub const WHERE: &str = "where";
 /// quiet hours (`Prompt::choices`): unticked unless they tick it.
 pub const RINGS: &str = "rings";
 
+/// The files of a schedule's directory, by the name a card's row uses.
+pub const FILES: [&str; 3] = ["schedule", "state", "log"];
+
 // -- Arguments ----------------------------------------------------------------
 
-/// `propose`'s arguments: a name, what it does (the request, or one of
-/// the owner's recipes by name) and one of two triggers
-/// (`every_minutes`; `at` with `days`).
+/// `propose`'s arguments: a name, what to do each time (the brief, or one
+/// of the owner's skills by name) and when.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Propose {
     #[schemars(length(min = 1, max = 60))]
     pub title: String,
-    /// What you will be asked each time, written to make sense with nobody
-    /// present.
+    /// What to do each time, for a run with nobody present.
     #[schemars(length(min = 1, max = 2000))]
-    pub request: Option<String>,
-    /// In place of `request`: one of your owner's recipes, by name, to start each time.
+    pub each_time: Option<String>,
+    /// Or one of your owner's skills, by name.
     #[schemars(length(min = 1, max = 60))]
-    pub recipe: Option<String>,
-    /// Run every this many minutes.
-    #[schemars(range(min = 1, max = 10080))]
-    pub every_minutes: Option<u32>,
-    /// Run at this local time of day, like 07:00.
-    #[schemars(length(min = 1, max = 40))]
-    pub at: Option<String>,
-    /// With `at`: the days it runs on (every day if left out).
-    #[schemars(length(max = 7))]
-    pub days: Option<Vec<Day>>,
-    /// The last day it runs, like 2026-12-31.
+    pub skill: Option<String>,
+    /// What to keep for next time.
+    #[schemars(length(min = 1, max = 1000))]
+    pub keep: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub changed: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub not_a_finding: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub finished: Option<String>,
+    /// Calendar lines, like Mon..Fri 07:00, *-*-* 08,12,16,20:00 or
+    /// 2026-12-31 09:00; times one line cannot hold take a line each.
+    #[schemars(length(max = 6), inner(length(min = 1, max = 120)))]
+    pub when: Vec<String>,
+    /// Its last day, like 2026-12-31.
     #[schemars(length(min = 1, max = 40))]
     pub ends: Option<String>,
+}
+
+/// `change`'s arguments: a schedule and what to change.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    #[schemars(length(min = 1, max = 64))]
+    pub id: String,
+    #[schemars(length(min = 1, max = 60))]
+    pub title: Option<String>,
+    #[schemars(length(min = 1, max = 2000))]
+    pub each_time: Option<String>,
+    #[schemars(length(min = 1, max = 60))]
+    pub skill: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub keep: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub changed: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub not_a_finding: Option<String>,
+    #[schemars(length(min = 1, max = 1000))]
+    pub finished: Option<String>,
+    #[schemars(length(max = 6), inner(length(min = 1, max = 120)))]
+    pub when: Option<Vec<String>>,
 }
 
 /// One schedule, by its id.
@@ -74,14 +112,106 @@ pub struct ById {
     pub id: String,
 }
 
+/// A file of a schedule's, by its card's id: `<id>.<file>:<version>`, or
+/// the schedule's id with `file` and `version`.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileAt {
+    #[schemars(length(min = 1, max = 200))]
+    pub id: String,
+    #[serde(default)]
+    #[schemars(length(max = 20))]
+    pub file: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = 40))]
+    pub version: Option<String>,
+}
+
+/// The person's Save of a file's text.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditFile {
+    #[schemars(length(min = 1, max = 200))]
+    pub id: String,
+    #[serde(default)]
+    #[schemars(length(max = 20))]
+    pub file: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = 40))]
+    pub version: Option<String>,
+    #[schemars(length(max = 12000))]
+    pub text: String,
+}
+
+/// The person's new times for a schedule: one calendar line a line.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Retime {
+    #[schemars(length(min = 1, max = 64))]
+    pub id: String,
+    #[schemars(length(min = 1, max = 800))]
+    pub when: String,
+}
+
+/// A line of a schedule's state or log the person forgets: by the card's
+/// id, `<id>.<file>:<line's mark>`, or the schedule's id with `file` and
+/// `ref`.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Forget {
+    #[schemars(length(min = 1, max = 200))]
+    pub id: String,
+    #[serde(default)]
+    #[schemars(length(max = 20))]
+    pub file: Option<String>,
+    #[serde(default, rename = "ref")]
+    #[schemars(length(max = 40))]
+    pub mark: Option<String>,
+}
+
+// How a scheduled run went: nothing changed (nothing is posted), changed
+// (the reply is posted), cannot_check (not a finding), or finished (the
+// reply is posted and the person is offered to end it).
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Went {
+    Nothing,
+    Changed,
+    CannotCheck,
+    Finished,
+}
+
+impl Went {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Went::Nothing => "nothing",
+            Went::Changed => "changed",
+            Went::CannotCheck => "cannot_check",
+            Went::Finished => "finished",
+        }
+    }
+}
+
+/// `done`'s arguments.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Done {
+    /// cannot_check when a page would not load.
+    pub outcome: Went,
+    /// What to keep for the next run.
+    #[schemars(length(max = 8000))]
+    pub state: Option<String>,
+    /// One line for its log.
+    #[schemars(length(max = 200))]
+    pub note: Option<String>,
+}
+
 /// `list`'s arguments.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct List {
-    /// Also the cancelled and ended ones.
     #[serde(default)]
     pub all: bool,
-    /// Also what each one asks.
     #[serde(default)]
     pub full: bool,
 }
@@ -116,20 +246,44 @@ const UNLINKED: Words = Words::new(
 the operator links them with sesh user link. Nothing was proposed.",
 );
 const ONE_WHAT: Words = Words::new(
-    "A schedule needs a title and either a request or a recipe, not both; nothing was proposed.",
+    "A schedule needs a title and either each_time or a skill, not both; nothing was proposed.",
 );
-const NO_RECIPE: Words =
-    Words::new("Your owner has no recipe with that name; nothing was proposed.");
+const SKILL_PARTS: Words = Words::new(
+    "A schedule that begins a skill takes no keep, changed, not_a_finding or finished; nothing was proposed.",
+);
+const NO_SKILL: Words = Words::new("Your owner has no skill with that name; nothing was proposed.");
 const NOT_LIVE: Words = Words::new("That schedule has ended; nothing was changed.");
+const NOT_ENDED: Words = Words::new("That schedule hasn't ended; nothing was removed.");
 const NOT_PAUSED: Words = Words::new("That schedule isn't paused; nothing was changed.");
 const NOT_ACTIVE: Words = Words::new("That schedule isn't running; nothing was changed.");
 const AT_LIMIT: Words =
     Words::new("That schedule already ends as late as it may; nothing was changed.");
+const NOTHING_TO_CHANGE: Words = Words::new("Name something to change; nothing was changed.");
+const MOVED_ON: Words = Words::new(
+    "The schedule's file changed after the person was asked, so nothing was changed. Make the call again to ask them from the file as it stands.",
+);
+const STALE: Words = Words::new(
+    "The file changed since it was shown; nothing was saved. Open it again to see it as it stands.",
+);
+const NOT_RUN: Words = Words::new(
+    "Only a run of a schedule says how it went; nothing was noted. In a chat, just reply.",
+);
+const NO_FILE: Words = Words::new("That schedule has no such file; nothing was changed.");
+const GONE_FILE: Words = Words::new(
+    "That schedule's file isn't there; put it back from the card first. Nothing was changed.",
+);
 
 fn full(n: i64) -> Refusal {
     Refusal::Conflict(Words::fill(
         "Your owner has {} schedules already, the most they may; nothing was proposed.",
         vec![Slot::Num(n)],
+    ))
+}
+
+fn state_long(n: usize) -> Refusal {
+    Refusal::Invalid(Words::fill(
+        "state is longer than {} characters, the most it may be; the old state stands.",
+        vec![Slot::Num(n as i64)],
     ))
 }
 
@@ -144,42 +298,102 @@ pub fn local(cx: &Cx<'_>, t: i64) -> String {
         .unwrap_or_default()
 }
 
+/// A time, short: `Wed 23 Dec 05:30`, in `tz`.
+pub fn short(t: i64, tz: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::from_second(t)
+        .map(|ts| {
+            ts.to_zoned_datetime(tz.clone())
+                .strftime("%a %-d %b %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// The household's time zone, by its name.
+fn zone_name(cx: &Cx<'_>) -> String {
+    cx.time_zone().iana_name().unwrap_or("UTC").to_string()
+}
+
+/// A schedule's times in words and its next three, in the person's
+/// time zone: the gateway's words and the lines' own parts.
+pub fn runs_words(whens: &Whens, zone: &jiff::tz::TimeZone, cx: &Cx<'_>) -> String {
+    let next: Vec<String> = whens
+        .upcoming(cx.now, zone, 3)
+        .into_iter()
+        .map(|t| short(t, &cx.time_zone()))
+        .collect();
+    match next.is_empty() {
+        true => whens.words(),
+        false => format!("{} · next {}", whens.words(), next.join(", ")),
+    }
+}
+
 // -- Propose --------------------------------------------------------------------
+
+fn brief_of(
+    each_time: &str,
+    keep: &Option<String>,
+    changed: &Option<String>,
+    not_a_finding: &Option<String>,
+    finished: &Option<String>,
+) -> Brief {
+    Brief {
+        each_time: each_time.to_string(),
+        keep: keep.clone(),
+        changed: changed.clone(),
+        not_a_finding: not_a_finding.clone(),
+        finished: finished.clone(),
+    }
+}
 
 /// A proposal as the gateway reads it.
 pub struct Read {
-    pub name: String,
-    /// Empty with a recipe.
-    pub request: String,
-    pub recipe: Option<String>,
-    pub trigger: Trigger,
+    pub def: Def,
     pub ends_at: i64,
+}
+
+/// Checks a schedule's times: some time to come, none too close.
+fn check_times(cx: &Cx<'_>, l: &Limits, def: &Def) -> Result<(), Refusal> {
+    def.whens
+        .checked(cx.now, &def.zone, l.min_minutes)
+        .map_err(Refusal::Invalid)
 }
 
 /// Reads and checks a proposal: before anyone is asked, and again when the
 /// person's yes runs it. Nothing is written.
 async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
-    let name = a.title.trim();
-    let request = a.request.as_deref().map(str::trim).unwrap_or_default();
-    let recipe = a.recipe.as_deref().map(str::trim).unwrap_or_default();
-    // What it does is words or a recipe's name: one of the two (FR-040).
-    if name.is_empty() || request.is_empty() == recipe.is_empty() {
+    let each = a.each_time.as_deref().map(str::trim).unwrap_or_default();
+    let skill = a.skill.as_deref().map(str::trim).unwrap_or_default();
+    // What it does is a brief or a skill's name: one of the two.
+    if a.title.trim().is_empty() || each.is_empty() == skill.is_empty() {
         return Err(Refusal::Invalid(ONE_WHAT));
     }
-    let trigger = Trigger::of(
-        Asked {
-            every_minutes: a.every_minutes,
-            at: a.at.as_deref(),
-            days: a.days.as_deref(),
-        },
-        l.min_minutes,
-    )
-    .map_err(Refusal::Invalid)?;
+    let what = match skill.is_empty() {
+        true => What::Brief(brief_of(
+            each,
+            &a.keep,
+            &a.changed,
+            &a.not_a_finding,
+            &a.finished,
+        )),
+        false => {
+            if a.keep.is_some()
+                || a.changed.is_some()
+                || a.not_a_finding.is_some()
+                || a.finished.is_some()
+            {
+                return Err(Refusal::Invalid(SKILL_PARTS));
+            }
+            What::Skill(skill.to_string())
+        }
+    };
+    let def = Def::new(&a.title, &a.when, &zone_name(cx), what).map_err(Refusal::Invalid)?;
+    check_times(cx, l, &def)?;
     let latest = cx.now + l.max_days * 86_400;
     let ends_at = match &a.ends {
         None => latest,
         Some(d) => {
-            let end = trigger::end_of_day(d, &cx.time_zone()).ok_or(Refusal::Invalid(BAD_DATE))?;
+            let end = end_of_day(d, &cx.time_zone()).ok_or(Refusal::Invalid(BAD_DATE))?;
             if end <= cx.now {
                 return Err(Refusal::Invalid(PAST));
             }
@@ -193,18 +407,22 @@ async fn read(cx: &Cx<'_>, l: &Limits, a: &Propose) -> Result<Read, Refusal> {
     if n >= l.max_per_owner {
         return Err(full(l.max_per_owner));
     }
-    // A recipe is the owner's own, by its name: one that isn't there is
+    // A skill is the owner's own, by its name: one that isn't there is
     // refused before anyone is asked.
-    if !recipe.is_empty() && !cx.runs()?.known(recipe).await? {
-        return Err(Refusal::Invalid(NO_RECIPE));
+    if !skill.is_empty() && !cx.runs()?.known(skill).await? {
+        return Err(Refusal::Invalid(NO_SKILL));
     }
-    Ok(Read {
-        name: name.to_string(),
-        request: request.to_string(),
-        recipe: (!recipe.is_empty()).then(|| recipe.to_string()),
-        trigger,
-        ends_at,
-    })
+    Ok(Read { def, ends_at })
+}
+
+/// The end of a local date (`2026-12-31`) in `tz`, if it is one.
+pub fn end_of_day(date: &str, tz: &jiff::tz::TimeZone) -> Option<i64> {
+    date.parse::<jiff::civil::Date>()
+        .ok()?
+        .at(23, 59, 59, 0)
+        .to_zoned_datetime(tz.clone())
+        .ok()
+        .map(|z| z.timestamp().as_second())
 }
 
 /// `propose`'s check, before anyone is asked (L-APR-057).
@@ -215,8 +433,48 @@ pub fn check_propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> BoxFuture<'a, Result
     })
 }
 
+/// What a `propose` ask shows beside its fields: each `when` line in
+/// words and the next three times over all of them, in the person's time
+/// zone.
+pub fn about_propose<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Propose,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let whens = Whens::parse(&a.when).map_err(Refusal::Invalid)?;
+        Ok(vec![Described {
+            label: Words::new("When"),
+            value: runs_words(&whens, &cx.time_zone(), cx),
+            kind: Shows::Runs,
+        }])
+    })
+}
+
+/// A directory of its own for a new schedule named `name`: its slug, or
+/// with `-2`, `-3` when that is a live schedule's or holds files.
+async fn free_folder(cx: &Cx<'_>, name: &str) -> Result<String, Refusal> {
+    let base = paths::slug(name);
+    let folder = cx.folder()?;
+    for n in 1..100 {
+        let f = match n {
+            1 => base.clone(),
+            n => format!("{base}-{n}"),
+        };
+        if store::folder_taken(&cx.rows, &f).await? {
+            continue;
+        }
+        if folder.list(&format!("{}{f}/", file::TOP)).await?.is_empty() {
+            return Ok(f);
+        }
+    }
+    Err(Refusal::Conflict(Words::new(
+        "No directory is free for that name; nothing was made.",
+    )))
+}
+
 /// `schedule.propose`: made only by the person's yes, with the chat they
-/// chose for its results. The card about it rides on the reply.
+/// chose for its results. The yes writes `schedules/<name>/schedule.md`
+/// with the household's time zone, and its version is the one approved.
 pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
     Box::pin(async move {
         let Some(chosen) = cx.chosen.clone() else {
@@ -230,17 +488,37 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
         let id = sesh_core::util::random_hex(16).map_err(|_| {
             Refusal::Unavailable(Words::new("No id could be made; nothing was made."))
         })?;
-        let next = p.trigger.next_after(cx.now, &cx.time_zone());
+        let dir = free_folder(cx, &p.def.name).await?;
+        let path = format!("{}{dir}/schedule.md", file::TOP);
+        let text = p.def.text();
+        let version = cx
+            .folder()?
+            .write(
+                Kind::Made,
+                &[Write {
+                    path: &path,
+                    text: &text,
+                    from: None,
+                }],
+            )
+            .await?
+            .remove(0);
+        let next = p
+            .def
+            .whens
+            .next_after(cx.now, &p.def.zone)
+            .unwrap_or(cx.now);
         let chat = chosen.post_in(WHERE);
         store::insert(
             &cx.rows,
             &New {
                 id: &id,
                 agent: &agent.0,
-                name: &p.name,
-                request: &p.request,
-                trigger: &p.trigger,
-                recipe: p.recipe.as_deref(),
+                name: &p.def.name,
+                folder: &dir,
+                approved: &version,
+                when_lines: &p.def.when,
+                tz: &p.def.tz,
                 chat: chat.as_deref(),
                 next_run_at: next,
                 ends_at: p.ends_at,
@@ -252,8 +530,8 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
         Ok(Outcome::with(
             json!({
                 "id": id,
-                "name": p.name,
-                "runs": p.trigger.words(),
+                "name": p.def.name,
+                "runs": p.def.whens.words(),
                 "next_run": local(cx, next),
                 "ends": local(cx, p.ends_at),
                 "note": "Approved and set up. The card on your reply shows your owner the schedule; a short reply is enough.",
@@ -263,13 +541,496 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
     })
 }
 
+// -- Change -----------------------------------------------------------------------
+
+async fn known(cx: &Cx<'_>, id: &str) -> Result<Schedule, Refusal> {
+    store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)
+}
+
+/// A schedule's file as it stands: its text, version and what it says.
+async fn current(cx: &Cx<'_>, s: &Schedule) -> Result<(String, String, Def), Refusal> {
+    let t = cx
+        .folder()?
+        .read(&s.path())
+        .await?
+        .ok_or(Refusal::Conflict(GONE_FILE))?;
+    let def = Def::read(&t.text).map_err(Refusal::Conflict)?;
+    Ok((t.text, t.version, def))
+}
+
+/// The schedule `a` makes of `old`: what it names in place of what was.
+fn changed_def(old: &Def, a: &Change) -> Result<Def, Refusal> {
+    let any = a.title.is_some()
+        || a.each_time.is_some()
+        || a.skill.is_some()
+        || a.keep.is_some()
+        || a.changed.is_some()
+        || a.not_a_finding.is_some()
+        || a.finished.is_some()
+        || a.when.is_some();
+    if !any {
+        return Err(Refusal::Invalid(NOTHING_TO_CHANGE));
+    }
+    let what = match (&a.skill, &old.what) {
+        (Some(s), _) => What::Skill(s.clone()),
+        (None, What::Skill(s)) if a.each_time.is_none() => What::Skill(s.clone()),
+        (None, w) => {
+            let mut b = match w {
+                What::Brief(b) => b.clone(),
+                What::Skill(_) => Brief::default(),
+            };
+            if let Some(t) = &a.each_time {
+                b.each_time = t.clone();
+            }
+            for (from, to) in [
+                (&a.keep, &mut b.keep),
+                (&a.changed, &mut b.changed),
+                (&a.not_a_finding, &mut b.not_a_finding),
+                (&a.finished, &mut b.finished),
+            ] {
+                if from.is_some() {
+                    *to = from.clone();
+                }
+            }
+            What::Brief(b)
+        }
+    };
+    let name = a.title.as_deref().unwrap_or(&old.name);
+    let when = a.when.as_ref().unwrap_or(&old.when);
+    Def::new(name, when, &old.tz, what).map_err(Refusal::Invalid)
+}
+
+/// Whether an agent's `change` asks: always, in a chat, once the change
+/// reads. It leaves the file's version as the ask's mark, so the yes
+/// counts only for the file as the person saw it.
+pub fn asks_change<'a>(cx: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let s = known(cx, &a.id).await?;
+        if !s.live() {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let (_, version, old) = current(cx, &s).await?;
+        let new = changed_def(&old, &a)?;
+        check_times(cx, &l, &new)?;
+        cx.see(version);
+        Ok(true)
+    })
+}
+
+/// What a `change` ask shows: the lines that go and the lines that come
+/// and, when the times change, the next three after it.
+pub fn about_change<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Change,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let s = known(cx, &a.id).await?;
+        let (text, _, old) = current(cx, &s).await?;
+        let new = changed_def(&old, &a)?;
+        let (gone, came) = differ(&text, &new.text());
+        let mut out = vec![Described {
+            label: Words::new("Schedule"),
+            value: s.name.clone(),
+            kind: Shows::Name,
+        }];
+        if !gone.is_empty() {
+            out.push(Described {
+                label: Words::new("Takes out"),
+                value: gone.join("\n"),
+                kind: Shows::Quote,
+            });
+        }
+        if !came.is_empty() {
+            out.push(Described {
+                label: Words::new("Puts in"),
+                value: came.join("\n"),
+                kind: Shows::Quote,
+            });
+        }
+        if new.when != old.when || new.tz != old.tz {
+            out.push(Described {
+                label: Words::new("When"),
+                value: runs_words(&new.whens, &new.zone, cx),
+                kind: Shows::Runs,
+            });
+        }
+        Ok(out)
+    })
+}
+
+/// Writes `def` over schedule `s`'s file at `from`, approves it, and
+/// takes its next time from the new lines. Its new version.
+async fn write_approved(
+    cx: &Cx<'_>,
+    s: &Schedule,
+    def: &Def,
+    kind: Kind,
+    from: &str,
+) -> Result<String, Refusal> {
+    let path = s.path();
+    let text = def.text();
+    let from = from.to_string();
+    let at = from.clone();
+    let p = path.clone();
+    let (written, _) = cx
+        .folder()?
+        .change(kind, &[path.as_str()], move |files| {
+            match files.get(&p) {
+                Some(t) if t.version == at => {}
+                _ => return Err(Refusal::Conflict(STALE)),
+            }
+            Ok((vec![Edit::put(p, text)], ()))
+        })
+        .await?;
+    let version = written
+        .into_iter()
+        .next()
+        .and_then(|(_, v)| v)
+        .unwrap_or(from);
+    approved(cx, s, def, &version).await?;
+    Ok(version)
+}
+
+/// `version` of `s`'s file, which says `def`, is approved: kept as such,
+/// with its times; a schedule paused for its file runs again.
+async fn approved(cx: &Cx<'_>, s: &Schedule, def: &Def, version: &str) -> Result<(), Refusal> {
+    store::approve(&cx.rows, &s.id, version, &def.when, &def.tz).await?;
+    store::rename(&cx.rows, &s.id, &def.name).await?;
+    let next = def.whens.next_after(cx.now, &def.zone);
+    if s.state == "paused" && s.paused_why == "changed" {
+        store::change(
+            &cx.rows,
+            &s.id,
+            Move::Resume {
+                next_run_at: next.unwrap_or(cx.now),
+            },
+        )
+        .await?;
+    } else if s.state == "active" && def.when != s.when_lines {
+        store::ran(
+            &cx.rows,
+            &s.id,
+            &Ran {
+                next_run_at: next,
+                offered_at: None,
+                failures: s.failures,
+                skipped: s.skipped,
+                run_now: s.run_now,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// `schedule.change`: only on the person's yes, and only to the file as
+/// they saw it; otherwise nothing is written and the next call asks again.
+pub fn change<'a>(cx: &'a mut Cx<'_>, a: Change) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let seen = cx.seen().map(str::to_string);
+        let s = known(cx, &a.id).await?;
+        if !s.live() {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let (_, version, old) = current(cx, &s).await?;
+        if seen.as_deref().is_some_and(|v| v != version) {
+            return Err(Refusal::Conflict(MOVED_ON));
+        }
+        let new = changed_def(&old, &a)?;
+        check_times(cx, &l, &new)?;
+        write_approved(cx, &s, &new, Kind::Changed, &version).await?;
+        Ok(Outcome::with(
+            json!({"id": s.id, "runs": new.whens.words(), "changed": true}),
+            vec![Effect::Show(CardRef::about(LIST, s.id.clone()))],
+        )
+        .saying(Words::new("Changed.")))
+    })
+}
+
+// -- The person's files ---------------------------------------------------------------
+
+/// Which schedule and which of its files a card's id names, and the
+/// rest of the id (a version, or a line's mark).
+fn file_of(
+    id: &str,
+    file: &Option<String>,
+    rest: &Option<String>,
+) -> Option<(String, String, String)> {
+    let (key, tail) = match id.split_once(':') {
+        Some((k, t)) => (k, Some(t.to_string())),
+        None => (id, None),
+    };
+    let (sched, f) = match key.split_once('.') {
+        Some((s, f)) => (s.to_string(), f.to_string()),
+        None => (key.to_string(), file.clone()?),
+    };
+    let tail = tail.or_else(|| rest.clone())?;
+    FILES.contains(&f.as_str()).then_some((sched, f, tail))
+}
+
+fn path_of(s: &Schedule, f: &str) -> String {
+    format!("{}{f}.md", s.dir())
+}
+
+/// A line's mark: a hash of it, as a card names it.
+pub fn mark(line: &str) -> String {
+    paths::digest(line)[..12].to_string()
+}
+
+/// `edit`: the person's Save of one of a schedule's files, over the
+/// version they were shown. The schedule's own file must read, and is
+/// approved as saved.
+pub fn edit<'a>(cx: &'a mut Cx<'_>, a: EditFile) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let (sched, f, version) =
+            file_of(&a.id, &a.file, &a.version).ok_or(Refusal::Invalid(NO_FILE))?;
+        let s = known(cx, &sched).await?;
+        if !s.live() {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let text = a.text.replace("\r\n", "\n");
+        match f.as_str() {
+            "schedule" => {
+                let def = Def::read(&text).map_err(Refusal::Invalid)?;
+                check_times(cx, &l, &def)?;
+                write_approved(cx, &s, &def, Kind::Changed, &version).await?;
+            }
+            "state" => {
+                if text.chars().count() > l.state_max {
+                    return Err(state_long(l.state_max));
+                }
+                let p = path_of(&s, "state");
+                let path = p.clone();
+                cx.folder()?
+                    .change(Kind::Changed, &[path.as_str()], move |files| {
+                        match files.get(&p) {
+                            Some(t) if t.version == version => {}
+                            _ => return Err(Refusal::Conflict(STALE)),
+                        }
+                        Ok((vec![Edit::put(p, text)], ()))
+                    })
+                    .await?;
+            }
+            // The log is the gateway's: lines are forgotten, not written.
+            _ => return Err(Refusal::Invalid(NO_FILE)),
+        }
+        Ok(Outcome::result(json!({"id": s.id, "edited": f})).saying(Words::new("Saved.")))
+    })
+}
+
+/// `approve`: the schedule's file as it stands is approved, if it reads
+/// and its times pass; a schedule paused for its file runs again.
+pub fn approve<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let s = known(cx, &a.id).await?;
+        if !s.live() {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let (_, version, def) = current(cx, &s).await?;
+        check_times(cx, &l, &def)?;
+        approved(cx, &s, &def, &version).await?;
+        Ok(Outcome::result(json!({"id": s.id, "approved": true}))
+            .saying(Words::new("Approved. It runs as the file now says.")))
+    })
+}
+
+/// `put_back`: a file of a schedule's as one of its versions had it (the
+/// approved one, for its own file, unless another is named). The
+/// schedule's own file is approved as put back.
+pub fn put_back<'a>(cx: &'a mut Cx<'_>, a: FileAt) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let (sched, f, version) = match file_of(&a.id, &a.file, &a.version) {
+            Some(x) => x,
+            None => (a.id.clone(), "schedule".to_string(), String::new()),
+        };
+        let s = known(cx, &sched).await?;
+        if !s.live() {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let version = match version.is_empty() {
+            true => s.approved.clone(),
+            false => version,
+        };
+        let path = path_of(&s, &f);
+        let folder = cx.folder()?;
+        let text = folder
+            .kept(&version)
+            .await?
+            .ok_or(Refusal::Invalid(NO_FILE))?;
+        if f == "schedule" {
+            let def = Def::read(&text).map_err(Refusal::Invalid)?;
+            check_times(cx, &l, &def)?;
+            folder.put_back(&path, &version).await?;
+            approved(cx, &s, &def, &version).await?;
+        } else if f == "state" {
+            folder.put_back(&path, &version).await?;
+        } else {
+            return Err(Refusal::Invalid(NO_FILE));
+        }
+        Ok(Outcome::result(json!({"id": s.id, "put_back": f})).saying(Words::new("Put back.")))
+    })
+}
+
+/// `retime`: the person's new times, one calendar line a line, written
+/// into the file and approved.
+pub fn retime<'a>(cx: &'a mut Cx<'_>, a: Retime) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let s = known(cx, &a.id).await?;
+        if !s.live() {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let (_, version, old) = current(cx, &s).await?;
+        let when: Vec<String> = a
+            .when
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect();
+        let new =
+            Def::new(&old.name, &when, &old.tz, old.what.clone()).map_err(Refusal::Invalid)?;
+        check_times(cx, &l, &new)?;
+        write_approved(cx, &s, &new, Kind::Changed, &version).await?;
+        Ok(
+            Outcome::result(json!({"id": s.id, "runs": new.whens.words()}))
+                .saying(Words::new("Its times are changed.")),
+        )
+    })
+}
+
+/// `forget`: a line of a schedule's state or log, by the person only; a
+/// plain edit, as in memory.
+pub fn forget<'a>(cx: &'a mut Cx<'_>, a: Forget) -> Run<'a> {
+    Box::pin(async move {
+        let (sched, f, m) = file_of(&a.id, &a.file, &a.mark).ok_or(Refusal::Invalid(NO_FILE))?;
+        if f == "schedule" {
+            return Err(Refusal::Invalid(NO_FILE));
+        }
+        let s = known(cx, &sched).await?;
+        let p = path_of(&s, &f);
+        let path = p.clone();
+        let (written, _) = cx
+            .folder()?
+            .change(Kind::Forgot, &[path.as_str()], move |files| {
+                let t = files.get(&p).ok_or(Refusal::NotFound)?;
+                let mut gone = false;
+                let kept: Vec<&str> = t
+                    .text
+                    .lines()
+                    .filter(|l| {
+                        let hit = !gone && !l.trim().is_empty() && mark(l) == m;
+                        gone |= hit;
+                        !hit
+                    })
+                    .collect();
+                if !gone {
+                    return Err(Refusal::NotFound);
+                }
+                let mut text = kept.join("\n");
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                Ok((vec![Edit::put(p, text)], ()))
+            })
+            .await?;
+        let _ = written;
+        Ok(Outcome::result(json!({"id": s.id, "forgotten": f})).saying(Words::new("Forgotten.")))
+    })
+}
+
+/// `remove`: an ended schedule's kept files and its row go.
+pub fn remove<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    Box::pin(async move {
+        let s = known(cx, &a.id).await?;
+        if s.live() {
+            return Err(Refusal::Conflict(NOT_ENDED));
+        }
+        let dir = s.dir();
+        let d = dir.clone();
+        cx.folder()?
+            .change(Kind::Removed, &[dir.as_str()], move |files| {
+                Ok((
+                    files
+                        .keys()
+                        .filter(|p| p.starts_with(&d))
+                        .map(|p| Edit::remove(p.clone()))
+                        .collect(),
+                    (),
+                ))
+            })
+            .await?;
+        store::forget_ended(&cx.rows, &s.id).await?;
+        Ok(Outcome::result(json!({"id": s.id, "removed": true})).saying(Words::new("Removed.")))
+    })
+}
+
+// -- A scheduled run's own ---------------------------------------------------------------
+
+/// `schedule.done`: how a run of a schedule went, and what to keep for the
+/// next one. Only in a run this feature's source started; the last call
+/// stands. With `state` and any outcome but `cannot_check`, `state.md` is
+/// replaced; over the cap, refused, and the old state stands.
+pub fn done<'a>(cx: &'a mut Cx<'_>, a: Done) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let (Some(id), Some(run)) = (cx.own_source().map(str::to_string), cx.run.clone()) else {
+            return Err(Refusal::Conflict(NOT_RUN));
+        };
+        let s = known(cx, &id).await?;
+        let note = a
+            .note
+            .as_deref()
+            .map(sesh_gateway_core::folders::header::one_line)
+            .unwrap_or_default();
+        let note: String = note.chars().take(200).collect();
+        let mut wrote = false;
+        if let Some(state) = &a.state
+            && a.outcome != Went::CannotCheck
+        {
+            if state.chars().count() > l.state_max {
+                return Err(state_long(l.state_max));
+            }
+            let mut text = state.trim().replace("\r\n", "\n");
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let p = path_of(&s, "state");
+            cx.folder()?
+                .update(&p, Kind::Changed, move |_| Ok(Some(text)))
+                .await?;
+            wrote = true;
+        }
+        store::say_end(
+            &cx.rows,
+            run.id.0,
+            &RunEnd {
+                outcome: a.outcome.as_str().to_string(),
+                note,
+                wrote_state: wrote,
+            },
+        )
+        .await?;
+        Ok(Outcome::result(json!({
+            "noted": a.outcome.as_str(),
+            "state_kept": wrote,
+        })))
+    })
+}
+
 // -- Reads ------------------------------------------------------------------------
 
-fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
+async fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Result<Value, Refusal> {
+    let runs = s.whens().map(|(w, _)| w.words());
     let mut v = json!({
         "id": s.id,
         "name": s.name,
-        "runs": s.trigger.as_ref().map(Trigger::words),
+        "runs": runs,
         "next_run": s.next_run_at.map(|t| local(cx, t)),
         "ends": local(cx, s.ends_at),
         "state": s.state,
@@ -280,22 +1041,33 @@ fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
     if full {
         // What the agent wrote and the person approved: data, like any
         // stored text.
-        v["request"] = json!(s.request);
-        v["recipe"] = json!(s.recipe);
+        let def = match cx.folder()?.read(&s.path()).await? {
+            Some(t) => Def::read(&t.text).ok(),
+            None => None,
+        };
+        v["does"] = json!(def.as_ref().map(Def::handed));
+        // The skill it begins, by name, when it names one.
+        if let Some(Def {
+            what: crate::file::What::Skill(name),
+            ..
+        }) = &def
+        {
+            v["skill"] = json!(name);
+        }
     }
-    v
+    Ok(v)
 }
 
 /// `schedule.list` (and `sesh schedule list <owner>`): the owner's
-/// schedules; what each asks only with `full`.
+/// schedules; what each does only with `full`.
 pub fn list<'a>(cx: &'a mut Cx<'_>, a: List) -> Run<'a> {
     Box::pin(async move {
         let all = store::list(&cx.rows, a.all).await?;
-        Ok(Outcome::result(json!(
-            all.iter()
-                .map(|s| schedule_json(cx, s, a.full))
-                .collect::<Vec<_>>()
-        )))
+        let mut out = vec![];
+        for s in &all {
+            out.push(schedule_json(cx, s, a.full).await?);
+        }
+        Ok(Outcome::result(json!(out)))
     })
 }
 
@@ -320,23 +1092,6 @@ pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
             sesh_gateway_core::shown::summary(vec![("schedules", rows)], &[]),
             vec![Effect::Show(CardRef::of(LIST))],
         ))
-    })
-}
-
-/// `schedule.nothing`: in a scheduled run, nothing is posted this time and
-/// nobody is notified; anywhere else it does nothing and says so.
-pub fn nothing<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
-    Box::pin(async move {
-        match &cx.run {
-            Some(r) if r.started_by.as_deref() == Some(super::SCHEDULE.id) => {
-                store::quiet(&cx.rows, r.id.0).await?;
-                Ok(Outcome::result(json!({"noted": true})))
-            }
-            _ => Ok(Outcome::result(json!({
-                "noted": false,
-                "why": "no scheduled run is in progress; this does nothing here",
-            }))),
-        }
     })
 }
 
@@ -369,10 +1124,6 @@ async fn tell_if_operator(cx: &Cx<'_>, s: &Schedule, words: Words) -> Result<(),
     .await
 }
 
-async fn known(cx: &Cx<'_>, id: &str) -> Result<Schedule, Refusal> {
-    store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)
-}
-
 pub fn pause<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
@@ -393,10 +1144,16 @@ pub fn pause<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
 pub fn resume<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
+        // One paused for its file runs again only once the file is
+        // approved or put back.
+        if s.paused_why == "changed" {
+            return Err(Refusal::Conflict(Words::new(
+                "Its file changed since it was approved: approve the change or put it back. Nothing was changed.",
+            )));
+        }
         let next = s
-            .trigger
-            .as_ref()
-            .map(|t| t.next_after(cx.now, &cx.time_zone()))
+            .whens()
+            .and_then(|(w, z)| w.next_after(cx.now, &z))
             .unwrap_or(cx.now);
         let Some(s) = store::change(&cx.rows, &s.id, Move::Resume { next_run_at: next }).await?
         else {
@@ -456,47 +1213,83 @@ pub fn check_cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<(),
     })
 }
 
-/// What an agent's `cancel` asks about: the schedule's stored name and the
-/// request the person approved, read from its row, never from the call.
+/// What an agent's `cancel` asks about: the schedule's stored name, what
+/// its file says it does and when, never from the call.
 pub fn about_cancel<'a>(
     cx: &'a mut Cx<'_>,
     a: ById,
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
-        let mut out = vec![
-            Described {
-                label: Words::new("Schedule"),
-                value: s.name.clone(),
-                kind: sesh_gateway_core::declare::Shows::Name,
-            },
-            match &s.recipe {
-                Some(r) => Described {
-                    label: Words::new("Each time, it starts your recipe"),
-                    value: r.clone(),
-                    kind: sesh_gateway_core::declare::Shows::Line,
+        let mut out = vec![Described {
+            label: Words::new("Schedule"),
+            value: s.name.clone(),
+            kind: Shows::Name,
+        }];
+        if let Some(t) = cx.folder()?.read(&s.path()).await?
+            && let Ok(def) = Def::read(&t.text)
+        {
+            out.push(match &def.what {
+                What::Skill(n) => Described {
+                    label: Words::new("Each time, it begins your skill"),
+                    value: n.clone(),
+                    kind: Shows::Line,
                 },
-                None => Described {
-                    label: Words::new("Each time, your agent is asked"),
-                    value: s.request.clone(),
-                    kind: sesh_gateway_core::declare::Shows::Quote,
+                What::Brief(b) => Described {
+                    label: Words::new("Each time"),
+                    value: b.each_time.clone(),
+                    kind: Shows::Quote,
                 },
-            },
-        ];
-        if let Some(t) = &s.trigger {
+            });
+        }
+        if let Some((w, _)) = s.whens() {
             out.push(Described {
                 label: Words::new("Runs"),
-                value: t.words(),
-                kind: sesh_gateway_core::declare::Shows::Runs,
+                value: w.words(),
+                kind: Shows::Runs,
             });
         }
         Ok(out)
     })
 }
 
+/// Moves `s`'s directory under `schedules/ended/`, as one change, and
+/// keeps where it went.
+pub async fn file_away(cx: &Cx<'_>, s: &Schedule) -> Result<(), Refusal> {
+    if s.folder.starts_with(file::ENDED) {
+        return Ok(());
+    }
+    let day = jiff::Timestamp::from_second(cx.now)
+        .map(|t| {
+            t.to_zoned_datetime(cx.time_zone())
+                .strftime("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default();
+    let folder = cx.folder()?;
+    if folder.list(&s.dir()).await?.is_empty() {
+        return Ok(());
+    }
+    let base = format!("{}{}-{day}", file::ENDED, s.folder);
+    for n in 1..100 {
+        let to = match n {
+            1 => base.clone(),
+            n => format!("{base}-{n}"),
+        };
+        let dir = format!("{}{to}/", file::TOP);
+        if !folder.list(&dir).await?.is_empty() {
+            continue;
+        }
+        folder.move_to(&s.dir(), &dir).await?;
+        store::moved(&cx.rows, &s.id, &to).await?;
+        return Ok(());
+    }
+    Ok(())
+}
+
 /// `cancel`: it never runs again; a run of it in progress or queued is
-/// cancelled with it. An agent's call gets here only with the person's
-/// yes.
+/// cancelled with it, and its files are kept under `schedules/ended/`.
+/// An agent's call gets here only with the person's yes.
 pub fn cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
@@ -504,14 +1297,15 @@ pub fn cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
             return Err(Refusal::Conflict(NOT_LIVE));
         };
         cx.cancel_runs(&s.id).await?;
+        file_away(cx, &s).await?;
         tell_if_operator(
             cx,
             &s,
-            Words::new("The operator cancelled this schedule. It won't run again."),
+            Words::new("The operator ended this schedule. It won't run again."),
         )
         .await?;
         Ok(Outcome::result(json!({"id": s.id, "state": s.state}))
-            .saying(Words::new("Cancelled. It won't run again.")))
+            .saying(Words::new("Ended. It won't run again.")))
     })
 }
 

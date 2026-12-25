@@ -2,8 +2,11 @@
 //! its own tests and, behind the crate's `testing` feature, for the tests
 //! of the crate that lists the features. Never part of a gateway.
 
-/// The conformance walk's seed: one fact holding the mark, in the
-/// profile, and its id for `id`.
+use super::store::{self, FileKind};
+use sesh_gateway_core::folders::{Edit, Kind};
+
+/// The conformance walk's seed: one entry holding the mark, in today's
+/// note, and its ref for `id`.
 pub(super) struct MemorySeed;
 
 pub(super) static SEED: MemorySeed = MemorySeed;
@@ -18,9 +21,25 @@ impl sesh_gateway_core::declare::Seed for MemorySeed {
         Result<sesh_gateway_core::declare::Ids, sesh_gateway_core::cx::Refusal>,
     > {
         Box::pin(async move {
-            let id = super::store::insert(&cx.rows, &format!("Seeded fact {mark}"), cx.now).await?;
-            super::store::set_profile(&cx.rows, id, true, 20, 2000).await?;
-            Ok(vec![("id", id.to_string())])
+            let (date, time) = super::actions::today(cx);
+            let path = format!("{}{date}.md", store::NOTES);
+            let folder = cx.folder()?;
+            let line = store::line_for(
+                FileKind::Note,
+                &format!("Seeded entry {mark}"),
+                &date,
+                &time,
+                &folder.stamp(),
+            );
+            let (p, l) = (path.clone(), line.clone());
+            folder
+                .change(Kind::Changed, &[path.as_str()], move |files| {
+                    let old = files.get(&p).map(|t| t.text.as_str()).unwrap_or("");
+                    let new = store::with_entry(FileKind::Note, old, &l);
+                    Ok((vec![Edit::put(p, new)], ()))
+                })
+                .await?;
+            Ok(vec![("id", store::reference(&path, &line))])
         })
     }
 }

@@ -104,6 +104,11 @@ pub struct Cx<'a> {
     k: &'a Kernel,
     /// Set when deferred work is added in this transaction.
     added: Arc<AtomicBool>,
+    /// The mark an ask's reader left ([`Cx::see`]).
+    saw: std::sync::Mutex<Option<String>>,
+    /// Nothing this context writes is kept (a read, a check, a card's
+    /// draw): its transaction is rolled back, so it changes no file.
+    reads: bool,
 }
 
 /// What a context is opened for.
@@ -190,6 +195,8 @@ pub(crate) struct Within<'a> {
     rows: Rows<'a>,
     now: i64,
     added: Arc<AtomicBool>,
+    /// Its transaction is rolled back whatever happens: no file changes.
+    reads: bool,
 }
 
 impl<'a> Within<'a> {
@@ -197,7 +204,7 @@ impl<'a> Within<'a> {
     /// the worker when the transaction is kept, as the outer context's
     /// does.
     pub(crate) fn cx(&self, f: &'static Feature) -> Cx<'a> {
-        Cx::new(
+        let mut cx = Cx::new(
             self.k,
             f,
             self.owner,
@@ -205,7 +212,36 @@ impl<'a> Within<'a> {
             self.rows,
             self.now,
             self.added.clone(),
-        )
+        );
+        cx.reads = self.reads;
+        cx
+    }
+
+    /// Whether this transaction is only read in: nothing it writes is
+    /// kept, so nothing outside it (a person's folder) may change.
+    pub(crate) fn reads(&self) -> bool {
+        self.reads
+    }
+
+    /// A transaction of the core's own, for `owner`: what the folder
+    /// store's housekeeping runs in.
+    fn core(
+        k: &'a Kernel,
+        owner: &'a Owner,
+        actor: &'a Actor,
+        rows: Rows<'a>,
+        now: i64,
+        added: Arc<AtomicBool>,
+    ) -> Within<'a> {
+        Within {
+            k,
+            owner,
+            actor,
+            rows,
+            now,
+            added,
+            reads: false,
+        }
     }
 
     /// What a handle bound to this transaction holds of it.
@@ -219,7 +255,7 @@ impl<'a> Within<'a> {
     where
         'a: 'b,
     {
-        Cx::new(
+        let mut cx = Cx::new(
             self.k,
             f,
             self.owner,
@@ -227,7 +263,9 @@ impl<'a> Within<'a> {
             self.rows,
             self.now,
             self.added.clone(),
-        )
+        );
+        cx.reads = self.reads;
+        cx
     }
 }
 
@@ -260,6 +298,7 @@ impl Kernel {
             if let Some(run) = open.run {
                 cx = cx.in_run(run);
             }
+            cx.reads = !open.keep;
             code(&mut cx).await
         };
         match r {
@@ -283,15 +322,84 @@ impl Kernel {
     }
 }
 
+impl Kernel {
+    /// Runs `code` as the core in a transaction of its own bound to
+    /// `owner`, committed when it succeeds; the deferred worker is woken
+    /// if it added work. For the core's own steps that tell features
+    /// (the folder store's recovery and check): a feature's context in
+    /// it comes from [`Within::cx_as`].
+    pub(crate) async fn with_core<T, F>(&self, owner: &Owner, code: F) -> Result<T, Lost>
+    where
+        T: Send,
+        F: for<'a> FnOnce(Within<'a>) -> BoxFuture<'a, Result<T, Refusal>> + Send,
+    {
+        let mut conn = self.pool.conn().await.map_err(Lost::Open)?;
+        let scope = Scope::owner(owner.as_str()).map_err(Lost::Open)?;
+        let tx = conn.begin(scope).await.map_err(Lost::Open)?;
+        let added = Arc::new(AtomicBool::new(false));
+        let actor = Actor::Core {
+            owner: owner.clone(),
+        };
+        let r = code(Within::core(
+            self,
+            owner,
+            &actor,
+            tx.rows(),
+            self.now(),
+            added.clone(),
+        ))
+        .await;
+        match r {
+            Ok(v) => {
+                tx.commit().await.map_err(Lost::Commit)?;
+                if added.load(Ordering::SeqCst) {
+                    self.deferred_added.notify_one();
+                }
+                Ok(v)
+            }
+            Err(why) => {
+                let _ = tx.rollback().await;
+                Err(Lost::Code(why))
+            }
+        }
+    }
+}
+
 /// What the person chose on an ask's card (contract §3): the core checked
 /// each value against the prompt's choices when they answered.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chosen(pub(crate) Value);
 
+/// Where the kernel keeps an ask's mark among what the person chose: no
+/// choice's key can be this (a key is `[a-z_]`).
+pub(crate) const SEEN_KEY: &str = "#seen";
+
 impl Cx<'_> {
     /// This call is the stored call of the person's yes to an ask.
     pub fn on_yes(&self) -> bool {
         self.chosen.is_some()
+    }
+
+    /// Leaves a mark of what an ask is about as it stands now: a file's
+    /// version, never content. Called by a change's reader
+    /// (`Ask::Reading`) when it says the call asks; the kernel keeps the
+    /// mark with the ask and gives it to the stored call's handler
+    /// ([`Cx::seen`]), which can then refuse a yes to something that has
+    /// changed since the person was asked. Anywhere else it does nothing.
+    pub fn see(&self, mark: impl Into<String>) {
+        *self.saw.lock().unwrap_or_else(|p| p.into_inner()) = Some(mark.into());
+    }
+
+    /// The mark a reader left in this context, taken out.
+    pub(crate) fn saw(&self) -> Option<String> {
+        self.saw.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
+
+    /// The mark the ask's reader left when the person was asked, for the
+    /// stored call of their yes; `None` for any other call, and for an
+    /// ask whose reader left none.
+    pub fn seen(&self) -> Option<&str> {
+        self.chosen.as_ref()?.0.get(SEEN_KEY)?.as_str()
     }
 }
 
@@ -333,6 +441,10 @@ pub struct RunOf {
     /// The work whose sitting it is, if it is one's: its feature's own id
     /// for it.
     work: Option<String>,
+    /// The id the source that started it gave it (a schedule's), if a
+    /// source did: told only to that source's feature
+    /// ([`Cx::own_source`]).
+    source: Option<String>,
 }
 
 impl RunOf {
@@ -476,6 +588,7 @@ impl<'a> Cx<'a> {
                     rows,
                     now,
                     added: added.clone(),
+                    reads: false,
                 },
             ),
             chosen: None,
@@ -483,6 +596,8 @@ impl<'a> Cx<'a> {
             feature: f,
             k,
             added,
+            saw: std::sync::Mutex::new(None),
+            reads: false,
         }
     }
 
@@ -495,7 +610,25 @@ impl<'a> Cx<'a> {
             rows: self.rows,
             now: self.now,
             added: self.added.clone(),
+            reads: self.reads,
         }
+    }
+
+    /// The id this feature's own source gave the run this call is in (a
+    /// schedule's, for a run of that schedule): `None` in a chat, in no
+    /// run, and in a run another feature's source started.
+    pub fn own_source(&self) -> Option<&str> {
+        let run = self.run.as_ref()?;
+        (run.started_by.as_deref() == Some(self.feature.id))
+            .then_some(run.source.as_deref())
+            .flatten()
+    }
+
+    /// The person's folder, for this feature's declared places
+    /// (specs/119 contracts/folder.md): refused for a feature that
+    /// declares none.
+    pub fn folder(&self) -> Result<super::folders::Folder<'a>, Refusal> {
+        super::folders::Folder::new(self.within(), self.feature, self.run.clone())
     }
 
     /// The feature's grant, for this owner (contracts/grant.md).
@@ -538,6 +671,7 @@ impl<'a> Cx<'a> {
             chat,
             under,
             work: work.map(|(_, id)| id),
+            source: (run.feature.is_some() && !run.source.is_empty()).then(|| run.source.clone()),
         });
         if self.agent.is_none() {
             self.agent = self.k.agent_of(self.owner, &run.agent.0);

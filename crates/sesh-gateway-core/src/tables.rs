@@ -45,6 +45,12 @@
 //!   agent's call (`core/confirm.rs`): the call, the service's message
 //!   made plain, and its opaque state only while it waits (a check
 //!   constraint).
+//! - `folder_changes` (specs/119, ADR 0113) holds each change to a
+//!   person's folder: whose, which feature's place, a digest of the path
+//!   (never the path), the versions it goes from and to, its commit, the
+//!   kind of change and where it came from, and its state. A started row
+//!   is committed before the disk is touched and settled after; a file's
+//!   history is its settled rows. Never a file's text.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -76,6 +82,7 @@ pub static SCHEMA: Schema = Schema {
         "notify_prefs",
         "site_logins",
         "confirmations",
+        "folder_changes",
     ],
     grants: &[
         Rights {
@@ -126,6 +133,7 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE site_logins"),
         Rights::all("TABLE confirmations"),
+        Rights::all("TABLE folder_changes"),
     ],
 };
 
@@ -187,7 +195,10 @@ CREATE TABLE asks (
   hold_until    bigint,
   delivered_at  bigint,
   -- What the person chose with their yes (an ask's choices): never content.
-  chosen        jsonb
+  chosen        jsonb,
+  -- A mark of what the ask was about when it was made (`cx.see`): a
+  -- version, never content. The stored call's handler is given it.
+  seen          text
 );
 CREATE INDEX asks_identity ON asks (agent, identity, seq);
 -- One pending ask a call: an identical call made at the same moment holds
@@ -535,4 +546,32 @@ CREATE TABLE confirmations (
 CREATE INDEX confirmations_waiting ON confirmations (agent, expires_at) WHERE status = 'pending';
 CREATE INDEX confirmations_allowed ON confirmations (agent) WHERE status = 'allowed' AND state IS NOT NULL;
 REVOKE ALL ON confirmations FROM PUBLIC;
+
+-- A change to a person's folder (specs/119, ADR 0113): written down as
+-- started before the disk is touched, settled in the action's
+-- transaction after. A path's digest, never the path; versions are git
+-- blob ids; never a file's text.
+CREATE TABLE folder_changes (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner        text NOT NULL,
+  feature      text NOT NULL,
+  path_digest  text NOT NULL CHECK (path_digest ~ '^[0-9a-f]{32}$'),
+  from_version text CHECK (from_version IS NULL OR from_version ~ '^[0-9a-f]{40}$'),
+  to_version   text CHECK (to_version IS NULL OR to_version ~ '^[0-9a-f]{40}$'),
+  commit       text CHECK (commit IS NULL OR commit ~ '^[0-9a-f]{40}$'),
+  kind         text NOT NULL CHECK (kind IN
+    ('made', 'changed', 'put_back', 'forgot', 'moved', 'removed', 'logged')),
+  origin       text NOT NULL CHECK (origin IN
+    ('person', 'chat', 'run', 'operator', 'core', 'outside')),
+  source       text CHECK (source IS NULL OR char_length(source) <= 60),
+  agent        uuid,
+  run          bigint,
+  state        text NOT NULL CHECK (state IN ('started', 'settled', 'failed')),
+  started_at   bigint NOT NULL,
+  settled_at   bigint
+);
+CREATE INDEX folder_changes_path ON folder_changes (owner, path_digest, id DESC)
+  WHERE state = 'settled';
+CREATE INDEX folder_changes_started ON folder_changes (owner) WHERE state = 'started';
+REVOKE ALL ON folder_changes FROM PUBLIC;
 "#;

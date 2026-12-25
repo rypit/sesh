@@ -416,6 +416,20 @@ impl<'a> Index<'a> {
             .collect())
     }
 
+    /// The short fields of this owner's item of one of its kinds, as it
+    /// was last put; none if it holds no such item.
+    pub async fn fields(&self, kind: &str, r#ref: &str) -> Result<Option<Value>, Refusal> {
+        self.own(kind)?;
+        let r = self
+            .rows
+            .query_opt(
+                "SELECT fields::text AS fields FROM index_items WHERE kind = $1 AND ref = $2",
+                &[&kind, &r#ref],
+            )
+            .await?;
+        Ok(r.and_then(|r| serde_json::from_str(&r.get::<_, String>("fields")).ok()))
+    }
+
     /// This owner's index, of the kinds this feature reads: counts by
     /// kind, and which models serve it (L-OPS-009). No title, passage or
     /// reference.

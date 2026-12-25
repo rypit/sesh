@@ -117,6 +117,131 @@ pub(crate) async fn cut_off(kernel: &Kernel, only: Option<RunId>) -> Result<Vec<
     Ok(cut)
 }
 
+/// What the day's ledger is told of a background run that ended
+/// (specs/119 FR-041; research R11): `None` for a quiet run, one that
+/// told the person nothing and changed nothing. `called` is its source's
+/// words and `name` what the source names it. `record` is the run's
+/// (or its work's) record; each change in it is told once, with its last
+/// outcome, in its action's own declared words. The reply is cut to one
+/// line of at most 200 characters: outside text, as `name` is.
+pub(crate) fn ledger(
+    registry: &[&'static crate::declare::Feature],
+    at: i64,
+    (called, name): (crate::declare::Words, Option<String>),
+    end: &End,
+    told: bool,
+    record: &[super::Entry],
+    reply: &str,
+) -> Option<crate::declare::RunEnded> {
+    let changes = changes_of(registry, record);
+    let changed = changes.iter().any(|c| c.outcome != NOT_MADE);
+    if !told && !changed {
+        return None;
+    }
+    let end = match end {
+        End::Finished => "finished",
+        End::Waiting(_) => "waiting for your answer",
+        End::Limit => "cut short",
+        End::MadeWay => "gave way",
+        End::Failed => "failed",
+        End::Cancelled => "cancelled",
+    };
+    Some(crate::declare::RunEnded {
+        at,
+        called,
+        name,
+        end,
+        told,
+        changes,
+        summary: summary_of(reply),
+    })
+}
+
+/// What the ledger is told of a stored call settled after the background
+/// run that made it ended: the core's words, no name, no summary.
+pub(crate) fn ledger_of_stored(
+    registry: &[&'static crate::declare::Feature],
+    at: i64,
+    feature: &str,
+    action: &str,
+    outcome: &str,
+) -> crate::declare::RunEnded {
+    let entry = super::Entry {
+        run: RunId(0),
+        at,
+        feature: feature.to_string(),
+        action: action.to_string(),
+        does: "change".into(),
+        outcome: outcome.to_string(),
+        confirms: false,
+        digest: None,
+        summary: None,
+        ask: None,
+        made: None,
+    };
+    crate::declare::RunEnded {
+        at,
+        called: crate::declare::Words::new("Your yes"),
+        name: None,
+        end: match outcome {
+            "done" => "done",
+            "unknown" => "unknown",
+            _ => "not done",
+        },
+        told: false,
+        changes: changes_of(registry, std::slice::from_ref(&entry)),
+        summary: None,
+    }
+}
+
+const NOT_MADE: &str = "not made";
+
+/// Each change of `record` once, by its digest, with its last outcome.
+fn changes_of(
+    registry: &[&'static crate::declare::Feature],
+    record: &[super::Entry],
+) -> Vec<crate::declare::ChangeEnded> {
+    let mut last: Vec<&super::Entry> = vec![];
+    for e in record {
+        if e.does != "change" || matches!(e.outcome.as_str(), "repeated" | "asked") {
+            continue;
+        }
+        match last
+            .iter_mut()
+            .find(|c| c.digest.is_some() && c.digest == e.digest)
+        {
+            Some(slot) => *slot = e,
+            None => last.push(e),
+        }
+    }
+    last.into_iter()
+        .filter_map(|e| {
+            let f = registry.iter().find(|f| f.id == e.feature)?;
+            let a = f.offers.actions.iter().find(|a| a.id == e.action)?;
+            let crate::declare::Does::Change(c) = &a.does else {
+                return None;
+            };
+            let outcome = match e.outcome.as_str() {
+                "done" => "made",
+                "unknown" => "unknown",
+                _ => NOT_MADE,
+            };
+            Some(crate::declare::ChangeEnded {
+                done: c.done.clone(),
+                outcome,
+            })
+        })
+        .collect()
+}
+
+/// A run's reply as the ledger keeps it: its first line, at most 200
+/// characters, none when empty.
+fn summary_of(reply: &str) -> Option<String> {
+    let line = reply.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let cut: String = line.chars().take(200).collect();
+    Some(cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -100,7 +100,7 @@ pub struct Nearby {
     /// One kind of place, a lowercase word: cafe, pharmacy, fast_food.
     #[schemars(length(min = 1, max = 50))]
     pub kind: String,
-    /// An address, town or postcode: the one they mean, else where they live from your memories.
+    /// Address, town or postcode, else their home from your memories.
     #[schemars(length(min = 1, max = 200))]
     pub place: Option<String>,
     /// With longitude, in place of `place`.

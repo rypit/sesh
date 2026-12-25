@@ -399,6 +399,24 @@ const COMPONENTS: &[Component] = &[
         gateway: &[],
         cli: &["inference_stack.rs"],
     },
+    // specs/119 (ADR 0113): gitoxide writes each person's folder's
+    // history, through the folder store's one module; nothing else in
+    // sesh opens a repository.
+    Component {
+        name: "gitoxide",
+        markers: &["gix::", "use gix"],
+        gateway: &["core/folders/git.rs"],
+        cli: &[],
+    },
+    // specs/119 (research R9): a schedule's `when:` lines are systemd
+    // calendar lines, read by oncalendar through the schedule feature's
+    // one module.
+    Component {
+        name: "oncalendar",
+        markers: &["oncalendar::", "use oncalendar"],
+        gateway: &["features/schedule/when.rs"],
+        cli: &[],
+    },
 ];
 
 fn allowed(file: &str, modules: &[&str]) -> bool {
@@ -503,6 +521,16 @@ fn a_second_module_reaching_a_component_fails() {
             "features/news/client.rs".into(),
             "reqwest::Client::new()".into(),
         ),
+        // specs/119: a repository opened beside the folder store's one
+        // module, and by that module itself.
+        (
+            "features/memory/store.rs".into(),
+            "let repo = gix::open(dir)?;".into(),
+        ),
+        (
+            "core/folders/git.rs".into(),
+            "use gix::ThreadSafeRepository;".into(),
+        ),
     ];
     let found = stray_reaches("sesh-gateway", &planted);
     assert_eq!(
@@ -510,6 +538,7 @@ fn a_second_module_reaching_a_component_fails() {
         vec![
             "Miniflux: /v1/feeds in the gateway's features/news/actions.rs",
             "Open WebUI: /api/v1/chats in the gateway's core/relay/mod.rs",
+            "gitoxide: gix:: in the gateway's features/memory/store.rs",
         ]
     );
     assert_eq!(
@@ -1485,6 +1514,138 @@ fn a_features_context_is_opened_in_one_place() {
     );
 }
 
+/// Where a person's folder is named and opened (specs/119 FR-002,
+/// ADR 0113): the folder store builds every path under the folders root
+/// and opens every file there. The program says where the root is; the
+/// kernel only holds the store it was given. A feature reaches a folder
+/// through `cx.folder()` and touches no disk of its own.
+const FOLDER_ROOT: &[&str] = &["Folders::at(", "SESH_FOLDERS_DIR"];
+const FOLDER_ROOT_MODULES: &[(&str, &[&str])] = &[("sesh-gateway", &["core/folders/", "main.rs"])];
+const FOLDER_STORE: &[&str] = &["seams.folders", "folders::changes::", "folders::git::"];
+const FOLDER_STORE_MODULES: &[(&str, &[&str])] = &[("sesh-gateway", &["core/folders/"])];
+/// What opens a file: no feature names any of it.
+const DISK: &[&str] = &[
+    "std::fs",
+    "tokio::fs",
+    "std::path",
+    "File::open",
+    "File::create",
+];
+
+/// A feature's file that touches the disk itself.
+fn features_on_disk(srcs: &Sources) -> Vec<String> {
+    let mut out = vec![];
+    for (file, code) in srcs {
+        if !file.starts_with("features/") {
+            continue;
+        }
+        for d in DISK {
+            if code.contains(d) {
+                out.push(format!("{d} in the gateway's {file}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_persons_folder_is_named_in_one_place() {
+    let all = [("sesh-gateway", sources("sesh-gateway"))];
+    let found = stray_uses(FOLDER_ROOT, FOLDER_ROOT_MODULES, &all);
+    assert!(
+        found.is_empty(),
+        "the folders root named elsewhere: {found:#?}"
+    );
+    let found = stray_uses(FOLDER_STORE, FOLDER_STORE_MODULES, &all);
+    assert!(
+        found.is_empty(),
+        "the folder store reached into: {found:#?}"
+    );
+    let found = features_on_disk(&all[0].1);
+    assert!(found.is_empty(), "a feature on the disk: {found:#?}");
+    // The store is there, names the directory by the owner's digest and
+    // is the only user of the store the kernel holds.
+    let store = &all[0].1.iter().find(|(f, _)| f == "core/folders/mod.rs");
+    let store = &store.expect("the folder store").1;
+    assert!(store.contains("owner_folder("));
+    assert!(store.contains("seams.folders"));
+
+    // The check fails on a planted violation.
+    let planted = [(
+        "sesh-gateway",
+        vec![
+            (
+                "features/memory/store.rs".to_string(),
+                "let text = std::fs::read_to_string(dir.join(\"MEMORY.md\"))?;".to_string(),
+            ),
+            (
+                "core/blobs.rs".to_string(),
+                "let dir = k.seams.folders.dir(owner);".to_string(),
+            ),
+            (
+                "core/kernel/mod.rs".to_string(),
+                "folders: Arc::new(Folders::at(\"/var/lib/sesh/folders\")),".to_string(),
+            ),
+            (
+                "core/folders/mod.rs".to_string(),
+                "let f = w.k.seams.folders.clone(); std::fs::read(path)".to_string(),
+            ),
+            (
+                "main.rs".to_string(),
+                "Folders::at(env(\"SESH_FOLDERS_DIR\"))".to_string(),
+            ),
+        ],
+    )];
+    assert_eq!(
+        stray_uses(FOLDER_ROOT, FOLDER_ROOT_MODULES, &planted),
+        vec!["Folders::at( in the gateway's core/kernel/mod.rs"]
+    );
+    assert_eq!(
+        stray_uses(FOLDER_STORE, FOLDER_STORE_MODULES, &planted),
+        vec!["seams.folders in the gateway's core/blobs.rs"]
+    );
+    assert_eq!(
+        features_on_disk(&planted[0].1),
+        vec!["std::fs in the gateway's features/memory/store.rs"]
+    );
+}
+
+/// What reads a file's header (specs/119, data-model.md "A header"): its
+/// fence as a string of its own or at a line's start, which only the one
+/// reader names. A feature that parsed a header of its own would read a
+/// hand-edited file differently from the rest of sesh.
+const HEADER_FENCE: &[&str] = &["\"---\"", "\"---\\n"];
+const HEADER_MODULES: &[(&str, &[&str])] = &[("sesh-gateway", &["core/folders/header.rs"])];
+
+#[test]
+fn a_header_is_read_in_one_place() {
+    let all = [("sesh-gateway", sources("sesh-gateway"))];
+    let found = stray_uses(HEADER_FENCE, HEADER_MODULES, &all);
+    assert!(found.is_empty(), "a header read by hand: {found:#?}");
+    let reader = &all[0].1.iter().find(|(f, _)| f == "core/folders/header.rs");
+    let reader = &reader.expect("the header's reader").1;
+    assert!(reader.contains("pub fn read(") && reader.contains("pub fn write("));
+
+    // The check fails on a planted violation.
+    let planted = [(
+        "sesh-gateway",
+        vec![
+            (
+                "features/schedule/file.rs".to_string(),
+                "let rest = text.strip_prefix(\"---\\n\")?;".to_string(),
+            ),
+            (
+                "core/folders/header.rs".to_string(),
+                "const FENCE: &str = \"---\";".to_string(),
+            ),
+        ],
+    )];
+    assert_eq!(
+        stray_uses(HEADER_FENCE, HEADER_MODULES, &planted),
+        vec!["\"---\\n in the gateway's features/schedule/file.rs"]
+    );
+}
+
 /// A state the core keeps under fixed words (specs/112 FR-004, FR-005):
 /// its table, the columns that hold its words, the words, and the one
 /// module that may compare or write them.
@@ -1526,6 +1687,13 @@ const STATES: &[Stated] = &[
         columns: &["state"],
         words: &["started", "done", "failed", "unknown"],
         module: "core/operations.rs",
+    },
+    // specs/119: where a change to a person's folder stands.
+    Stated {
+        table: "folder_changes",
+        columns: &["state"],
+        words: &["started", "settled", "failed"],
+        module: "core/folders/changes.rs",
     },
 ];
 

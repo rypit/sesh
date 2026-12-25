@@ -2048,6 +2048,8 @@ mod reading {
     use std::sync::atomic::AtomicUsize;
 
     static READS: AtomicUsize = AtomicUsize::new(0);
+    /// What each run of the handler was given as the ask's mark.
+    static SEEN: std::sync::Mutex<Vec<Option<String>>> = std::sync::Mutex::new(Vec::new());
 
     #[derive(serde::Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -2061,6 +2063,8 @@ mod reading {
             READS.fetch_add(1, Ordering::SeqCst);
             // It reads in the owner's transaction, which is rolled back.
             cx.rows.query("SELECT 1 AS one", &[]).await?;
+            // A mark of what it read: kept only with an ask.
+            cx.see(format!("v-{}", a.how));
             match a.how.as_str() {
                 "ask" => Ok(true),
                 "refuse" => Err(Refusal::Invalid(Words::new("Not like that."))),
@@ -2069,8 +2073,11 @@ mod reading {
         })
     }
 
-    fn act<'a>(_: &'a mut Cx<'_>, a: Act) -> BoxFuture<'a, Result<Outcome, Refusal>> {
-        Box::pin(async move { Ok(Outcome::result(json!({"done": a.how}))) })
+    fn act<'a>(cx: &'a mut Cx<'_>, a: Act) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async move {
+            SEEN.lock().unwrap().push(cx.seen().map(String::from));
+            Ok(Outcome::result(json!({"done": a.how})))
+        })
     }
 
     static GATE: Feature = Feature {
@@ -2142,6 +2149,21 @@ mod reading {
             .unwrap();
         assert!(o.effects.iter().any(|e| matches!(e, Effect::Ask(_))));
         assert_eq!(w.channel.all().len(), 1, "the person was asked");
+        // The mark the reader left is kept with the ask and given to the
+        // stored call of the person's yes, and to no other call
+        // (specs/119: a yes is to what the person was shown).
+        assert_eq!(*SEEN.lock().unwrap(), [None], "the quiet call saw none");
+        let id = ask_of(&o);
+        let by = w.channel.owner(&id);
+        assert_eq!(
+            w.kernel.answer(&id, &by, Answer::Yes).await.unwrap(),
+            Answered::Ran("done")
+        );
+        assert_eq!(
+            *SEEN.lock().unwrap(),
+            [None, Some("v-ask".to_string())],
+            "the stored call is given the ask's mark"
+        );
         let e = w
             .kernel
             .act(&a1, "gate", "act", json!({"how": "refuse"}))
@@ -2171,6 +2193,7 @@ mod reading {
         assert_eq!(o.result["done"], "ask");
         assert_eq!(READS.load(Ordering::SeqCst), before);
         assert_eq!(w.channel.all().len(), 1);
+        assert_eq!(SEEN.lock().unwrap().last(), Some(&None));
     }
 }
 

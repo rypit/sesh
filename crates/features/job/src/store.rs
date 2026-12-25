@@ -21,8 +21,8 @@ pub struct Job {
     pub step: i32,
     pub sittings: i32,
     pub taken_run: Option<i64>,
-    /// The recipe it was started from, or was saved as.
-    pub recipe: Option<String>,
+    /// The skill it was started from, or was saved as: its path's digest.
+    pub skill: Option<String>,
     pub ended_why: String,
     pub made_at: i64,
     pub moved_at: i64,
@@ -36,7 +36,7 @@ impl Job {
     }
 }
 
-const JOB: &str = "id, agent, chat, request, state, step, sittings, taken_run, recipe, ended_why, \
+const JOB: &str = "id, agent, chat, request, state, step, sittings, taken_run, skill, ended_why, \
     made_at, moved_at, ended_at";
 
 impl FromRow for Job {
@@ -50,7 +50,7 @@ impl FromRow for Job {
             step: data::col(r, "step")?,
             sittings: data::col(r, "sittings")?,
             taken_run: data::col(r, "taken_run")?,
-            recipe: data::col(r, "recipe")?,
+            skill: data::col(r, "skill")?,
             ended_why: data::col(r, "ended_why")?,
             made_at: data::col(r, "made_at")?,
             moved_at: data::col(r, "moved_at")?,
@@ -120,14 +120,14 @@ pub struct New<'a> {
     pub chat: Option<&'a str>,
     pub request: &'a str,
     pub steps: &'a [Planned],
-    /// The recipe it is started from.
-    pub recipe: Option<&'a str>,
+    /// The skill it is started from: its path's digest.
+    pub skill: Option<&'a str>,
     pub now: i64,
 }
 
 pub async fn insert(rows: &Rows<'_>, j: &New<'_>) -> Result<(), Refusal> {
     rows.execute(
-        "INSERT INTO jobs (id, agent, chat, request, state, made_at, moved_at, recipe) \
+        "INSERT INTO jobs (id, agent, chat, request, state, made_at, moved_at, skill) \
          VALUES ($1, $2, $3, $4, 'running', $5, $5, $6)",
         &[
             &j.id,
@@ -135,7 +135,7 @@ pub async fn insert(rows: &Rows<'_>, j: &New<'_>) -> Result<(), Refusal> {
             &j.chat,
             &j.request,
             &j.now,
-            &j.recipe,
+            &j.skill,
         ],
     )
     .await?;
@@ -407,15 +407,15 @@ pub async fn end(
         .await?
         == 1;
     if ended {
-        // Its recipe's counts (FR-045, FR-048): it ended with every step
-        // proven, or it did not.
+        // Its skill's counts (FR-052): it ended with every step proven,
+        // or it did not. No file is written.
         rows.execute(
-            "UPDATE job_recipes r SET proven = r.proven + x.ok, \
-             fails = CASE WHEN x.ok = 1 THEN 0 ELSE r.fails + 1 END \
-             FROM (SELECT j.recipe, CASE WHEN j.state = 'done' AND j.ended_why = '' \
+            "UPDATE job_skill_counts c SET proven = c.proven + x.ok, \
+             fails = CASE WHEN x.ok = 1 THEN 0 ELSE c.fails + 1 END \
+             FROM (SELECT j.skill, CASE WHEN j.state = 'done' AND j.ended_why = '' \
              AND NOT EXISTS (SELECT 1 FROM job_steps s WHERE s.job = j.id \
              AND s.state <> 'proven') THEN 1 ELSE 0 END AS ok \
-             FROM jobs j WHERE j.id = $1) x WHERE r.id = x.recipe",
+             FROM jobs j WHERE j.id = $1) x WHERE c.path_digest = x.skill",
             &[&job],
         )
         .await?;
@@ -536,18 +536,14 @@ pub async fn looked(
     Ok(())
 }
 
-// -- Recipes: plans the person saved (FR-044 to FR-048) --------------------------
+// -- Skills: what sesh counts of a plan the person saved (FR-046 to FR-053) ------
 
-/// A saved plan.
+/// A skill's counts, by its path's digest.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Recipe {
-    pub id: String,
-    /// The person's own name for it.
-    pub name: String,
-    /// What an agent wrote: untrusted.
-    pub request: String,
-    /// The steps as a plan gives them: untrusted, checked at each use.
-    pub steps: Value,
+pub struct Counts {
+    pub path_digest: String,
+    /// The version the person last made or approved.
+    pub approved: String,
     pub used: i32,
     pub proven: i32,
     /// How many jobs in a row did not end with every step proven.
@@ -555,16 +551,13 @@ pub struct Recipe {
     pub made_at: i64,
 }
 
-const RECIPE: &str = "id, name, request, steps::text AS steps, used, proven, fails, made_at";
+const COUNTS: &str = "path_digest, approved, used, proven, fails, made_at";
 
-impl FromRow for Recipe {
+impl FromRow for Counts {
     fn from_row(r: &Row) -> Result<Self, data::Error> {
-        let steps: String = data::col(r, "steps")?;
-        Ok(Recipe {
-            id: data::col(r, "id")?,
-            name: data::col(r, "name")?,
-            request: data::col(r, "request")?,
-            steps: serde_json::from_str(&steps).unwrap_or(Value::Null),
+        Ok(Counts {
+            path_digest: data::col(r, "path_digest")?,
+            approved: data::col(r, "approved")?,
             used: data::col(r, "used")?,
             proven: data::col(r, "proven")?,
             fails: data::col(r, "fails")?,
@@ -573,67 +566,86 @@ impl FromRow for Recipe {
     }
 }
 
-/// The owner's recipes, by name.
-pub async fn recipes(rows: &Rows<'_>) -> Result<Vec<Recipe>, Refusal> {
+/// Every skill's counts of the owner's.
+pub async fn counts(rows: &Rows<'_>) -> Result<Vec<Counts>, Refusal> {
     Ok(rows
-        .all(
-            &format!("SELECT {RECIPE} FROM job_recipes ORDER BY lower(name)"),
-            &[],
-        )
+        .all(&format!("SELECT {COUNTS} FROM job_skill_counts"), &[])
         .await?)
 }
 
-/// The owner's recipe called `name`, whatever its case.
-pub async fn recipe_named(rows: &Rows<'_>, name: &str) -> Result<Option<Recipe>, Refusal> {
+/// The counts of the skill whose path has digest `digest`.
+pub async fn counts_of(rows: &Rows<'_>, digest: &str) -> Result<Option<Counts>, Refusal> {
     Ok(rows
         .opt(
-            &format!("SELECT {RECIPE} FROM job_recipes WHERE lower(name) = lower($1)"),
-            &[&name],
+            &format!("SELECT {COUNTS} FROM job_skill_counts WHERE path_digest = $1"),
+            &[&digest],
         )
         .await?)
 }
 
-/// Saves job `job`'s plan as the recipe `id`, and marks the job as its
-/// source. False when the job is not one a recipe is saved from: not
-/// ended with every step proven, or saved already.
-pub async fn recipe_saved(
+/// Job `job`'s plan was saved as the skill `digest` at `version`: its
+/// counts begin, and the job is marked as its source. False when the
+/// job was saved already.
+pub async fn skill_saved(
     rows: &Rows<'_>,
-    id: &str,
+    digest: &str,
     job: &str,
-    name: &str,
-    request: &str,
-    steps: &Value,
+    version: &str,
     now: i64,
 ) -> Result<bool, Refusal> {
-    rows.execute(
-        "INSERT INTO job_recipes (id, name, request, steps, made_at) \
-         VALUES ($1, $2, $3, $4::text::jsonb, $5)",
-        &[&id, &name, &request, &steps.to_string(), &now],
-    )
-    .await?;
-    Ok(rows
+    let marked = rows
         .execute(
-            "UPDATE jobs SET recipe = $2 WHERE id = $1 AND recipe IS NULL",
-            &[&job, &id],
+            "UPDATE jobs SET skill = $2 WHERE id = $1 AND skill IS NULL",
+            &[&job, &digest],
         )
         .await?
-        == 1)
+        == 1;
+    if marked {
+        rows.execute(
+            "INSERT INTO job_skill_counts (path_digest, approved, made_at) VALUES ($1, $2, $3) \
+             ON CONFLICT (owner, path_digest) DO UPDATE SET approved = $2, used = 0, \
+             proven = 0, fails = 0, made_at = $3",
+            &[&digest, &version, &now],
+        )
+        .await?;
+    }
+    Ok(marked)
 }
 
-/// A job was started from the recipe.
-pub async fn recipe_used(rows: &Rows<'_>, id: &str) -> Result<(), Refusal> {
+/// The skill `digest` is at `version` as the person made or approved
+/// it; counts begin for one that had none.
+pub async fn approved(
+    rows: &Rows<'_>,
+    digest: &str,
+    version: &str,
+    now: i64,
+) -> Result<(), Refusal> {
     rows.execute(
-        "UPDATE job_recipes SET used = used + 1 WHERE id = $1",
-        &[&id],
+        "INSERT INTO job_skill_counts (path_digest, approved, made_at) VALUES ($1, $2, $3) \
+         ON CONFLICT (owner, path_digest) DO UPDATE SET approved = $2",
+        &[&digest, &version, &now],
     )
     .await?;
     Ok(())
 }
 
-/// Removes the owner's recipe `id`. False when there was none.
-pub async fn recipe_removed(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
-    Ok(rows
-        .execute("DELETE FROM job_recipes WHERE id = $1", &[&id])
-        .await?
-        == 1)
+/// A job was started from the skill.
+pub async fn skill_used(rows: &Rows<'_>, digest: &str) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE job_skill_counts SET used = used + 1 WHERE path_digest = $1",
+        &[&digest],
+    )
+    .await?;
+    Ok(())
+}
+
+/// The skill `digest` is gone: its counts with it. Its jobs keep its
+/// digest.
+pub async fn counts_removed(rows: &Rows<'_>, digest: &str) -> Result<(), Refusal> {
+    rows.execute(
+        "DELETE FROM job_skill_counts WHERE path_digest = $1",
+        &[&digest],
+    )
+    .await?;
+    Ok(())
 }

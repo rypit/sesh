@@ -34,7 +34,8 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         "browser/ask-login-first",
         "news/ask-add-feed",
         "schedule/ask-propose-weekly",
-        "schedule/ask-propose-every",
+        "schedule/ask-propose-times",
+        "schedule/ask-change-later",
         "schedule/ask-cancel-weekly",
     ] {
         assert!(stems.contains(&want), "{want} in {stems:?}");
@@ -120,18 +121,19 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
     let weekly = html("schedule/ask-propose-weekly");
     let m = main(&weekly);
     assert!(
-        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small>Fridays at 07:30 · until 31 December 2026</small>"),
+        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small><bdi dir=auto>Every Friday at 07:30 · next Fri 25 Dec 07:30, Fri 1 Jan 07:30, Fri 8 Jan 07:30</bdi> · until 31 December 2026</small>"),
         "{m}"
     );
     for raw in ["fri", "2026-12-31", "UTC", "dl class=call"] {
         assert!(!m.contains(raw), "{raw} in {m}");
     }
-    assert!(weekly.contains("2026-12-31") && weekly.contains(">fri<"));
-    // An interval reads in words; a schedule's ask names no site, since a
-    // schedule starts on a time and reads no page (specs/118, ADR 0112).
-    let every = main(&html("schedule/ask-propose-every"));
-    assert!(every.contains("<small>Every 6 hours</small>"), "{every}");
-    assert!(!every.contains("town-pool"), "{every}");
+    assert!(weekly.contains("2026-12-31") && weekly.contains(">Fri 07:30<"));
+    // Several calendar lines read in words, with the next times over all
+    // of them; a schedule's ask names no site, since a schedule starts on
+    // a time and reads no page (specs/118, ADR 0112; specs/119 FR-022).
+    let times = main(&html("schedule/ask-propose-times"));
+    assert!(times.contains("Every day at 06:30; "), "{times}");
+    assert!(!times.contains("town-pool"), "{times}");
     let upload = html("browser/ask-upload-file");
     let m = main(&upload);
     assert!(
@@ -304,7 +306,7 @@ async fn a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it() 
     for _ in 0..20 {
         match w.press(&note, "open", json!({})).await {
             Ok(Pressed::Opened(c)) => {
-                assert_eq!((c.feature.as_str(), c.card.as_str()), ("memory", "list"))
+                assert_eq!((c.feature.as_str(), c.card.as_str()), ("memory", "memory"))
             }
             other => panic!("{other:?}"),
         }
@@ -312,7 +314,7 @@ async fn a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it() 
     let e = w.press(&note, "open", json!({})).await.unwrap_err();
     assert_eq!(e.status, 429);
     let opened: Vec<Option<String>> =
-        w.db.admin_rows("SELECT opened_by FROM card_grants WHERE card = 'list'")
+        w.db.admin_rows("SELECT opened_by FROM card_grants WHERE card = 'memory'")
             .await
             .iter()
             .map(|r| r.get(0))

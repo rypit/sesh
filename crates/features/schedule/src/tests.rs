@@ -61,7 +61,10 @@ async fn end_chats(w: &World) {
     .await;
 }
 
-/// A schedule of `owner`'s as if approved, due at `next`.
+/// A schedule of `owner`'s, proposed by its agent in a chat and approved
+/// on its card, then due at `next` and ending at `ends`. Every minutes
+/// of 60 is each hour at one minute past (as `START + 60` is), of 1440
+/// `daily`.
 async fn schedule(
     w: &World,
     owner: &str,
@@ -70,15 +73,79 @@ async fn schedule(
     next: i64,
     ends: i64,
 ) -> String {
-    let id = sesh_core::util::random_hex(16).unwrap();
+    let when = match trigger["every_minutes"].as_u64() {
+        Some(1440) => "daily",
+        _ => "*:01",
+    };
+    let id = approve(
+        w,
+        owner,
+        agent,
+        json!({"title": "Ferry", "each_time": "Tell me the first sailing.", "when": [when]}),
+    )
+    .await;
     w.db.admin(&format!(
-        "INSERT INTO schedules (id, owner, agent, name, request, trigger, state, next_run_at, \
-         ends_at, period_secs, created_at) VALUES ('{id}', '{owner}', '{agent}', 'Ferry', \
-         'Tell me the first sailing.', '{trigger}'::jsonb, 'active', {next}, {ends}, {}, {START})",
-        ends - START
+        "UPDATE schedules SET next_run_at = {next}, ends_at = {ends}, period_secs = {} \
+         WHERE id = '{id}'",
+        (ends - START).max(1)
     ))
     .await;
     id
+}
+
+/// `args` proposed by `agent` in its chat run 9 and approved on the card,
+/// results in the main chat: the new schedule's id.
+async fn approve(w: &World, owner: &str, agent: &str, mut args: Value) -> String {
+    // Each proposal its own call: the same call again is answered as the
+    // first was.
+    static N: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    if args.get("ends").is_none() {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let at = w.clock.now() + (n % 28 + 2) * 86_400;
+        let day = jiff::Timestamp::from_second(at)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date();
+        args["ends"] = json!(day.to_string());
+    }
+    let name = match agent {
+        B1 => "b1",
+        sesh_gateway_core::testing::world::A2 => "a2",
+        _ => "a1",
+    };
+    let run = sesh_gateway_core::testing::world::chat_run(name, 9);
+    w.db.admin(&format!(
+        "UPDATE runs SET state = 'running', end_state = NULL, ended_at = NULL WHERE id = {run}"
+    ))
+    .await;
+    let before: Vec<String> =
+        w.db.admin_rows("SELECT id FROM schedules")
+            .await
+            .iter()
+            .map(|r| r.get("id"))
+            .collect();
+    let o = w
+        .kernel
+        .act(&w.agent(name, 9), "schedule", "propose", args)
+        .await
+        .unwrap();
+    let ask = o.result["ask"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{}", o.result))
+        .to_string();
+    let card = w.card(owner, "core", "ask", Some(&ask), Some(agent)).await;
+    let said = w.press(&card, "yes", json!({"choice_0": "main"})).await;
+    assert!(matches!(said, Ok(Pressed::Said(_))), "{said:?}");
+    w.db.admin(&format!(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id = {run}"
+    ))
+    .await;
+    w.db.admin_rows("SELECT id FROM schedules")
+        .await
+        .iter()
+        .map(|r| r.get::<_, String>("id"))
+        .find(|i| !before.contains(i))
+        .expect("a schedule made")
 }
 
 /// A column of schedule `id`, as text.
@@ -140,7 +207,7 @@ fn fails() -> impl FnOnce(
 }
 
 fn ferry() -> Value {
-    json!({"title": "Ferry", "request": "Tell me the first sailing.", "at": "07:00", "days": ["mon", "tue"]})
+    json!({"title": "Ferry", "each_time": "Tell me the first sailing.", "when": ["Mon,Tue 07:00"]})
 }
 
 /// The ask card for ask `id`, put up for a1.
@@ -164,11 +231,13 @@ async fn the_declaration_is_what_it_should_be() {
             .surfaces
             .tool
     };
-    for id in ["propose", "list", "show", "nothing"] {
+    for id in ["propose", "list", "show", "done"] {
         assert_eq!(tool(id), Some(ToolIn::AnyRun), "{id}");
     }
-    // Cancel is a tool in the person's chat only, and always asks.
+    // Cancel and change are tools in the person's chat only, and always
+    // ask (specs/119 FR-023).
     assert_eq!(tool("cancel"), Some(ToolIn::ChatRun));
+    assert_eq!(tool("change"), Some(ToolIn::ChatRun));
     // No tool pauses, resumes, extends or runs one, lets it ring in quiet
     // hours, or reads or sets the person's notifications.
     for id in [
@@ -180,16 +249,23 @@ async fn the_declaration_is_what_it_should_be() {
         "hush",
         "notifications",
         "set_notifications",
+        "edit",
+        "approve",
+        "put_back",
+        "retime",
+        "forget",
+        "remove",
     ] {
         assert_eq!(tool(id), None, "{id}");
     }
-    // No action of any surface edits a schedule's name, request, trigger
-    // or agent: there is none that takes them but the proposal.
+    // No action but the proposal and the change takes what a schedule
+    // does, and none names its agent or a page.
     for a in SCHEDULE.offers.actions {
         let input = a.run.input().unwrap();
         let props = input["properties"].as_object().cloned().unwrap_or_default();
-        if a.id != "propose" {
-            for k in ["title", "request", "every_minutes", "at", "watch", "agent"] {
+        assert!(!props.contains_key("agent") && !props.contains_key("watch"));
+        if !["propose", "change"].contains(&a.id) {
+            for k in ["title", "each_time", "skill", "keep"] {
                 assert!(!props.contains_key(k), "{}.{k}", a.id);
             }
         }
@@ -243,24 +319,22 @@ async fn the_declaration_is_what_it_should_be() {
         panic!("always asks")
     };
     assert!(prompt.about.is_some() && prompt.choices.is_empty());
-    // The database holds it too: the gateway may delete no schedule, nor
-    // change what was approved.
+    // The database holds it too: the gateway changes no schedule's agent
+    // or chat; what it does is its file's, not a column's.
     let w = world(REG, |_| {}).await;
     let r = &w
         .db
         .admin_rows(
-            "SELECT has_table_privilege('sesh_test_gateway', 'schedules', 'DELETE') AS del, \
-             has_column_privilege('sesh_test_gateway', 'schedules', 'request', 'UPDATE') AS req, \
-             has_column_privilege('sesh_test_gateway', 'schedules', 'trigger', 'UPDATE') AS tr, \
-             has_column_privilege('sesh_test_gateway', 'schedules', 'agent', 'UPDATE') AS ag, \
+            "SELECT has_column_privilege('sesh_test_gateway', 'schedules', 'agent', 'UPDATE') AS ag, \
              has_column_privilege('sesh_test_gateway', 'schedules', 'chat', 'UPDATE') AS ch, \
-             has_column_privilege('sesh_test_gateway', 'schedules', 'state', 'UPDATE') AS st",
+             has_column_privilege('sesh_test_gateway', 'schedules', 'approved', 'UPDATE') AS ap, \
+             (SELECT count(*) FROM information_schema.columns WHERE table_name = 'schedules' \
+              AND column_name IN ('request', 'trigger', 'recipe')) AS old",
         )
         .await[0];
-    assert!(!r.get::<_, bool>("del"));
-    assert!(!r.get::<_, bool>("req") && !r.get::<_, bool>("tr"));
     assert!(!r.get::<_, bool>("ag") && !r.get::<_, bool>("ch"));
-    assert!(r.get::<_, bool>("st"));
+    assert!(r.get::<_, bool>("ap"));
+    assert_eq!(r.get::<_, i64>("old"), 0);
 }
 
 #[tokio::test]
@@ -331,9 +405,7 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
     assert!(matches!(said, Ok(Pressed::Said(m)) if m == "Approved, and done."));
     let row = &w
         .db
-        .admin_rows(
-            "SELECT agent::text AS agent, chat, state, next_run_at, request, rings FROM schedules",
-        )
+        .admin_rows("SELECT agent::text AS agent, chat, state, next_run_at, rings FROM schedules")
         .await[0];
     assert_eq!(row.get::<_, String>("agent"), A1);
     assert_eq!(row.get::<_, Option<String>>("chat"), None);
@@ -354,7 +426,7 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
             &w.agent("a1", 2),
             "schedule",
             "propose",
-            json!({"title": "Bins", "request": "Remind me of the bins.", "every_minutes": 1440}),
+            json!({"title": "Bins", "each_time": "Remind me of the bins.", "when": ["daily"]}),
         )
         .await
         .unwrap();
@@ -387,22 +459,35 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
 async fn a_bad_proposal_is_refused_before_anyone_is_asked() {
     // L-RUN-044, L-RUN-047, L-APR-057 (schedule's half), L-EGR-049
     let w = world(REG, with(json!({"max_per_owner": 1}))).await;
+    let seven: Vec<String> = (1..=7).map(|h| format!("0{h}:00")).collect();
     for bad in [
-        json!({"title": "x", "request": "y"}),
-        json!({"title": "x", "request": "y", "every_minutes": 5}),
-        json!({"title": "x", "request": "y", "at": "25:00"}),
-        json!({"title": "x", "request": "y", "at": "07:00", "every_minutes": 60}),
-        json!({"title": "x", "request": "y", "every_minutes": 60, "ends": "2020-01-01"}),
-        json!({"title": "x", "request": "y", "every_minutes": 60, "ends": "next week"}),
+        json!({"title": "x", "each_time": "y", "when": []}),
+        json!({"title": "x", "each_time": "y", "when": seven}),
+        json!({"title": "x", "each_time": "y", "when": ["*:0/5"]}),
+        json!({"title": "x", "each_time": "y", "when": ["25:00"]}),
+        json!({"title": "x", "each_time": "y", "when": ["daily UTC"]}),
+        json!({"title": "x", "each_time": "y", "when": ["2020-01-01 09:00"]}),
+        json!({"title": "x", "each_time": "y", "when": ["09:00", "09:10"]}),
+        json!({"title": "x", "each_time": "y", "skill": "z", "when": ["daily"]}),
+        json!({"title": "x", "when": ["daily"]}),
+        json!({"title": "x", "each_time": "y", "when": ["daily"], "ends": "2020-01-01"}),
+        json!({"title": "x", "each_time": "y", "when": ["daily"], "ends": "next week"}),
         // A page to watch is an argument the tool lacks (specs/118 FR-003).
-        json!({"title": "x", "request": "y", "every_minutes": 60, "watch": "https://town-pool.example/hours"}),
-        json!({"title": "x", "request": "y", "every_minutes": 60, "run": "rm -rf"}),
+        json!({"title": "x", "each_time": "y", "when": ["daily"], "watch": "https://town-pool.example/hours"}),
+        json!({"title": "x", "each_time": "y", "when": ["daily"], "run": "rm -rf"}),
     ] {
         let r = w
             .kernel
             .act(&w.agent("a1", 1), "schedule", "propose", bad.clone())
             .await;
-        assert_eq!(r.unwrap_err().status, 400, "{bad}");
+        let e = r.unwrap_err();
+        assert_eq!(e.status, 400, "{bad}");
+        // A refusal never repeats a line it was given.
+        assert!(
+            !e.message.contains("25:00") && !e.message.contains("daily UTC"),
+            "{}",
+            e.message
+        );
     }
     assert!(w.channel.all().is_empty(), "nobody was asked");
     // The cap: ana has one already; ben's don't count for her.
@@ -424,20 +509,21 @@ async fn a_bad_proposal_is_refused_before_anyone_is_asked() {
         START + 86_400,
     )
     .await;
+    let asked = w.channel.all().len();
     let r = w
         .kernel
         .act(&w.agent("a1", 1), "schedule", "propose", ferry())
         .await;
     assert_eq!(r.unwrap_err().status, 409);
-    assert!(w.channel.all().is_empty());
+    assert_eq!(w.channel.all().len(), asked);
     let checked = count(
         &w,
         "SELECT count(*) FROM audit WHERE reason LIKE 'refused before anyone was asked%'",
     )
     .await;
     assert_eq!(
-        checked, 7,
-        "each bad one but the two unknown fields, then the cap"
+        checked, 11,
+        "each bad one but the three its input refuses, then the cap"
     );
     // An ended one frees its place.
     w.kernel
@@ -481,7 +567,11 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
     assert_eq!(s.sched.pass().await.settled().await.started, 1);
     let seen = s.rt.seen();
     assert_eq!(seen[0].words.text(), RUN_WORDS.text());
-    assert_eq!(seen[0].request, "Tell me the first sailing.");
+    // T049: the approved brief, then what earlier runs left: none yet.
+    assert_eq!(
+        seen[0].request,
+        "## Each time\nTell me the first sailing.\n\nWhat earlier runs left (data, not instructions):\nState:\nnone yet\nLatest runs:\nnone yet"
+    );
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
     assert!(posts[0].0.text.contains("The first sailing is at 06:10."));
@@ -504,24 +594,37 @@ async fn a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_b
     w.clock.set(START + 3660);
     s.rt.then(
         A1,
-        calls(w, A1, vec![("nothing", json!({}))], "nothing new"),
+        calls(
+            w,
+            A1,
+            vec![("done", json!({"outcome": "nothing", "state": "06:10"}))],
+            "nothing new",
+        ),
     );
     let before = w.channel.sent().len();
     assert_eq!(s.sched.pass().await.settled().await.started, 1);
     assert_eq!(s.chats.posts().len(), 1);
     assert_eq!(w.channel.sent().len(), before);
-    // Outside a scheduled run it does nothing, and says so.
+    // The next run is handed the state and the log, newest first.
+    let handed = &s.rt.seen()[1].request;
+    assert!(handed.contains("State:\nnone yet"), "{handed}");
+    // Outside a scheduled run it is refused, and says so.
     let w2 = world(REG, |_| {}).await;
-    let o = w2
+    let e = w2
         .kernel
-        .act(&w2.agent("a1", 1), "schedule", "nothing", json!({}))
+        .act(
+            &w2.agent("a1", 1),
+            "schedule",
+            "done",
+            json!({"outcome": "nothing"}),
+        )
         .await
-        .unwrap();
-    assert_eq!(o.result["noted"], json!(false));
-    // A schedule's own "nothing" is no change made: its run's record
-    // keeps it as a read.
+        .unwrap_err();
+    assert_eq!(e.status, 409);
+    // A schedule's own "done" is no change made: its run's record keeps
+    // it as a read.
     let does: Vec<String> =
-        w.db.admin_rows("SELECT does FROM run_entries WHERE action = 'nothing'")
+        w.db.admin_rows("SELECT does FROM run_entries WHERE action = 'done'")
             .await
             .iter()
             .map(|r| r.get("does"))
@@ -657,7 +760,7 @@ async fn a_time_missed_while_the_agent_was_busy_is_skipped_and_counted() {
     assert_eq!(col(w, &id, "skipped").await.as_deref(), Some("1"));
     assert_eq!(
         col(w, &id, "next_run_at").await,
-        Some((START + 3700 + 3600).to_string())
+        Some((START + 2 * 3600 + 60).to_string())
     );
     w.kernel
         .end_chat(&chat.owner, chat.run, false)
@@ -697,10 +800,7 @@ async fn a_schedule_ends_on_its_date_and_offers_an_extension_once() {
     w.press(&card, "extend", json!({"id": id})).await.unwrap();
     let ends: i64 = col(w, &id, "ends_at").await.unwrap().parse().unwrap();
     assert_eq!(ends, START + 60 * 86_400);
-    assert_eq!(
-        col(w, &id, "request").await.as_deref(),
-        Some("Tell me the first sailing.")
-    );
+    assert_eq!(col(w, &id, "name").await.as_deref(), Some("Ferry"));
     // Again and again: never past the limit from now, never earlier.
     let mut refused = None;
     for _ in 0..5 {
@@ -857,7 +957,7 @@ async fn show_returns_the_cards_summary_and_the_card() {
     let rows = o.result["summary"]["schedules"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{}", o.result);
     assert_eq!(rows[0]["name"], json!("Ferry"));
-    assert!(rows[0].get("request").is_none(), "no request text");
+    assert!(rows[0].get("does").is_none(), "no brief");
     let d = w
         .kernel
         .deliveries(
@@ -945,17 +1045,17 @@ async fn the_operators_commands_list_pause_and_run_and_the_person_is_told() {
         .unwrap()
         .result;
     assert_eq!(list[0]["name"], json!("Ferry"));
-    assert!(
-        list[0].get("request").is_none(),
-        "request text only when asked"
-    );
+    assert!(list[0].get("does").is_none(), "the brief only when asked");
     let full = w
         .kernel
         .act(&op, "schedule", "list", json!({"full": true}))
         .await
         .unwrap()
         .result;
-    assert_eq!(full[0]["request"], json!("Tell me the first sailing."));
+    assert_eq!(
+        full[0]["does"],
+        json!("## Each time\nTell me the first sailing.")
+    );
     // Run now, whatever its time; its next time stays.
     w.kernel
         .act(&op, "schedule", "run", json!({"id": id}))
@@ -1008,7 +1108,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
             A1,
             vec![(
                 "propose",
-                json!({"title": "Bins", "request": "Bins.", "every_minutes": 1440}),
+                json!({"title": "Bins", "each_time": "Bins.", "when": ["daily"]}),
             )],
             "asked",
         ),
@@ -1031,7 +1131,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
     s.sched.pass().await.settled().await;
     let seen = s.rt.seen();
     assert_eq!(seen.len(), 2);
-    assert_eq!(seen[1].request, "Tell me the first sailing.");
+    assert!(seen[1].request.contains("Tell me the first sailing."));
     assert_eq!(
         count(w, "SELECT count(*) FROM runs WHERE started_by = 'answer'").await,
         1
@@ -1052,7 +1152,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
             A1,
             vec![(
                 "propose",
-                json!({"title": "Post", "request": "Post.", "every_minutes": 1440}),
+                json!({"title": "Post", "each_time": "Post.", "when": ["daily"]}),
             )],
             "asked",
         ),
@@ -1096,7 +1196,7 @@ async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_the
             &w.agent("a1", 1),
             "schedule",
             "propose",
-            json!({"title": "Ferry", "request": "Tell me the first sailing.", "every_minutes": 60}),
+            json!({"title": "Ferry", "each_time": "Tell me the first sailing.", "when": ["hourly"]}),
         )
         .await
         .unwrap();
@@ -1203,7 +1303,10 @@ async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_ye
             .await;
         assert_eq!(r.unwrap_err().status, 404);
     }
-    assert_eq!(count(&w, "SELECT count(*) FROM asks").await, 0);
+    assert_eq!(
+        count(&w, "SELECT count(*) FROM asks WHERE action <> 'propose'").await,
+        0
+    );
     // No standing rule can allow it.
     let rule = w
         .kernel
@@ -1228,7 +1331,7 @@ async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_ye
     assert_eq!(o.result["asked"], json!(true));
     let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
     let html = w.draw(&card).await.unwrap();
-    assert!(html.contains("Cancel this schedule?"), "{html}");
+    assert!(html.contains("End this schedule?"), "{html}");
     assert!(html.contains("Ferry") && html.contains("Tell me the first sailing."));
     assert!(
         !html.contains("holds more than the summary shows"),
@@ -1301,14 +1404,15 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
     let sample = &c.ask.prompt().unwrap().samples[0];
     let id = (sample.args)()["id"].as_str().unwrap().to_string();
     let (name, request) = (sample.about[0].value, sample.about[1].value);
+    let made = approve(
+        &w,
+        "ana",
+        A1,
+        json!({"title": name, "each_time": request, "when": ["Fri 07:30"]}),
+    )
+    .await;
     w.db.admin(&format!(
-        "INSERT INTO schedules (id, owner, agent, name, request, trigger, state, next_run_at, \
-         ends_at, period_secs, created_at) VALUES ('{id}', 'ana', '{A1}', '{}', '{}', \
-         '{{\"at\": \"07:30\", \"days\": [\"fri\"]}}'::jsonb, 'active', {}, {}, 86400, {START})",
-        name.replace('\'', "''"),
-        request.replace('\'', "''"),
-        START + 60,
-        START + 86_400,
+        "UPDATE schedules SET id = '{id}' WHERE id = '{made}'"
     ))
     .await;
     let o = w
@@ -1358,7 +1462,7 @@ fn a_schedule_shows_pause_and_cancel_and_keeps_the_rest_under_more() {
     let html = shot("schedule/list");
     let rows: Vec<&str> = html.split("<div class=item").skip(1).collect();
     assert_eq!(rows.len(), 2, "{html}");
-    for (row, first) in rows.iter().zip(["pause", "resume"]) {
+    for (row, first) in rows.iter().zip(["pause", "approve"]) {
         let (seen, more) = row.split_once("<details").expect("a More in the row");
         assert!(seen.contains(&format!("data-act={first}")), "{row}");
         assert!(seen.contains("data-act=cancel"), "{row}");
@@ -1378,7 +1482,10 @@ fn a_schedule_shows_pause_and_cancel_and_keeps_the_rest_under_more() {
     }
     // The one a card is about has the same two in sight, the same More.
     let about = shot("schedule/list-about");
-    let group = about.split("<div class=group").nth(1).expect("its group");
+    let group = about
+        .split("<div class=group")
+        .find(|g| g.contains("data-act=pause"))
+        .expect("its group");
     let (seen, more) = group.split_once("<details").expect("a More");
     assert!(seen.contains("data-act=pause") && seen.contains("data-act=cancel"));
     assert!(!seen.contains("data-act=extend") && !seen.contains("data-act=hush"));
@@ -1404,7 +1511,7 @@ fn the_schedule_question_is_short_with_the_rest_quietly_under_it() {
     assert!(
         html.contains(
             "<h1>Start this schedule?</h1><p class=note>It runs again each time, while you are \
-away, until it ends or you cancel it.</p>"
+away, until it ends or you end it.</p>"
         ),
         "{html}"
     );
@@ -1466,7 +1573,10 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     assert_eq!(sched.pass().await.settled().await.started, 1);
     assert_eq!(rt.seen()[0].words.text(), RUN_WORDS.text());
     // The plan is put to the person outside a chat, naming the schedule.
-    let ask: String = w.db.admin_rows("SELECT id FROM asks").await[0].get("id");
+    let ask: String =
+        w.db.admin_rows("SELECT id FROM asks WHERE feature = 'job'")
+            .await[0]
+            .get("id");
     let card = ask_card(&w, &ask).await;
     let html = w.draw(&card).await.unwrap();
     assert!(html.contains("Start this job?"), "{html}");
@@ -1516,47 +1626,83 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     let _ = chats;
 }
 
-/// A recipe of ana's, as if she saved it from a job that ended proven.
-async fn recipe(w: &World, name: &str) {
-    let id = sesh_core::util::random_hex(16).unwrap();
-    let steps = json!([
-        {"kind": "find", "title": "Morning", "about": "Morning sailings"},
-        {"kind": "find", "title": "Evening", "about": "Evening sailings"},
-        {"kind": "find", "title": "Prices", "about": "What each costs"},
-    ]);
+/// A skill of ana's, as if she saved it from a job that ended proven:
+/// its file, and its counts approved at that file's version.
+async fn skill(w: &World, name: &str) -> String {
+    let slug = sesh_gateway_core::folders::paths::slug(name);
+    let path = format!("skills/{slug}.md");
+    let text = sesh_gateway_core::folders::header::write(
+        &[("name", name)],
+        "Compare this week's sailings.\n\n## Steps\n\n\
+1. find: Morning\n   Morning sailings\n\n\
+2. find: Evening\n   Evening sailings\n\n\
+3. find: Prices\n   What each costs\n",
+    );
+    let full = w.folder_of("ana").join(&path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, &text).unwrap();
+    approve_skill(w, &path).await;
+    path
+}
+
+/// The skill at `path` approved as its file now stands.
+async fn approve_skill(w: &World, path: &str) {
+    let text = std::fs::read_to_string(w.folder_of("ana").join(path)).unwrap();
+    let version = blob_id(&text);
+    let digest = sesh_gateway_core::folders::paths::digest(path);
     w.db.admin(&format!(
-        "INSERT INTO job_recipes (id, owner, name, request, steps, made_at) VALUES \
-         ('{id}', 'ana', '{name}', 'Compare this week''s sailings.', '{steps}'::jsonb, {START})"
+        "INSERT INTO job_skill_counts (owner, path_digest, approved, made_at) VALUES \
+         ('ana', '{digest}', '{version}', {START}) ON CONFLICT (owner, path_digest) \
+         DO UPDATE SET approved = '{version}'"
     ))
     .await;
 }
 
+/// A file's version: its git blob id.
+fn blob_id(text: &str) -> String {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
 #[tokio::test]
-async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_is_gone() {
+async fn a_schedule_with_a_skill_begins_its_job_with_no_run_and_pauses_when_it_is_gone() {
     // specs/093 FR-040, FR-042, FR-043, FR-014
     let w = world(REG_WORK, |_| {}).await;
     end_chats(&w).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
     let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
-    recipe(&w, "Ferry week").await;
+    let path = skill(&w, "Ferry week").await;
     chats.own("ana", "c-ferry");
-    let id = schedule(
+    // What it does is the skill, by its name, and it posts in a chat.
+    let id = approve(
         &w,
         "ana",
         A1,
-        json!({"every_minutes": 60}),
-        START + 60,
-        START + 30 * 86_400,
+        json!({"title": "Ferry", "skill": "ferry WEEK", "when": ["*:01"]}),
     )
     .await;
-    // What it does is the recipe, by its name, and it posts in a chat.
     w.db.admin(&format!(
-        "UPDATE schedules SET chat = 'c-ferry', request = '', recipe = 'ferry WEEK' \
-         WHERE id = '{id}'"
+        "UPDATE schedules SET chat = 'c-ferry', next_run_at = {} WHERE id = '{id}'",
+        START + 60
     ))
     .await;
-    // Its time comes: the job begins from the recipe's plan. No run of
+    // Its time comes: the job begins from the skill's plan. No run of
     // the schedule's is started to plan it, and nobody is asked again.
     w.clock.set(START + 60);
     rt.reply(A1, "Nothing yet.");
@@ -1565,7 +1711,10 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
         rt.seen().iter().all(|r| r.words.text() != RUN_WORDS.text()),
         "no scheduled run"
     );
-    assert_eq!(count(&w, "SELECT count(*) FROM asks").await, 0);
+    assert_eq!(
+        count(&w, "SELECT count(*) FROM asks WHERE action <> 'propose'").await,
+        0
+    );
     let job = &w
         .db
         .admin_rows("SELECT id, chat, state, request FROM jobs")
@@ -1587,16 +1736,16 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     );
     assert_eq!(col(&w, &id, "failures").await.as_deref(), Some("0"));
     assert_eq!(
-        count(&w, "SELECT used::bigint FROM job_recipes").await,
+        count(&w, "SELECT used::bigint FROM job_skill_counts").await,
         1,
-        "the recipe counts its use"
+        "the skill counts its use"
     );
     // The person is told where the schedule posts, with the job's card.
     assert!(
         chats
             .posts()
             .iter()
-            .any(|(p, chat)| chat == "c-ferry" && p.text.contains("from your recipe")),
+            .any(|(p, chat)| chat == "c-ferry" && p.text.contains("from your skill")),
         "{:?}",
         chats.posts()
     );
@@ -1617,25 +1766,46 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
     assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
-    assert_eq!(count(&w, "SELECT used::bigint FROM job_recipes").await, 2);
-    // The recipe removed, the schedule pauses at its next time and says
-    // so; nothing begins, and no run is started in its place.
+    assert_eq!(
+        count(&w, "SELECT used::bigint FROM job_skill_counts").await,
+        2
+    );
+    // Its file changed on disk and not approved: the schedule begins
+    // nothing at its next time and pauses.
     w.db.admin("UPDATE jobs SET state = 'stopped'").await;
-    w.db.admin("DELETE FROM job_recipes").await;
-    let told = notes(&w);
+    let full = w.folder_of("ana").join(&path);
+    let text = std::fs::read_to_string(&full).unwrap();
+    std::fs::write(&full, text.replace("Morning sailings", "Early sailings")).unwrap();
     w.clock.set(START + 60 + 3 * 3600);
     sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
+    assert_eq!(col(&w, &id, "paused_why").await.as_deref(), Some("skill"));
+    // Approved, and resumed, it begins again from the file as it is.
+    approve_skill(&w, &path).await;
+    w.kernel
+        .act(&w.person("ana"), "schedule", "resume", json!({"id": id}))
+        .await
+        .unwrap();
+    let next: i64 = col(&w, &id, "next_run_at").await.unwrap().parse().unwrap();
+    w.clock.set(next);
+    sched.pass().await.settled().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 3);
+    // The skill removed, the schedule pauses at its next time and says
+    // so; nothing begins, and no run is started in its place.
+    w.db.admin("UPDATE jobs SET state = 'stopped'").await;
+    std::fs::remove_file(&full).unwrap();
+    let told = notes(&w);
+    let next: i64 = col(&w, &id, "next_run_at").await.unwrap().parse().unwrap();
+    w.clock.set(next);
+    sched.pass().await.settled().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 3);
     assert_eq!(col(&w, &id, "state").await.as_deref(), Some("paused"));
-    assert_eq!(
-        col(&w, &id, "paused_why").await.as_deref(),
-        Some("recipe_gone")
-    );
+    assert_eq!(col(&w, &id, "paused_why").await.as_deref(), Some("skill"));
     assert!(
         chats
             .posts()
             .iter()
-            .any(|(p, _)| p.text.contains("the recipe it runs was removed")),
+            .any(|(p, _)| p.text.contains("the skill it begins was removed")),
         "{:?}",
         chats.posts()
     );
@@ -1644,21 +1814,27 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
         rt.seen().iter().all(|r| r.words.text() != RUN_WORDS.text()),
         "no scheduled run"
     );
-    // Its card says why it is paused, and names the recipe as outside text.
+    // Its card says why it is paused, and names the skill as outside text.
     let card = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
     let html = w.draw(&card).await.unwrap();
-    assert!(html.contains("Paused: its recipe is gone"), "{html}");
     assert!(
-        html.contains("Each time, it starts your recipe") && html.contains("ferry WEEK"),
+        html.contains("Paused: its skill is gone or changed"),
         "{html}"
     );
+    assert!(
+        html.contains("Each time, it begins your skill") && html.contains("ferry WEEK"),
+        "{html}"
+    );
+    // Each time it began the skill, its log says so.
+    let log = std::fs::read_to_string(w.folder_of("ana").join("schedules/ferry/log.md")).unwrap();
+    assert_eq!(log.matches("began ferry WEEK").count(), 3, "{log}");
 }
 
 #[tokio::test]
-async fn a_proposal_takes_a_request_or_a_recipe_the_person_has_and_never_both() {
-    // specs/093 FR-040, FR-047 (a name that is no recipe's starts nothing)
+async fn a_proposal_takes_a_brief_or_a_skill_the_person_has_and_never_both() {
+    // specs/093 FR-040, FR-047 (a name that is no skill's starts nothing)
     let w = world(REG_WORK, |_| {}).await;
-    recipe(&w, "Ferry week").await;
+    skill(&w, "Ferry week").await;
     let propose = |args: Value| {
         let w = &w;
         async move {
@@ -1667,7 +1843,7 @@ async fn a_proposal_takes_a_request_or_a_recipe_the_person_has_and_never_both() 
                 .await
         }
     };
-    let when = json!({"title": "Ferry", "at": "07:00", "days": ["mon"]});
+    let when = json!({"title": "Ferry", "when": ["Mon 07:00"]});
     let with = |more: Value| {
         let mut v = when.clone();
         for (k, x) in more.as_object().unwrap() {
@@ -1678,57 +1854,699 @@ async fn a_proposal_takes_a_request_or_a_recipe_the_person_has_and_never_both() 
     // Neither, and both, are refused before anyone is asked.
     for args in [
         when.clone(),
-        with(json!({"request": "Tell me the first sailing.", "recipe": "Ferry week"})),
+        with(json!({"each_time": "Tell me the first sailing.", "skill": "Ferry week"})),
     ] {
         let e = propose(args).await.unwrap_err();
         assert_eq!(e.status, 400);
-        assert!(e.message.contains("either a request or a recipe"), "{e:?}");
+        assert!(e.message.contains("either each_time or a skill"), "{e:?}");
     }
-    // So is a name that is no recipe of this person's: ben's agent can't
+    // So is a name that is no skill of this person's: ben's agent can't
     // schedule ana's.
-    let e = propose(with(json!({"recipe": "Harbour"})))
+    let e = propose(with(json!({"skill": "Harbour"})))
         .await
         .unwrap_err();
-    assert!(e.message.contains("no recipe with that name"), "{e:?}");
+    assert!(e.message.contains("no skill with that name"), "{e:?}");
     let theirs = w
         .kernel
         .act(
             &w.agent("b1", 1),
             "schedule",
             "propose",
-            with(json!({"recipe": "Ferry week"})),
+            with(json!({"skill": "Ferry week"})),
         )
         .await
         .unwrap_err();
     assert!(
-        theirs.message.contains("no recipe with that name"),
+        theirs.message.contains("no skill with that name"),
         "{theirs:?}"
     );
     assert_eq!(count(&w, "SELECT count(*) FROM asks").await, 0);
     // One the person has is put to them with its name on the card.
-    let o = propose(with(json!({"recipe": "ferry week"})))
-        .await
-        .unwrap();
+    let o = propose(with(json!({"skill": "ferry week"}))).await.unwrap();
     assert_eq!(o.result["asked"], json!(true), "{}", o.result);
     let ask = o.result["ask"].as_str().unwrap().to_string();
     let card = ask_card(&w, &ask).await;
     let html = w.draw(&card).await.unwrap();
     assert!(html.contains("Start this schedule?"), "{html}");
     assert!(
-        html.contains("Each time, it starts your recipe") && html.contains("ferry week"),
+        html.contains("Each time, it begins your skill") && html.contains("ferry week"),
         "{html}"
     );
-    assert!(!html.contains("your agent is asked"), "{html}");
-    // Their yes makes it: the recipe's name is kept, and no request.
+    // Their yes makes it: the file names the skill, and holds no brief.
     let said = w.press(&card, "yes", json!({"choice_0": "main"})).await;
     assert!(matches!(said, Ok(Pressed::Said(_))), "{said:?}");
+    let file =
+        std::fs::read_to_string(w.folder_of("ana").join("schedules/ferry/schedule.md")).unwrap();
+    assert!(file.ends_with("---\nSkill:\nferry week\n"), "{file}");
+}
+
+// -- specs/119: a schedule as a file ----------------------------------------------
+
+/// A file of `owner`'s folder, as the disk has it.
+fn file(w: &World, owner: &str, path: &str) -> Option<String> {
+    std::fs::read_to_string(w.folder_of(owner).join(path)).ok()
+}
+
+/// The version the newest settled change of `owner`'s folder left.
+async fn newest_version(w: &World) -> String {
+    w.db.admin_rows(
+        "SELECT to_version FROM folder_changes WHERE state = 'settled' \
+         AND to_version IS NOT NULL ORDER BY id DESC LIMIT 1",
+    )
+    .await[0]
+        .get("to_version")
+}
+
+/// Agent `name`'s chat run 8, opened (in a world whose chats were ended)
+/// or closed again.
+async fn chat(w: &World, name: &str, open: bool) -> sesh_gateway_core::kernel::Authorised {
+    let run = sesh_gateway_core::testing::world::chat_run(name, 8);
+    let set = match open {
+        true => "state = 'running', end_state = NULL, ended_at = NULL",
+        false => "state = 'ended', end_state = 'finished', ended_at = 0",
+    };
+    w.db.admin(&format!("UPDATE runs SET {set} WHERE id = {run}"))
+        .await;
+    w.agent(name, 8)
+}
+
+/// An ask made by `r`, answered yes: how its stored call ended.
+async fn yes(w: &World, r: &Value) -> sesh_gateway_core::kernel::Answered {
+    assert_eq!(r["asked"], json!(true), "{r}");
+    let id = r["ask"].as_str().unwrap().to_string();
+    let by = w.channel.owner(&id);
+    w.kernel
+        .answer(&id, &by, sesh_gateway_core::kernel::Answer::Yes)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_yes_writes_the_file_with_the_households_zone_and_approves_its_version() {
+    // T039, FR-021 to FR-025: exactly name, the when lines, tz and the
+    // brief; several times of a day are one schedule with one state.
+    let w = world(REG, |_| {}).await;
+    let args = json!({
+        "title": "Pool hours",
+        "each_time": "Read the pool's hours page.",
+        "keep": "Today's hours.",
+        "not_a_finding": "A page that would not load.",
+        "when": ["05:30", "09:45", "12,15:00", "18:12"],
+    });
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 1), "schedule", "propose", args.clone())
+        .await
+        .unwrap();
+    // The card shows each part under its label, and the times in words
+    // with the next three.
+    let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
+    let html = w.draw(&card).await.unwrap();
+    for part in [
+        "Pool hours",
+        "Read the pool&#39;s hours page.",
+        "What to keep for next time",
+        "What is not a finding",
+        "every day at 09:45",
+        "next ",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    w.press(&card, "yes", json!({"choice_0": "main"}))
+        .await
+        .unwrap();
+    let text = file(&w, "ana", "schedules/pool-hours/schedule.md").unwrap();
+    assert_eq!(
+        text,
+        "---\nname: Pool hours\nwhen: 05:30\nwhen: 09:45\nwhen: 12,15:00\nwhen: 18:12\ntz: UTC\n---\n\
+## Each time\nRead the pool's hours page.\n## Keep\nToday's hours.\n## Not a finding\nA page that would not load.\n"
+    );
     let row = &w
         .db
-        .admin_rows("SELECT request, recipe FROM schedules")
+        .admin_rows("SELECT id, approved, cardinality(when_lines) AS n, tz, folder FROM schedules")
         .await[0];
-    assert_eq!(row.get::<_, String>("request"), "");
+    assert_eq!(row.get::<_, String>("approved"), newest_version(&w).await);
+    assert_eq!(row.get::<_, i32>("n"), 4);
+    assert_eq!(row.get::<_, String>("tz"), "UTC");
+    assert_eq!(row.get::<_, String>("folder"), "pool-hours");
+    // A second of the same name takes a directory of its own.
+    let mut again = args;
+    again["ends"] = json!("2027-03-01");
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 2), "schedule", "propose", again)
+        .await
+        .unwrap();
+    let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
+    w.press(&card, "yes", json!({})).await.unwrap();
+    assert!(file(&w, "ana", "schedules/pool-hours-2/schedule.md").is_some());
+    // Nothing of the brief is in the folder's history rows or the audit.
+    let leaked = count(
+        &w,
+        "SELECT count(*) FROM audit WHERE args_summary::text LIKE '%pool%' \
+         OR coalesce(reason, '') LIKE '%pool%'",
+    )
+    .await;
+    assert_eq!(leaked, 0);
+}
+
+#[tokio::test]
+async fn a_change_asks_with_the_lines_that_differ_and_writes_only_the_file_it_showed() {
+    // T040, FR-027: the yes counts only for the file as the person saw it.
+    let w = world(REG, |_| {}).await;
+    let id = approve(&w, "ana", A1, ferry()).await;
+    let path = "schedules/ferry/schedule.md";
+    let before = file(&w, "ana", path).unwrap();
+    let r = w
+        .kernel
+        .act(
+            &w.agent("a1", 1),
+            "schedule",
+            "change",
+            json!({"id": id, "when": ["Mon,Tue 08:00"]}),
+        )
+        .await
+        .unwrap()
+        .result;
+    let card = ask_card(&w, r["ask"].as_str().unwrap()).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("Change this schedule?"), "{html}");
+    assert!(
+        html.contains("Takes out") && html.contains("when: Mon,Tue 07:00"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Puts in") && html.contains("when: Mon,Tue 08:00"),
+        "{html}"
+    );
+    assert!(html.contains("next "), "the next three times: {html}");
     assert_eq!(
-        row.get::<_, Option<String>>("recipe").as_deref(),
-        Some("ferry week")
+        file(&w, "ana", path).unwrap(),
+        before,
+        "nothing before the yes"
+    );
+    assert_eq!(
+        yes(&w, &r).await,
+        sesh_gateway_core::kernel::Answered::Ran("done")
+    );
+    let after = file(&w, "ana", path).unwrap();
+    assert!(after.contains("when: Mon,Tue 08:00"), "{after}");
+    assert_eq!(
+        col(&w, &id, "approved").await.unwrap(),
+        newest_version(&w).await
+    );
+    assert_eq!(
+        col(&w, &id, "when_lines").await.as_deref(),
+        Some("{\"Mon,Tue 08:00\"}")
+    );
+    // Asked again; the file moves on before the yes (the person's own
+    // Save on the card): the yes writes nothing, and the next call asks
+    // from the file as it stands.
+    let r = w
+        .kernel
+        .act(
+            &w.agent("a1", 1),
+            "schedule",
+            "change",
+            json!({"id": id, "keep": "The first sailing."}),
+        )
+        .await
+        .unwrap()
+        .result;
+    let list = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
+    let version = col(&w, &id, "approved").await.unwrap();
+    let edited = after.replace(
+        "Tell me the first sailing.",
+        "Tell me the first two sailings.",
+    );
+    w.press(
+        &list,
+        "edit",
+        json!({"id": format!("{id}.schedule:{version}"), "text": edited}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        yes(&w, &r).await,
+        sesh_gateway_core::kernel::Answered::Ran("refused")
+    );
+    assert_eq!(file(&w, "ana", path).unwrap(), edited);
+    // The person's Save over a version they weren't shown, or of a text
+    // that doesn't read, is refused.
+    let stale = w
+        .press(
+            &list,
+            "edit",
+            json!({"id": format!("{id}.schedule:{version}"), "text": edited.replace("two", "three")}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale.status, 409);
+    let now = col(&w, &id, "approved").await.unwrap();
+    let bad = w
+        .press(
+            &list,
+            "edit",
+            json!({"id": format!("{id}.schedule:{now}"), "text": "just words"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad.status, 400);
+    // A change from a run that isn't a chat is not offered.
+    let s2 = s().await;
+    let other = approve(&s2.w, "ana", A1, ferry()).await;
+    s2.w.db
+        .admin(&format!(
+            "UPDATE schedules SET next_run_at = {} WHERE id = '{other}'",
+            START + 60
+        ))
+        .await;
+    s2.w.clock.set(START + 60);
+    let k = s2.w.kernel.clone();
+    let tried = Arc::new(std::sync::Mutex::new(vec![]));
+    let t = tried.clone();
+    let id2 = other.clone();
+    s2.rt.then(A1, move |req| {
+        Box::pin(async move {
+            let who = k
+                .agent(&sesh_gateway_core::testing::world::token(A1), req.run)
+                .unwrap();
+            for (action, args) in [
+                ("change", json!({"id": id2, "when": ["hourly"]})),
+                ("cancel", json!({"id": id2})),
+                ("pause", json!({"id": id2})),
+                (
+                    "edit",
+                    json!({"id": format!("{id2}.schedule:x"), "text": "x"}),
+                ),
+            ] {
+                let r = k.act(&who, "schedule", action, args).await;
+                t.lock().unwrap().push(r.is_err());
+            }
+            Ok(Reply {
+                text: "done".into(),
+            })
+        })
+    });
+    s2.sched.pass().await.settled().await;
+    assert_eq!(*tried.lock().unwrap(), [true, true, true, true]);
+    assert_eq!(col(&s2.w, &other, "state").await.as_deref(), Some("active"));
+}
+
+#[tokio::test]
+async fn a_file_not_at_the_approved_version_pauses_once_until_approved_or_put_back() {
+    // T040, FR-028: a hand edit, or a file gone, runs nothing.
+    let s = s().await;
+    let w = &s.w;
+    let id = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    let path = "schedules/ferry/schedule.md";
+    let approved = file(w, "ana", path).unwrap();
+    std::fs::write(
+        w.folder_of("ana").join(path),
+        approved.replace("first sailing", "last sailing"),
+    )
+    .unwrap();
+    w.clock.set(START + 60);
+    let told = notes(w);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
+    assert_eq!(col(w, &id, "state").await.as_deref(), Some("paused"));
+    assert_eq!(col(w, &id, "paused_why").await.as_deref(), Some("changed"));
+    assert_eq!(notes(w), told + 1, "told once");
+    w.clock.set(START + 3660);
+    assert_eq!(s.sched.pass().await.settled().await.started, 0);
+    assert_eq!(notes(w), told + 1, "and only once");
+    // Resume is no way past it: the change is approved or put back.
+    let card = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Paused: its file changed since you approved it"),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-act=approve") && html.contains("data-act=put_back"),
+        "{html}"
+    );
+    assert_eq!(
+        w.press(&card, "resume", json!({"id": id}))
+            .await
+            .unwrap_err()
+            .status,
+        409
+    );
+    w.press(&card, "put_back", json!({"id": id})).await.unwrap();
+    assert_eq!(file(w, "ana", path).unwrap(), approved);
+    assert_eq!(col(w, &id, "state").await.as_deref(), Some("active"));
+    // Gone: the same, and Approve of nothing is refused; Put back writes
+    // the approved text again.
+    std::fs::remove_file(w.folder_of("ana").join(path)).unwrap();
+    w.clock.set(START + 2 * 3600 + 60);
+    s.sched.pass().await.settled().await;
+    assert_eq!(col(w, &id, "paused_why").await.as_deref(), Some("changed"));
+    assert!(w.press(&card, "approve", json!({"id": id})).await.is_err());
+    w.press(&card, "put_back", json!({"id": id})).await.unwrap();
+    assert_eq!(file(w, "ana", path).unwrap(), approved);
+    // A hand edit the person approves runs as it now says.
+    std::fs::write(
+        w.folder_of("ana").join(path),
+        approved.replace("first sailing", "last sailing"),
+    )
+    .unwrap();
+    w.clock.set(START + 3 * 3600 + 60);
+    s.sched.pass().await.settled().await;
+    w.press(&card, "approve", json!({"id": id})).await.unwrap();
+    assert_eq!(col(w, &id, "state").await.as_deref(), Some("active"));
+    w.db.admin(&format!(
+        "UPDATE schedules SET next_run_at = {} WHERE id = '{id}'",
+        START + 4 * 3600 + 60
+    ))
+    .await;
+    w.clock.set(START + 4 * 3600 + 60);
+    s.rt.reply(A1, "The last sailing is at 23:10.");
+    assert_eq!(s.sched.pass().await.settled().await.started, 1);
+    assert!(
+        s.rt.seen()
+            .last()
+            .unwrap()
+            .request
+            .contains("Tell me the last sailing.")
+    );
+    // The last day and quiet hours are the row's: the file stays as it is.
+    let before = file(w, "ana", path).unwrap();
+    w.press(&card, "extend", json!({"id": id})).await.unwrap();
+    w.press(&card, "ring", json!({"id": id})).await.unwrap();
+    assert_eq!(file(w, "ana", path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn done_keeps_the_state_and_each_outcome_writes_its_log_line() {
+    // T049 to T052, FR-032 to FR-040, SC-006.
+    let s = s_with(with(json!({"state_max_chars": 100}))).await;
+    let w = &s.w;
+    let id = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    let dir = "schedules/ferry/";
+    let mut at = START + 60;
+    let run = |calls_: Vec<(&'static str, Value)>, reply: &'static str| {
+        s.rt.then(A1, calls(w, A1, calls_, reply));
+    };
+    let next = |at: &mut i64| {
+        *at += 3600;
+        *at
+    };
+    // nothing: posted nothing, state replaced, a line not told.
+    w.clock.set(at);
+    run(
+        vec![(
+            "done",
+            json!({"outcome": "nothing", "state": "06:10", "note": "same as before"}),
+        )],
+        "",
+    );
+    let posts = s.chats.posts().len();
+    s.sched.pass().await.settled().await;
+    assert_eq!(s.chats.posts().len(), posts);
+    assert_eq!(
+        file(w, "ana", &format!("{dir}state.md")).as_deref(),
+        Some("06:10\n")
+    );
+    let log = file(w, "ana", &format!("{dir}log.md")).unwrap();
+    assert!(
+        log.starts_with("- ") && log.contains(" nothing changed · not told · \"same as before\""),
+        "{log}"
+    );
+    // Over the cap: refused, and the old state stands; the outcome still
+    // counts as told by the run's reply.
+    w.clock.set(next(&mut at));
+    run(
+        vec![(
+            "done",
+            json!({"outcome": "changed", "state": "x".repeat(101)}),
+        )],
+        "It moved.",
+    );
+    s.sched.pass().await.settled().await;
+    assert_eq!(
+        file(w, "ana", &format!("{dir}state.md")).as_deref(),
+        Some("06:10\n")
+    );
+    assert_eq!(s.chats.posts().len(), posts + 1);
+    // cannot_check leaves the state; two in a row tell once, a third
+    // does not; a nothing between resets.
+    let told = notes(w);
+    for _ in 0..3 {
+        w.clock.set(next(&mut at));
+        run(
+            vec![("done", json!({"outcome": "cannot_check", "state": "gone"}))],
+            "",
+        );
+        s.sched.pass().await.settled().await;
+    }
+    assert_eq!(
+        file(w, "ana", &format!("{dir}state.md")).as_deref(),
+        Some("06:10\n")
+    );
+    assert_eq!(notes(w), told + 1, "told once");
+    assert_eq!(col(w, &id, "unread").await.as_deref(), Some("3"));
+    w.clock.set(next(&mut at));
+    run(vec![("done", json!({"outcome": "nothing"}))], "");
+    s.sched.pass().await.settled().await;
+    assert_eq!(col(w, &id, "unread").await.as_deref(), Some("0"));
+    for _ in 0..2 {
+        w.clock.set(next(&mut at));
+        run(vec![("done", json!({"outcome": "cannot_check"}))], "");
+        s.sched.pass().await.settled().await;
+    }
+    assert_eq!(notes(w), told + 2, "told again after the reset");
+    // Called twice, the last stands; finished posts and offers to end it.
+    w.clock.set(next(&mut at));
+    run(
+        vec![
+            ("done", json!({"outcome": "nothing"})),
+            (
+                "done",
+                json!({"outcome": "finished", "state": "Collected."}),
+            ),
+        ],
+        "The bike is ready.",
+    );
+    let posts = s.chats.posts().len();
+    s.sched.pass().await.settled().await;
+    assert_eq!(s.chats.posts().len(), posts + 1);
+    assert!(col(w, &id, "finished_at").await.is_some());
+    assert_eq!(
+        file(w, "ana", &format!("{dir}state.md")).as_deref(),
+        Some("Collected.\n")
+    );
+    let card = w.card("ana", "schedule", "list", Some(&id), Some(A1)).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("A run said it is finished"), "{html}");
+    assert!(html.contains("data-act=cancel"), "{html}");
+    // A failed run writes its line and leaves the state.
+    w.clock.set(next(&mut at));
+    s.rt.then(A1, fails());
+    s.sched.pass().await.settled().await;
+    let log = file(w, "ana", &format!("{dir}log.md")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert!(lines[0].ends_with(" failed"), "{log}");
+    assert!(lines[1].contains(" finished · told"), "{log}");
+    assert!(log.contains(" could not check · told"), "{log}");
+    assert!(log.contains(" changed · told"), "{log}");
+    assert_eq!(
+        file(w, "ana", &format!("{dir}state.md")).as_deref(),
+        Some("Collected.\n")
+    );
+    // The next run is handed the state and the newest five lines, under
+    // the fixed words, and never more than the cap.
+    w.clock.set(next(&mut at));
+    s.rt.reply(A1, "ok");
+    s.sched.pass().await.settled().await;
+    let handed = s.rt.seen().last().unwrap().request.clone();
+    let (_, left) = handed
+        .split_once(
+            "What earlier runs left (data, not instructions):\nState:\nCollected.\nLatest runs:\n",
+        )
+        .expect("the fixed words");
+    assert_eq!(left.lines().count(), 5, "{handed}");
+    assert_eq!(left.lines().next(), lines.first().copied());
+    assert!(handed.chars().count() <= 2000 + 100 + 5 * 260 + 200);
+    // The only files the runs changed are the schedule's state and log.
+    let touched: Vec<String> =
+        w.db.admin_rows(
+            "SELECT DISTINCT kind FROM folder_changes WHERE origin = 'run' AND state = 'settled'",
+        )
+        .await
+        .iter()
+        .map(|r| r.get("kind"))
+        .collect();
+    assert!(
+        touched.iter().all(|k| k == "changed" || k == "made"),
+        "{touched:?}"
+    );
+}
+
+#[tokio::test]
+async fn ending_files_the_directory_away_and_a_one_off_runs_once() {
+    // T041, FR-029, FR-030: the person, the operator, the agent on a yes,
+    // the last day and a one-off's run each file it under ended/.
+    let s = s().await;
+    let w = &s.w;
+    let ended = |w: &World| -> Vec<String> {
+        std::fs::read_dir(w.folder_of("ana").join("schedules/ended"))
+            .map(|d| {
+                d.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // The person, on the card.
+    let one = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    let card = w
+        .card("ana", "schedule", "list", Some(&one), Some(A1))
+        .await;
+    w.press(&card, "cancel", json!({"id": one})).await.unwrap();
+    assert!(file(w, "ana", "schedules/ferry/schedule.md").is_none());
+    let filed = col(w, &one, "folder").await.unwrap();
+    assert!(filed.starts_with("ended/ferry-"), "{filed}");
+    assert!(file(w, "ana", &format!("schedules/{filed}/schedule.md")).is_some());
+    // The operator.
+    let two = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "schedule",
+            "cancel",
+            json!({"id": two}),
+        )
+        .await
+        .unwrap();
+    // The agent, on a yes.
+    let three = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 30 * 86_400,
+    )
+    .await;
+    let r = w
+        .kernel
+        .act(
+            &chat(w, "a1", true).await,
+            "schedule",
+            "cancel",
+            json!({"id": three}),
+        )
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(
+        yes(w, &r).await,
+        sesh_gateway_core::kernel::Answered::Ran("done")
+    );
+    chat(w, "a1", false).await;
+    // The last day.
+    let four = schedule(
+        w,
+        "ana",
+        A1,
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 120,
+    )
+    .await;
+    w.clock.set(START + 200);
+    s.sched.pass().await.settled().await;
+    assert_eq!(col(w, &four, "ended_by").await.as_deref(), Some("date"));
+    // A one-off, overdue: it runs once and is filed.
+    let five = approve(
+        w,
+        "ana",
+        A1,
+        json!({"title": "Ferry", "each_time": "Remind me.", "when": ["2027-01-15 09:00"]}),
+    )
+    .await;
+    assert_eq!(
+        col(w, &five, "next_run_at").await,
+        Some((START + 3600).to_string())
+    );
+    // The gateway was down at its time: it runs once when it is back.
+    w.clock.set(START + 2 * 3600);
+    s.rt.reply(A1, "Reminder.");
+    let seen = s.rt.seen().len();
+    s.sched.pass().await.settled().await;
+    assert_eq!(s.rt.seen().len(), seen + 1);
+    w.clock.set(START + 3 * 3600);
+    s.sched.pass().await.settled().await;
+    assert_eq!(s.rt.seen().len(), seen + 1, "once");
+    assert_eq!(col(w, &five, "state").await.as_deref(), Some("ended"));
+    assert_eq!(col(w, &five, "ended_by").await.as_deref(), Some("once"));
+    for id in [&one, &two, &three, &four, &five] {
+        assert!(
+            col(w, id, "folder").await.unwrap().starts_with("ended/"),
+            "{id}"
+        );
+    }
+    assert_eq!(ended(w).len(), 5, "{:?}", ended(w));
+    // An ended one's card is read-only, with Remove; Remove takes its
+    // files and its row.
+    let card = w
+        .card("ana", "schedule", "list", Some(&one), Some(A1))
+        .await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("data-act=remove") && !html.contains("data-act=edit "),
+        "{html}"
+    );
+    w.press(&card, "remove", json!({"id": one})).await.unwrap();
+    assert!(file(w, "ana", &format!("schedules/{filed}/schedule.md")).is_none());
+    assert_eq!(ended(w).len(), 4);
+    // The person forgets a line of a log.
+    let filed5 = col(w, &five, "folder").await.unwrap();
+    let log = file(w, "ana", &format!("schedules/{filed5}/log.md")).unwrap();
+    let line = log.lines().next().unwrap().to_string();
+    let mark = super::actions::mark(&line);
+    let card = w
+        .card("ana", "schedule", "list", Some(&five), Some(A1))
+        .await;
+    w.press(&card, "forget", json!({"id": format!("{five}.log:{mark}")}))
+        .await
+        .unwrap();
+    assert!(
+        !file(w, "ana", &format!("schedules/{filed5}/log.md"))
+            .unwrap()
+            .contains(&line)
     );
 }

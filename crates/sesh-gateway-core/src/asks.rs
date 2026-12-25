@@ -208,6 +208,9 @@ pub struct Ask {
     /// What the person chose with their yes (`Prompt::choices`), for the
     /// stored call's handler: checked values, never the agent's.
     pub chosen: Option<Value>,
+    /// The mark its reader left of what it is about (`cx.see`): a
+    /// version of the thing as it stood when the person was asked.
+    pub seen: Option<String>,
 }
 
 /// A new ask's own facts: everything else starts empty.
@@ -222,6 +225,7 @@ pub(crate) struct New {
     pub created_at: i64,
     pub expires_at: i64,
     pub args: Value,
+    pub seen: Option<String>,
 }
 
 impl Ask {
@@ -246,6 +250,7 @@ impl Ask {
             hold_until: None,
             delivered_at: None,
             chosen: None,
+            seen: n.seen,
         }
     }
 
@@ -265,7 +270,7 @@ impl Ask {
 
 const COLS: &str = "id, owner, agent, run, feature, action, identity, created_at, \
      expires_at, state, reason, decided_at, args::text AS args, outcome, result::text AS result, \
-     hold_until, delivered_at, chosen::text AS chosen";
+     hold_until, delivered_at, chosen::text AS chosen, seen";
 
 /// What an ask keeps of its call, cleared once it is no longer needed.
 const ERASE: &str = "args = NULL, result = NULL, chosen = NULL";
@@ -296,6 +301,7 @@ impl FromRow for Ask {
             hold_until: data::col(r, "hold_until")?,
             delivered_at: data::col(r, "delivered_at")?,
             chosen: json(r, "chosen")?,
+            seen: data::col(r, "seen")?,
         })
     }
 }
@@ -358,8 +364,8 @@ pub(crate) async fn insert(rows: &Rows<'_>, a: &Ask) -> Result<(), Error> {
     let args = a.args.as_ref().map(Value::to_string);
     rows.execute(
         "INSERT INTO asks (id, owner, agent, run, feature, action, identity, \
-         created_at, expires_at, state, args) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10::text::jsonb)",
+         created_at, expires_at, state, args, seen) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10::text::jsonb, $11)",
         &[
             &a.id,
             &a.owner,
@@ -371,6 +377,7 @@ pub(crate) async fn insert(rows: &Rows<'_>, a: &Ask) -> Result<(), Error> {
             &a.created_at,
             &a.expires_at,
             &args,
+            &a.seen,
         ],
     )
     .await?;

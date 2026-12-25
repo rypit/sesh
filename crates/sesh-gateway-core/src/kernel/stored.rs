@@ -123,6 +123,13 @@ impl Kernel {
                 return Ran::not_run(Ending::Refused);
             }
         };
+        // A call a background run made, settled after that run ended, is
+        // told to the day's ledger (specs/119 FR-041).
+        let ledger = run.as_ref().is_some_and(|r| {
+            r.feature.is_some()
+                && !matches!(r.state, runs::RunState::Running | runs::RunState::Queued)
+        });
+        let ledger = ledger.then(|| (owner.clone(), agent.clone(), f.id, a.id));
         let mut rec = run.and_then(|run| {
             let (ask, counts) = match &s.settles {
                 Settles::Ask(id) => (Some(id.clone()), true),
@@ -177,12 +184,15 @@ impl Kernel {
                         waits: Some(w),
                         confirms: change.confirms,
                     },
-                    None => Ran {
-                        ending: Ending::Done,
-                        result: Some(o.result),
-                        waits: None,
-                        confirms: change.confirms,
-                    },
+                    None => {
+                        self.ledger_stored(ledger, Ending::Done).await;
+                        Ran {
+                            ending: Ending::Done,
+                            result: Some(o.result),
+                            waits: None,
+                            confirms: change.confirms,
+                        }
+                    }
                 };
             }
             // It acted but couldn't be recorded: never reported as done.
@@ -205,7 +215,28 @@ impl Kernel {
         {
             let _ = self.write_rec(r, ending.as_str(), false, None).await;
         }
+        self.ledger_stored(ledger, ending).await;
         Ran::not_run(ending)
+    }
+
+    /// Tells the day's ledger how a stored call of a background run that
+    /// has ended settled, when `of` says it is one.
+    async fn ledger_stored(
+        &self,
+        of: Option<(Owner, AgentId, &'static str, &'static str)>,
+        ending: Ending,
+    ) {
+        let Some((owner, agent, feature, action)) = of else {
+            return;
+        };
+        let e = runs::ending::ledger_of_stored(
+            self.registry,
+            self.now(),
+            feature,
+            action,
+            ending.as_str(),
+        );
+        self.run_ended(&owner, &agent, None, e).await;
     }
 
     /// A stored call that was not run: its entry in `run` says refused.

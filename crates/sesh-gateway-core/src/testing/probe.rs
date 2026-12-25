@@ -434,7 +434,12 @@ pub static PROBE: Feature = Feature {
                         confirm: false,
                     },
                 ],
-                opens: &[],
+                // The row's own card, about that row.
+                opens: &[crate::cards::Opens {
+                    verb: "one",
+                    card: "other",
+                    about: true,
+                }],
                 fixtures: items_fixtures,
                 forecast: false,
                 map: false,
@@ -505,6 +510,11 @@ pub static PROBE: Feature = Feature {
             CREATE TABLE probe_ticks (
                 owner text NOT NULL
             );
+            CREATE TABLE probe_ledger (
+                id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                owner text NOT NULL,
+                text  text NOT NULL
+            );
             CREATE TABLE probe_due (
                 owner    text NOT NULL,
                 id       text NOT NULL,
@@ -520,11 +530,18 @@ pub static PROBE: Feature = Feature {
                 changed  boolean
             );",
             }],
-            owner_tables: &["probe_items", "probe_marks", "probe_ticks", "probe_due"],
+            owner_tables: &[
+                "probe_items",
+                "probe_marks",
+                "probe_ticks",
+                "probe_ledger",
+                "probe_due",
+            ],
             grants: &[
                 Rights::all("TABLE probe_items"),
                 Rights::all("TABLE probe_marks"),
                 Rights::all("TABLE probe_ticks"),
+                Rights::all("TABLE probe_ledger"),
                 Rights::all("TABLE probe_due"),
             ],
         },
@@ -571,6 +588,7 @@ pub static PROBE: Feature = Feature {
             every_secs: 1,
             run: tick,
         }),
+        run_ended: Some(run_ended),
     },
     test_only: true,
     seed: Some(&SEED),
@@ -842,6 +860,37 @@ fn after_turn<'a>(_: &'a mut Cx<'_>, t: TurnEnded) -> BoxFuture<'a, Result<Vec<E
 }
 
 const _: AfterCallFn = after_call;
+
+/// The ledger hook: what it is told, kept as one line (specs/119 R11).
+fn run_ended<'a>(
+    cx: &'a mut Cx<'_>,
+    e: crate::declare::RunEnded,
+) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let changes: Vec<String> = e
+            .changes
+            .iter()
+            .map(|c| format!("{} {}", c.done.text(), c.outcome))
+            .collect();
+        let text = format!(
+            "ledger: {} | {} | {} | told {} | {} | {}",
+            e.called.text(),
+            e.name.as_deref().unwrap_or("-"),
+            e.end,
+            e.told,
+            changes.join(", "),
+            e.summary.as_deref().unwrap_or("-"),
+        );
+        let owner = cx.owner.0.clone();
+        cx.rows
+            .execute(
+                "INSERT INTO probe_ledger (owner, text) VALUES ($1, $2)",
+                &[&owner, &text],
+            )
+            .await?;
+        Ok(())
+    })
+}
 
 /// `send` asks unless the call says `quiet`.
 fn asks_unless_quiet(args: &Value) -> bool {
@@ -1580,6 +1629,12 @@ fn items_card(items: &[(i64, String, bool)]) -> Card {
                         path: "act",
                         collect: &[],
                     },
+                },
+                card::Action {
+                    verb: "one",
+                    label: W::new("Open"),
+                    style: Style::Small,
+                    target: Target::Open,
                 },
                 card::Action {
                     verb: "forget",

@@ -25,6 +25,7 @@
 pub mod ask;
 pub mod confirm;
 pub mod connect;
+pub mod folder;
 pub mod link;
 pub mod list;
 pub mod login;
@@ -130,6 +131,11 @@ pub struct Button {
 pub struct Opens {
     pub verb: &'static str,
     pub card: &'static str,
+    /// The card it opens is about the row or group the button is in:
+    /// its id as the card sent it, a [`model::RowId`]'s characters only
+    /// (specs/119: a file's own view). The card opened reads it as its
+    /// `about` and checks it as it would any outside text.
+    pub about: bool,
 }
 
 /// What came of a button pressed: the words for the person, or the card
@@ -264,7 +270,11 @@ impl Kernel {
     /// Whether `/c/<feature>/<card>/` is a card's address: a declared card
     /// or one of the core's.
     pub(crate) fn is_card(&self, feature: &str, card: &str) -> bool {
-        (feature == CORE && matches!(card, ASK | LOGIN | LIVE | CONNECT | CONFIRM | LINK))
+        (feature == CORE
+            && matches!(
+                card,
+                ASK | LOGIN | LIVE | CONNECT | CONFIRM | LINK | folder::FOLDER
+            ))
             || self.card_decl(feature, card).is_some()
     }
 
@@ -556,6 +566,7 @@ impl Kernel {
             (CORE, CONNECT) => self.connect_card(o).await,
             (CORE, CONFIRM) => self.confirm_card(o).await,
             (CORE, LINK) => self.link_card(o),
+            (CORE, folder::FOLDER) => self.folder_card(o).await,
             _ => self.feature_card(o).await,
         };
         let card = match card {
@@ -633,6 +644,7 @@ impl Kernel {
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
             (CORE, CONFIRM) => return self.confirm_act(o, verb).await,
             (CORE, LINK) => return self.link_act(o, verb).await,
+            (CORE, folder::FOLDER) => return self.folder_act(o, verb, sent).await,
             // The live view's one button issues its larger window a grant
             // of its own, which the stream opens (ADR 0077 d3).
             (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
@@ -649,6 +661,20 @@ impl Kernel {
             // Another of its cards, for the same person: a grant issued
             // now, audited as the person's.
             let (_, other) = self.card_decl(f.id, to.card).ok_or_else(bad)?;
+            let about = match to.about {
+                true => Some(
+                    sent["id"]
+                        .as_str()
+                        .and_then(model::RowId::new)
+                        .ok_or_else(|| Refused {
+                            status: 400,
+                            message: "This card has no such button.".into(),
+                        })?
+                        .as_str()
+                        .to_string(),
+                ),
+                false => None,
+            };
             let mut e = Entry::new(Who::Person, Logged::Allowed);
             e.owner = Some(o.owner.0.clone());
             e.feature = Some(f.id.into());
@@ -665,7 +691,7 @@ impl Kernel {
                     o,
                     f.id,
                     other.id,
-                    None,
+                    about.as_deref(),
                     agent.as_ref(),
                     other.lifetime.0,
                     false,
@@ -1250,6 +1276,12 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
                 },
             )
         }),
+    )
+    .chain(
+        // A person's folder: every word on it is the gateway's.
+        folder::fixtures()
+            .into_iter()
+            .map(|(state, card)| (folder::FOLDER, Fixture { state, card })),
     )
     .collect()
 }

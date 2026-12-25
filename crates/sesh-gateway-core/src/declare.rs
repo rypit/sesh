@@ -113,7 +113,34 @@ pub struct Keeps {
     /// It keeps the person's contacts and says, for the core, which
     /// addresses are among them (`core/known.rs`; ADR 0084).
     pub knows: Option<&'static dyn Knows>,
+    /// Its places in the person's folder (specs/119, ADR 0113): the only
+    /// ones `cx.folder()` reaches for it. No two features' overlap.
+    pub folder: &'static [Place],
 }
+
+/// A place in a person's folder that a feature keeps its files in
+/// (contracts/folder.md "A place").
+pub struct Place {
+    /// A directory prefix ending `/`: `"memory/"`.
+    pub at: &'static str,
+    /// What the folder card calls it.
+    pub label: Words,
+    /// The feature's action the person's Save runs, if a file of it can
+    /// be edited.
+    pub edit: Option<&'static str>,
+    /// The feature's card that shows this place's files, which the
+    /// folder card opens; none for a place with no card of its own.
+    pub card: Option<&'static str>,
+    /// What the feature does when files of this place changed without
+    /// it (changed outside sesh, or finished by recovery): it is given
+    /// their paths and brings its search items and its records in step.
+    pub changed: Option<ChangedFn>,
+}
+
+/// `async fn(&mut Cx, paths) -> Result<(), Refusal>`: called as the core,
+/// in a transaction bound to the folder's owner.
+pub type ChangedFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Vec<String>) -> BoxFuture<'a, Result<(), Refusal>>;
 
 /// What a feature does with nobody asking.
 #[derive(Clone, Copy)]
@@ -153,6 +180,7 @@ impl Keeps {
         files: None,
         shelf: false,
         knows: None,
+        folder: &[],
     };
 }
 
@@ -1082,6 +1110,10 @@ pub struct Hooks {
     pub session_start: Option<SessionStartFn>,
     pub after_turn: Option<AfterTurnFn>,
     pub housekeeping: Option<Housekeeping>,
+    /// The day's ledger (specs/119 FR-041, FR-042; research R11): told
+    /// after a background run that told the person something or changed
+    /// something, and when a stored call made outside any run settles.
+    pub run_ended: Option<RunEndedFn>,
 }
 
 impl Hooks {
@@ -1092,8 +1124,46 @@ impl Hooks {
         session_start: None,
         after_turn: None,
         housekeeping: None,
+        run_ended: None,
     };
 }
+
+/// What the ledger hook is told of a run that ended, or of a stored call
+/// settled outside any run: the core's own words and record, and the
+/// name its source gives it as outside text. Never a call's content.
+#[derive(Clone, Debug)]
+pub struct RunEnded {
+    pub at: i64,
+    /// What started it, in its source's declared words (`Your
+    /// schedule`), or the core's for a stored call (`Your yes`).
+    pub called: Words,
+    /// The name its source knows it by, if any: outside text.
+    pub name: Option<String>,
+    /// How it ended, in fixed words: `finished`, `failed`, `cut short`,
+    /// `gave way`, `waiting for your answer`, `cancelled`, `done`.
+    pub end: &'static str,
+    /// Whether its result was posted to the person.
+    pub told: bool,
+    /// Each change it made, as its record keeps it.
+    pub changes: Vec<ChangeEnded>,
+    /// The run's reply, at most 200 characters on one line: outside
+    /// text. None for a stored call.
+    pub summary: Option<String>,
+}
+
+/// One change a run made, as its record keeps it.
+#[derive(Clone, Debug)]
+pub struct ChangeEnded {
+    /// The change's own declared words for being done (`sent`).
+    pub done: Words,
+    /// `made`, `not made` or `unknown`.
+    pub outcome: &'static str,
+}
+
+/// `async fn(&mut Cx, RunEnded) -> Result<(), Refusal>`: called as the
+/// core, in a transaction bound to the owner.
+pub type RunEndedFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, RunEnded) -> BoxFuture<'a, Result<(), Refusal>>;
 
 /// What kind of run a turn is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1524,7 +1594,8 @@ mod tests {
                 "notes",
                 "notify_prefs",
                 "site_logins",
-                "confirmations"
+                "confirmations",
+                "folder_changes"
             ])
         );
     }

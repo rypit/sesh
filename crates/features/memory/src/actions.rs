@@ -1,14 +1,17 @@
 //! Memory's actions: one handler each, whichever surface reached it (the
 //! agent's tool, the person's card, the operator's command). The kernel
 //! has authorised the actor, derived the owner, audited a change first
-//! and opened the owner's transaction; a handler writes a fact, its
-//! history and its index entry together, or nothing.
+//! and opened the owner's transaction. A handler changes a file through
+//! the folder store (`cx.folder()`), which records the change before the
+//! disk and settles it with this transaction, and then brings search in
+//! step with what the file now says.
 //!
-//! A model call (the search that finds a restated fact) is made before
-//! anything is written, never while the handler holds rows it changed.
+//! A model call (the search that finds a restated entry) is made before
+//! anything is written, and nothing but text work is done while the
+//! folder is held.
 
 use super::cards;
-use super::store::{self, Fact, Marked};
+use super::store::{self, Entry, FileKind};
 use super::{KIND, Limits, limits};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -16,9 +19,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sesh_gateway_core::cards::model::words::Slot;
 use sesh_gateway_core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
-use sesh_gateway_core::declare::{Described, Shows, Words};
+use sesh_gateway_core::declare::{Described, Shows, TurnKind, Words};
+use sesh_gateway_core::folders::{Edit, Files, Kind, header};
 use sesh_gateway_core::index::{Options, Put};
 use sesh_gateway_core::input::NoArgs;
+use std::collections::BTreeMap;
 
 /// The handler type, as the declaration holds it.
 type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
@@ -29,12 +34,18 @@ type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Remember {
-    /// The fact, in a sentence.
+    /// The entry, in a sentence.
     #[schemars(length(min = 1, max = 2000))]
     pub fact: String,
-    /// Ask for it to join the person's profile (who they are, their family, their home), which you are given on every turn.
+    /// A person it is about: it goes on their page.
+    #[schemars(length(min = 1, max = 60))]
+    pub about: Option<String>,
+    /// A subject it belongs to: it goes on that page.
+    #[schemars(length(min = 1, max = 60))]
+    pub subject: Option<String>,
+    /// A lasting fact, preference or commitment to have before you on every turn. The person is asked.
     #[serde(default)]
-    pub profile: bool,
+    pub lasting: bool,
 }
 
 /// `recall`'s arguments.
@@ -44,519 +55,1198 @@ pub struct Recall {
     /// The question.
     #[schemars(length(min = 1, max = 500))]
     pub query: String,
-    /// At most this many facts (5 if left out).
+    /// At most this many entries (5 if left out).
     #[schemars(range(min = 1, max = 20))]
     pub limit: Option<u64>,
-    /// Leave out the profile's facts.
+}
+
+/// `read`'s arguments.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Read {
+    /// A memory file, as recall names it: `MEMORY.md`, `people/sam.md`.
+    #[schemars(length(min = 1, max = 200))]
+    pub file: String,
+    /// The first line to read (1 if left out).
+    #[schemars(range(min = 1, max = 100000))]
+    pub from: Option<u64>,
+}
+
+/// One entry, by the reference recall gave. A card sends it as `id`.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ByRef {
+    /// The entry's `ref`, as recall gave it.
     #[serde(default)]
-    pub beyond_profile: bool,
+    #[schemars(length(max = 200))]
+    pub r#ref: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub id: Option<String>,
 }
 
-/// One fact, by the id recall or show gave.
+/// `edit`'s arguments: a file's whole text, and the version it was
+/// written against. A card sends the file and the version as `id`.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ById {
-    #[schemars(length(min = 1, max = 20))]
-    pub id: String,
-}
-
-/// `edit`'s arguments.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Edit {
-    #[schemars(length(min = 1, max = 20))]
-    pub id: String,
-    /// The fact's new text.
-    #[schemars(length(min = 1, max = 2000))]
+pub struct EditFile {
+    /// The file: `MEMORY.md`, `people/sam.md`.
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub file: Option<String>,
+    /// The version of the file the text was written against; none for a
+    /// file that isn't there yet.
+    #[serde(default)]
+    #[schemars(length(max = 40))]
+    pub version: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub id: Option<String>,
+    /// The file's whole text.
+    #[schemars(length(max = 262144))]
     pub text: String,
 }
 
+/// `put_back`'s arguments. A card sends both as `id`.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutBack {
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub file: Option<String>,
+    /// The version to put back, as the file's history names it.
+    #[serde(default)]
+    #[schemars(length(max = 40))]
+    pub version: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    pub id: Option<String>,
+}
+
+// -- Words -------------------------------------------------------------------------
+
 fn too_long(l: &Limits) -> Refusal {
     Refusal::Invalid(Words::fill(
-        "A memory is 1 to {} characters; nothing was saved.",
+        "An entry is 1 to {} characters on one line; nothing was saved.",
         vec![Slot::Num(l.max_chars as i64)],
     ))
 }
 
-fn full(l: &Limits) -> Words {
-    Words::fill(
-        "The profile is full: it holds at most {} facts and {} characters. Take one out first.",
-        vec![Slot::Num(l.profile_facts), Slot::Num(l.profile_chars)],
+const ONE_PLACE: Words = Words::new(
+    "Give at most one of about, subject and lasting: an entry goes in one file. Nothing was saved.",
+);
+const NO_NAME: Words = Words::new("That name has no letters or digits; nothing was saved.");
+const MOVED_ON: Words = Words::new(
+    "The file changed after the person was asked, so nothing was changed. Make the call again to ask them from the file as it stands.",
+);
+const NOT_YOURS: Words = Words::new(
+    "In a scheduled or job run you change only entries you saved in this run. Nothing was changed.",
+);
+const GATEWAYS: Words =
+    Words::new("That line is the gateway's own record of a run; nothing was changed.");
+const LIST_IS_OURS: Words = Words::new(
+    "A list of pages is written by the gateway from the pages' headers; nothing was changed.",
+);
+const NO_FILE: Words = Words::new("That is not a memory file.");
+const STALE: Words = Words::new(
+    "The file changed since it was opened; nothing was saved. Open it again to see it as it stands.",
+);
+const BAD_HEADER: &str = "The header at the top doesn't read at line {}: each line is `key: value` between two `---` lines. Nothing was saved.";
+const NO_VERSION: Words =
+    Words::new("That is not a version in this file's history; nothing was changed.");
+const CHAT_ONLY: Words = Words::new(
+    "The long-term file changes only in a chat, on the person's yes. Nothing was changed.",
+);
+
+fn full(max: i64) -> Refusal {
+    Refusal::Conflict(Words::fill(
+        "There are {} entries already; forget some first. Nothing was saved.",
+        vec![Slot::Num(max)],
+    ))
+}
+
+fn long_full(words: usize) -> Refusal {
+    Refusal::Conflict(Words::fill(
+        "The long-term file is full: it holds at most {} words. Nothing was saved. Put this on a page or in today's note, or ask the person which entry to take out.",
+        vec![Slot::Num(words as i64)],
+    ))
+}
+
+// -- Where a call is made ------------------------------------------------------------
+
+/// An agent's call in a schedule's or a job's run: nobody is there to
+/// see what changes (threat model F8). Such a run adds to the day's note
+/// and changes nothing else (FR-018).
+fn unattended(cx: &Cx<'_>) -> bool {
+    matches!(cx.actor, Actor::Agent { .. })
+        && cx.run.as_ref().is_some_and(|r| r.started_by.is_some())
+}
+
+/// Today and the time now, in the household's time zone.
+pub fn today(cx: &Cx<'_>) -> (String, String) {
+    local(cx.now, &cx.time_zone())
+}
+
+/// `t` as a day and a time of day in `tz`.
+pub fn local(t: i64, tz: &jiff::tz::TimeZone) -> (String, String) {
+    let z = jiff::Timestamp::from_second(t)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(tz.clone());
+    (
+        z.strftime("%Y-%m-%d").to_string(),
+        z.strftime("%H:%M").to_string(),
     )
 }
 
-/// The fact as recall and the profile give it: its text alone, never who
-/// changed it or where.
-fn fact_json(f: &Fact) -> Value {
-    json!({"id": f.id.to_string(), "fact": f.text, "updated": f.updated, "profile": f.profile})
+/// The file an entry goes in.
+#[derive(Clone)]
+enum Place {
+    /// A file at a known path: the day's note, the long-term file.
+    At(String),
+    /// A page for the person or subject named, made if there is none.
+    Page(FileKind, String),
 }
 
-/// Puts fact `f` in the index as it now is: the fact is the passage, its
-/// profile mark a short field. Its vector is the core's deferred work.
-async fn index(cx: &Cx<'_>, f: &Fact) -> Result<(), Refusal> {
-    cx.index
-        .put(Put {
-            kind: KIND,
-            r#ref: &f.id.to_string(),
-            title: "",
-            fields: json!({"profile": f.profile}),
-            body: &f.text,
-            ttl: None,
-        })
-        .await
-}
+impl Place {
+    fn kind(&self) -> FileKind {
+        match self {
+            Place::At(p) => store::kind_of(p).unwrap_or(FileKind::Note),
+            Place::Page(k, _) => *k,
+        }
+    }
 
-/// Puts fact `id` in the index as the store now has it.
-async fn reindex_one(cx: &Cx<'_>, id: i64) -> Result<(), Refusal> {
-    match store::get(&cx.rows, id).await? {
-        Some(f) => index(cx, &f).await,
-        None => cx.index.remove(KIND, &id.to_string()).await.map(|_| ()),
+    /// What a change to it reads: the file, or every page of its kind
+    /// (to find the one named and to write their list).
+    fn reads(&self) -> String {
+        match self {
+            Place::At(p) => p.clone(),
+            Place::Page(k, _) => k.dir().unwrap_or(store::ROOT).to_string(),
+        }
     }
 }
+
+/// A page's name as it was offered, made one line.
+fn named(s: &str) -> Result<String, Refusal> {
+    let name: String = header::one_line(s).chars().take(store::TITLE_MAX).collect();
+    if !name.chars().any(char::is_alphanumeric) {
+        return Err(Refusal::Invalid(NO_NAME));
+    }
+    Ok(name)
+}
+
+/// Where `args` put an entry, for this caller.
+fn place(cx: &Cx<'_>, args: &Remember) -> Result<Place, Refusal> {
+    let given = [args.about.is_some(), args.subject.is_some(), args.lasting];
+    if given.iter().filter(|g| **g).count() > 1 {
+        return Err(Refusal::Invalid(ONE_PLACE));
+    }
+    let note = Place::At(format!("{}{}.md", store::NOTES, today(cx).0));
+    if unattended(cx) {
+        return Ok(note);
+    }
+    Ok(match (&args.about, &args.subject, args.lasting) {
+        (Some(n), _, _) => Place::Page(FileKind::Person, named(n)?),
+        (_, Some(n), _) => Place::Page(FileKind::Subject, named(n)?),
+        (_, _, true) => Place::At(store::LONG.to_string()),
+        _ => note,
+    })
+}
+
+// -- Search ------------------------------------------------------------------------
 
 /// A question's words, with nothing a phrase: quotes are only characters.
 fn words_only(q: &str) -> String {
     q.replace(['"', '“', '”', '„', '«', '»'], " ")
 }
 
-/// The words of a text, for comparing two facts.
-fn words(s: &str) -> Vec<String> {
-    s.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() > 1)
-        .map(String::from)
-        .collect()
+/// The entries `text` may restate, by their references: those search
+/// finds close in meaning, and those of this run among all it finds. A
+/// search, so a model call: made before anything is written.
+struct Close {
+    /// Close in meaning to the new text.
+    meant: Vec<String>,
+    /// Saved in this run (a background run changes no other).
+    mine: Vec<String>,
 }
 
-/// Whether `a` and `b` share at least half the words of the shorter one.
-/// Closeness in meaning alone never merges two facts: a model scores
-/// related but distinct sentences highly, and a false merge loses one.
-pub fn restates(a: &str, b: &str) -> bool {
-    let (wa, wb) = (words(a), words(b));
-    let shorter = wa.len().min(wb.len());
-    if shorter == 0 {
-        return false;
-    }
-    let shared = wa.iter().filter(|w| wb.contains(w)).count().min(shorter);
-    shared * 2 >= shorter
-}
-
-/// The owner's fact that `text` restates: the same text, or one close in
-/// meaning that shares most of its words. A search, so a model call:
-/// made before anything is written.
-async fn restated(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<i64>, Refusal> {
-    if let Some(id) = store::same_text(&cx.rows, text).await? {
-        return Ok(Some(id));
-    }
+async fn close(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Close, Refusal> {
     let found = cx
         .index
         .search(
             &words_only(text),
             &Options {
                 kind: Some(KIND),
-                limit: 5,
+                limit: 8,
                 min_similarity: Some(l.dedup),
                 ..Options::default()
             },
         )
         .await?;
-    Ok(found
-        .hits
+    let run = cx.run.as_ref().map(|r| r.id.0);
+    Ok(Close {
+        meant: found
+            .hits
+            .iter()
+            .filter(|h| h.matched.meaning)
+            .map(|h| h.r#ref.clone())
+            .collect(),
+        mine: found
+            .hits
+            .iter()
+            .filter(|h| run.is_some() && h.fields["run"].as_i64() == run)
+            .map(|h| h.r#ref.clone())
+            .collect(),
+    })
+}
+
+/// `old` with the entry `text` on `line` in it: in place of the entry it
+/// restates (the same words, or close in meaning and sharing half the
+/// words), or added. The new text and the line it replaced.
+fn placed(
+    path: &str,
+    kind: FileKind,
+    old: &str,
+    text: &str,
+    line: &str,
+    close: &Close,
+    only_mine: bool,
+) -> (String, Option<String>) {
+    let same = store::normalised(text);
+    let hit = store::entries(kind, old).into_iter().find(|e| {
+        let r = store::reference(path, &e.raw);
+        !e.gateways
+            && (!only_mine || close.mine.contains(&r))
+            && (store::normalised(&e.text) == same
+                || (close.meant.contains(&r) && store::restates(text, &e.text)))
+    });
+    match hit {
+        Some(e) => (
+            store::resummarised(kind, &store::with_line(old, e.line, line), &e.text),
+            Some(e.raw),
+        ),
+        None => (store::with_entry(kind, old, line), None),
+    }
+}
+
+/// The file an entry's page is, among `files`, and whether it is new.
+fn page_path(files: &Files, kind: FileKind, name: &str) -> (String, bool) {
+    let dir = kind.dir().unwrap_or(store::ROOT);
+    match store::page_named(kind, files, dir, name) {
+        Some(p) => (p, false),
+        None => (store::new_path(files, dir, name), true),
+    }
+}
+
+/// The edits that write `path` as `new` (none: take it out) and, for a
+/// page, its directory's list from the headers as they will stand.
+fn edits(files: &Files, path: &str, new: Option<&str>, today: &str) -> Vec<Edit> {
+    let mut out = vec![match new {
+        Some(t) => Edit::put(path, t),
+        None => Edit::remove(path),
+    }];
+    let Some(kind) = store::kind_of(path) else {
+        return out;
+    };
+    let Some(dir) = kind.dir() else {
+        return out;
+    };
+    let mut texts: BTreeMap<String, String> = files
         .iter()
-        .find(|h| h.matched.meaning && restates(text, h.passage.as_data()))
-        .and_then(|h| h.r#ref.parse().ok()))
+        .filter(|(p, _)| p.starts_with(dir))
+        .map(|(p, t)| (p.clone(), t.text.clone()))
+        .collect();
+    match new {
+        Some(t) => texts.insert(path.to_string(), t.to_string()),
+        None => texts.remove(path),
+    };
+    let list = format!("{dir}{}", store::LIST);
+    let old = files.get(&list).map(|t| t.text.as_str());
+    let text = store::list_text(kind, dir, &texts, old, &[path.to_string()], today);
+    out.push(match text.is_empty() {
+        true => Edit::remove(list),
+        false => Edit::put(list, text),
+    });
+    out
 }
 
-/// An agent's call in a schedule's or a job's run: nobody is there to
-/// see what changes (threat model F8, specs/062). The profile goes in on
-/// every turn, so such a run never changes it: it adds facts outside it.
-fn unattended(cx: &Cx<'_>) -> bool {
-    matches!(cx.actor, Actor::Agent { .. })
-        && cx.run.as_ref().is_some_and(|r| r.started_by.is_some())
+/// Brings search in step with one file: `old` and `new` are its text
+/// before and after. Each entry is one item; `run` marks the ones this
+/// call added, so a background run can tell its own.
+async fn sync(
+    cx: &Cx<'_>,
+    path: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+    run: Option<i64>,
+) -> Result<(), Refusal> {
+    let Some(kind) = store::kind_of(path) else {
+        return Ok(());
+    };
+    let of = |t: Option<&str>| -> Vec<Entry> {
+        t.map(|t| store::entries(kind, t))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| !e.gateways)
+            .collect()
+    };
+    let (was, is) = (of(old), of(new));
+    let title = |t: Option<&str>| t.map(|t| search_title(kind, path, t));
+    let retitled = title(old) != title(new);
+    let now_title = title(new).unwrap_or_default();
+    for e in &was {
+        if !is.iter().any(|n| n.raw == e.raw) {
+            cx.index
+                .remove(KIND, &store::reference(path, &e.raw))
+                .await?;
+        }
+    }
+    for e in &is {
+        let fresh = !was.iter().any(|o| o.raw == e.raw);
+        if !fresh && !retitled {
+            continue;
+        }
+        let r = store::reference(path, &e.raw);
+        let fields = match fresh {
+            true => json!({ "run": run }),
+            false => cx.index.fields(KIND, &r).await?.unwrap_or(json!({})),
+        };
+        cx.index
+            .put(Put {
+                kind: KIND,
+                r#ref: &r,
+                title: &now_title,
+                fields,
+                body: &e.text,
+                ttl: None,
+            })
+            .await?;
+    }
+    Ok(())
 }
 
-const PROFILE_UNATTENDED: Words = Words::new(
-    "That is a fact in the person's profile, which changes only in a chat with them. Nothing was changed.",
-);
+/// The title an entry is searched under: its page's name, so "Mia" finds
+/// what Mia's page says; none for the long-term file and a day's note,
+/// whose names would only add a passage to every entry.
+fn search_title(kind: FileKind, path: &str, text: &str) -> String {
+    match kind {
+        FileKind::Person | FileKind::Subject => store::title_of(kind, path, text),
+        _ => String::new(),
+    }
+}
 
-// -- Asks (specs/071, threat model F8) -----------------------------------------
+/// What one change to one file came to, for search and the answer.
+struct Done {
+    path: String,
+    old: Option<String>,
+    new: Option<String>,
+    /// The line a new entry took the place of.
+    replaced: Option<String>,
+    /// The new entry's line.
+    line: String,
+}
 
-/// Whether an agent's `remember` asks the person: in a chat, when it asks
-/// for the profile or restates a fact in it. Never in another run, where
-/// the profile is left alone (specs/062): nobody is there to answer.
+// -- remember ----------------------------------------------------------------------
+
+/// The version a yes to a change of the long-term file is for: the
+/// file's, or these words for no file yet.
+const NO_FILE_YET: &str = "none";
+
+/// Whether an agent's `remember` asks the person: in a chat, when the
+/// entry is for the long-term file (FR-012). It leaves the file's
+/// version as the ask's mark, so the yes counts only for the lines the
+/// person was shown. Never in another run, where the entry goes to the
+/// day's note: nobody is there to answer.
 pub fn asks_remember<'a>(
     cx: &'a mut Cx<'_>,
     args: Remember,
 ) -> BoxFuture<'a, Result<bool, Refusal>> {
     Box::pin(async move {
-        if unattended(cx) {
-            return Ok(false);
-        }
         let l = limits(cx);
-        let text = args.fact.trim();
+        let text = store::clean(&args.fact);
         if text.is_empty() || text.chars().count() > l.max_chars {
             return Err(too_long(&l));
         }
-        if args.profile {
-            return Ok(true);
-        }
-        Ok(restated_profile(cx, &l, text).await?.is_some())
-    })
-}
-
-/// The profile fact `text` restates, if it restates one.
-async fn restated_profile(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<Fact>, Refusal> {
-    Ok(match restated(cx, l, text).await? {
-        Some(id) => store::get(&cx.rows, id).await?.filter(|f| f.profile),
-        None => None,
-    })
-}
-
-/// Whether an agent's `forget` asks: in a chat, of a profile fact. In
-/// another run the handler refuses it.
-pub fn asks_forget<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<bool, Refusal>> {
-    Box::pin(async move {
-        if unattended(cx) {
+        if !matches!(place(cx, &args)?, Place::At(p) if p == store::LONG) {
             return Ok(false);
         }
-        let id = store::id_of(&args.id)?;
-        Ok(store::get(&cx.rows, id).await?.is_some_and(|f| f.profile))
+        // Refused before anyone is asked, if it would not fit (FR-013).
+        let (new, _, old) = long_after(cx, &l, &text).await?;
+        if store::word_count(&new) > l.long_words {
+            return Err(long_full(l.long_words));
+        }
+        cx.see(old.map(|t| t.1).unwrap_or_else(|| NO_FILE_YET.to_string()));
+        Ok(true)
     })
 }
 
-/// What a `remember` ask is about: the fact it would replace, if it
-/// restates one, as it is stored.
+/// The long-term file as it would stand with `text` in it: its new text,
+/// the line replaced, and the file now (its text and version).
+#[allow(clippy::type_complexity)]
+async fn long_after(
+    cx: &Cx<'_>,
+    l: &Limits,
+    text: &str,
+) -> Result<(String, Option<String>, Option<(String, String)>), Refusal> {
+    let near = close(cx, l, text).await?;
+    let folder = cx.folder()?;
+    let now = folder.read(store::LONG).await?;
+    // The entry is the chat's, whoever is looking: the agent whose call
+    // asks, or the person the card is drawn for.
+    let line = store::line_for(
+        FileKind::Long,
+        text,
+        &today(cx).0,
+        "",
+        &sesh_gateway_core::folders::origin_words("chat", None),
+    );
+    let old = now.as_ref().map(|t| t.text.as_str()).unwrap_or("");
+    let (new, replaced) = placed(store::LONG, FileKind::Long, old, text, &line, &near, false);
+    Ok((new, replaced, now.map(|t| (t.text, t.version))))
+}
+
+/// The few lines of `text` around line `at` (from 1), as a card quotes
+/// them.
+fn around(text: &str, at: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return "(nothing yet)".to_string();
+    }
+    let from = at.saturating_sub(3).min(lines.len().saturating_sub(1));
+    let to = (at + 1).min(lines.len());
+    lines[from..to].join("\n")
+}
+
+/// What a `remember` ask is about: the long-term file's lines before
+/// and after, where the entry goes.
 pub fn about_remember<'a>(
     cx: &'a mut Cx<'_>,
     args: Remember,
 ) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
         let l = limits(cx);
-        let Some(id) = restated(cx, &l, args.fact.trim()).await? else {
-            return Ok(vec![]);
-        };
-        let Some(f) = store::get(&cx.rows, id).await? else {
-            return Ok(vec![]);
-        };
-        Ok(vec![Described {
-            label: Words::new(if f.profile {
-                "Replaces this fact in your profile"
-            } else {
-                "Replaces this fact"
-            }),
-            value: f.text,
-            kind: Shows::Quote,
-        }])
+        let text = store::clean(&args.fact);
+        let (new, _, old) = long_after(cx, &l, &text).await?;
+        let old = old.map(|t| t.0).unwrap_or_default();
+        // Where the new line stands in the file after.
+        let at = old
+            .lines()
+            .zip(new.lines())
+            .position(|(a, b)| a != b)
+            .unwrap_or(old.lines().count())
+            + 1;
+        // The lines before and after show the entry, and the one it
+        // replaces, if any: nothing else, so the card fits a phone.
+        Ok(vec![
+            Described {
+                label: Words::new("The file now"),
+                value: around(&old, at),
+                kind: Shows::Quote,
+            },
+            Described {
+                label: Words::new("The file after"),
+                value: around(&new, at),
+                kind: Shows::Quote,
+            },
+        ])
     })
 }
 
-/// What a `forget` ask is about: the fact, as it is stored.
-pub fn about_forget<'a>(
-    cx: &'a mut Cx<'_>,
-    args: ById,
-) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
-    Box::pin(async move {
-        let id = store::id_of(&args.id)?;
-        let f = store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)?;
-        Ok(vec![Described {
-            label: Words::new("The fact"),
-            value: f.text,
-            kind: Shows::Quote,
-        }])
-    })
-}
-
-/// `memory.remember`: saves one fact, or restates the one it repeats.
-/// The profile mark: asked for, it is set if the profile has room; an
-/// update keeps the one the fact has. Nothing here takes a mark away,
-/// unless a longer restatement no longer fits the profile.
+/// `memory.remember`: the agent's one save call. The entry goes to the
+/// day's note, to a person's or a subject's page, or (on the person's
+/// yes) to the long-term file; one that restates an entry of that file
+/// takes its place. The gateway writes the stamp.
 pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
-        let text = args.fact.trim().to_string();
+        let text = store::clean(&args.fact);
         if text.is_empty() || text.chars().count() > l.max_chars {
             return Err(too_long(&l));
         }
+        let place = place(cx, &args)?;
+        let kind = place.kind();
         let alone = unattended(cx);
-        let want = args.profile && !alone;
-        // The only model call, before any write.
-        let old = restated(cx, &l, &text).await?;
-        if let Some(id) = old
-            && alone
-            && store::get(&cx.rows, id).await?.is_some_and(|f| f.profile)
-        {
-            return Err(Refusal::Conflict(PROFILE_UNATTENDED));
-        }
-        let (id, status) = match old {
-            Some(id) => {
-                store::set_text(&cx.rows, id, &text, cx.now).await?;
-                (id, "updated")
-            }
-            None => {
-                if store::count(&cx.rows).await? >= l.max_facts {
-                    return Err(Refusal::Conflict(Words::fill(
-                        "There are {} memories already; forget some first.",
-                        vec![Slot::Num(l.max_facts)],
-                    )));
+        let noted_only = alone && (args.about.is_some() || args.subject.is_some() || args.lasting);
+        // A change to the long-term file is the stored call of the
+        // person's yes, for the file as they were shown it.
+        let seen = match kind {
+            FileKind::Long if matches!(cx.actor, Actor::Agent { .. }) => {
+                if !cx.on_yes() {
+                    return Err(Refusal::Conflict(CHAT_ONLY));
                 }
-                (store::insert(&cx.rows, &text, cx.now).await?, "added")
+                Some(cx.seen().unwrap_or(NO_FILE_YET).to_string())
             }
+            _ => None,
         };
-        store::record(cx, id, status).await?;
-        let mut out = json!({"id": id.to_string(), "status": status});
-        let marked = store::get(&cx.rows, id).await?.is_some_and(|f| f.profile);
-        let fits = store::profile_size(&cx.rows).await?.1 <= l.profile_chars;
-        if marked && !fits {
-            store::set_profile(&cx.rows, id, false, l.profile_facts, l.profile_chars).await?;
-            store::record(cx, id, "profile_off").await?;
-            out["profile"] = json!(false);
-            out["profile_full"] = json!(true);
-        } else if marked {
-            out["profile"] = json!(true);
-        } else if want {
-            let m =
-                store::set_profile(&cx.rows, id, true, l.profile_facts, l.profile_chars).await?;
-            if m == (Marked::Done { changed: true }) {
-                store::record(cx, id, "profile_on").await?;
-            }
-            out["profile"] = json!(matches!(m, Marked::Done { .. }));
-            if m == Marked::Full {
-                out["profile_full"] = json!(true);
-            }
-        } else {
-            out["profile"] = json!(false);
-            if args.profile && alone {
-                out["profile_unattended"] = json!(true);
-            }
+        // The only model call, before any write.
+        let near = close(cx, &l, &text).await?;
+        let at_limit = cx.index.held(KIND).await?.len() as i64 >= l.max_entries;
+        let folder = cx.folder()?;
+        // The file as the person was shown it, if it was there.
+        let shown = match seen.as_deref() {
+            Some(v) if v != NO_FILE_YET => folder.kept(v).await?,
+            _ => None,
+        };
+        let stamp = folder.stamp();
+        let (date, time) = today(cx);
+        let reads = place.reads();
+        let (long_words, max_entries) = (l.long_words, l.max_entries);
+        let (text_in, day) = (text.clone(), date.clone());
+        let (_, done) = folder
+            .change(Kind::Changed, &[reads.as_str()], move |files| {
+                let (path, new_page) = match &place {
+                    Place::At(p) => (p.clone(), false),
+                    Place::Page(k, name) => page_path(files, *k, name),
+                };
+                let line = store::line_for(kind, &text_in, &day, &time, &stamp);
+                let old = files.get(&path);
+                if let Some(seen) = &seen {
+                    let now = old.map(|t| t.version.as_str()).unwrap_or(NO_FILE_YET);
+                    // The file moved on since the person was asked (an
+                    // edit, or another yes): theirs still stands if the
+                    // entry goes in as it was shown, in the place of the
+                    // same line or of none.
+                    if now != seen {
+                        let at = |t: &str| placed(&path, kind, t, &text_in, &line, &near, alone).1;
+                        let then = at(shown.as_deref().unwrap_or(""));
+                        let is = at(old.map(|t| t.text.as_str()).unwrap_or(""));
+                        if then != is {
+                            return Err(Refusal::Conflict(MOVED_ON));
+                        }
+                    }
+                }
+                let (new, replaced) = match (old, &place) {
+                    (None, Place::Page(k, name)) if new_page => {
+                        (store::new_page(*k, name, &text_in, &line), None)
+                    }
+                    (old, _) => placed(
+                        &path,
+                        kind,
+                        old.map(|t| t.text.as_str()).unwrap_or(""),
+                        &text_in,
+                        &line,
+                        &near,
+                        alone,
+                    ),
+                };
+                if replaced.is_none() && at_limit {
+                    return Err(full(max_entries));
+                }
+                if kind == FileKind::Long && store::word_count(&new) > long_words {
+                    return Err(long_full(long_words));
+                }
+                let made = Done {
+                    old: old.map(|t| t.text.clone()),
+                    new: Some(new.clone()),
+                    replaced,
+                    line,
+                    path: path.clone(),
+                };
+                Ok((edits(files, &path, Some(&new), &day), made))
+            })
+            .await?;
+        let run = cx.run.as_ref().map(|r| r.id.0);
+        sync(
+            cx,
+            &done.path,
+            done.old.as_deref(),
+            done.new.as_deref(),
+            run,
+        )
+        .await?;
+        let mut out = json!({
+            "status": if done.replaced.is_some() { "updated" } else { "added" },
+            "file": store::short(&done.path),
+            "ref": store::reference(&done.path, &done.line),
+        });
+        if noted_only {
+            out["noted_only"] = json!(true);
+            out["note"] = json!(
+                "In a scheduled or job run an entry goes to today's note only. A page or the long-term file changes in a chat."
+            );
         }
-        reindex_one(cx, id).await?;
         Ok(Outcome::result(out))
     })
 }
 
-/// `memory.recall`: the facts most related to a question, by words and
-/// meaning, without the reranker. The facts come from memory's own table:
-/// one forgotten is never recalled, whatever the index still holds.
-pub fn recall<'a>(cx: &'a mut Cx<'_>, args: Recall) -> Run<'a> {
-    Box::pin(async move {
-        let l = limits(cx);
-        let found = find(
-            cx,
-            &l,
-            &args.query,
-            args.limit.unwrap_or(5) as usize,
-            args.beyond_profile,
-        )
-        .await?;
-        Ok(Outcome::result(json!(
-            found.iter().map(fact_json).collect::<Vec<_>>()
-        )))
-    })
+// -- recall, read ------------------------------------------------------------------
+
+/// One found entry, as recall and the turn's notes give it.
+pub struct Found {
+    pub path: String,
+    pub entry: Entry,
 }
 
-/// The facts recall finds for `query`.
+/// The entries search finds for `query`, each read from its file as it
+/// stands: one forgotten or edited since is never given, whatever the
+/// index still holds.
 pub async fn find(
     cx: &Cx<'_>,
     l: &Limits,
     query: &str,
     limit: usize,
-    beyond_profile: bool,
-) -> Result<Vec<Fact>, Refusal> {
+    beyond_long: bool,
+) -> Result<Vec<Found>, Refusal> {
+    let limit = limit.clamp(1, 20);
     let found = cx
         .index
         .search(
             &words_only(query),
             &Options {
                 kind: Some(KIND),
-                limit: limit.clamp(1, 20),
+                limit: (limit * 2).min(20),
                 margin: Some(l.margin),
                 min_similarity: Some(l.min_similarity),
-                without: beyond_profile.then_some("profile"),
                 ..Options::default()
             },
         )
         .await?;
-    let ids: Vec<i64> = found
-        .hits
-        .iter()
-        .filter_map(|h| h.r#ref.parse().ok())
-        .collect();
-    store::by_ids(&cx.rows, &ids).await
+    let folder = cx.folder()?;
+    let mut texts: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut out: Vec<Found> = vec![];
+    for h in &found.hits {
+        let Some((path, _)) = store::parse_ref(&h.r#ref) else {
+            continue;
+        };
+        if beyond_long && path == store::LONG {
+            continue;
+        }
+        if !texts.contains_key(&path) {
+            let t = folder.read(&path).await?.map(|t| t.text);
+            texts.insert(path.clone(), t);
+        }
+        let (Some(Some(text)), Some(kind)) = (texts.get(&path), store::kind_of(&path)) else {
+            continue;
+        };
+        let entry = store::entries(kind, text)
+            .into_iter()
+            .find(|e| store::reference(&path, &e.raw) == h.r#ref);
+        if let Some(entry) = entry
+            && !out
+                .iter()
+                .any(|f| f.path == path && f.entry.line == entry.line)
+        {
+            out.push(Found { path, entry });
+        }
+        if out.len() == limit {
+            break;
+        }
+    }
+    Ok(out)
 }
 
-/// `memory.profile`: the facts given on every turn, oldest first.
-pub fn profile<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+/// `memory.recall`: the entries most related to a question, by words and
+/// meaning, each with its file, its line and where it came from.
+pub fn recall<'a>(cx: &'a mut Cx<'_>, args: Recall) -> Run<'a> {
     Box::pin(async move {
-        let p = store::profile(&cx.rows).await?;
+        let l = limits(cx);
+        let found = find(cx, &l, &args.query, args.limit.unwrap_or(5) as usize, false).await?;
         Ok(Outcome::result(json!(
-            p.iter()
-                .map(|f| json!({"id": f.id.to_string(), "fact": f.text, "updated": f.updated}))
+            found
+                .iter()
+                .map(|f| json!({
+                    "kind": "memory",
+                    "text": f.entry.text,
+                    "file": store::short(&f.path),
+                    "line": f.entry.line,
+                    "ref": store::reference(&f.path, &f.entry.raw),
+                    "from": f.entry.from,
+                }))
                 .collect::<Vec<_>>()
         )))
     })
 }
 
-/// `memory.show`: the person's list card, and what it shows (the profile,
-/// then everything else; each fact's id, text and mark). A read, never
-/// refused for where it is made: the core says where the card went.
-pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+/// How many lines one read gives.
+const WINDOW: usize = 60;
+
+/// `memory.read`: a part of one memory file, with line numbers.
+pub fn read<'a>(cx: &'a mut Cx<'_>, args: Read) -> Run<'a> {
     Box::pin(async move {
-        let l = limits(cx);
-        let facts = store::newest(&cx.rows, l.max_facts).await?;
-        let rows = [true, false]
-            .iter()
-            .flat_map(|p| facts.iter().filter(move |f| f.profile == *p))
-            .map(|f| json!({"id": f.id.to_string(), "text": f.text, "profile": f.profile}))
+        let path = store::path_of(&args.file).ok_or(Refusal::Invalid(NO_FILE))?;
+        let text = cx
+            .folder()?
+            .read(&path)
+            .await?
+            .ok_or(Refusal::NotFound)?
+            .text;
+        let from = args.from.unwrap_or(1).max(1) as usize;
+        let lines: Vec<Value> = text
+            .lines()
+            .enumerate()
+            .skip(from - 1)
+            .take(WINDOW)
+            .map(|(i, l)| json!({"n": i + 1, "text": l}))
             .collect();
-        Ok(Outcome::with(
-            sesh_gateway_core::shown::summary(
-                vec![("memories", rows)],
-                &[("count", json!(facts.len()))],
-            ),
-            vec![Effect::Show(CardRef::of(super::LIST))],
-        ))
+        Ok(Outcome::result(json!({
+            "kind": "memory",
+            "file": store::short(&path),
+            "from": from,
+            "lines": lines,
+            "total": text.lines().count(),
+        })))
     })
 }
 
-/// `memory.list`: the operator's list, newest first.
-pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+// -- forget ------------------------------------------------------------------------
+
+fn ref_of(args: &ByRef) -> Result<(String, String, String), Refusal> {
+    // A card's row names the entry as its id.
+    let r = args
+        .id
+        .as_deref()
+        .or(args.r#ref.as_deref())
+        .ok_or(Refusal::NotFound)?;
+    let (path, digest) = store::parse_ref(r).ok_or(Refusal::NotFound)?;
+    Ok((r.trim().to_string(), path, digest))
+}
+
+/// The entry of `text` that reference `r` names, if it still reads as it
+/// did.
+fn entry_of(path: &str, text: &str, r: &str) -> Option<Entry> {
+    let kind = store::kind_of(path)?;
+    store::entries(kind, text)
+        .into_iter()
+        .find(|e| store::reference(path, &e.raw) == r)
+}
+
+/// Whether an agent's `forget` asks: in a chat, of an entry in the
+/// long-term file (FR-017). In another run the handler refuses it.
+pub fn asks_forget<'a>(cx: &'a mut Cx<'_>, args: ByRef) -> BoxFuture<'a, Result<bool, Refusal>> {
     Box::pin(async move {
-        let l = limits(cx);
-        let facts = store::newest(&cx.rows, l.max_facts).await?;
-        Ok(Outcome::result(json!(
-            facts.iter().map(fact_json).collect::<Vec<_>>()
-        )))
+        let (r, path, _) = ref_of(&args)?;
+        if unattended(cx) || path != store::LONG {
+            return Ok(false);
+        }
+        let file = cx.folder()?.read(&path).await?.ok_or(Refusal::NotFound)?;
+        entry_of(&path, &file.text, &r).ok_or(Refusal::NotFound)?;
+        cx.see(file.version);
+        Ok(true)
     })
 }
 
-/// `memory.forget`: one fact, with its history and its index entry.
-pub fn forget<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
+/// What a `forget` ask is about: the entry's line, as the file has it.
+pub fn about_forget<'a>(
+    cx: &'a mut Cx<'_>,
+    args: ByRef,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
     Box::pin(async move {
-        let id = store::id_of(&args.id)?;
-        if unattended(cx) && store::get(&cx.rows, id).await?.is_some_and(|f| f.profile) {
-            return Err(Refusal::Conflict(PROFILE_UNATTENDED));
+        let (r, path, _) = ref_of(&args)?;
+        let file = cx.folder()?.read(&path).await?.ok_or(Refusal::NotFound)?;
+        let e = entry_of(&path, &file.text, &r).ok_or(Refusal::NotFound)?;
+        Ok(vec![Described {
+            label: Words::new("The entry"),
+            value: e.raw,
+            kind: Shows::Quote,
+        }])
+    })
+}
+
+/// `memory.forget`: one entry leaves its file and search, as one change.
+/// The folder's history keeps the version before; it is not rewritten.
+pub fn forget<'a>(cx: &'a mut Cx<'_>, args: ByRef) -> Run<'a> {
+    Box::pin(async move {
+        let (r, path, _) = ref_of(&args)?;
+        let agent = matches!(cx.actor, Actor::Agent { .. });
+        if unattended(cx) {
+            // Only what this run saved.
+            let run = cx.run.as_ref().map(|x| x.id.0);
+            let fields = cx.index.fields(KIND, &r).await?;
+            if run.is_none() || fields.and_then(|f| f["run"].as_i64()) != run {
+                return Err(Refusal::Conflict(NOT_YOURS));
+            }
         }
-        if !store::delete(&cx.rows, id).await? {
-            return Err(Refusal::NotFound);
-        }
-        cx.index.remove(KIND, &id.to_string()).await?;
+        let seen = match (agent, path == store::LONG) {
+            (true, true) => {
+                if !cx.on_yes() {
+                    return Err(Refusal::Conflict(CHAT_ONLY));
+                }
+                Some(cx.seen().unwrap_or(NO_FILE_YET).to_string())
+            }
+            _ => None,
+        };
+        let day = today(cx).0;
+        let folder = cx.folder()?;
+        let (p, r2) = (path.clone(), r.clone());
+        let reads = match store::kind_of(&path).and_then(FileKind::dir) {
+            Some(dir) => dir.to_string(),
+            None => path.clone(),
+        };
+        let (_, done) = folder
+            .change(Kind::Forgot, &[reads.as_str()], move |files| {
+                let file = files.get(&p).ok_or(Refusal::NotFound)?;
+                if seen.as_deref().is_some_and(|s| s != file.version) {
+                    return Err(Refusal::Conflict(MOVED_ON));
+                }
+                let e = entry_of(&p, &file.text, &r2).ok_or(Refusal::NotFound)?;
+                if e.gateways && agent {
+                    return Err(Refusal::Invalid(GATEWAYS));
+                }
+                let new = store::without_line(&file.text, e.line);
+                let new = match store::kind_of(&p) {
+                    Some(kind) => store::resummarised(kind, &new, &e.text),
+                    None => new,
+                };
+                let made = Done {
+                    path: p.clone(),
+                    old: Some(file.text.clone()),
+                    new: Some(new.clone()),
+                    replaced: Some(e.raw.clone()),
+                    line: String::new(),
+                };
+                Ok((edits(files, &p, Some(&new), &day), made))
+            })
+            .await?;
+        sync(
+            cx,
+            &done.path,
+            done.old.as_deref(),
+            done.new.as_deref(),
+            None,
+        )
+        .await?;
         Ok(Outcome::result(json!({"forgotten": true})).saying(Words::new("Forgotten.")))
     })
 }
 
-/// `memory.forget_all`: every fact of the owner's (the operator's).
+/// `memory.forget_all`: every memory file of the owner's (the
+/// operator's), as one change, and every item of search.
 pub fn forget_all<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let n = store::delete_all(&cx.rows).await?;
+        let folder = cx.folder()?;
+        let (written, n) = folder
+            .change(Kind::Removed, &[store::ROOT], |files| {
+                let edits: Vec<Edit> = files.keys().map(|p| Edit::remove(p.clone())).collect();
+                let n = files
+                    .iter()
+                    .filter_map(|(p, t)| Some(store::entries(store::kind_of(p)?, &t.text).len()))
+                    .sum::<usize>();
+                Ok((edits, n))
+            })
+            .await?;
         cx.index.remove_all(Some(KIND)).await?;
-        Ok(Outcome::result(json!({"forgotten": n})))
+        Ok(Outcome::result(
+            json!({"forgotten": n, "files": written.len()}),
+        ))
     })
 }
 
-/// `memory.edit`: the person's (or the operator's) own words for a fact.
-/// The limits and the duplicate rule hold: a text another fact already
-/// says makes the two one (the other is kept, and takes this one's place
-/// in the profile if there is room). The history says who.
-pub fn edit<'a>(cx: &'a mut Cx<'_>, args: Edit) -> Run<'a> {
-    Box::pin(async move {
-        let l = limits(cx);
-        let id = store::id_of(&args.id)?;
-        let text = args.text.trim().to_string();
-        if text.is_empty() || text.chars().count() > l.max_chars {
-            return Err(too_long(&l));
-        }
-        let old = store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)?;
-        if let Some(other) = store::same_text(&cx.rows, &text).await?
-            && other != id
-        {
-            store::delete(&cx.rows, id).await?;
-            cx.index.remove(KIND, &id.to_string()).await?;
-            if old.profile
-                && store::set_profile(&cx.rows, other, true, l.profile_facts, l.profile_chars)
-                    .await?
-                    == (Marked::Done { changed: true })
-            {
-                store::record(cx, other, "profile_on").await?;
-                reindex_one(cx, other).await?;
-            }
-            return Ok(
-                Outcome::result(json!({"merged": other.to_string()})).saying(Words::new(
-                    "Another memory already said that, so the two are one now: the other was kept.",
-                )),
-            );
-        }
-        if old.text == text {
-            return Ok(Outcome::result(json!({"edited": false})));
-        }
-        store::set_text(&cx.rows, id, &text, cx.now).await?;
-        store::record(cx, id, "edited").await?;
-        let left = old.profile && store::profile_size(&cx.rows).await?.1 > l.profile_chars;
-        if left {
-            store::set_profile(&cx.rows, id, false, l.profile_facts, l.profile_chars).await?;
-            store::record(cx, id, "profile_off").await?;
-        }
-        reindex_one(cx, id).await?;
-        let o = Outcome::result(json!({"edited": true, "left_profile": left}));
-        Ok(if left {
-            o.saying(Words::new(
-                "Saved. It no longer fits your profile, so it was taken out of it.",
-            ))
-        } else {
-            o.saying(Words::new("Saved."))
-        })
-    })
+// -- The person's and the operator's own changes ---------------------------------------
+
+/// The file and the version a card's `id` names: `<key>:<version>`.
+fn of_id(id: &str) -> Option<(String, String)> {
+    let (key, version) = id.rsplit_once(':')?;
+    Some((store::path_of_key(key)?, version.to_string()))
 }
 
-/// `memory.mark` and `memory.unmark`: the profile mark, set within the
-/// bound or cleared. Never an agent's tool: an agent sets a mark only
-/// through `remember`, and never clears one.
-async fn set_mark(cx: &Cx<'_>, args: &ById, on: bool) -> Result<Outcome, Refusal> {
-    let l = limits(cx);
-    let id = store::id_of(&args.id)?;
-    match store::set_profile(&cx.rows, id, on, l.profile_facts, l.profile_chars).await? {
-        Marked::NoSuchFact => Err(Refusal::NotFound),
-        Marked::Full => Err(Refusal::Conflict(full(&l))),
-        Marked::Done { changed } => {
-            if changed {
-                store::record(cx, id, if on { "profile_on" } else { "profile_off" }).await?;
-                reindex_one(cx, id).await?;
-            }
-            Ok(Outcome::result(json!({"profile": on})))
-        }
+/// The file and version an action was given, as arguments or as a
+/// card's `id`.
+fn file_and_version(
+    file: &Option<String>,
+    version: &Option<String>,
+    id: &Option<String>,
+) -> Result<(String, String), Refusal> {
+    match (id, file) {
+        // A card's row names both as its id.
+        (Some(id), _) => of_id(id).ok_or(Refusal::Invalid(NO_FILE)),
+        (None, Some(f)) => Ok((
+            store::path_of(f).ok_or(Refusal::Invalid(NO_FILE))?,
+            version.clone().unwrap_or_default(),
+        )),
+        (None, None) => Err(Refusal::Invalid(NO_FILE)),
     }
 }
 
-pub fn mark<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
-    Box::pin(async move { set_mark(cx, &args, true).await })
+/// Writes `path` as `text` (the person's own change, or a version put
+/// back), with its directory's list, as one change of `kind`; `from` is
+/// the version the text was written against, checked under the lock.
+async fn save(
+    cx: &Cx<'_>,
+    kind: Kind,
+    path: &str,
+    text: String,
+    from: Option<String>,
+) -> Result<bool, Refusal> {
+    let file = store::kind_of(path).ok_or(Refusal::Invalid(NO_FILE))?;
+    if file == FileKind::List {
+        return Err(Refusal::Invalid(LIST_IS_OURS));
+    }
+    if let Err(e) = header::read(&text) {
+        return Err(Refusal::Invalid(Words::fill(
+            BAD_HEADER,
+            vec![Slot::Num(e.line() as i64)],
+        )));
+    }
+    let mut text = text.replace("\r\n", "\n");
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let day = today(cx).0;
+    let folder = cx.folder()?;
+    let reads = match file.dir() {
+        Some(dir) => dir.to_string(),
+        None => path.to_string(),
+    };
+    let p = path.to_string();
+    let (written, done) = folder
+        .change(kind, &[reads.as_str()], move |files| {
+            let old = files.get(&p);
+            if let Some(from) = &from {
+                let now = old.map(|t| t.version.as_str()).unwrap_or("");
+                if now != from {
+                    return Err(Refusal::Conflict(STALE));
+                }
+            }
+            if old.is_some_and(|t| t.text == text) {
+                return Ok((vec![], None));
+            }
+            let made = Done {
+                path: p.clone(),
+                old: old.map(|t| t.text.clone()),
+                new: Some(text.clone()),
+                replaced: None,
+                line: String::new(),
+            };
+            Ok((edits(files, &p, Some(&text), &day), Some(made)))
+        })
+        .await?;
+    if let Some(done) = done {
+        sync(
+            cx,
+            &done.path,
+            done.old.as_deref(),
+            done.new.as_deref(),
+            None,
+        )
+        .await?;
+    }
+    Ok(!written.is_empty())
 }
 
-pub fn unmark<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
-    Box::pin(async move { set_mark(cx, &args, false).await })
+/// `memory.edit`: the person's (or the operator's) own text for a file,
+/// naming the version it was written against. Over a newer version it is
+/// refused and nothing is written. A list is nobody's to edit.
+pub fn edit<'a>(cx: &'a mut Cx<'_>, args: EditFile) -> Run<'a> {
+    Box::pin(async move {
+        let (path, version) = file_and_version(&args.file, &args.version, &args.id)?;
+        let changed = save(cx, Kind::Changed, &path, args.text, Some(version)).await?;
+        let o = Outcome::result(json!({"edited": changed, "file": store::short(&path)}));
+        Ok(o.saying(Words::new(if changed {
+            "Saved."
+        } else {
+            "Nothing changed."
+        })))
+    })
 }
 
-/// `memory.reindex`: brings the index in step with the facts: missing or
-/// stale items put again, orphans removed. How many it changed.
+/// `memory.put_back`: a file as one of its earlier versions had it. It is
+/// itself a change; nothing of the history is rewritten.
+pub fn put_back<'a>(cx: &'a mut Cx<'_>, args: PutBack) -> Run<'a> {
+    Box::pin(async move {
+        let (path, version) = file_and_version(&args.file, &args.version, &args.id)?;
+        let folder = cx.folder()?;
+        let known =
+            folder.history(&path, 200).await?.iter().any(|w| {
+                w.before.as_deref() == Some(&version) || w.after.as_deref() == Some(&version)
+            });
+        if folder.read(&path).await?.is_none() && !known {
+            return Err(Refusal::NotFound);
+        }
+        let text = match known {
+            true => folder.kept(&version).await?,
+            false => None,
+        }
+        .ok_or(Refusal::Invalid(NO_VERSION))?;
+        let changed = save(cx, Kind::PutBack, &path, text, None).await?;
+        let o = Outcome::result(json!({"put_back": changed, "file": store::short(&path)}));
+        Ok(o.saying(Words::new(if changed {
+            "Put back."
+        } else {
+            "It already reads that way."
+        })))
+    })
+}
+
+// -- Lists, the card, search's upkeep ----------------------------------------------------
+
+/// One file as the card and the operator's list show it.
+pub struct FileRow {
+    pub path: String,
+    pub kind: FileKind,
+    pub title: String,
+    pub summary: String,
+    pub entries: usize,
+    /// When it last changed; 0 if nothing recorded it.
+    pub at: i64,
+}
+
+/// Every memory file, the lists left out: the long-term file, then
+/// people, subjects and notes, each newest first.
+pub async fn files(cx: &Cx<'_>) -> Result<Vec<FileRow>, Refusal> {
+    let folder = cx.folder()?;
+    let all = folder.read_all(store::ROOT).await?;
+    let when: BTreeMap<String, i64> = folder
+        .list(store::ROOT)
+        .await?
+        .into_iter()
+        .map(|l| (l.path, l.at))
+        .collect();
+    let mut rows: Vec<FileRow> = all
+        .iter()
+        .filter_map(|(p, t)| {
+            let kind = store::kind_of(p).filter(|k| *k != FileKind::List)?;
+            let page = store::page_of(kind, p, &t.text);
+            Some(FileRow {
+                path: p.clone(),
+                kind,
+                title: store::title_of(kind, p, &t.text),
+                summary: page.summary,
+                entries: store::entries(kind, &t.text).len(),
+                at: when.get(p).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+    let order = |k: FileKind| match k {
+        FileKind::Long => 0,
+        FileKind::Person => 1,
+        FileKind::Subject => 2,
+        _ => 3,
+    };
+    rows.sort_by(|a, b| {
+        order(a.kind).cmp(&order(b.kind)).then(match a.kind {
+            // A note's name is its day.
+            FileKind::Note => b.path.cmp(&a.path),
+            _ => b.at.cmp(&a.at).then(a.title.cmp(&b.title)),
+        })
+    });
+    Ok(rows)
+}
+
+fn row_json(f: &FileRow) -> Value {
+    json!({
+        "file": store::short(&f.path),
+        "title": f.title,
+        "summary": f.summary,
+        "entries": f.entries,
+        "changed_at": f.at,
+    })
+}
+
+/// `memory.list`: the operator's list of the person's memory files.
+pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+    Box::pin(async move {
+        let rows = files(cx).await?;
+        Ok(Outcome::result(json!(
+            rows.iter().map(row_json).collect::<Vec<_>>()
+        )))
+    })
+}
+
+/// `memory.show`: the person's memory card, and what it shows (each
+/// file, what it is called and how many entries it has). A read, never
+/// refused for where it is made: the core says where the card went.
+pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+    Box::pin(async move {
+        let rows = files(cx).await?;
+        let entries: usize = rows.iter().map(|r| r.entries).sum();
+        Ok(Outcome::with(
+            sesh_gateway_core::shown::summary(
+                vec![("files", rows.iter().map(row_json).collect())],
+                &[("entries", json!(entries))],
+            ),
+            vec![Effect::Show(CardRef::of(super::MEMORY_CARD))],
+        ))
+    })
+}
+
+/// Brings search in step with every memory file as it stands: missing
+/// items put, items no entry stands behind removed. How many changed.
+async fn reindex_all(cx: &Cx<'_>) -> Result<usize, Refusal> {
+    let all = cx.folder()?.read_all(store::ROOT).await?;
+    let held: Vec<String> = cx
+        .index
+        .held(KIND)
+        .await?
+        .into_iter()
+        .map(|h| h.0)
+        .collect();
+    let mut want: Vec<String> = vec![];
+    let mut changed = 0;
+    for (path, t) in &all {
+        let Some(kind) = store::kind_of(path) else {
+            continue;
+        };
+        let title = search_title(kind, path, &t.text);
+        for e in store::entries(kind, &t.text).iter().filter(|e| !e.gateways) {
+            let r = store::reference(path, &e.raw);
+            if !held.contains(&r) {
+                changed += 1;
+                cx.index
+                    .put(Put {
+                        kind: KIND,
+                        r#ref: &r,
+                        title: &title,
+                        fields: json!({ "run": null }),
+                        body: &e.text,
+                        ttl: None,
+                    })
+                    .await?;
+            }
+            want.push(r);
+        }
+    }
+    for r in held.iter().filter(|r| !want.contains(r)) {
+        cx.index.remove(KIND, r).await?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// `memory.reindex`: search rebuilt from the files alone (SC-003).
 pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
-        let l = limits(cx);
-        let facts = store::newest(&cx.rows, l.max_facts.max(1) * 2).await?;
-        let held = cx.index.held(KIND).await?;
-        let mut changed = 0;
-        for f in &facts {
-            let r = f.id.to_string();
-            let fresh = held.iter().any(|(h, at)| *h == r && *at >= f.updated_at);
-            if !fresh {
-                index(cx, f).await?;
-                changed += 1;
-            }
-        }
-        for (r, _) in &held {
-            if !facts.iter().any(|f| f.id.to_string() == *r) {
-                cx.index.remove(KIND, r).await?;
-                changed += 1;
-            }
-        }
+        let changed = reindex_all(cx).await?;
         Ok(Outcome::result(json!({"changed": changed})))
+    })
+}
+
+/// `Place::changed`: files of memory's changed without it (edited
+/// outside sesh, or finished by recovery). Search follows the files as
+/// they stand, and each list is written again from its pages' headers.
+pub fn changed<'a>(cx: &'a mut Cx<'_>, paths: Vec<String>) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        reindex_all(cx).await?;
+        let day = today(cx).0;
+        for kind in [FileKind::Person, FileKind::Subject] {
+            let Some(dir) = kind.dir() else { continue };
+            let mine: Vec<String> = paths
+                .iter()
+                .filter(|p| p.starts_with(dir) && store::kind_of(p) == Some(kind))
+                .cloned()
+                .collect();
+            let list = format!("{dir}{}", store::LIST);
+            if mine.is_empty() && !paths.contains(&list) {
+                continue;
+            }
+            let day = day.clone();
+            cx.folder()?
+                .change(Kind::Changed, &[dir], move |files| {
+                    let texts: BTreeMap<String, String> = files
+                        .iter()
+                        .map(|(p, t)| (p.clone(), t.text.clone()))
+                        .collect();
+                    let old = files.get(&list).map(|t| t.text.as_str());
+                    let text = store::list_text(kind, dir, &texts, old, &mine, &day);
+                    Ok((
+                        vec![match text.is_empty() {
+                            true => Edit::remove(list),
+                            false => Edit::put(list, text),
+                        }],
+                        (),
+                    ))
+                })
+                .await?;
+        }
+        Ok(())
     })
 }
 
@@ -583,60 +1273,207 @@ fn trivial(text: &str) -> bool {
         )
 }
 
-/// The most of the profile, and of what recall adds, before a turn.
+/// The most entries search adds before a turn.
 const RECALLED: usize = 5;
 
-/// Before a turn: the owner's profile, then what recall finds for the
-/// person's message beyond it; each fact once, its text alone. The core
-/// cuts it to the hook's bound (so recall goes first) and puts it under
-/// its untrusted header.
+/// `text` up to `words` words, whole lines only.
+fn up_to_words(text: &str, words: usize) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for line in text.lines() {
+        n += store::word_count(line);
+        if n > words {
+            break;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Before a turn (FR-015): the long-term file whole, the lists of pages
+/// (the most recently changed first), and the entries search finds for
+/// the person's message, each under its file. Every line of memory here
+/// is a line of a file the person can open (SC-001); the headings are
+/// the gateway's own. A background run gets no found entries. The core
+/// cuts it to the hook's bound and puts it under its untrusted header.
 pub fn before_turn<'a>(
     cx: &'a mut Cx<'_>,
     t: sesh_gateway_core::declare::Turn,
 ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
     Box::pin(async move {
         let l = limits(cx);
-        let mut facts = store::profile(&cx.rows).await?;
-        if !trivial(&t.message) {
-            for f in find(cx, &l, &t.message, RECALLED, true).await? {
-                if !facts.iter().any(|p| p.id == f.id) {
-                    facts.push(f);
+        let folder = cx.folder()?;
+        let mut out = String::new();
+        if let Some(long) = folder.read(store::LONG).await? {
+            let text = up_to_words(&long.text, l.long_words);
+            if !text.trim().is_empty() {
+                out.push_str("Long-term (MEMORY.md):\n");
+                out.push_str(&text);
+            }
+        }
+        let mut room = l.lists_chars;
+        for (dir, head) in [(store::PEOPLE, "People"), (store::SUBJECTS, "Subjects")] {
+            let list = format!("{dir}{}", store::LIST);
+            let Some(list) = folder.read(&list).await? else {
+                continue;
+            };
+            let mut part = String::new();
+            for line in list.text.lines() {
+                let n = line.chars().count() + 1;
+                if n > room {
+                    break;
+                }
+                room -= n;
+                part.push_str(line);
+                part.push('\n');
+            }
+            if !part.is_empty() {
+                out.push_str(&format!("{head} ({}):\n", store::short(dir)));
+                out.push_str(&part);
+            }
+        }
+        if t.kind == TurnKind::Chat && !trivial(&t.message) {
+            let found = find(cx, &l, &t.message, RECALLED, true).await?;
+            let mut by: Vec<(String, Vec<String>)> = vec![];
+            for f in found {
+                match by.iter_mut().find(|(p, _)| *p == f.path) {
+                    Some((_, lines)) => lines.push(f.entry.raw),
+                    None => by.push((f.path, vec![f.entry.raw])),
+                }
+            }
+            if !by.is_empty() {
+                out.push_str("Found for this message:\n");
+                for (path, lines) in by {
+                    out.push_str(&format!("In {}:\n", store::short(&path)));
+                    for line in lines {
+                        out.push_str(&line);
+                        out.push('\n');
+                    }
                 }
             }
         }
-        if facts.is_empty() {
-            return Ok(None);
-        }
-        let lines: Vec<String> = facts
-            .iter()
-            .map(|f| {
-                let text = f.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                format!("- {text} (updated {})", f.updated)
-            })
-            .collect();
-        Ok(Some(lines.join("\n")))
+        let out = out.trim_end().to_string();
+        Ok((!out.is_empty()).then_some(out))
     })
 }
 
-/// After a turn in which memories changed: the note, with the counts
-/// (facts added, others updated, facts forgotten) and nothing of a fact.
+/// After a turn in which memory changed: the note, with the counts
+/// (entries saved, entries forgotten) and nothing of an entry.
 pub fn after_turn<'a>(
-    cx: &'a mut Cx<'_>,
+    _: &'a mut Cx<'_>,
     t: sesh_gateway_core::declare::TurnEnded,
 ) -> BoxFuture<'a, Result<Vec<Effect>, Refusal>> {
     Box::pin(async move {
-        let forgotten = t
-            .mine
-            .iter()
-            .filter(|(a, o)| a == "forget" && o == "done")
-            .count() as i64;
-        let (added, updated) = store::made_in(&cx.rows, t.run.0).await?;
-        if (added, updated, forgotten) == (0, 0, 0) {
+        let count = |action: &str| {
+            t.mine
+                .iter()
+                .filter(|(a, o)| a == action && o == "done")
+                .count() as i64
+        };
+        let (saved, forgotten) = (count("remember"), count("forget"));
+        if (saved, forgotten) == (0, 0) {
             return Ok(vec![]);
         }
         Ok(vec![Effect::Note(CardRef::about(
             super::NOTE,
-            cards::counts_about((added, updated, forgotten)),
+            cards::counts_about((saved, forgotten)),
         ))])
     })
+}
+
+// -- The day's ledger (specs/119 FR-041 to FR-043) ---------------------------------
+
+/// A section's name at most this many characters.
+const LEDGER_NAME_MAX: usize = 80;
+/// A section's name when its source gives none.
+const UNNAMED: &str = "a change you approved";
+
+/// The ledger hook: a section added to the end of the day's note, in the
+/// gateway's words, from what the core's record says. The name and the
+/// run's summary are outside text, kept on one line each.
+pub fn run_ended<'a>(
+    cx: &'a mut Cx<'_>,
+    e: sesh_gateway_core::declare::RunEnded,
+) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let (date, time) = local(e.at, &cx.time_zone());
+        let path = format!("{}{date}.md", store::NOTES);
+        let section = ledger_section(&time, &e);
+        let folder = cx.folder()?;
+        let day = date.clone();
+        let reads = path.clone();
+        folder
+            .change(Kind::Logged, &[reads.as_str()], move |files| {
+                let old = files.get(&path).map(|t| t.text.as_str()).unwrap_or("");
+                let new = match old.trim_end() {
+                    "" => section,
+                    kept => format!("{kept}\n\n{section}"),
+                };
+                Ok((edits(files, &path, Some(&new), &day), ()))
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+/// The section's text, ending with a new line.
+fn ledger_section(time: &str, e: &sesh_gateway_core::declare::RunEnded) -> String {
+    let one_line = |s: &str, max: usize| -> String {
+        let s = store::clean(s);
+        s.chars().take(max).collect::<String>().trim().to_string()
+    };
+    let name = e
+        .name
+        .as_deref()
+        .map(|n| one_line(n, LEDGER_NAME_MAX))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| UNNAMED.to_string());
+    let mut out = format!("## {time} {}: {name}\n", e.called.text());
+    let changed = e.changes.iter().any(|c| c.outcome == "made");
+    let mut said: Vec<&str> = vec![];
+    let ended = match e.end {
+        "waiting for your answer" => Some("It waits for your answer"),
+        "cut short" => Some("It was cut short"),
+        "gave way" => Some("It gave way to a chat"),
+        "failed" => Some("It failed"),
+        "cancelled" => Some("It was cancelled"),
+        "unknown" => Some("Whether it was done is unknown"),
+        "not done" => Some("It was not done"),
+        _ => None,
+    };
+    said.extend(ended);
+    said.push(match (changed, ended.is_some()) {
+        (true, false) => "Something changed",
+        (true, true) => "something changed",
+        (false, false) => "Nothing changed",
+        (false, true) => "nothing changed",
+    });
+    said.push(if e.told {
+        "you were told"
+    } else {
+        "you were not told"
+    });
+    out.push_str(&format!("- {}. (sesh)\n", said.join("; ")));
+    for c in &e.changes {
+        let done = c.done.text();
+        let mut chars = done.chars();
+        let done = match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+            None => continue,
+        };
+        out.push_str(&format!("- {done}: {}. (sesh)\n", c.outcome));
+    }
+    if let Some(s) = e.summary.as_deref() {
+        let first = s
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        let s = one_line(first, 200);
+        if !s.is_empty() {
+            out.push_str(&format!("- Run summary: \"{s}\" (sesh)\n"));
+        }
+    }
+    out
 }

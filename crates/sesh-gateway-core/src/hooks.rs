@@ -108,6 +108,44 @@ impl Kernel {
             .ok()
     }
 
+    /// The day's ledger (specs/119 FR-041; research R11): every feature
+    /// `agent` is granted that hooks `run_ended` is told `e`, as the
+    /// core, each in a transaction of its own bound to `owner` and
+    /// committed if the hook succeeds. A hook that fails changes nothing
+    /// and is written down.
+    pub(crate) async fn run_ended(
+        &self,
+        owner: &Owner,
+        agent: &AgentId,
+        run: Option<&Run>,
+        e: crate::declare::RunEnded,
+    ) {
+        let actor = Actor::Core {
+            owner: owner.clone(),
+        };
+        for f in self.hooked(agent) {
+            let Some(hook) = f.hooks.run_ended else {
+                continue;
+            };
+            let told = e.clone();
+            let done = self
+                .with_cx(Open::kept(f, owner, &actor).in_run(run), move |cx| {
+                    hook(cx, told)
+                })
+                .await;
+            if done.is_err() {
+                let mut row = Entry::new(Who::Core, Logged::Failed);
+                row.owner = Some(owner.0.clone());
+                row.agent = Some(agent.0.clone());
+                row.run = run.map(|r| r.id.0);
+                row.feature = Some(f.id.to_string());
+                row.action = Some("run_ended".into());
+                row.reason = Some("the ledger hook failed".into());
+                self.audit.note(&row).await;
+            }
+        }
+    }
+
     /// Delivers a hook's informing effects to `run`, as `f`'s.
     async fn hook_effects(&self, run: &Run, f: &'static Feature, effects: Vec<Effect>) {
         let effects = informing(effects);

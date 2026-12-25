@@ -7,14 +7,17 @@
 
 use super::plan::Kind;
 use super::proof::Proof;
-use super::store::{self, Job, Recipe, Rest, Step};
+use super::skill::Skill;
+use super::store::{self, Counts, Job, Rest, Step};
 use futures_util::future::BoxFuture;
+use sesh_gateway_core::cards::folder as files;
 use sesh_gateway_core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
 use sesh_gateway_core::cards::model::{
     Action, Block, Card, Field, Input, Mark, Row, RowId, Stage, Style, Target,
 };
 use sesh_gateway_core::cx::{Cx, Refusal};
 use sesh_gateway_core::declare::{Fixture, Icon, Texts, Words};
+use sesh_gateway_core::folders::paths;
 
 pub const LABEL: Words = Words::new("Job");
 
@@ -152,7 +155,7 @@ fn stands(job: &Job, steps: &[Step]) -> Line {
 }
 
 /// The card of one job.
-/// A recipe's name, suggested from the job's request for the person to
+/// A skill's name, suggested from the job's request for the person to
 /// keep or change (specs/101): its words up to the first stop (a colon,
 /// a full stop, a semicolon or a line's end), whole words within the
 /// name's 60 characters. None when nothing is left.
@@ -239,18 +242,18 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
             expires: None,
         }),
         // A job that ended with every step proven offers its plan as a
-        // recipe, under a name the person types (FR-044), folded so the
+        // skill, under a name the person types (FR-046), folded so the
         // card fits a phone (specs/101).
         _ if super::actions::savable(job, steps) => {
             blocks.push(Block::Details {
-                key: "recipe",
-                summary: Words::new("Save this plan as a recipe"),
+                key: "skill",
+                summary: Words::new("Save this plan as a skill"),
                 open: false,
                 blocks: vec![
                     Block::Note("Run it again by name, in a chat or on a schedule.".into()),
                     Block::Form(vec![Field {
                         id: "name",
-                        label: Words::new("Recipe name"),
+                        label: Words::new("Skill name"),
                         input: Input::Text {
                             value: suggested(&job.request),
                             max: 60,
@@ -259,7 +262,7 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
                     Block::Buttons {
                         actions: vec![Action {
                             verb: "save",
-                            label: Words::new("Save as recipe"),
+                            label: Words::new("Save as skill"),
                             style: Style::Alt,
                             target: Target::Post {
                                 path: "act",
@@ -271,10 +274,10 @@ pub fn track(job: &Job, steps: &[Step]) -> Card {
                 ],
             });
         }
-        _ if job.recipe.is_some() => blocks.push(Block::Buttons {
+        _ if job.skill.is_some() => blocks.push(Block::Buttons {
             actions: vec![Action {
-                verb: "recipes",
-                label: Words::new("Your recipes"),
+                verb: "skills",
+                label: Words::new("Your skills"),
                 style: Style::Small,
                 target: Target::Open,
             }],
@@ -325,11 +328,11 @@ pub fn draw_track<'a>(
     })
 }
 
-// -- The recipes card (FR-045, FR-048) --------------------------------------------
+// -- The skills card and a skill's page (FR-046 to FR-053) ------------------------
 
-pub const RECIPES_LABEL: Words = Words::new("Recipes");
+pub const SKILLS_LABEL: Words = Words::new("Skills");
 
-/// The most recipes the card lists.
+/// The most skills the card lists.
 const SHOWN: usize = 50;
 
 fn times(n: i32) -> Words {
@@ -339,88 +342,372 @@ fn times(n: i32) -> Words {
     }
 }
 
-/// One recipe: the person's name for it, how it has done, and Remove.
-fn recipe_row(r: &Recipe) -> Row {
+/// One skill as the card lists it.
+pub struct Listed {
+    pub slug: String,
+    /// What its file reads as; none for a file that is no plan.
+    pub skill: Option<Skill>,
+    pub counts: Option<Counts>,
+    /// Its file is not at the version the person last made or approved.
+    pub changed: bool,
+}
+
+/// Where a skill stands, in one line: what needs the person first.
+fn standing(l: &Listed) -> Line {
+    if l.skill.is_none() {
+        return Line::from("Its file is no plan sesh can read; nothing runs it until you fix it");
+    }
+    if l.changed {
+        return Line::from("Changed since you approved it; a schedule waits for your approval");
+    }
+    let Some(c) = &l.counts else {
+        return Line::from(times(0));
+    };
     let mut sub = Line::new();
     // Two jobs in a row that did not end with every step proven: said
-    // first (FR-048).
-    if r.fails >= 2 {
+    // first.
+    if c.fails >= 2 {
         sub = sub.then(Words::fill(
             "Did not end fully proven the last {} times · ",
-            vec![Slot::Num(i64::from(r.fails))],
+            vec![Slot::Num(i64::from(c.fails))],
         ));
     }
-    sub = sub.then(times(r.used)).then(" · ").then(Words::fill(
+    sub.then(times(c.used)).then(" · ").then(Words::fill(
         "{} ended with every step proven",
-        vec![Slot::Num(i64::from(r.proven))],
-    ));
-    Row {
-        title: Line::from(Outside::new(&r.name, 60)),
-        sub: Some(sub),
-        actions: vec![Action {
-            verb: "remove",
-            label: Words::new("Remove"),
-            style: Style::Danger {
-                ask: Words::new("Remove this recipe? A schedule that runs it is paused."),
-                go: Words::new("Remove it"),
-                keep: Words::new("Keep it"),
-            },
-            target: ACT,
-        }],
-        more: vec![],
-        id: RowId::new(&r.id),
+        vec![Slot::Num(i64::from(c.proven))],
+    ))
+}
+
+fn title_of(l: &Listed) -> Line {
+    match &l.skill {
+        Some(s) => Line::from(Outside::new(&s.name, 60)),
+        None => Line::from(Outside::new(&l.slug, 80)),
     }
 }
 
-/// The person's recipes.
-pub fn recipes(all: &[Recipe]) -> Card {
-    let c = Card::new(Icon::CheckCircle, RECIPES_LABEL)
+/// One skill: its name, where it stands, and Open.
+fn skill_row(l: &Listed) -> Row {
+    Row {
+        title: title_of(l),
+        sub: Some(standing(l)),
+        actions: vec![Action {
+            verb: "open",
+            label: Words::new("Open"),
+            style: Style::Small,
+            target: Target::Open,
+        }],
+        more: vec![],
+        id: RowId::new(&l.slug),
+    }
+}
+
+/// The person's skills.
+pub fn skills(all: &[Listed]) -> Card {
+    let c = Card::new(Icon::CheckCircle, SKILLS_LABEL)
         .touch()
-        .with(Block::Heading("Your recipes".into()));
+        .with(Block::Heading("Your skills".into()));
     if all.is_empty() {
         return c.with(Block::Note(
-            "You have no recipes. A job that ends with every step proven offers to save its plan as one.".into(),
+            "You have no skills. A job that ends with every step proven offers to save its plan as one.".into(),
         ));
     }
     c.with(Block::Note(
-        "A recipe is a plan your agent wrote that once ran to the end. Ask your agent to run one by its name, and you are asked before it starts. A schedule you approve with a recipe starts it each time.".into(),
+        "A skill is a plan that once ran to the end, kept as a file you can read and change. Ask your agent to run one by its name, and you are asked before it starts.".into(),
     ))
     .with(Block::List {
-        rows: all.iter().take(SHOWN).map(recipe_row).collect(),
+        rows: all.iter().take(SHOWN).map(skill_row).collect(),
         more: all.len().saturating_sub(SHOWN) as u32,
     })
 }
 
-pub fn draw_recipes<'a>(
-    cx: &'a mut Cx<'_>,
-    _: Option<String>,
-) -> BoxFuture<'a, Result<Card, Refusal>> {
-    Box::pin(async move { Ok(recipes(&store::recipes(&cx.rows).await?)) })
+/// One skill's page.
+pub struct Page {
+    pub listed: Listed,
+    /// The line that does not read, for a file that is no plan.
+    pub bad_line: Option<usize>,
+    pub file: files::Shown,
 }
 
-pub fn recipes_fixtures(t: &Texts) -> Vec<Fixture> {
-    let of = |n: u8, name: &'static str, used, proven, fails| Recipe {
-        id: format!("{n:032x}"),
-        name: t.t(name),
-        request: t.t("Plan Saturday's hike."),
-        steps: serde_json::Value::Null,
+/// A step of a skill as its page draws it: open, as a job's plan is.
+fn planned(s: &super::plan::Step) -> Stage {
+    let under = match (&s.question, s.hours) {
+        (Some(q), _) => Some(Line::from("Asks you: ").then(Outside::new(q, 300))),
+        (None, Some(h)) => Some(Line::from(Words::fill(
+            "Waits {} hours",
+            vec![Slot::Num(i64::from(h))],
+        ))),
+        _ => None,
+    };
+    Stage {
+        mark: Mark::Open,
+        title: Line::from(Outside::new(&s.title, 60)),
+        about: Some(Line::from(Outside::new(&s.about, 200))),
+        under,
+    }
+}
+
+/// A skill's page: what it is for, its plan, its file with Edit, History
+/// and Put back, and the buttons that need the person.
+pub fn page(p: &Page) -> Card {
+    let l = &p.listed;
+    let mut c = Card::new(Icon::CheckCircle, SKILLS_LABEL)
+        .touch()
+        .with(Block::Heading(title_of(l)))
+        .with(Block::Note(standing(l)));
+    match &l.skill {
+        Some(s) => {
+            c = c.with(Block::Quote(Outside::lines(&s.request, 2000)));
+            let mut stages: Vec<Stage> = s.steps.iter().map(planned).collect();
+            stages.push(Stage {
+                mark: Mark::Open,
+                title: Line::from("Final Review"),
+                about: None,
+                under: None,
+            });
+            c = c.with(Block::Track(stages));
+        }
+        None => {
+            if let Some(n) = p.bad_line {
+                c = c.with(Block::Note(Line::from(Words::fill(
+                    "Line {} does not read as a plan: a name line, the request, a steps heading and numbered steps.",
+                    vec![Slot::Num(n as i64)],
+                ))));
+            }
+        }
+    }
+    c = c.with(Block::Details {
+        key: "file",
+        summary: Words::new("Its file"),
+        open: false,
+        blocks: files::file_blocks(&p.file),
+    });
+    let mut actions = vec![];
+    if l.changed && l.counts.is_some() {
+        if l.skill.is_some() {
+            actions.push(Action {
+                verb: "approve",
+                label: Words::new("Approve the change"),
+                style: Style::Main,
+                target: ACT,
+            });
+        }
+        actions.push(Action {
+            verb: "put_back",
+            label: Words::new("Put it back"),
+            style: Style::Alt,
+            target: ACT,
+        });
+    }
+    let mut blocks = vec![];
+    if !actions.is_empty() {
+        blocks.push(Block::Buttons {
+            actions,
+            expires: None,
+        });
+    }
+    blocks.push(Block::Details {
+        key: "more",
+        summary: Words::new("More"),
+        open: false,
+        blocks: vec![Block::Buttons {
+            actions: vec![
+                Action {
+                    verb: "remove",
+                    label: Words::new("Remove"),
+                    style: Style::Danger {
+                        ask: Words::new("Remove this skill? A schedule that runs it is paused."),
+                        go: Words::new("Remove it"),
+                        keep: Words::new("Keep it"),
+                    },
+                    target: ACT,
+                },
+                Action {
+                    verb: "skills",
+                    label: Words::new("Your skills"),
+                    style: Style::Small,
+                    target: Target::Open,
+                },
+            ],
+            expires: None,
+        }],
+    });
+    c.with(Block::Group {
+        id: RowId::new(&l.slug),
+        blocks,
+        edit: vec![],
+    })
+}
+
+/// The skills card: the list, or one skill's page when it is `about` a
+/// skill's slug.
+pub fn draw_skills<'a>(
+    cx: &'a mut Cx<'_>,
+    about: Option<String>,
+) -> BoxFuture<'a, Result<Card, Refusal>> {
+    Box::pin(async move {
+        let counts = store::counts(&cx.rows).await?;
+        let listed = |f: &super::actions::Found| {
+            let digest = paths::digest(&f.path);
+            let c = counts.iter().find(|c| c.path_digest == digest).cloned();
+            Listed {
+                slug: super::skill::slug_of(&f.path).to_string(),
+                skill: f.skill.clone(),
+                changed: c.as_ref().is_some_and(|c| c.approved != f.version),
+                counts: c,
+            }
+        };
+        let Some(slug) = about else {
+            let all = super::actions::skills_all(cx).await?;
+            let mut rows: Vec<Listed> = all.iter().map(listed).collect();
+            rows.sort_by_key(|l| {
+                l.skill
+                    .as_ref()
+                    .map_or(l.slug.clone(), |s| s.name.to_lowercase())
+            });
+            return Ok(skills(&rows));
+        };
+        let path = format!("{}{slug}.md", super::skill::TOP);
+        let ok = slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        let found = match ok {
+            true => super::actions::skill_at(cx, &path).await?,
+            false => None,
+        };
+        let Some(f) = found else {
+            return Err(Refusal::NotFound);
+        };
+        let folder = cx.folder()?;
+        let (history, more) = files::changes(&folder, &path).await.unwrap_or_default();
+        let bad_line = super::skill::bad_line(&f.text);
+        Ok(page(&Page {
+            file: files::Shown {
+                key: slug.clone(),
+                text: f.text.clone(),
+                version: f.version.clone(),
+                edit: true,
+                lines: vec![],
+                history,
+                more,
+                open: false,
+            },
+            listed: listed(&f),
+            bad_line,
+        }))
+    })
+}
+
+pub fn skills_fixtures(t: &Texts) -> Vec<Fixture> {
+    use super::plan::{Asked, Step as Planned};
+    let counts = |used, proven, fails| Counts {
+        path_digest: "0".repeat(32),
+        approved: "a".repeat(40),
         used,
         proven,
         fails,
         made_at: DAY,
     };
+    let step = |kind, title: &'static str, about: &'static str| Planned {
+        kind,
+        title: t.t(title),
+        about: t.t(about),
+        tool: None,
+        args: None,
+        hours: None,
+        question: None,
+    };
+    let hike = || Skill {
+        name: t.t("Saturday hike"),
+        request: t
+            .t("Plan Saturday's hike: check the weather and the ferry, and ask me which trail."),
+        steps: vec![
+            step(
+                Asked::Find,
+                "Check the weather",
+                "Saturday's forecast for the hills",
+            ),
+            step(
+                Asked::Find,
+                "Check the ferry",
+                "The first sailing and the last one back",
+            ),
+            Planned {
+                question: Some(t.t("Which trail: the ridge or the lake?")),
+                ..step(Asked::Ask, "Choose the trail", "You pick between the two")
+            },
+        ],
+    };
+    let of = |slug: &str, skill: Option<Skill>, c: Option<Counts>, changed| Listed {
+        slug: slug.to_string(),
+        skill,
+        counts: c,
+        changed,
+    };
+    let text = super::skill::write(&hike().name, &hike().request, &hike().steps);
+    let shown = |text: String| files::Shown {
+        key: "saturday-hike".into(),
+        text,
+        version: "b".repeat(40),
+        edit: true,
+        lines: vec![],
+        history: vec![],
+        more: 0,
+        open: false,
+    };
+    let invoices = Skill {
+        name: t.t("Month-end invoices"),
+        ..hike()
+    };
     vec![
         Fixture {
             state: None,
-            card: recipes(&[
-                of(1, "Saturday hike", 6, 5, 0),
-                of(2, "Month-end invoices", 3, 1, 2),
-                of(3, "Weekly shop", 1, 0, 1),
+            card: skills(&[
+                of("saturday-hike", Some(hike()), Some(counts(6, 5, 0)), false),
+                of(
+                    "month-end-invoices",
+                    Some(invoices),
+                    Some(counts(3, 1, 2)),
+                    false,
+                ),
+                of(
+                    "weekly-shop",
+                    Some(Skill {
+                        name: t.t("Weekly shop"),
+                        ..hike()
+                    }),
+                    Some(counts(1, 0, 1)),
+                    true,
+                ),
+                of("garden-plan", None, Some(counts(0, 0, 0)), true),
             ]),
         },
         Fixture {
             state: Some("none"),
-            card: recipes(&[]),
+            card: skills(&[]),
+        },
+        Fixture {
+            state: Some("page"),
+            card: page(&Page {
+                listed: of("saturday-hike", Some(hike()), Some(counts(6, 5, 0)), false),
+                bad_line: None,
+                file: shown(text.clone()),
+            }),
+        },
+        Fixture {
+            state: Some("changed"),
+            card: page(&Page {
+                listed: of("saturday-hike", Some(hike()), Some(counts(6, 5, 0)), true),
+                bad_line: None,
+                file: shown(text.clone()),
+            }),
+        },
+        Fixture {
+            state: Some("unreadable"),
+            card: page(&Page {
+                listed: of("saturday-hike", None, Some(counts(6, 5, 0)), true),
+                bad_line: Some(9),
+                file: shown(text.replace("2. find", "2. look")),
+            }),
         },
     ]
 }
@@ -544,7 +831,7 @@ fn job(t: &Texts, state: &str, step: i32, why: &str) -> Job {
         step,
         sittings: step,
         taken_run: None,
-        recipe: None,
+        skill: None,
         ended_why: why.into(),
         made_at: DAY - 3_600,
         moved_at: DAY,
@@ -691,7 +978,7 @@ pub fn track_fixtures(t: &Texts) -> Vec<Fixture> {
         fixture(
             "saved",
             Job {
-                recipe: Some("0123456789abcdef0123456789abcdef".into()),
+                skill: Some("0123456789abcdef0123456789abcdef".into()),
                 ..job(t, "done", 6, "")
             },
             plan(t, 6),

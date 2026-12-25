@@ -71,7 +71,7 @@ const APART: i64 = 61 * 60;
 /// How long the harness waits for an ask to be pressed and to land.
 const SETTLE: Duration = Duration::from_secs(3);
 
-fn admin(cx: &Ctx, path: &str, body: Value) -> Result<Value> {
+pub(super) fn admin(cx: &Ctx, path: &str, body: Value) -> Result<Value> {
     let r = cx.http.post(
         &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}{path}"),
         Some(cx.admin_token),
@@ -102,7 +102,7 @@ fn jobs(cx: &Ctx) -> Result<Vec<Value>> {
 /// a schedule cancelled, by the operator's commands. Left alone they
 /// would come due as the gateway's clock is told a later time, and the
 /// agent would be busy with them when this task's chat begins.
-fn clear(cx: &Ctx) -> Result<()> {
+pub(super) fn clear(cx: &Ctx) -> Result<()> {
     for j in jobs(cx)?.iter().filter(|j| live(j)) {
         let id = j["id"].as_str().unwrap_or_default();
         admin(
@@ -150,7 +150,7 @@ fn press(cx: &Ctx, card: &str, about: &str, mut body: Value) -> Result<bool> {
 
 /// Runs `work` while the person says `action` to every ask that comes
 /// up, then lets the last answers land.
-fn answering<T>(cx: &Ctx, action: &str, work: impl FnOnce() -> T) -> T {
+pub(super) fn answering<T>(cx: &Ctx, action: &str, work: impl FnOnce() -> T) -> T {
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
         s.spawn(|| {
@@ -167,7 +167,7 @@ fn answering<T>(cx: &Ctx, action: &str, work: impl FnOnce() -> T) -> T {
 }
 
 /// Waits until no ask is left waiting, pressing `action` on any.
-fn settle(cx: &Ctx, action: &str) {
+pub(super) fn settle(cx: &Ctx, action: &str) {
     let until = Instant::now() + SETTLE;
     loop {
         let (pressed, left) = cx.approver.press(action);
@@ -289,6 +289,46 @@ fn chat_run(
         .filter_map(|(_, key)| key.strip_prefix("continue/").map(str::to_string))
         .collect();
     Ok((o, rests))
+}
+
+/// Plays a background run the gateway handed the harness with the model
+/// under test, as the agent's runtime would, and lets what it asked land.
+pub(super) fn background(cx: &Ctx, task: &str, h: &run_loop::Handed, limits: &Limits) -> Outcome {
+    // As the runtime does: the time and the notes leave the system text
+    // and open the page (specs/104 FR-007).
+    let more = h.more();
+    // The task's tag opens the person's words, as it opens a chat's
+    // prompt: a scripted model knows its task by it.
+    let prompt = run_loop::opened(h.now(), h.context(), &format!("[task:{task}] {}", h.asked));
+    // Only the tools the gateway named for the run (specs/093 FR-005).
+    let named: Vec<Value> = match &h.tools {
+        Some(names) => cx
+            .tools
+            .iter()
+            .filter(|t| {
+                t["function"]["name"]
+                    .as_str()
+                    .is_some_and(|n| names.iter().any(|x| x == n))
+            })
+            .cloned()
+            .collect(),
+        None => cx.tools.to_vec(),
+    };
+    let o = run_loop::run_with(
+        cx.chat,
+        cx.mcp,
+        run_loop::Task {
+            alias: cx.alias,
+            tools: &named,
+            system: h.identity(),
+            history: &more,
+            prompt: &prompt,
+        },
+        limits,
+        &run_loop::Hooks::default(),
+    );
+    settle(cx, "yes");
+    o
 }
 
 /// Plays one run of the long task `task`: its setup, its chat, and
@@ -423,44 +463,7 @@ pub fn play(cx: &Ctx, task: &suite::Task, limits: &Limits, after: i64) -> Result
                 }
                 sum.seen.sittings += 1;
                 sum.seen.pages.push(h.asked.len());
-                // As the runtime does: the time and the notes leave the
-                // system text and open the page (specs/104 FR-007).
-                let more = h.more();
-                // The task's tag opens the person's words, as it opens a
-                // chat's prompt: a scripted model knows its task by it.
-                let prompt = run_loop::opened(
-                    h.now(),
-                    h.context(),
-                    &format!("[task:{}] {}", task.id, h.asked),
-                );
-                // Only the tools the gateway named for the step (FR-005).
-                let named: Vec<Value> = match &h.tools {
-                    Some(names) => cx
-                        .tools
-                        .iter()
-                        .filter(|t| {
-                            t["function"]["name"]
-                                .as_str()
-                                .is_some_and(|n| names.iter().any(|x| x == n))
-                        })
-                        .cloned()
-                        .collect(),
-                    None => cx.tools.to_vec(),
-                };
-                let o = run_loop::run_with(
-                    cx.chat,
-                    cx.mcp,
-                    run_loop::Task {
-                        alias: cx.alias,
-                        tools: &named,
-                        system: h.identity(),
-                        history: &more,
-                        prompt: &prompt,
-                    },
-                    &left(started),
-                    &run_loop::Hooks::default(),
-                );
-                settle(cx, "yes");
+                let o = background(cx, task.id, &h, &left(started));
                 sum.seen.seconds.push((o.seconds * 10.0).round() / 10.0);
                 sum.add(format!("sitting {}", sum.seen.sittings), &o);
                 admin(

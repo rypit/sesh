@@ -1,5 +1,7 @@
 //! Schedules' statements: its two tables, through `cx.rows`, in the
-//! action's one transaction. The owner is the transaction's: no statement
+//! action's one transaction. What a schedule does and when are its
+//! file's (`file.rs`); the row keeps the approved version, a copy of its
+//! times and how it is running. The owner is the transaction's: no statement
 //! names one, and row-level security shows each the owner's rows only.
 //!
 //! A schedule's state moves only as its model allows (L-RUN-048): active
@@ -7,8 +9,7 @@
 //! nothing leaves cancelled or ended. Each move is a compare-and-set on
 //! the state it leaves, so a stale writer changes nothing.
 
-use super::trigger::Trigger;
-use serde_json::Value;
+use super::when::Whens;
 use sesh_gateway_core::cx::Refusal;
 use sesh_gateway_core::data::{self, AgentRef, FromRow, Row, Rows};
 
@@ -18,11 +19,14 @@ pub struct Schedule {
     pub id: String,
     pub agent: String,
     pub name: String,
-    pub request: String,
-    pub trigger: Option<Trigger>,
-    /// The name of the saved work it begins each time, if it runs one.
-    pub recipe: Option<String>,
-    /// What its last firing began from that name.
+    /// Its directory under `schedules/`.
+    pub folder: String,
+    /// The version of its file the person approved.
+    pub approved: String,
+    /// The approved `when` lines and time zone.
+    pub when_lines: Vec<String>,
+    pub tz: String,
+    /// What its last firing began from a skill.
     pub job: Option<String>,
     pub chat: Option<String>,
     pub state: String,
@@ -40,6 +44,9 @@ pub struct Schedule {
     pub run_now: bool,
     /// Its results may notify the person during their quiet hours.
     pub rings: bool,
+    pub unread: i32,
+    pub unread_told: bool,
+    pub finished_at: Option<i64>,
     pub created_at: i64,
 }
 
@@ -48,24 +55,39 @@ impl Schedule {
     pub fn live(&self) -> bool {
         matches!(self.state.as_str(), "active" | "paused")
     }
+
+    /// Its approved times, read; `None` if the copy no longer reads.
+    pub fn whens(&self) -> Option<(Whens, jiff::tz::TimeZone)> {
+        let w = Whens::parse(&self.when_lines).ok()?;
+        let tz = jiff::tz::TimeZone::get(&self.tz).ok()?;
+        Some((w, tz))
+    }
+
+    /// Its directory, as the folder names it.
+    pub fn dir(&self) -> String {
+        format!("{}{}/", super::file::TOP, self.folder)
+    }
+
+    /// Its file, as the folder names it.
+    pub fn path(&self) -> String {
+        format!("{}schedule.md", self.dir())
+    }
 }
 
-const COLS: &str = "id, agent, name, request, trigger::text AS trigger, recipe, job, chat, state, paused_why, \
+const COLS: &str = "id, agent, name, folder, approved, when_lines, tz, job, chat, state, paused_why, \
     ended_by, next_run_at, offered_at, ends_at, period_secs, extend_offered, failures, skipped, \
-    last_run_at, last_end, run_now, rings, created_at";
+    last_run_at, last_end, run_now, rings, unread, unread_told, finished_at, created_at";
 
 impl FromRow for Schedule {
     fn from_row(r: &Row) -> Result<Self, data::Error> {
-        let trigger: String = data::col(r, "trigger")?;
         Ok(Schedule {
             id: data::col(r, "id")?,
             agent: data::agent_col(r, "agent")?,
             name: data::col(r, "name")?,
-            request: data::col(r, "request")?,
-            trigger: serde_json::from_str::<Value>(&trigger)
-                .ok()
-                .and_then(|v| Trigger::stored(&v)),
-            recipe: data::col(r, "recipe")?,
+            folder: data::col(r, "folder")?,
+            approved: data::col(r, "approved")?,
+            when_lines: data::col(r, "when_lines")?,
+            tz: data::col(r, "tz")?,
             job: data::col(r, "job")?,
             chat: data::col(r, "chat")?,
             state: data::col(r, "state")?,
@@ -82,6 +104,9 @@ impl FromRow for Schedule {
             last_end: data::col(r, "last_end")?,
             run_now: data::col(r, "run_now")?,
             rings: data::col(r, "rings")?,
+            unread: data::col(r, "unread")?,
+            unread_told: data::col(r, "unread_told")?,
+            finished_at: data::col(r, "finished_at")?,
             created_at: data::col(r, "created_at")?,
         })
     }
@@ -92,9 +117,10 @@ pub struct New<'a> {
     pub id: &'a str,
     pub agent: &'a str,
     pub name: &'a str,
-    pub request: &'a str,
-    pub trigger: &'a Trigger,
-    pub recipe: Option<&'a str>,
+    pub folder: &'a str,
+    pub approved: &'a str,
+    pub when_lines: &'a [String],
+    pub tz: &'a str,
     pub chat: Option<&'a str>,
     pub next_run_at: i64,
     pub ends_at: i64,
@@ -103,24 +129,24 @@ pub struct New<'a> {
 }
 
 pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
-    let trigger = s.trigger.to_json().to_string();
     rows.execute(
-        "INSERT INTO schedules (id, agent, name, request, trigger, chat, state, next_run_at, \
-         ends_at, period_secs, created_at, rings, recipe) \
-         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10, $11, $12)",
+        "INSERT INTO schedules (id, agent, name, folder, approved, when_lines, tz, chat, state, \
+         next_run_at, ends_at, period_secs, created_at, rings) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11, $12, $13)",
         &[
             &s.id,
             &AgentRef(s.agent),
             &s.name,
-            &s.request,
-            &trigger,
+            &s.folder,
+            &s.approved,
+            &s.when_lines,
+            &s.tz,
             &s.chat,
             &s.next_run_at,
             &s.ends_at,
             &(s.ends_at - s.now).max(1),
             &s.now,
             &s.rings,
-            &s.recipe,
         ],
     )
     .await?;
@@ -149,6 +175,17 @@ pub async fn list(rows: &Rows<'_>, all: bool) -> Result<Vec<Schedule>, Refusal> 
         .await?)
 }
 
+/// Whether a live schedule of the owner's has directory `folder`.
+pub async fn folder_taken(rows: &Rows<'_>, folder: &str) -> Result<bool, Refusal> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 AS x FROM schedules WHERE folder = $1 AND state IN ('active', 'paused')",
+            &[&folder],
+        )
+        .await?
+        .is_some())
+}
+
 /// How many active and paused schedules the owner has.
 pub async fn live_count(rows: &Rows<'_>) -> Result<i64, Refusal> {
     Ok(rows
@@ -169,8 +206,9 @@ pub enum Move<'a> {
     Resume { next_run_at: i64 },
     /// Active or paused to cancelled, by whom.
     Cancel(&'a str),
-    /// Active or paused to ended: its date came.
-    End,
+    /// Active or paused to ended: its date came (`date`), or the last
+    /// time of a one-off ran (`once`).
+    End(&'a str),
 }
 
 /// Moves schedule `id` as `m` says, if its state allows: the schedule as
@@ -210,14 +248,14 @@ pub async fn change(rows: &Rows<'_>, id: &str, m: Move<'_>) -> Result<Option<Sch
             )
             .await?
         }
-        Move::End => {
+        Move::End(by) => {
             rows.opt(
                 &format!(
-                    "UPDATE schedules SET state = 'ended', ended_by = 'date', paused_why = '', \
+                    "UPDATE schedules SET state = 'ended', ended_by = $2, paused_why = '', \
                      next_run_at = NULL, offered_at = NULL, run_now = false \
                      WHERE id = $1 AND state IN ('active', 'paused') RETURNING {COLS}"
                 ),
-                &[&id],
+                &[&id, &by],
             )
             .await?
         }
@@ -315,20 +353,107 @@ pub async fn ask_run(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
         == 1)
 }
 
-/// The agent said there is nothing to report in run `run`.
-pub async fn quiet(rows: &Rows<'_>, run: i64) -> Result<(), Refusal> {
+/// Its directory moved (on ending).
+pub async fn moved(rows: &Rows<'_>, id: &str, folder: &str) -> Result<(), Refusal> {
     rows.execute(
-        "INSERT INTO schedule_quiet_runs (run) VALUES ($1) ON CONFLICT DO NOTHING",
-        &[&run],
+        "UPDATE schedules SET folder = $2 WHERE id = $1",
+        &[&id, &folder],
     )
     .await?;
     Ok(())
 }
 
-/// Whether the agent said so in run `run`; forgotten once read.
-pub async fn was_quiet(rows: &Rows<'_>, run: i64) -> Result<bool, Refusal> {
+/// A version of its file was approved: it and the copy of its times.
+pub async fn approve(
+    rows: &Rows<'_>,
+    id: &str,
+    version: &str,
+    when_lines: &[String],
+    tz: &str,
+) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE schedules SET approved = $2, when_lines = $3, tz = $4 WHERE id = $1",
+        &[&id, &version, &when_lines, &tz],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Runs in a row that could not check, and whether the person was told.
+pub async fn unread(rows: &Rows<'_>, id: &str, n: i32, told: bool) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE schedules SET unread = $2, unread_told = $3 WHERE id = $1",
+        &[&id, &n, &told],
+    )
+    .await?;
+    Ok(())
+}
+
+/// A run said it is finished.
+pub async fn finished(rows: &Rows<'_>, id: &str, at: i64) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE schedules SET finished_at = $2 WHERE id = $1",
+        &[&id, &at],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Deletes an ended schedule's row: true if it had ended.
+pub async fn forget_ended(rows: &Rows<'_>, id: &str) -> Result<bool, Refusal> {
     Ok(rows
-        .execute("DELETE FROM schedule_quiet_runs WHERE run = $1", &[&run])
+        .execute(
+            "DELETE FROM schedules WHERE id = $1 AND state IN ('cancelled', 'ended')",
+            &[&id],
+        )
         .await?
         == 1)
+}
+
+/// How a run said it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEnd {
+    pub outcome: String,
+    pub note: String,
+    pub wrote_state: bool,
+}
+
+/// Run `run` said it ended so: the last call stands.
+pub async fn say_end(rows: &Rows<'_>, run: i64, e: &RunEnd) -> Result<(), Refusal> {
+    rows.execute(
+        "INSERT INTO schedule_run_ends (run, outcome, note, wrote_state) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (run) DO UPDATE SET outcome = EXCLUDED.outcome, note = EXCLUDED.note, \
+         wrote_state = schedule_run_ends.wrote_state OR EXCLUDED.wrote_state",
+        &[&run, &e.outcome, &e.note, &e.wrote_state],
+    )
+    .await?;
+    Ok(())
+}
+
+/// What run `run` said of its end, if anything; forgotten once read.
+pub async fn take_end(rows: &Rows<'_>, run: i64) -> Result<Option<RunEnd>, Refusal> {
+    let r = rows
+        .query_opt(
+            "DELETE FROM schedule_run_ends WHERE run = $1 RETURNING outcome, note, wrote_state",
+            &[&run],
+        )
+        .await?;
+    Ok(match r {
+        Some(r) => Some(RunEnd {
+            outcome: data::col(&r, "outcome")?,
+            note: data::col(&r, "note")?,
+            wrote_state: data::col(&r, "wrote_state")?,
+        }),
+        None => None,
+    })
+}
+
+/// The approved file's name, kept on the row the cards and lists read.
+pub async fn rename(rows: &Rows<'_>, id: &str, name: &str) -> Result<(), Refusal> {
+    rows.execute(
+        "UPDATE schedules SET name = $2 WHERE id = $1 AND name <> $2",
+        &[&id, &name],
+    )
+    .await?;
+    Ok(())
 }

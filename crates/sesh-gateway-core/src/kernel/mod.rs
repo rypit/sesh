@@ -284,6 +284,8 @@ pub struct Seams {
     pub converter: Arc<dyn super::seams::converter::Converter>,
     /// The gateway's volume, where files' bytes are kept (ADR 0102).
     pub blobs: Arc<super::blobs::Blobs>,
+    /// Each person's folder on that volume (specs/119, ADR 0113).
+    pub folders: Arc<super::folders::Folders>,
 }
 
 impl Default for Seams {
@@ -296,6 +298,7 @@ impl Default for Seams {
             shelf: Arc::new(super::refs::NoShelf),
             converter: Arc::new(super::seams::converter::NoConverter),
             blobs: Arc::new(super::blobs::Blobs::none()),
+            folders: Arc::new(super::folders::Folders::none()),
         }
     }
 }
@@ -1148,13 +1151,18 @@ impl Kernel {
         entry: &mut Entry,
         rec: &mut Option<Rec>,
     ) -> Result<Pass, Stop> {
+        // The mark a reader left of what it asks about (`cx.see`).
+        let mut seen = None;
         let asks_now = match &change.ask {
             AskRule::Never => false,
             AskRule::Always(_) | AskRule::RuleIf(..) => true,
             AskRule::PerCall(_, gate) => gate(args),
             AskRule::Reading(_, asks) => {
-                self.reads_ask(agent, run, owner, f, *asks, args, rec.as_ref())
-                    .await?
+                let (asks, saw) = self
+                    .reads_ask(agent, run, owner, f, *asks, args, rec.as_ref())
+                    .await?;
+                seen = saw.filter(|_| asks);
+                asks
             }
         };
         if !asks_now {
@@ -1310,6 +1318,7 @@ impl Kernel {
             created_at: now,
             expires_at: now + self.settings.ask_ttl_secs,
             args: args.clone(),
+            seen,
         });
         // Counted again where it is inserted, under the owner's lock: calls
         // made at once all passed the count above.
@@ -1927,7 +1936,7 @@ impl Kernel {
         asks: super::declare::Asks,
         args: &Value,
         rec: Option<&Rec>,
-    ) -> Result<bool, Stop> {
+    ) -> Result<(bool, Option<String>), Stop> {
         let actor = Actor::Agent {
             agent: agent.clone(),
             run,
@@ -1935,7 +1944,12 @@ impl Kernel {
         let args = args.clone();
         self.with_cx(
             Open::read(f, owner, &actor).in_run(rec.map(|r| &r.run)),
-            move |cx| asks(cx, args),
+            move |cx| {
+                Box::pin(async move {
+                    let asks = asks(cx, args).await?;
+                    Ok((asks, cx.saw()))
+                })
+            },
         )
         .await
         .map_err(checked_stop)
@@ -2064,9 +2078,17 @@ impl Kernel {
             ),
         };
 
-        // What the person chose, checked against the prompt.
+        // What the person chose, checked against the prompt, and the
+        // mark of what they were asked about (`Cx::seen`).
         let chosen = if yes {
-            self.chosen_of(&ask, sent).await
+            let mut chosen = self.chosen_of(&ask, sent).await;
+            if let Some(mark) = &ask.seen {
+                if !chosen.is_object() {
+                    chosen = json!({});
+                }
+                chosen[super::cx::SEEN_KEY] = json!(mark);
+            }
+            chosen
         } else {
             Value::Null
         };
@@ -2501,6 +2523,12 @@ pub(crate) const CHECKED: &str = "refused before anyone was asked: ";
 /// The owner the install's own work runs as: no person's (the model
 /// channel's self-checks say the same).
 pub(crate) const INSTALL: &str = sesh_core::INSTALL_OWNER;
+
+/// A refusal as its caller reads it: for the core's own commands, which
+/// audit for themselves.
+pub(crate) fn refused_of(why: Refusal) -> Refused {
+    failure(why).refused
+}
 
 fn failure(why: Refusal) -> Failure {
     match why {

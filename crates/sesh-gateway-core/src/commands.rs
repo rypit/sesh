@@ -48,7 +48,10 @@
 //!   operator's.
 //! - The core's own commands, served beside the features' by the same
 //!   client: `rules` (`sesh rules list|allow|deny|revoke <owner>`), a
-//!   person's standing rules, made and revoked as the operator's.
+//!   person's standing rules, made and revoked as the operator's; and
+//!   `folder` (`sesh folder where|list|read|check|remove <owner>`,
+//!   specs/119 FR-007, FR-020), a person's folder as the operator reads
+//!   it, checks it for files changed outside sesh, and removes it whole.
 //!
 //! Every route needs the admin token; an agent's token in its place is
 //! refused and audited against that agent.
@@ -200,6 +203,7 @@ impl Kernel {
                 .collect();
         let mut all = features;
         all.push(rules_commands());
+        all.push(folder_commands());
         json!({"features": all})
     }
 }
@@ -237,6 +241,138 @@ fn rules_commands() -> Value {
         ],
         "cards": [],
     })
+}
+
+/// The core's folder commands' id: no feature may take it.
+pub const FOLDER: &str = "folder";
+
+/// The core's folder commands, in a feature's commands' shape.
+fn folder_commands() -> Value {
+    let none = json!({"type": "object", "properties": {}, "additionalProperties": false});
+    let path = json!({"type": "object", "required": ["path"], "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}}, "additionalProperties": false});
+    json!({
+        "id": FOLDER,
+        "about": "The person's folder on the gateway's volume: the files sesh remembers them by, with their history.",
+        "actions": [
+            {"id": "where", "about": "Where the person's folder is on the gateway's volume.",
+             "input": none, "change": false, "print": "json"},
+            {"id": "list", "about": "Every file in the person's folder, with its size and when it last changed.",
+             "input": none, "change": false, "print": "json"},
+            {"id": "read", "about": "One file's text and its version.",
+             "input": path, "change": false, "print": "json"},
+            {"id": "check", "about": "Finishes any change that was cut off, and takes in files changed outside sesh, each as a change of its own.",
+             "input": none, "change": true, "print": "json"},
+            {"id": "remove", "about": "Removes the person's folder whole: its files, their history and what search holds of them. It cannot be undone.",
+             "input": none, "change": true, "print": "json"},
+        ],
+        "cards": [],
+    })
+}
+
+impl Kernel {
+    /// One of the core's `folder` commands, as the operator for the
+    /// owner `who` names. A read is audited as allowed; a change is
+    /// audited before it is made and after (ADR 0107 d4). Nothing of a
+    /// file's text or a path goes in the audit log.
+    pub async fn folder_command(
+        &self,
+        who: &super::kernel::Authorised,
+        action: &str,
+        args: &Value,
+    ) -> Result<Value, Refused> {
+        use super::folders::whole;
+        let stop = |status: u16, m: &str| Refused {
+            status,
+            message: m.into(),
+        };
+        let super::cx::Actor::Operator { owner } = who.actor() else {
+            return Err(stop(
+                403,
+                "a person's folder is the operator's to manage here",
+            ));
+        };
+        let obj = args.as_object().cloned().unwrap_or_default();
+        let allowed: &[&str] = match action {
+            "where" | "list" | "check" | "remove" => &[],
+            "read" => &["path"],
+            _ => return Err(stop(404, "no such action")),
+        };
+        if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+            return Err(stop(
+                400,
+                &format!("{k} is not an argument of folder.{action}"),
+            ));
+        }
+        let mut entry = Entry::new(Who::Operator, Logged::Allowed);
+        entry.owner = Some(owner.0.clone());
+        entry.feature = Some(FOLDER.into());
+        entry.action = Some(action.into());
+        let down = || stop(503, "audit log unavailable; call not completed");
+        match action {
+            "where" => {
+                let at = whole::place(self, owner).map_err(super::kernel::refused_of)?;
+                self.audit.write(&entry).await.map_err(|_| down())?;
+                Ok(json!({ "folder": at }))
+            }
+            "list" => {
+                let files = self
+                    .with_core(owner, |w| Box::pin(async move { whole::list(&w).await }))
+                    .await
+                    .map_err(|l| super::kernel::refused_of(l.into()))?;
+                self.audit.write(&entry).await.map_err(|_| down())?;
+                Ok(json!(
+                    files
+                        .iter()
+                        .map(|l| json!({"path": l.path, "size": l.size, "changed_at": l.at}))
+                        .collect::<Vec<_>>()
+                ))
+            }
+            "read" => {
+                let path = obj
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let found = self
+                    .with_core(owner, |w| {
+                        Box::pin(async move { whole::read(&w, &path).await })
+                    })
+                    .await
+                    .map_err(|l| super::kernel::refused_of(l.into()))?;
+                self.audit.write(&entry).await.map_err(|_| down())?;
+                match found {
+                    Some(t) => Ok(json!({"text": t.text, "version": t.version})),
+                    None => Err(stop(404, "not found")),
+                }
+            }
+            change => {
+                let removing = change == "remove";
+                let step = self.with_core(owner, |w| {
+                    Box::pin(async move {
+                        if removing {
+                            whole::remove(&w).await
+                        } else {
+                            super::folders::check(&w).await
+                        }
+                    })
+                });
+                let done = self
+                    .audit
+                    .step(entry, step, |r| match r {
+                        Ok(n) => (Logged::Allowed, Some(format!("{n} files"))),
+                        Err(_) => (Logged::Failed, None),
+                    })
+                    .await
+                    .map_err(|_| down())?
+                    .map_err(|l| super::kernel::refused_of(l.into()))?;
+                Ok(if removing {
+                    json!({ "removed": done })
+                } else {
+                    json!({ "taken_in": done })
+                })
+            }
+        }
+    }
 }
 
 fn rule_json(r: &super::policy::Rule) -> Value {
@@ -498,6 +634,42 @@ impl Kernel {
                 expires_at: self.now() + self.settings.login_card_secs,
             });
         }
+        // The core's folder card: the person's page of what sesh keeps
+        // for them as files.
+        if feature == super::cards::CORE && card == super::cards::folder::FOLDER {
+            let mut e = Entry::new(Who::Operator, Logged::Allowed);
+            e.owner = Some(owner.0.clone());
+            e.feature = Some(super::cards::CORE.into());
+            e.action = Some(super::cards::folder::FOLDER.into());
+            e.reason = Some("card grant issued".into());
+            if self.audit.write(&e).await.is_err() {
+                return Err(Refused {
+                    status: 503,
+                    message: "audit log unavailable; no grant was issued".into(),
+                });
+            }
+            let lifetime = super::cards::folder::LIFETIME;
+            let link = self
+                .grant_card(
+                    owner,
+                    super::cards::CORE,
+                    super::cards::folder::FOLDER,
+                    None,
+                    None,
+                    lifetime,
+                    false,
+                )
+                .await
+                .map_err(|_| Refused {
+                    status: 503,
+                    message: "the database is unavailable; no grant was issued".into(),
+                })?;
+            return Ok(PageLink {
+                path: link.path.replacen("/c/", "/p/", 1),
+                secret: link.secret,
+                expires_at: self.now() + lifetime,
+            });
+        }
         let Some((f, c)) = self.card_decl(feature, card) else {
             return Err(Refused {
                 status: 404,
@@ -604,6 +776,12 @@ async fn run(
     };
     if feature == RULES {
         return match a.kernel.rules_command(&who, &action, &args).await {
+            Ok(result) => Json(json!({"result": result, "told": []})).into_response(),
+            Err(r) => refused(r),
+        };
+    }
+    if feature == FOLDER {
+        return match a.kernel.folder_command(&who, &action, &args).await {
             Ok(result) => Json(json!({"result": result, "told": []})).into_response(),
             Err(r) => refused(r),
         };
@@ -1782,6 +1960,36 @@ mod tests {
             .filter_map(|a| a["id"].as_str())
             .collect();
         assert_eq!(ids, ["list", "allow", "deny", "revoke"]);
+        // The core's folder commands are listed and run by the same
+        // client (specs/119 T020); what each does is the store's tests'.
+        let folder = b["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == FOLDER)
+            .unwrap()
+            .clone();
+        let ids: Vec<&str> = folder["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["where", "list", "read", "check", "remove"]);
+        let (s, b2) = post(
+            &format!("{base}/admin/commands/folder/list"),
+            ADMIN,
+            json!({"owner": "ana"}),
+        )
+        .await;
+        assert_eq!((s, b2["result"].clone()), (200, json!([])));
+        let (s, _) = post(
+            &format!("{base}/admin/commands/folder/list"),
+            "tok-a1",
+            json!({"owner": "ana"}),
+        )
+        .await;
+        assert_eq!(s, 403);
         let run = |a: &str| format!("{base}/admin/commands/rules/{a}");
         let (s, b) = post(
             &run("allow"),
