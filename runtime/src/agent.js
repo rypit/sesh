@@ -19,7 +19,7 @@ import {
   parts,
   toPrompt,
 } from "./chat.js";
-import { TOO_LONG, fitContext, limitFrom, plan, toolRoom } from "./budget.js";
+import { TOO_LONG, limitFrom, plan, toolRoom } from "./budget.js";
 import { gatewayTools, namedOf, once, only, runOf } from "./tools.js";
 import { splitContext } from "./context.js";
 
@@ -80,16 +80,15 @@ export class Runtime extends Agent {
   }
 
   /**
-   * This turn's context, as the gateway sent it (specs/037): its block,
-   * taken out of the conversation and, on a small model, cut to a quarter
-   * of the window (specs/030 FR-005). The runtime calls no feature
-   * itself before a turn.
+   * This turn's blocks, as the gateway sent them (specs/037, specs/121):
+   * the context, taken out of the conversation, and the opening of the
+   * latest user turn (the time). The plan fits the context into the
+   * model's window and places both (`place`). The runtime calls no
+   * feature itself before a turn.
    */
-  context(messages, limit) {
+  blocks(messages) {
     const { context, now, rest } = splitContext(messages);
-    const block = limit ? fitContext(context, Math.floor(limit / 4)) : context;
-    // The time first, then the notes, then what the person wrote.
-    return { rest, extra: [now, block].filter(Boolean) };
+    return { rest, context, opening: [now].filter(Boolean).join("\n\n") };
   }
 
   /** A reply of the runtime's own words, without a model call. */
@@ -136,19 +135,19 @@ export class Runtime extends Agent {
         // and the tool results share what the conversation leaves.
         const room = toolRoom(0);
         tools = only(await this.tools(room, run), named);
-        const { rest, extra } = this.context(body.messages, limit);
-        const whole = parts(rest, extra);
+        const { rest, context, opening } = this.blocks(body.messages);
+        const whole = parts(rest);
         const toolsText = JSON.stringify(
           Object.entries(tools).map(([k, t]) => [k, t.description, t.inputSchema]),
         );
-        const p = plan({ limit, instructions: whole.instructions, toolsText, messages: whole.messages });
+        const p = plan({ limit, instructions: whole.instructions, toolsText, messages: whole.messages, context, opening });
         if (p.tooLong) return this.say(body, id, name, TOO_LONG);
         room.give(p.toolRoom);
         prompt = { instructions: whole.instructions, messages: p.messages };
       } else {
         tools = only(await this.tools(undefined, run), named);
-        const { rest, extra } = this.context(body.messages);
-        prompt = toPrompt(rest, extra);
+        const { rest, context, opening } = this.blocks(body.messages);
+        prompt = toPrompt(rest, { context, opening });
       }
     } catch (e) {
       return body.stream

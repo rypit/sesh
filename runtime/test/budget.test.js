@@ -203,3 +203,44 @@ test("over a long chat, nearly every turn keeps the request before its last exch
   assert.ok(past > 50, `${past} turns past the share`);
   assert.ok(kept / past >= 0.9, `${kept} of ${past} turns kept the start`);
 });
+
+test("the plan places the context at the start of the kept history and the opening at the latest (specs/121 FR-008)", () => {
+  const all = varied(301);
+  const instructions = "i".repeat(600);
+  const toolsText = "t".repeat(3000);
+  const limit = 8192;
+  const context = ["HEADER:", ...Array.from({ length: 40 }, (_, i) => `- line ${i} ${"c".repeat(30)}`)].join("\n");
+  const opening = "Now: Friday.\n\nNotices from the gateway:\n- one";
+  const p = plan({ limit, instructions, toolsText, messages: all, context, opening });
+  assert.ok(!p.tooLong);
+  assert.equal(p.messages[0].role, "user");
+  assert.ok(p.messages[0].content.startsWith("HEADER:\n- line 0"), p.messages[0].content.slice(0, 40));
+  assert.ok(p.messages.at(-1).content.startsWith(opening));
+  assert.ok(!p.messages.at(-1).content.includes("HEADER:"), "the context is not in the latest");
+  // The context within a quarter of the window, whole lines from its start.
+  const placed = p.messages[0].content.split("\n\n")[0];
+  assert.ok(tokens(placed) <= limit / 4 && context.startsWith(placed));
+  // Within the limit, with room for tool results.
+  const fixed = tokens(instructions) + tokens(toolsText) + replyReserve(limit);
+  assert.ok(fixed + sizeOf(p.messages) + p.toolRoom <= limit + 4, `${fixed} ${sizeOf(p.messages)} ${p.toolRoom}`);
+  assert.ok(p.toolRoom > 0);
+});
+
+test("a longer context moves no cut point (specs/121 research R3)", () => {
+  const all = varied(400);
+  const base = { limit: 16384, instructions: "i".repeat(600), toolsText: "t".repeat(6000) };
+  const small = "HEADER:\n- a";
+  const larger = `HEADER:\n${Array.from({ length: 12 }, (_, i) => `- fact ${i}`).join("\n")}`;
+  let same = 0;
+  let turns = 0;
+  for (let n = 101; n <= all.length; n += 2) {
+    const messages = all.slice(0, n);
+    const a = plan({ ...base, messages, context: small });
+    const b = plan({ ...base, messages, context: larger });
+    turns += 1;
+    // The plain first kept message: the context comes off its front.
+    const strip = (m) => m.content.split("\n\n").slice(1).join("\n\n");
+    if (strip(a.messages[0]) === strip(b.messages[0])) same += 1;
+  }
+  assert.ok(same / turns >= 0.9, `${same} of ${turns}`);
+});

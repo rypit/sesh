@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HEADER, NOW_PREFIX, splitContext } from "../src/context.js";
 import { parts } from "../src/chat.js";
+import { place } from "../src/context.js";
 
 test("the gateway's context block is found by its heading and taken out once", () => {
   const block = `${HEADER}\n[memory]\n- likes tea`;
@@ -46,8 +47,10 @@ test("the time line leaves the instructions and opens the latest user turn (spec
   const s = splitContext(messages);
   assert.equal(s.now, now);
   assert.ok(!JSON.stringify(s.rest).includes("a second one"), "only the gateway's first");
-  const p = parts(s.rest, [s.now, s.context]);
+  const p = parts(s.rest);
   // The instructions are the same text all day.
   assert.equal(p.instructions, "You are Robin.");
-  assert.equal(p.messages.at(-1).content, `${now}\n\n${block}\n\nNow: what is it?`);
+  // One message: the time, then the notes, then the words (specs/121).
+  const placed = place(p.messages, { context: s.context, opening: s.now });
+  assert.equal(placed.at(-1).content, `${now}\n\n${block}\n\nNow: what is it?`);
 });

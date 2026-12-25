@@ -60,7 +60,7 @@ request whose latest message opens with notices.
 
 **Constraints**: the context stays in one of the person's messages under the untrusted heading, never system text (threat model F8, specs/071); the cut depends only on the messages and the share (the runtime is stateless); the latest message is always kept and a cut history starts at one of the person's messages; no new tool, listener or setting.
 
-**Scale/Scope**: a household. Touched: `runtime/src/budget.js` (the stepped cut, the plan's placing), `runtime/src/chat.js` (no-limit path, placing), `runtime/src/context.js` (notices taken out), `runtime/src/agent.js` (context's parts), their tests; `crates/sesh-core/src/lib.rs` (`NOTICES_HEADER`); `crates/sesh-gateway-core/src/effects.rs` (uses it); `crates/features/memory/src/actions.rs`, `lib.rs` (found lines gone, words), tests; `crates/sesh-stub-llm/src/main.rs` (reads the person's words after the notices); `crates/sesh-cli/tests/principles.rs` (the runtime's notices heading is the core's); `docs/architecture/solutions-architecture.md`; `docs/decisions/0116-…`.
+**Scale/Scope**: a household. Touched: `runtime/src/budget.js` (the stepped cut, the plan's placing), `runtime/src/chat.js` (no-limit path, placing), `runtime/src/context.js` (notices taken out), `runtime/src/agent.js` (context's parts), their tests; `crates/sesh-core/src/lib.rs` (`NOTICES_HEADER`); `crates/sesh-gateway-core/src/effects.rs` (uses it); `crates/features/memory/src/actions.rs`, `lib.rs` (found lines gone, words), tests; `crates/sesh-stub-llm/src/main.rs` (reads the person's words after the notices); `crates/sesh-cli/src/eval/run_loop.rs` (the eval harness places the notices as the runtime does); `crates/sesh-cli/tests/principles.rs` (the runtime's notices heading is the core's); `docs/architecture/solutions-architecture.md`; `docs/decisions/0116-…`.
 
 ## Constitution Check
 
@@ -132,6 +132,7 @@ crates/sesh-gateway-core/src/effects.rs      # notices_block uses it
 crates/features/memory/src/actions.rs        # before_turn: no found lines
 crates/features/memory/src/lib.rs            # memory's words: recall what you need
 crates/sesh-stub-llm/src/main.rs             # tag(): after the time and the notices
+crates/sesh-cli/src/eval/run_loop.rs         # Handed: the notices open the person's turn
 crates/sesh-cli/tests/principles.rs          # runtime's NOTICES_HEADER is the core's
 docs/architecture/solutions-architecture.md  # the runtime's paragraph
 docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md

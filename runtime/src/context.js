@@ -65,3 +65,36 @@ export function splitContext(messages) {
   }
   return { context, now, rest };
 }
+
+/** Paragraphs joined, the empty ones left out. */
+const joined = (...parts) => parts.filter(Boolean).join("\n\n");
+
+/**
+ * The gateway's blocks put where the model's server can keep what it
+ * read (specs/121 FR-007 to FR-009; contracts/turn.md): the context
+ * opens the first kept message, so it is read once and kept until memory
+ * changes or the cut moves; the opening (the time, then the notices)
+ * opens the latest user message, the only part that changes each turn.
+ * Both stay in user turns, as data, never instructions (specs/071, threat
+ * model F8). A history that doesn't start with a user turn gets the
+ * context as a turn of its own before it; a conversation with no user
+ * turn gets both as one at its end. When the first kept message is the
+ * latest, it reads: the opening, the context, the words.
+ */
+export function place(messages, { context = "", opening = "" } = {}) {
+  if (!context && !opening) return messages;
+  const out = messages.slice();
+  const latest = out.findLastIndex((m) => m.role === "user");
+  if (latest < 0) return [...out, { role: "user", content: joined(opening, context) }];
+  if (latest === 0) {
+    out[0] = { role: "user", content: joined(opening, context, out[0].content) };
+    return out;
+  }
+  out[latest] = { role: "user", content: joined(opening, out[latest].content) };
+  if (!context) return out;
+  if (out[0].role === "user") {
+    out[0] = { role: "user", content: joined(context, out[0].content) };
+    return out;
+  }
+  return [{ role: "user", content: context }, ...out];
+}

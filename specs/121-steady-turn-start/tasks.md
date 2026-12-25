@@ -78,14 +78,14 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 3
 
-- [ ] T016 [P] [US3] Write failing tests in `runtime/test/chat.test.js` (contracts/turn.md "The request"; FR-008): the context opens the first kept message and not the latest; a history that starts with an assistant message gets the context as a user message of its own before it; a one-message chat reads time, context, the person's words; the context is never in the instructions
-- [ ] T017 [P] [US3] Write a failing test in `runtime/test/budget.test.js` (contracts/turn.md "The plan"): `plan` takes the context apart from the latest message, fits it to a quarter of the window or less, counts it in the room and in the tool results' room, and places it at the start of the kept history; a longer context moves no cut point (research R3)
+- [x] T016 [P] [US3] Write failing tests in `runtime/test/chat.test.js` (contracts/turn.md "The request"; FR-008): the context opens the first kept message and not the latest; a history that starts with an assistant message gets the context as a user message of its own before it; a one-message chat reads time, context, the person's words; the context is never in the instructions
+- [x] T017 [P] [US3] Write a failing test in `runtime/test/budget.test.js` (contracts/turn.md "The plan"): `plan` takes the context apart from the latest message, fits it to a quarter of the window or less, counts it in the room and in the tool results' room, and places it at the start of the kept history; a longer context moves no cut point (research R3)
 
 ### Implementation for User Story 3
 
-- [ ] T018 [US3] Split `withNotes` in `runtime/src/chat.js` into placing the context at the start of the kept history and the opening at the latest message; make `parts` and `toPrompt` take `{ context, opening }` (contracts/turn.md "The request")
-- [ ] T019 [US3] Make `plan` in `runtime/src/budget.js` take `context` and `opening` and place them after the cut (contracts/turn.md "The plan"); T016 and T017 pass
-- [ ] T020 [US3] Make `context()` in `runtime/src/agent.js` return `{ rest, context, opening }` and `onRequest` pass them to `plan` and `toPrompt`
+- [x] T018 [US3] Split `withNotes` in `runtime/src/chat.js` into placing the context at the start of the kept history and the opening at the latest message; make `parts` and `toPrompt` take `{ context, opening }` (contracts/turn.md "The request")
+- [x] T019 [US3] Make `plan` in `runtime/src/budget.js` take `context` and `opening` and place them after the cut (contracts/turn.md "The plan"); T016 and T017 pass
+- [x] T020 [US3] Make `context()` in `runtime/src/agent.js` return `{ rest, context, opening }` and `onRequest` pass them to `plan` and `toPrompt`
 
 **Checkpoint**: what stays the same is read once; only the time and the newest messages are new.
 
@@ -104,6 +104,7 @@ story's tests are written and seen failing before its code.
 
 - [ ] T023 [US4] Take the notices out in `splitContext` in `runtime/src/context.js` and add them to the opening in `runtime/src/agent.js`; T021 passes (data-model.md Latest message's opening)
 - [ ] T024 [US4] Make `tag` in `crates/sesh-stub-llm/src/main.rs` skip a notices paragraph after the time line; T022 passes
+- [ ] T030 [US4] Make the eval harness place the notices as the runtime does, in `crates/sesh-cli/src/eval/run_loop.rs`: `Handed::more` leaves the notices out of the system text and `chat_prompt` opens the person's turn with the time, the notices, the context, then the words (contracts/turn.md "The request", one-message chat), with its test `a_handed_chat_is_read_into_the_prompt_a_chats_model_gets` changed first
 - [ ] T025 [US4] Write ADR 0116 in `docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md` (Feature: specs/121-steady-turn-start; amends ADR 0109 decision 2 and specs/071's place of the context; research R4, R5, R8), and add it to `docs/decisions/README.md`
 
 **Checkpoint**: nothing that changes from turn to turn is in the system text.

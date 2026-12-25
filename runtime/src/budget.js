@@ -4,6 +4,8 @@
 // Pure functions. It is about a turn working, not about safety: no limit
 // of the gateway's rests on it.
 
+import { place } from "./context.js";
+
 const encoder = new TextEncoder();
 
 /** An estimate of a text's tokens: one for every three bytes of UTF-8,
@@ -119,21 +121,32 @@ export function steadyCut(messages, { room, step, max = MESSAGES_MAX, size = (m)
 }
 
 /**
- * What a turn sends, within `limit` tokens (FR-002, FR-003, FR-006):
- * the fixed parts and the latest message always, then the newest
- * conversation in half of what is left, and the rest for tool results.
- * `{tooLong: true}` when even the fixed parts and the latest message
- * can't fit with the reply's reserve.
+ * What a turn sends, within `limit` tokens (specs/030 FR-002, FR-003,
+ * FR-006; specs/121; contracts/turn.md): the fixed parts and the latest
+ * message always; the context, within a quarter of the window; the
+ * history cut in steady steps within half of what is left, less the
+ * context; the rest for tool results. The share and its step come from
+ * the fixed parts alone, so the cut points don't move with memory; the
+ * context opens the kept history and the opening (the time, the notices)
+ * the latest message (`place`). `{tooLong: true}` when even the fixed
+ * parts, the opening and the latest message can't fit with the reply's
+ * reserve.
  */
-export function plan({ limit, instructions, toolsText, messages }) {
+export function plan({ limit, instructions, toolsText, messages, context = "", opening = "" }) {
   const fixed = tokens(instructions ?? "") + tokens(toolsText ?? "") + replyReserve(limit);
   const latest = messages.length ? tokens(messages[messages.length - 1].content) : 0;
-  if (fixed + latest > limit) return { tooLong: true };
+  const open = opening ? tokens(opening) : 0;
+  if (fixed + open + latest > limit) return { tooLong: true };
   const left = limit - fixed;
   const share = Math.floor(left / 2);
-  const sent = steadyCut(messages, { room: Math.max(latest, share), step: Math.floor(share / 2) });
+  const notes = context ? fitContext(context, Math.min(Math.floor(limit / 4), left - open - latest)) : "";
+  const noted = notes ? tokens(notes) : 0;
+  const sent = steadyCut(messages, { room: Math.max(latest, share - noted), step: Math.floor(share / 2) });
   const used = sent.reduce((n, m) => n + tokens(m.content), 0);
-  return { messages: sent, toolRoom: left - used };
+  return {
+    messages: place(sent, { context: notes, opening }),
+    toolRoom: Math.max(0, left - used - noted - open),
+  };
 }
 
 /**
