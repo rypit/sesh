@@ -34,6 +34,10 @@ its state or log, a skill, sesh's record of a run), and a memory
 result names its page (a person, a subject, a day, the long-term
 file), so a result never reads as something the person said when it is
 sesh's record of a run, and an agent can limit a search to one label.
+And because the agent now searches for what it needs, the gateway stops
+adding lines searched for each message before a chat turn: it gives the
+time, the long-term file and the lists of pages, the same whatever the
+message says.
 
 ## Clarifications
 
@@ -50,6 +54,17 @@ sesh's record of a run, and an agent can limit a search to one label.
   seeing that a line on a person's page is found by its words and
   meaning and named with the person either way; only a people-only
   search is lost).
+- Q: Should the notes sesh adds before each chat turn stay memory
+  lines only? → A: Drop the matched lines altogether (the owner, 12:40
+  AM ET: "Yeah I think dropping matched lines is a good idea, I'm not
+  sure why we added that"), after raising that adding much before every
+  chat, and adding text that changes with each message, costs room and
+  the inference server's cache. Before a turn the gateway gives the
+  time, the long-term file and the lists of pages, and nothing found for
+  the message; the agent searches when it needs more, as Muse describes
+  its own agent doing. The matched lines date from the first memory
+  feature's recall before each turn (specs/011, carried by specs/019,
+  108 and 119).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -88,9 +103,9 @@ is that line, naming Dana Lee.
    line is found and the result names the person.
 3. **Given** the same lines, **When** an agent limits a search to
    memory, **Then** all four come back and nothing else.
-4. **Given** a chat turn, **When** the gateway prepares it, **Then** the
-   lines it finds for the person's message are the same lines it finds
-   today.
+4. **Given** a chat turn, **When** the gateway prepares it, **Then** it
+   gives the time, the long-term file and the lists of pages, and no
+   lines searched for the person's message.
 5. **Given** an agent that recalls from memory, **When** results come
    back, **Then** they are memory lines only, as today.
 
@@ -177,8 +192,7 @@ a schedule's state.
 3. **Given** a run that writes a new state, **When** it ends, **Then**
    search finds the new state and not the old.
 4. **Given** a chat turn, **When** the gateway prepares it, **Then** no
-   state or log line is among the lines found for the person's
-   message.
+   state or log line is put in front of the agent.
 
 ---
 
@@ -212,7 +226,7 @@ same word: nothing.
 2. **Given** the same note, **When** an agent searches memory only or
    recalls from memory, **Then** the section is not found.
 3. **Given** a chat turn, **When** the gateway prepares it, **Then** no
-   run section is among the lines found for the person's message.
+   run section is put in front of the agent.
 4. **Given** the person edits a run section by hand, **When** the
    folder is next checked, **Then** search finds the section as it now
    stands.
@@ -297,10 +311,15 @@ finds the new words.
 - **FR-003**: An agent MUST be able to limit a library search to one
   label, or to all of a schedule's labels at once (brief, state and
   log).
-- **FR-004**: The lines the gateway finds for the person's message
-  before a chat turn, and the results of recalling from memory, MUST
-  be memory lines only, as today; no run
-  section, schedule file, skill or other file is ever among them.
+- **FR-004**: Before a chat turn the gateway MUST give the agent the
+  time, the long-term file and the lists of pages, as today, and MUST
+  NOT add lines searched for the person's message; what the gateway
+  adds before a turn MUST depend on the folder and the time, never on
+  the message. Recalling from memory MUST still return memory lines
+  only.
+- **FR-004a**: The memory and library tools' own words MUST tell the
+  agent to search when the person asks about something the long-term
+  file and the lists of pages don't answer.
 - **FR-005**: A schedule's brief MUST be searchable by its name and
   each part of its brief, whether it is active, paused or ended, and
   whether or not its file reads.
@@ -371,14 +390,16 @@ finds the new words.
   nothing.
 - **SC-003**: With the index removed, one operator command rebuilds it
   from the files, and the same 20 searches give the same results.
-- **SC-004**: Before each chat turn the lines found for the person's
-  message are memory lines in 100% of turns of the test suite, never a
-  run section, schedule file or skill.
+- **SC-004**: In every chat turn of the test suite, what the gateway
+  adds before the turn is the same for two different messages sent at
+  the same time to the same folder.
 - **SC-005**: For a folder with two years of day notes, 50 schedules
   with 1,000 log lines each and 100 skills, a search answers as fast as
   a search over memory alone does today, within half a second more.
 - **SC-006**: The memory recall benchmark spec 119 left for the
-  owner's Mac scores no lower than before this change.
+  owner's Mac scores no lower than before this change, with the agent
+  searching for itself in place of the matched lines (a small model
+  that doesn't think to search is the risk this measures).
 
 ## Assumptions
 
