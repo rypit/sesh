@@ -12,9 +12,7 @@
 
 ## Requirement completeness
 
-- [ ] No open questions remain. **Open**: the proposed answers in the
-      spec's 2026-12-25 session wait for the owner (plan, "Choices for
-      the owner", eight left after the owner's answer on lapsed entries).
+- [x] No open questions remain: the owner kept every default (2026-12-25, "Keep the defaults") after choosing "Move to day's note".
 - [x] Each requirement is testable.
 - [x] Success criteria are measured beside main with no bar, as the owner asked on 2026-12-22.
 - [x] Every user story has an independent test and acceptance scenarios.

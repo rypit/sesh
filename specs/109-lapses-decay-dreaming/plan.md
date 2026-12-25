@@ -159,28 +159,31 @@ of its day (the owner's to run, on the reference Mac):
 2. **Decay** (Phase 4).
 3. **Dreaming** (Phase 5), which reads what the first two leave.
 
-The first two are independent and could be one pull request (choice 8).
+The first two are independent and could be one pull request (choice 8: three).
 Until days follow wherever daily notes live: if specs/122 (notes under
 year and month folders) merges first, the sweep uses its path through
 the store; nothing here names the path.
 
-## Choices for the owner
+## Choices the owner settled
+
+All eight as below (owner, 2026-12-25: "Keep the defaults"), with
+"Move to day's note" for a lapsed entry before them.
 
 1. **Until days go on** pages and the long-term file only, never the
    day's note or from a background run.
 2. **Half-lives**: memory 180 days, run 60, schedule log 30, other file
    180, file 365; brief, state and skill don't decay; floor 0.3.
 3. **Which agent dreams**: the one granted `dream`, at most one per
-   person (proposed), or the agent that last chatted with them.
-4. **What a dream reads**: the folder, jobs and the calendar (proposed),
-   or also mail, or the folder only.
+   person, not the agent that last chatted with them.
+4. **What a dream reads**: the folder, jobs and the calendar; not mail,
+   web or browser.
 5. **What a dream suggests**: page entries, jobs and schedules; never
    the long-term file or a skill.
 6. **Caps and timing**: at most 5 entries and 3 tasks a night; every row
    unticked; the card waits until quiet hours end, expires after 7
    days; a declined suggestion stays out for 90 days.
 7. **The stamp** on an entry the person ticked: `a dream you approved`.
-8. **Pull requests**: three (until days, decay, dreaming), or until days
+8. **Pull requests**: three (until days, decay, dreaming), not until days
    and decay together.
 
 ## Project Structure

@@ -83,7 +83,8 @@ model, contracts, tasks and this analysis were brought in line:
 
 ## Findings, left for the owner
 
-- **The eight choices in plan.md.**
+- The eight choices in plan.md: settled, the owner kept every default
+  (2026-12-25, "Keep the defaults").
 - **A new stamp word** (low): "a dream you approved" joins the words a
   stamp may say (`stamp_words`), so an entry the person ticked is told
   apart from one they said in a chat.

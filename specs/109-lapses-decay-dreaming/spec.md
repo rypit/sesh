@@ -80,34 +80,34 @@ Out:
   after the date?"). The note is wherever daily notes live; specs/122
   moves them under year and month folders, and this spec follows it.
 
-The answers below are this spec's proposals, carried from the first
-draft and fitted to main, marked so until the owner answers. Each is
-listed again under "Choices for the owner" in the plan.
+The answers below were this spec's proposals, carried from the first
+draft and fitted to main. The owner accepted all of them as they stand
+(2026-12-25, "Keep the defaults"); the plan lists them as settled.
 
-- Q: Where can an until day go? → Proposed: on an entry of a person's
+- Q: Where can an until day go? → A: on an entry of a person's
   page, a subject page or the long-term file. Not on a day's note,
   which is a ledger of what happened, and not from a background run,
   which may write only the day's note (specs/119 FR-018).
-- Q: How fast does each label decay? → Proposed: by a half-life per
+- Q: How fast does each label decay? → A: by a half-life per
   label: memory 180 days, run 60, schedule log 30, other file 180,
   file 365; a schedule's brief and state and a skill do not decay (each
   is the one current version). Floor 0.3.
-- Q: Which agent dreams? → Proposed: dreaming is a feature the operator
+- Q: Which agent dreams? → A: dreaming is a feature the operator
   grants, at most one agent per person; that agent dreams for them.
-- Q: What may a dream read? → Proposed: the person's folder (memory,
+- Q: What may a dream read? → A: the person's folder (memory,
   the last 14 days' notes, schedules with their logs, skills), their
   jobs, and, if the agent is granted it, the calendar's next 14 days.
   No mail, web or browser.
-- Q: What may a dream suggest, and how many? → Proposed: an entry on a
+- Q: What may a dream suggest, and how many? → A: an entry on a
   person's or a subject's page, a job, or a schedule; at most 5 entries
   and 3 tasks a night. Never the long-term file, a skill, a send or an
   outside change.
-- Q: How does the person answer? → Proposed: one card in the morning,
+- Q: How does the person answer? → A: one card in the morning,
   every row unticked with the agent's reason under it; the person
   ticks what they want. The card never rings in quiet hours, expires
   after 7 days, and a suggestion they left unticked is not made again
   for 90 days.
-- Q: How is an entry the person ticked stamped? → Proposed: as coming
+- Q: How is an entry the person ticked stamped? → A: as coming
   from a dream the person approved (`dream`), with the day it was made.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -374,7 +374,7 @@ beside main's run.
   change; a file's keeping; otherwise when it was indexed.
 - **FR-011**: Each label MUST have a half-life in days or none; the
   operator may set each within 1 to 3,650 days or none
-  (`[gateway.search.half_life]`). Proposed: memory 180, run 60, schedule
+  (`[gateway.search.half_life]`). Defaults: memory 180, run 60, schedule
   log 30, other file 180, file 365; schedule brief, schedule state and
   skill none.
 - **FR-012**: Every search (the library's, memory's recall and the one
