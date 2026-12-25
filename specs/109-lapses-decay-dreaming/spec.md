@@ -344,7 +344,7 @@ beside main's run.
   change; a file's keeping; otherwise when it was indexed.
 - **FR-011**: Each label MUST have a half-life in days or none; the
   operator may set each within 1 to 3,650 days or none
-  (`[gateway.index.half_life]`). Proposed: memory 180, run 60, schedule
+  (`[gateway.search.half_life]`). Proposed: memory 180, run 60, schedule
   log 30, other file 180, file 365; schedule brief, schedule state and
   skill none.
 - **FR-012**: Every search (the library's, memory's recall and the one

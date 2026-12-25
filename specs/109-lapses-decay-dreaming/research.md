@@ -1,0 +1,96 @@
+# Research: until days, decay and dreaming, on main
+
+Main at a5d82e9: specs/119 (a folder of plain files per person, git
+history, entries stamped by the gateway) and specs/120 (labelled search
+over the folder) merged.
+
+## R1. Where an until day lives
+
+- **Decision**: in the stamp specs/119 already writes, as its last
+  field: `(2026-12-20, chat, until 2026-12-28)`.
+- **Why**: the stamp is the gateway's (an agent's stamp-shaped ending is
+  taken off), it is in the file the person reads, and the index already
+  reads it per entry. No new store, no second place to keep in step.
+- **Alternative**: a table of until days by entry digest; rejected, as a
+  hand edit of the file would leave it wrong.
+
+## R2. Lapse: hide, remove or both
+
+- **Decision**: both: skipped at every use from the next day, and
+  removed nightly as a commit by sesh.
+- **Why**: skipping alone leaves stale lines in pages and in the
+  long-term file's word limit; removing alone leaves up to a day. The
+  removal is a plain edit, as a forget is under specs/119 (history
+  keeps it), so the person can put it back.
+- **Alternative**: hide only, with a "lapsed" list on the card for the
+  person to clear (choice 2).
+
+## R3. Time decay
+
+- **Decision**: exponential decay by half-life per label, applied to the
+  final score (fused, or reranked where a reranker serves), with a
+  floor, before the cut to the limit.
+- **Why**: a half-life is the usual form for recency in retrieval
+  (Elasticsearch's decay functions; the recency score of generative-agent
+  memory); a half-life per label fits that memory, run records, logs
+  and files age at different paces, and that a brief, a state and a
+  skill are each the one current version, so they shouldn't age at all.
+  The floor keeps an old entry that alone matches findable;
+  `bench-old-alone` and main's scale cases watch it.
+- **Where**: after relevance, so decay breaks near ties and never lifts
+  an unrelated new result past a relevant old one by much: with a floor
+  of 0.3, a very old result needs over three times a new one's score to
+  stay ahead of it.
+- **Alternative**: decay in the candidate query; rejected, as an old
+  result could be cut before reranking sees it.
+- **Cost**: one multiplication per candidate (30 by default).
+
+## R4. Dreaming's shape on main
+
+- **Decision**: a feature, `dream`, declaring `Runs` (ADR 0108): its run
+  is a background run of the agent granted it. `Sittings` gains
+  `list_all`, so every change the source allows is listed; `Tools::Only`
+  offers exactly the named tools.
+- **Why**: ADR 0108 makes a run's kind the feature that started it, so a
+  dream needs no new kind in the core, only two options on what a
+  feature declares. Lists (ADR 0098) already give "made only on the
+  person's tick" and "skipped if it changed".
+- **Rule kept**: "Only the note and its state" (owner, 2026-12-24): a
+  dream writes nothing; the gateway's section in the day's note records
+  that it ran and that a card is waiting.
+
+## R5. What a dream reads
+
+- **Decision**: memory (long-term file, pages, the last 14 days' notes,
+  which hold the agent's entries and the gateway's run sections),
+  schedules with state and logs, skills, jobs, and the calendar if
+  granted.
+- **Why**: sesh keeps no conversations; the day's notes are its ledger,
+  and repeated requests show there as entries and run sections. The
+  calendar is what "coming up" mostly means. Mail is the next most
+  useful and the largest surface for a planted instruction: left out
+  (choice 5).
+
+## R6. One dreaming agent
+
+- **Decision**: `dream` granted to at most one agent per person.
+- **Alternative**: the agent that last chatted; rejected as changing
+  without anyone's word.
+
+## R7. When a dream is due, and when its card rings
+
+- **Decision**: at the start of quiet hours (02:00 local if none), when
+  something changed or something dated is near; the card is a held ask
+  that rings once when quiet hours end.
+- **Why**: a quiet day has nothing new to see, and local inference costs
+  power and heat. Today the first ask in quiet hours rings through them
+  so it doesn't expire unanswered (`notify`); a dream's card has a week,
+  so it waits.
+
+## R8. Measuring
+
+- **Decision**: main's benchmark (specs/108 on main), with new cases and
+  measures, set side by side, no bars (owner, 2026-12-22).
+- **Why**: specs/119's comparison with main stays readable: dreaming
+  runs only in its own case; until days and decay show in the recall,
+  characters-before-a-turn and search-time measures already there.

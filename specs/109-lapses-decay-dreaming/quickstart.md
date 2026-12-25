@@ -1,0 +1,18 @@
+# Quickstart: checking until days, decay and dreaming
+
+Prerequisites: main with this spec built; `make test-db`; a stub stack
+(`STUB_SCRIPT=agent sesh up --stub`) or the owner's install.
+
+1. **Until days**: in a chat, "Mom is staying with us until <the day
+   after tomorrow>". `sesh memory read <owner>` on her page shows the
+   entry with `until` in its stamp. Move the eval clock two days: still
+   given before a turn. Three days: not given, not found; after the
+   sweep the page's history shows a change by sesh.
+2. **Decay**: `cargo test -p sesh-gateway-core index` runs
+   `a_newer_hit_ranks_first_on_a_tie` and `an_old_hit_alone_is_found`.
+3. **Dreaming**: grant `dream` to one agent of a test person; `sesh eval
+   --only bench-dream` seeds a week, runs one dream and prints the
+   card's rows, all unticked, and the dream's measures.
+4. **Against main**: `sesh eval --only bench --times 3` on main and on
+   the branch; `sesh eval compare <main> <branch>` sets them side by
+   side.
