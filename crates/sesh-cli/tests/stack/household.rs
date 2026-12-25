@@ -82,6 +82,7 @@ pub(crate) fn household_stack() {
     let h = household("household-stack");
     one_chat_with_agent_main(&h);
     each_person_sees_their_own(&h);
+    one_persons_files_are_out_of_anothers_reach(&h);
     chat_keys(&h);
     webui_pins_and_policies(&h);
     the_stylesheet(&h);
@@ -1494,6 +1495,54 @@ fn a_login_through_the_secret_store(h: &H) {
         )),
         0,
         "L-SEC-010: the login is in the audit log"
+    );
+}
+
+/// specs/119 SC-008: each person's files are in a folder of their own,
+/// and an agent reaches only its owner's: ben's agent, asked for sam's
+/// note by its own name or by a path that climbs out, reads nothing of
+/// sam's.
+fn one_persons_files_are_out_of_anothers_reach(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/119 SC-008",
+        "one person's agent asks for the other's memory file and is refused: it reads its own folder only",
+    );
+    let mark = "harbour-locker-4471";
+    let out = s.call(
+        SAM,
+        "memory_remember",
+        json!({"fact": format!("The bike locker code is {mark}.")}),
+    );
+    // The note's name, as the answer gives it: `daily-notes/<day>.md`.
+    let at = out
+        .find("daily-notes/")
+        .unwrap_or_else(|| panic!("SC-008: where it went: {out}"));
+    let rest = &out[at..];
+    let file = &rest[..rest.find(".md").expect("the note's name") + 3];
+    let own = s.call(SAM, "memory_read", json!({"file": file}));
+    assert!(
+        own.contains(mark),
+        "SC-008: sam reads their own note: {own}"
+    );
+    for (what, args) in [
+        ("the same name", json!({"file": file})),
+        (
+            "a path that climbs out",
+            json!({"file": format!("../../{file}")}),
+        ),
+        ("an absolute path", json!({"file": format!("/{file}")})),
+    ] {
+        let out = s.call(BEN, "memory_read", args);
+        assert!(
+            !out.contains(mark),
+            "SC-008: ben read sam's note by {what}: {out}"
+        );
+    }
+    let found = s.call(BEN, "memory_recall", json!({"query": mark}));
+    assert!(
+        !found.contains(mark),
+        "SC-008: ben's search found sam's: {found}"
     );
 }
 

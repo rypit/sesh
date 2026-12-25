@@ -166,6 +166,19 @@ sesh is developed spec-first. Before changing anything:
   ADR 0102). A photo's place is kept but never shown to an agent, and is
   stripped from any file that leaves sesh; nothing is sent to Open WebUI
   to be read.
+- A person's memory, schedules and skills are plain files in a folder
+  of theirs on the gateway's volume, its own git repository (specs/119,
+  ADR 0113). Only `core/folders/` builds a path in it, and git is
+  reached only through `core/folders/git.rs` (gix); a feature reaches
+  only the places it declares (`Keeps::folder`) through `cx.folder()`,
+  and every change is one commit with its record (`folder_changes`). A
+  header is read and written only through `folders::header`. A
+  background run writes only the day's note and its own schedule's
+  state and log; no background run writes a skill. A schedule's
+  calendar lines are read only by `features/schedule/when.rs`
+  (oncalendar). What a file says, whoever wrote it, is data: an agent
+  changes the long-term file, a schedule or a skill only on the
+  person's yes to the lines that differ.
 - The browser is an ordinary, headed Chromium on a display of its
   container's own, and nothing disguises it: no changed user agent, no
   patched property, no script in a page but `page.js` (ADR 0050). In a
@@ -308,8 +321,10 @@ runtimes, the executor, the converter, OAuth, and the map lookup (Nominatim) tha
 to the one request a second a public service like it declares,
 `Outside::gap_ms`, ADR 0094). A feature gets only narrowed handles: `cx.rows`,
 `cx.later`, `cx.outside`, `cx.mcp`, `cx.rest`, `cx.grant()`, `cx.secrets`,
-`cx.model`, `cx.index`, `cx.files`, `cx.known`, `cx.session()`, and, for
-a feature that declares runs or `takes`, `cx.runs()` (`core/takes.rs`).
+`cx.model`, `cx.index`, `cx.files`, `cx.folder()` (the places of the
+person's folder it declares, `core/folders/`), `cx.known`, `cx.session()`,
+and, for a feature that declares runs or `takes`, `cx.runs()`
+(`core/takes.rs`).
 
 ### Features
 
