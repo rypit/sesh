@@ -58,6 +58,24 @@ putting what stays of the context where it is read once and kept, and
 cutting a long chat's history in steps, so that its start holds still
 for many turns.
 
+## Clarifications
+
+### Session 2026-12-25
+
+- Q: Where should the memory notes (the long-term file, the lists of
+  pages, the conversation's files) sit in a chat turn? → A: At the
+  start of the kept history, read once and kept, still in one of the
+  person's messages and never system text (the owner, 2:28 PM ET, "Ok
+  that sounds good", after asking what the notes are and whether the
+  long-term file is system text, and being told it stays data).
+- Q: How far should a long chat be cut back once its history is longer
+  than its share? → A: Back to half its share (the owner, 2:29 PM ET,
+  "Back to half").
+- Q: Where should the gateway's notices (what came of an ask, a change
+  a restart left unknown, a session given back) go? → A: With the
+  latest message (the owner, 2:31 PM ET, "1", after asking what the
+  news is).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A long chat answers as quickly on its hundredth message as on its thirtieth (Priority: P1)
@@ -146,10 +164,8 @@ everything before the latest message is the same.
 1. **Given** two turns with no change to memory or the chat's files,
    **When** each is sent, **Then** the context's text and place are
    the same in both, and only the time and the latest message differ
-   from the request before. [NEEDS CLARIFICATION: where the context
-   sits: at the start of the kept history (read once, kept until
-   memory changes or the cut moves) or with the latest message as
-   today (read every turn, but nearest the question)?]
+   from the request before: the context opens the first kept
+   message of the history.
 2. **Given** a change to the long-term file between two turns, **When**
    the second is sent, **Then** its context shows the change.
 3. **Given** any turn, **When** the context is sent, **Then** it is
@@ -178,8 +194,7 @@ message, once.
 1. **Given** news for the agent, **When** its next turn is sent,
    **Then** the system text is the same as on a turn without news, and
    the news is with the latest message, under the gateway's notices
-   heading. [NEEDS CLARIFICATION: notices with the latest message, or
-   kept as system text as today?]
+   heading.
 2. **Given** that turn, **When** the agent reads it, **Then** the news
    reads as the gateway's notices, apart from the untrusted context.
 3. **Given** a background run with notices, **When** it is sent,
@@ -202,6 +217,11 @@ message, once.
   cut and the system text still hold.
 - A context block larger than its bound: cut as today, from its end,
   the same way on every turn so it stays the same.
+- A history that doesn't start with one of the person's messages (a
+  chat sent whole that opens with a posted result): the context still
+  comes first, before that message, in a message of the person's role.
+- A chat with one message: the context opens it, as it opens the
+  latest message today.
 - A tool call within a turn: each step resends the turn's request with
   the steps so far, as today; nothing here changes that.
 
@@ -219,9 +239,8 @@ message, once.
   runtime MUST cut it at a point that holds still from one turn to the
   next: the cut MUST move only when the kept history would no longer
   fit its share, and then MUST move far enough that the kept history
-  is at most [NEEDS CLARIFICATION: how far: back to half its share
-  (holds longest, keeps half to all of the share) or back to three
-  quarters (keeps more, moves more often)?] of its share.
+  is at most half of its share (Clarifications), so it then holds
+  until the history has grown by another half of its share.
 - **FR-004**: The cut MUST depend only on the conversation's messages
   and the share, so the same conversation is cut at the same message
   on every turn; the runtime keeps nothing between turns (it holds no
@@ -237,12 +256,17 @@ message, once.
   they are taken, in the gateway's own words and under their own
   heading, with the latest message, apart from the untrusted context.
 - **FR-008**: The context MUST be sent in one of the person's messages
-  under the gateway's untrusted heading, never as system text, and in
-  the same place with the same words on two turns between which
-  nothing it holds changed.
+  under the gateway's untrusted heading, never as system text: it MUST
+  open the first kept message of the history (Clarifications), and
+  MUST be in the same place with the same words on two turns between
+  which nothing it holds changed and the cut didn't move.
 - **FR-009**: The time line MUST open the latest message, as today.
 - **FR-010**: A background run's request MUST keep the same order and
   rules (system text unchanging, notices and time with the request).
+- **FR-011**: Since nothing is searched for the agent before a turn,
+  memory's own words (carried on every turn, the same each time) MUST
+  tell the agent that it finds what it knows of the person with
+  memory's recall when a message may touch on it.
 
 ### Key Entities
 

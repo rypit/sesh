@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -34,6 +34,6 @@
 - "System text", "history" and "share" name what the model is sent, in
   the owner's terms; the Input describes today's code only to show the
   problem, not how to fix it.
-- Three markers wait for the owner: where the context sits (US3), where
-  the notices go (US4, FR-007) and how far a long chat is cut back
-  (FR-003).
+- The three markers (where the context sits, where the notices go, how
+  far a long chat is cut back) were answered by the owner on
+  2026-12-25 and are in Clarifications.
