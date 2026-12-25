@@ -48,6 +48,13 @@
 - [x] CHK023 Is the boundary with the spec 109 rewrite (writing memory from chats) stated? [Dependency, Spec Assumptions]
 - [x] CHK024 Is it stated that chats from before this change are not brought in, and why? [Assumption, Spec Assumptions]
 
+## Daily notes by year and month
+
+- [x] CHK025 Is the note's new place given exactly, with the rule for its year and month folders? [Clarity, Spec FR-025]
+- [x] CHK026 Is every reader and writer of a day's note named as following the new place? [Completeness, Spec FR-026]
+- [x] CHK027 Is it said what a file at any other place under `daily-notes/` is? [Edge Case, Spec FR-027]
+- [x] CHK028 Is it stated that notes at the old place are not moved, and why? [Assumption, Spec Assumptions]
+
 ## Notes
 
 - CHK014 and CHK021 are open on purpose: the first is the same limit

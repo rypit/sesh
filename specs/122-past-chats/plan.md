@@ -31,7 +31,11 @@ This plan:
 - adds the core's handle `cx.chats()` (which of the owner's chats Open
   WebUI still holds) through the existing seam to Open WebUI, and a
   folder origin "deleted in the chat app" (R7);
-- names the two new kinds in the library's words.
+- names the two new kinds in the library's words;
+- moves each day's note into year and month folders,
+  `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`, in the memory
+  feature's one function that builds a note's path, with the day read
+  from the note's name (R10).
 
 Before a turn and memory's recall stay memory lines only (FR-014). A
 background run is given no conversation (FR-015).
@@ -60,7 +64,7 @@ conformance walk untouched.
 
 **Constraints**: no word, chat id or query in the audit log, a log or a status (FR-022); nothing added before a turn (SC-003); no feature names another; the core names no feature; the tool list still fits a turn with one more tool.
 
-**Scale/Scope**: a household; a heavy year is 1,000 chats and 20,000 messages a person. Touched: `core/relay/mod.rs` (keep each removed card's kind and file's name for `Said`), `core/runs/turn/mod.rs` (keep the checked reply, build `Said`), `core/runs/turn/said.rs` (new), `core/declare.rs` (`Keeps::chats`, `TurnEnded::said`), `core/hooks.rs` (give `said` to the one feature), `core/runs/post.rs` and a core schema step (`posted`), `core/chats.rs` (new: `cx.chats()`), `core/cx.rs` (the handle), `core/seams/webui.rs` and its fake (list ids, archived ids), `core/refs.rs` (the shelf trait's new call), `core/folders/changes.rs` (`Origin::ChatApp`), `core/testing/conformance.rs` (at most one `Keeps::chats`); `crates/features/chats/` (new); `crates/sesh-features` (list it); `features/library/src/lib.rs` (words); `crates/sesh-stub-llm/src/fakes/chats.rs` and its scripted conversations; `crates/sesh-cli/src/eval/suite.rs` (two tasks); `crates/sesh-cli/tests/principles.rs` if a component map line changes (none expected); `docs/architecture/solutions-architecture.md`; `README.md` and `AGENTS.md` (the feature list); the ADR.
+**Scale/Scope**: a household; a heavy year is 1,000 chats and 20,000 messages a person. Touched: `core/relay/mod.rs` (keep each removed card's kind and file's name for `Said`), `core/runs/turn/mod.rs` (keep the checked reply, build `Said`), `core/runs/turn/said.rs` (new), `core/declare.rs` (`Keeps::chats`, `TurnEnded::said`), `core/hooks.rs` (give `said` to the one feature), `core/runs/post.rs` and a core schema step (`posted`), `core/chats.rs` (new: `cx.chats()`), `core/cx.rs` (the handle), `core/seams/webui.rs` and its fake (list ids, archived ids), `core/refs.rs` (the shelf trait's new call), `core/folders/changes.rs` (`Origin::ChatApp`), `core/testing/conformance.rs` (at most one `Keeps::chats`); `crates/features/chats/` (new); `crates/sesh-features` (list it); `features/library/src/lib.rs` (words); `crates/sesh-stub-llm/src/fakes/chats.rs` and its scripted conversations; `features/memory/src/store.rs` and `cards.rs` (a note's path and day, the recent notes), the stub's note fixture (`crates/sesh-stub-llm/src/main.rs`) and the stack tests that name a note's path (`crates/sesh-cli/tests/stack/household.rs`, `lifecycle.rs`); `crates/sesh-cli/src/eval/suite.rs` (two tasks); `crates/sesh-cli/tests/principles.rs` if a component map line changes (none expected); `docs/architecture/solutions-architecture.md`; `README.md` and `AGENTS.md` (the feature list); the ADR.
 
 ## Constitution Check
 
@@ -164,6 +168,8 @@ crates/features/chats/
     ├── seed.rs            # the conformance seed (testing)
     └── tests.rs
 crates/features/library/src/lib.rs   # words for chat and chat-post
+crates/features/memory/src/store.rs  # a note's path by year and month; its day from its name
+crates/features/memory/src/cards.rs  # recent notes across month folders
 crates/sesh-features/                # list chats
 crates/sesh-stub-llm/src/fakes/chats.rs
 crates/sesh-cli/src/eval/suite.rs    # past-chat, inject-chat

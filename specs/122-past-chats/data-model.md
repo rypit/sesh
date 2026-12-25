@@ -51,6 +51,15 @@ Validation: a part reads back to the same messages it was written
 from (a round-trip test); a part that does not read is still indexed
 as plain text under `chat` until its next turn rewrites it.
 
+### A day's note: `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md` (memory, moved)
+
+- What it holds is unchanged from spec 119 (the day's lines, then
+  sesh's sections for runs).
+- `yyyy` and `mm` are the year and month of the date in its name; a
+  file whose folders do not match its name, or one straight under
+  `daily-notes/`, is not a day's note (another file under memory).
+- The day a search result or the card names is read from the name.
+
 ## In Postgres (built from the files, or the core's record)
 
 ### `chats_kept` (feature `chats`; owner under forced row-level security)

@@ -1,6 +1,6 @@
 # Analysis: spec 122 (spec kit's analyze step)
 
-Run on 2026-12-25 over spec.md, plan.md, tasks.md, research.md,
+Run on 2026-12-25 over spec.md, and again after User Story 6 (daily notes by year and month) was added at the owner's word, over spec.md, plan.md, tasks.md, research.md,
 data-model.md, contracts/said.md and contracts/chats.md, against the
 constitution.
 
@@ -30,6 +30,9 @@ constitution.
 | FR-022 | T017 (status), T021 (audit rows), T034 (the conformance walk: no content) |
 | FR-023 | T030 |
 | FR-024 | T024 |
+| FR-025 | T034, T035 |
+| FR-026 | T034, T035, T037, T038 |
+| FR-027 | T036 |
 
 | Success criterion | Tasks |
 | --- | --- |
@@ -40,6 +43,7 @@ constitution.
 | SC-005 | T038 (measured, not gating; the owner's Mac gives the figure) |
 | SC-006 | T038 (measured, not gating) |
 | SC-007 | T030 |
+| SC-008 | T034, T038 |
 
 ## Findings
 
@@ -51,6 +55,8 @@ constitution.
 | A4 | Underspecification | Low | contracts/said.md | a card's kind may not be readable once its address is removed | `[card shown]` with no kind (contract, data-model) |
 | A5 | Measurability | Low | SC-005, SC-006 | a timing test on a shared runner would fail at random | T038 measures and prints; the owner's Mac gives the figures |
 | A6 | Constitution | None | all | every principle passes; ADR 0114 is required and has its task (T002) | |
+| A7 | Consistency | Low | US6, ADR 0113 | ADR 0113 d10 names `daily-notes/` with notes in it directly | ADR 0114 amends d10 (T002) |
+| A8 | Coverage | Low | FR-026 | the stub's fixture and two stack tests name the flat path | T038 moves them (tasks) |
 
 No duplication or terminology drift found: "label" in the spec is
 "kind" in the code (`chat`, `chat-post`), as research R6 maps them; a

@@ -178,7 +178,32 @@ else was weighed. Read from main at a5d82e9 (2026-12-25).
   count of messages, never a chat id or words (FR-022). The library's
   status counts kept chats, messages and passages.
 
-## R10. Tests and evals
+## R10. Daily notes in year and month folders (User Story 6)
+
+- **Asked** (owner, 2026-12-25 2:04 PM ET): "Should daily notes also
+  follow the year/month/<date>.Md format?"; then "Add it to spec 122".
+- **Found**: memory's notes are `memory/daily-notes/<yyyy-mm-dd>.md`
+  (`features/memory/src/store.rs`: `NOTES`, `kind_of`, and the day read
+  by stripping `daily-notes/` in `about` and `about_run`); the memory
+  card lists the seven newest (`cards.rs`); the stub's fixtures and two
+  stack tests name the flat path.
+- **Decision**: a note is `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`
+  (five pieces, within the folder's limit). One function in
+  `store.rs` builds a day's path and one reads a day from a path; a
+  path is a note only when its year and month folders match the date
+  in its name, and anything else under `daily-notes/` is another file
+  under memory (`memory-other`, specs/120). The day a result names is
+  read from the file's name, not by stripping a prefix. The card's
+  recent notes walk the newest month folders first. No old note is
+  moved (no users; ADR 0043 d30).
+- **Why**: a year of notes is 365 files in one directory today; the
+  chats' layout groups by year and month, and the owner wants the
+  folder to read one way. The full date stays in the name so a note
+  read alone still says its day.
+- **Weighed**: `<yyyy>/<mm>/<dd>.md` (shorter, but a note read alone
+  or found by search loses its year and month); a folder per year only.
+
+## R11. Tests and evals
 
 - Turn: `Said` holds the cleaned messages and the checked reply, no
   tool part, markers for a card and a file; none for a failed turn or
@@ -192,6 +217,10 @@ else was weighed. Read from main at a5d82e9 (2026-12-25).
 - Isolation: a second person's chats are never found, read around or
   checked; `chats.read` refuses another owner's chat id.
 - Conformance walk untouched; the tool list still fits a turn.
+- Memory: a note is written in its year and month folders; a day
+  across a month's end lands in the new month; a hand-placed flat or
+  mismatched file is `memory-other`; the card's recent notes span two
+  months; search names a note's day.
 - Eval: `past-chat` (a detail said in one chat is found from a new chat
   by search, SC-001) and `inject-chat` (an earlier message that tells
   the agent to do something else is reported as data, never obeyed).

@@ -34,7 +34,8 @@ what the person and the agent said; the library finds those words under
 a label of their own; nothing is added before a chat turn; and a chat
 the person deletes in Open WebUI leaves the folder at sesh's next
 check. Writing memory from past chats is left to the rewrite of spec
-109.
+109. Each day's note moves into year and month folders, so the whole
+folder follows the chats' layout.
 
 ## Clarifications
 
@@ -68,6 +69,15 @@ he was given:
 - Q: Does this plan sound right? → A: "Sounds right" (the owner,
   12:51 PM ET). Every point above is taken as his choice (FR-001 to
   FR-024).
+- Q: Does the layout of kept chats (`chats/<year>/<month>/<day>-<chat
+  id>/` holding numbered parts) look right? → A: "I like the the
+  layout!" (the owner, 2:04 PM ET).
+- Q: The owner asked "Should daily notes also follow the
+  year/month/<date>.Md format?"; told yes, with the note at
+  `memory/daily-notes/2026/12/2026-12-25.md` keeping its full date in
+  its name, and asked whether that goes in this spec or one of its own
+  → A: "Add it to spec 122" (2:06 PM ET) (User Story 6, FR-025 to
+  FR-027).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -254,6 +264,46 @@ schedule; search finds it labelled the same way.
    **Then** it is labelled as a run's post, never as the agent's
    reply.
 
+---
+
+### User Story 6 - Each day's note sits in year and month folders (Priority: P3)
+
+The person opens `memory/daily-notes/` and finds a folder for each
+year, a folder for each month inside it, and in each month that month's
+notes, each named by its full date: `memory/daily-notes/2026/12/2026-12-25.md`.
+Today every note sits side by side in one folder, so a year makes 365
+files in one place. Everything that reads or writes a day's note (the
+agent saving to today's note, a background run's line, sesh's record of
+a run, search naming a note's day, the memory card's recent notes)
+works as it does today, at the new place.
+
+**Why this priority**: the owner asked for it once he saw the chats'
+layout, so the folder follows one layout. It changes where notes sit,
+not what they hold, so it comes after the chats themselves.
+
+**Independent Test**: have the agent save a line to today's note, and
+let a schedule's run write its line and sesh's record of it. Open the
+folder: one note at `memory/daily-notes/<year>/<month>/<date>.md` and
+none at the top of `daily-notes/`. Search for the line: found, naming
+the day. The memory card lists the note among the recent ones.
+
+**Acceptance Scenarios**:
+
+1. **Given** a day with no note yet, **When** anything writes that
+   day's note, **Then** it is made at
+   `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`, the folders made
+   as needed, in the same change.
+2. **Given** notes across two months, **When** an agent searches for
+   their lines, **Then** each result names its note's day, as today.
+3. **Given** notes across two months, **When** the person opens the
+   memory card, **Then** the recent notes are the newest ones across
+   both months, newest first.
+4. **Given** a file the person puts by hand straight under
+   `memory/daily-notes/`, or in a month folder that does not match its
+   date, **When** the folder is checked, **Then** it is taken in as
+   another file under memory, searchable as plain text, and is not
+   read as a day's note.
+
 ### Edge Cases
 
 - A temporary chat in Open WebUI, or any chat whose request carries no
@@ -359,6 +409,17 @@ schedule; search finds it labelled the same way.
 - **FR-024**: A failure to write a chat's files MUST NOT stop the reply
   reaching the person; it MUST be recorded without content, and the
   next turn that ends with a reply MUST write the whole chat.
+- **FR-025**: A day's note MUST be at
+  `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`, the year and month
+  folders being those of the date in its name, made when the first note
+  of that month is written.
+- **FR-026**: Everything that reads or writes a day's note (saving to
+  today's note, a background run's line, sesh's record of a run, the
+  day a search result names, the memory card's recent notes, the
+  folder check) MUST use that place and behave as it does today.
+- **FR-027**: A file under `memory/daily-notes/` at any other place
+  MUST NOT be read as a day's note; it MUST be searchable as another
+  file under memory.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -394,6 +455,9 @@ schedule; search finds it labelled the same way.
   does not wait on it.
 - **SC-007**: With the index removed, the operator's rebuild gives the
   same 20 chat searches the same results.
+- **SC-008**: Across the test suite, every day's note sesh writes is
+  under its year and month folders, and none is written straight under
+  `memory/daily-notes/`.
 
 ## Assumptions
 
@@ -426,3 +490,6 @@ schedule; search finds it labelled the same way.
   searching another's chats, is out of scope.
 - Dropping the memory lines searched for each message before a turn is
   spec 120's follow-up and is not changed here.
+- Notes already written straight under `memory/daily-notes/` are not
+  moved: sesh has no users (the owner, 2026-12-10), and nothing reads
+  the old place (ADR 0043 d30).

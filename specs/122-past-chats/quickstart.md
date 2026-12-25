@@ -16,6 +16,7 @@ cargo test -p sesh-gateway-core hooks
 cargo test -p sesh-gateway-core chats
 cargo test -p sesh-feature-chats
 cargo test -p sesh-feature-library
+cargo test -p sesh-feature-memory
 cargo test -p sesh-features
 cargo test -p sesh-cli --test principles --test specs
 ```
@@ -32,6 +33,7 @@ Expected:
 - A search for a phrase said once finds one `chat` result naming who,
   the day and the agent; `chats.read` reads around it; a second
   person's search and read find nothing.
+- A day's note is written at `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`; a flat or mismatched file is another file under memory; the card's recent notes span month folders.
 - The hourly check removes a chat the fake Open WebUI no longer holds,
   keeps an archived one, and removes nothing when the fake is down.
 

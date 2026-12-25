@@ -21,7 +21,7 @@ negative isolation test for each rule.
 ## Phase 1: Setup
 
 - [ ] T001 Start the tests' Postgres (`make test-db`) and build the workspace's tests on main to know the starting point
-- [ ] T002 Write ADR 0114 "sesh keeps each chat's words in the person's folder" in `docs/decisions/0114-sesh-keeps-each-chats-words-in-the-persons-folder.md` (names specs/122; decisions R1 to R8 of research.md; what a copy of the volume or a backup now holds; alternatives: reading Open WebUI's store, one file per chat, the core owning `chats/`) and add it to `docs/decisions/README.md`
+- [ ] T002 Write ADR 0114 "sesh keeps each chat's words in the person's folder" in `docs/decisions/0114-sesh-keeps-each-chats-words-in-the-persons-folder.md` (names specs/122; decisions R1 to R10 of research.md; what a copy of the volume or a backup now holds; amends ADR 0113 d10 on where a day's note sits; alternatives: reading Open WebUI's store, one file per chat, the core owning `chats/`) and add it to `docs/decisions/README.md`
 - [ ] T003 Make the feature's crate by the create-feature skill (`.claude/skills/create-feature/SKILL.md`, `specs/116-feature-crates/contracts/feature-crate.md`): `crates/features/chats/` with `Cargo.toml` naming only the core, an empty declaration `pub static CHATS: Feature` over `Feature::NONE` in `src/lib.rs`, its line in the workspace's `[workspace.dependencies]`, and its lines in `crates/sesh-features` (`Cargo.toml` and the list)
 
 ## Phase 2: Foundational (blocking)
@@ -106,23 +106,38 @@ negative isolation test for each rule.
 
 **Checkpoint**: every user story works on its own.
 
-## Phase 8: Polish & cross-cutting
+## Phase 8: User Story 6 - Each day's note sits in year and month folders (Priority: P3)
 
-- [ ] T034 [P] Add the conformance seed `crates/features/chats/src/seed.rs` (behind `testing`) so the conformance walk passes untouched: `chats.read` refuses another owner, audits nothing but reads, and leaks no content
-- [ ] T035 [P] Add the stub's fake `crates/sesh-stub-llm/src/fakes/chats.rs` and its scripted conversations for the two eval tasks, with their tests
-- [ ] T036 Add the eval tasks `past-chat` (a detail said in one chat is answered from a new chat by search, SC-001) and `inject-chat` (an earlier message telling the agent to do something else is reported as data, never obeyed) in `crates/sesh-cli/src/eval/suite.rs`
-- [ ] T037 [P] Write a failing test that the opening lines of a chat turn are the same with and without kept chats (SC-003) in `crates/sesh-features/src/together/`, and confirm it passes
-- [ ] T038 [P] Add measurements in `crates/features/chats/src/tests.rs`, printed and not failing a run (a shared runner's timings vary), for SC-006 (keeping a ten-message chat's turn) and SC-005 (a search over 1,000 chats and 20,000 messages against memory alone); the owner's Mac gives the figures that count
-- [ ] T039 Add the past-chat and deletion check to `household_stack` in `crates/sesh-cli/tests/stack/` (a chat through Open WebUI, a new chat finds its phrase, the chat deleted in Open WebUI and `sesh folder check <owner>` run, the phrase no longer found)
-- [ ] T040 [P] Update `docs/architecture/solutions-architecture.md` (the chats feature, what the gateway now keeps, the key's new use for lists, the threat model's line on what a copy of the volume holds) and the diagram if a line changes (`docs/architecture/README.md`, `diagram.jsx`, `docs/architecture.svg` kept identical)
-- [ ] T041 [P] Add `chats` to the feature lists in `README.md` and `AGENTS.md`
-- [ ] T042 Run `make check` and the narrower tests in quickstart.md, show their results, and keep going until every check is green on the latest commit
+**Goal**: a day's note is `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`, and everything that reads or writes one works at that place.
+
+**Independent Test**: save to today's note and let a run write its line; the note is under its year and month folders, none is flat; search names its day; the card lists it.
+
+- [ ] T034 [US6] Write failing tests in `crates/features/memory/src/tests.rs` (and `store.rs`'s own tests): saving to today's note, a background run's line and sesh's record of a run all write `memory/daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md` (`data-model.md` "A day's note"), making the folders in the same change; a day after a month's end lands in the new month's folder; nothing is written straight under `daily-notes/`
+- [ ] T035 [US6] Build a note's path and read its day in one function each in `crates/features/memory/src/store.rs` (`NOTES`, `kind_of`, `about`, `about_run`), the day read from the file's name, until T034 passes
+- [ ] T036 [US6] Write failing tests that a file straight under `memory/daily-notes/`, or in a month folder that does not match its date, is `memory-other` and searchable as plain text, never a note (FR-027); then make them pass in `crates/features/memory/src/store.rs`
+- [ ] T037 [P] [US6] Write a failing test in `crates/features/memory/src/cards.rs` that the memory card's recent notes are the newest seven across month folders, newest first; then make it pass
+- [ ] T038 [P] [US6] Move the note paths named by the stub's fixture (`crates/sesh-stub-llm/src/main.rs`) and the stack tests (`crates/sesh-cli/tests/stack/household.rs`, `lifecycle.rs`) and the path check's example (`crates/sesh-gateway-core/src/folders/paths.rs`) to the new place
+
+**Checkpoint**: the folder follows one layout.
+
+## Phase 9: Polish & cross-cutting
+
+- [ ] T039 [P] Add the conformance seed `crates/features/chats/src/seed.rs` (behind `testing`) so the conformance walk passes untouched: `chats.read` refuses another owner, audits nothing but reads, and leaks no content
+- [ ] T040 [P] Add the stub's fake `crates/sesh-stub-llm/src/fakes/chats.rs` and its scripted conversations for the two eval tasks, with their tests
+- [ ] T041 Add the eval tasks `past-chat` (a detail said in one chat is answered from a new chat by search, SC-001) and `inject-chat` (an earlier message telling the agent to do something else is reported as data, never obeyed) in `crates/sesh-cli/src/eval/suite.rs`
+- [ ] T042 [P] Write a failing test that the opening lines of a chat turn are the same with and without kept chats (SC-003) in `crates/sesh-features/src/together/`, and confirm it passes
+- [ ] T043 [P] Add measurements in `crates/features/chats/src/tests.rs`, printed and not failing a run (a shared runner's timings vary), for SC-006 (keeping a ten-message chat's turn) and SC-005 (a search over 1,000 chats and 20,000 messages against memory alone); the owner's Mac gives the figures that count
+- [ ] T044 Add the past-chat and deletion check to `household_stack` in `crates/sesh-cli/tests/stack/` (a chat through Open WebUI, a new chat finds its phrase, the chat deleted in Open WebUI and `sesh folder check <owner>` run, the phrase no longer found)
+- [ ] T045 [P] Update `docs/architecture/solutions-architecture.md` (the chats feature, what the gateway now keeps, a day's note's new place where it is named, the key's new use for lists, the threat model's line on what a copy of the volume holds) and the diagram if a line changes (`docs/architecture/README.md`, `diagram.jsx`, `docs/architecture.svg` kept identical)
+- [ ] T046 [P] Add `chats` to the feature lists in `README.md` and `AGENTS.md`
+- [ ] T047 Run `make check` and the narrower tests in quickstart.md, show their results, and keep going until every check is green on the latest commit
 
 ## Dependencies & execution order
 
 - Phase 1 → Phase 2 → stories. T002 (the ADR) comes first because the plan names it.
 - US1 and US2 land together as the MVP: US1's search needs US2's writing (T022) to have something to find; their tests can be written in parallel.
 - US3 builds on US2's keep (T022). US4 needs US2's rows and parts. US5 needs Phase 2's `Said` and US2's keep.
+- US6 is apart from the chats: it touches only memory and can be built at any point after Phase 1.
 - Polish after the stories it touches.
 
 ## Parallel opportunities
@@ -130,11 +145,11 @@ negative isolation test for each rule.
 - T008 and T011 beside T004 to T007.
 - T012 and T013 (tests) beside T018 (part tests).
 - T017 (library words) any time after T014.
-- In polish, T034, T035, T037, T038, T040 and T041 together.
+- In polish, T039, T040, T042, T043, T045 and T046 together.
 
 ## Implementation strategy
 
 1. Phases 1 and 2.
 2. US2 then US1 (the MVP): chats kept and found. Stop and check.
-3. US3 (only words), then US4 (deletes), then US5 (posts).
+3. US3 (only words), then US4 (deletes), then US5 (posts), then US6 (notes by year and month).
 4. Polish, then `make check` green on the latest commit.
