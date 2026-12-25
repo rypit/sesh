@@ -50,6 +50,13 @@ sesh's record of a run, and an agent can limit a search to one label.
   seeing that a line on a person's page is found by its words and
   meaning and named with the person either way; only a people-only
   search is lost).
+- Q: Should the notes sesh adds before each chat turn stay memory
+  lines only? → A: Memory only, for this change (the owner, 12:41 AM
+  ET: "For this pr option 1 is fine"). He also judged dropping the lines
+  searched for each message "a good idea" (12:40 AM ET), after raising
+  that text added before every chat, and text that changes with each
+  message, costs room and the inference server's cache; that is a
+  follow-up of its own, not this spec.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -386,6 +393,9 @@ finds the new words.
 - Files a person sends stay where they are (sesh's own store, not the
   folder) and keep their label; this spec changes nothing about them.
 - Chat history is not in the folder and is not part of this spec.
+- Dropping the lines searched for each message before a chat turn is a
+  follow-up the owner agreed to (Clarifications); this spec leaves them
+  as they are, memory lines only.
 - Search over the folder's git history, in any form, is out of scope.
 - Draft pull request 266's topics, which the owner deferred, are a
   different idea from subject pages and are not touched.
