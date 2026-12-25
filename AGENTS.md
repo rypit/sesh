@@ -107,7 +107,7 @@ sesh is developed spec-first. Before changing anything:
   feature and fetches none: the only way from sesh to an arbitrary web
   page is the agent's browser through the egress port. `schedule`
   starts on a time only and reaches nothing outside sesh, as `job`,
-  `library` and `memory` reach nothing (ADR 0112;
+  `library`, `memory` and `past_chats` reach nothing (ADR 0112;
   `a_feature_reaches_only_services_at_one_address`, `principles.rs`).
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs` or one core seam, and its OAuth endpoints only
@@ -328,8 +328,8 @@ and, for a feature that declares runs or `takes`, `cx.runs()`
 
 ### Features
 
-`memory`, `library`, `web`, `wiki`, `weather`, `places`, `directions`,
-`news`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
+`memory`, `library`, `past_chats`, `web`, `wiki`, `weather`, `places`,
+`directions`, `news`, `files`, `browser`, `schedule`, `job`, `google_calendar`,
 `google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
 `google_slides`, and on a test stack only
 `testgate` and `testcred` (`sesh_features::TESTS`). A feature is one crate,

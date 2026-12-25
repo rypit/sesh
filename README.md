@@ -44,6 +44,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | --- | --- | --- |
 | `memory` | remember what you tell it as plain files of yours: a long-term file it reads every turn, a page a person and a subject, a note a day; you read, edit, put back or forget any line on a card | adding to or changing the long-term file, or forgetting a line there |
 | `library` | one search over everything sesh keeps of yours, by phrase, by words and by meaning | |
+| `past_chats` | keep each of your stored chats as plain files in your folder, so your agent finds what you said in another chat; a chat you delete in Open WebUI goes from the folder too | |
 | `web` | search the web through the install's own SearXNG | |
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
 | `weather` | the forecast from Open-Meteo, for a place, by its name or coordinates, shown on a card when the person asked: now, the next hours and the days | |

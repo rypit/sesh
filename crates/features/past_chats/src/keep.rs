@@ -152,10 +152,12 @@ async fn keep(cx: &mut Cx<'_>, said: Said) -> Result<(), Refusal> {
                 // The chat app may send a message back without the marks
                 // it was kept with (a card shown under a reply): the same
                 // words keep their marks and their time.
-                if let Some(o) = old.messages.get(i) {
-                    if m.marks.is_empty() && o.who.same_kind(&m.who) && o.text == m.text {
-                        m.marks = o.marks.clone();
-                    }
+                if let Some(o) = old.messages.get(i)
+                    && m.marks.is_empty()
+                    && o.who.same_kind(&m.who)
+                    && o.text == m.text
+                {
+                    m.marks = o.marks.clone();
                 }
                 match old.messages.get(i) {
                     Some(o) if o.same(m) => {
