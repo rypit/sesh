@@ -789,7 +789,8 @@ pub fn save<'a>(cx: &'a mut Cx<'_>, a: Save) -> Run<'a> {
     })
 }
 
-/// The person's Save of a skill's text: `id` is `<slug>:<version>`.
+/// The person's Save of a skill's text: `id` is `<slug>:<version>`, or
+/// the slug alone for a skill that has no file yet.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EditSkill {
@@ -814,7 +815,39 @@ pub fn skill_edit<'a>(cx: &'a mut Cx<'_>, a: EditSkill) -> Run<'a> {
             return Err(Refusal::Invalid(OTHER_NAME));
         }
         if skill_at(cx, &path).await?.is_none() {
-            return Err(Refusal::NotFound);
+            // A name with no file, and no version named: the skill is
+            // made as the person's, approved as written (research.md R16).
+            if a.id.contains(':') {
+                return Err(Refusal::NotFound);
+            }
+            let l = limits(cx);
+            if skills_all(cx).await?.len() as i64 >= l.skills {
+                return Err(Refusal::Conflict(Words::fill(
+                    "You have {} skills, the most you may. Remove one first; nothing was saved.",
+                    vec![Slot::Num(l.skills)],
+                )));
+            }
+            let versions = cx
+                .folder()?
+                .write(
+                    FileKind::Made,
+                    &[Write {
+                        path: &path,
+                        text: &text,
+                        from: None,
+                    }],
+                )
+                .await
+                .map_err(|e| match e {
+                    Refusal::Conflict(_) => Refusal::Conflict(NAME_TAKEN),
+                    e => e,
+                })?;
+            let version = versions.into_iter().next().unwrap_or_default();
+            store::approved(&cx.rows, &paths::digest(&path), &version, cx.now).await?;
+            return Ok(
+                Outcome::result(json!({"id": skill::slug_of(&path), "made": true}))
+                    .saying(Words::new("Saved.")),
+            );
         }
         write_skill(cx, &path, &text, version, FileKind::Changed).await?;
         Ok(

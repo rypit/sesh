@@ -2307,6 +2307,88 @@ async fn the_person_edits_puts_back_approves_and_removes_a_skill_on_its_page() {
 }
 
 #[tokio::test]
+async fn the_operator_makes_a_skill_with_no_file_yet_as_the_persons_own() {
+    // research.md R16, contracts/skills.md `skill_edit` (T079)
+    let j = j().await;
+    saved(&j).await;
+    const WALK: &str = "skills/sunday-walk.md";
+    let text = file(&j.w, "ana", HIKE)
+        .unwrap()
+        .replace("Saturday hike", "Sunday walk");
+    let op = j.w.operator("ana").await;
+    // A text that does not read, or whose name gives another slug, is
+    // refused, and nothing is written.
+    for (id, bad) in [
+        ("sunday-walk", "notes".to_string()),
+        ("sunday-walk", text.replace("Sunday walk", "Monday walk")),
+    ] {
+        assert!(
+            j.w.kernel
+                .act(&op, "job", "skill_edit", json!({"id": id, "text": bad}))
+                .await
+                .is_err()
+        );
+    }
+    assert!(file(&j.w, "ana", WALK).is_none());
+    // A name with no file: made as the person's, approved as written.
+    j.w.kernel
+        .act(
+            &op,
+            "job",
+            "skill_edit",
+            json!({"id": "sunday-walk", "text": text}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(file(&j.w, "ana", WALK).unwrap(), text);
+    assert_eq!(
+        counts_col(&j.w, WALK, "approved").await,
+        version(&j.w, WALK).await
+    );
+    let kinds = j
+        .w
+        .db
+        .admin_rows("SELECT kind FROM folder_changes WHERE owner = 'ana' ORDER BY id DESC LIMIT 1")
+        .await;
+    assert_eq!(kinds[0].get::<_, String>("kind"), "made");
+    // Made twice is not making: the second names no version and is
+    // refused over the file that now stands.
+    assert!(
+        j.w.kernel
+            .act(
+                &op,
+                "job",
+                "skill_edit",
+                json!({"id": "sunday-walk", "text": text}),
+            )
+            .await
+            .is_err()
+    );
+    // An agent has no such call, and it asks to run what was made.
+    assert!(
+        j.w.kernel
+            .act(
+                &j.w.agent("a1", 2),
+                "job",
+                "skill_edit",
+                json!({"id": "sunday-walk", "text": text}),
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        j.w.kernel
+            .act(&op, "job", "skills", json!({}))
+            .await
+            .unwrap()
+            .result
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+}
+
+#[tokio::test]
 async fn a_skill_counts_how_it_does_and_is_marked_after_two_failures() {
     // FR-052
     let j = j().await;

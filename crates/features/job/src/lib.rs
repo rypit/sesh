@@ -326,10 +326,11 @@ the person's name for it.",
             Action {
                 id: "skill_edit",
                 about: Words::new(
-                    "The person's own text of a skill, over the version they were shown.",
+                    "The person's own text of a skill, over the version they were shown; a name \
+with no file makes the skill.",
                 ),
                 does: theirs("saved"),
-                surfaces: Surfaces::CARD,
+                surfaces: Surfaces::COMMAND,
                 run: sesh_gateway_core::typed!(actions::skill_edit),
             },
             Action {

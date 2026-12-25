@@ -19,6 +19,7 @@ pub mod bench;
 pub mod long;
 pub mod measure;
 pub mod run_loop;
+pub mod runs;
 pub mod score;
 pub mod store;
 pub mod suite;
@@ -1584,6 +1585,49 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             p.run.results.push(result);
             continue;
         }
+        // A task played as its schedule's runs (specs/119 SC-005): its
+        // steps, then each run with the model; what is scored is what
+        // the runs called and what each one said it came to.
+        if let Some(r) = &task.runs {
+            let cx = long::Ctx {
+                http: &http,
+                admin_token: &prepared.admin_token,
+                compose,
+                chat: &chat,
+                mcp: &mcp,
+                alias: &alias,
+                tools: &tools,
+                instructions: &instructions,
+                approver: &approver,
+            };
+            long::clear(&cx).with_context(|| format!("{}'s start", task.id))?;
+            runs::play_steps(&cx, task).with_context(|| format!("{}'s setup", task.id))?;
+            approver.take_mismatches();
+            after = read_audit(compose, after)?.1;
+            let played = runs::play_runs(&cx, task, r, &limits(&task.limits, opts))
+                .with_context(|| task.id.to_string())?;
+            let (mut calls, next) = read_audit(compose, after)?;
+            after = next;
+            calls.retain(|e| e.actor != "operator");
+            let mut result = score::score(task, &played.outcome, &calls);
+            score::add_reasons(&mut result, runs::reasons(r, &played.ends));
+            score::add_reasons(&mut result, approver.take_mismatches());
+            long::clear(&cx)?;
+            if !opts.json {
+                println!("{}", result_line(&result));
+            }
+            let transcript = json!({
+                "untrusted": true,
+                "task": task.id,
+                "messages": played.outcome.messages,
+                "ends": played.ends,
+                "audit": calls,
+            });
+            let mut p = partial.locked();
+            p.transcripts.push((task.id.to_string(), transcript));
+            p.run.results.push(result);
+            continue;
+        }
         // The agent's own call in an earlier chat, run by the harness
         // (specs/013 R5): its audit rows are skipped, not scored. One the
         // person must approve (a schedule) is approved as it waits.
@@ -1598,6 +1642,24 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                     .then_some(&yes as &(dyn Fn() -> usize + Sync)),
             )
             .with_context(|| format!("{}'s setup", task.id))?;
+            std::thread::sleep(Duration::from_millis(200));
+            approver.take_mismatches();
+        }
+        // The steps after it (specs/119 research.md R16): an agent's call
+        // or the operator's command, never scored.
+        if !task.steps.is_empty() {
+            let cx = long::Ctx {
+                http: &http,
+                admin_token: &prepared.admin_token,
+                compose,
+                chat: &chat,
+                mcp: &mcp,
+                alias: &alias,
+                tools: &tools,
+                instructions: &instructions,
+                approver: &approver,
+            };
+            runs::play_steps(&cx, task).with_context(|| format!("{}'s setup", task.id))?;
             std::thread::sleep(Duration::from_millis(200));
             approver.take_mismatches();
         }
