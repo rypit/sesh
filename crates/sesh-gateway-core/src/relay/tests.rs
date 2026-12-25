@@ -1206,3 +1206,59 @@ async fn the_runtime_is_sent_the_gateways_lines_then_the_cleaned_request() {
     want["messages"].as_array_mut().unwrap().splice(0..0, first);
     assert_eq!(got, want);
 }
+
+/// specs/122 T025, T026: what the relay hands the turn for a past chat
+/// holds the person's and the agent's words, each card's kind and each
+/// file's name, and none of a tool result's, an answer's or a file's
+/// own words; the marks stay in step with the messages after an answer
+/// and its reply are taken out.
+#[test]
+fn what_is_said_holds_the_words_and_the_marks_and_nothing_else() {
+    use crate::declare::{Mark, SaidWho};
+    let answer = format!("yes [sesh answer {}]", "a".repeat(32));
+    let body = serde_json::json!({
+        "model": "a1",
+        "tools": [{"type": "function"}],
+        "messages": [
+            {"role": "system", "content": "the gateway's lines"},
+            {"role": "user", "content": [
+                {"type": "text", "text": "what does the lease say?"},
+                {"type": "file", "file": {"filename": "lease.pdf", "file_data": "SECRET PAGE"}}]},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "t1"}]},
+            {"role": "tool", "content": "TOOL RESULT WORDS"},
+            {"role": "assistant", "content": "It runs to May.",
+             "embeds": ["https://gw.example/c/files/file/1#k"]},
+            {"role": "user", "content": answer},
+            {"role": "assistant", "content": "Done."},
+            {"role": "user", "content": "thanks"},
+        ],
+    });
+    let (cleaned, attached, marks) = cleaned_marked(body.to_string().as_bytes()).unwrap();
+    assert!(attached);
+    let said = crate::runs::turn::said::messages(&cleaned, &marks, "You're welcome.");
+    let got: Vec<(SaidWho, &str, &[Mark])> = said
+        .iter()
+        .map(|m| (m.who.clone(), m.text.as_str(), m.marks.as_slice()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (
+                SaidWho::Person,
+                "what does the lease say?",
+                &[Mark::File(Some("lease.pdf".into()))][..]
+            ),
+            (
+                SaidWho::Agent,
+                "It runs to May.",
+                &[Mark::Card(Some("files".into()))][..]
+            ),
+            (SaidWho::Person, "thanks", &[][..]),
+            (SaidWho::Agent, "You're welcome.", &[][..]),
+        ]
+    );
+    let all = format!("{said:?}");
+    for word in ["SECRET PAGE", "TOOL RESULT", "sesh answer", "Done."] {
+        assert!(!all.contains(word), "{word} in {all}");
+    }
+}

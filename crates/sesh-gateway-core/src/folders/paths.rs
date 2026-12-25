@@ -165,7 +165,7 @@ mod tests {
             vec!["memory", "people", "sam.md"]
         );
         assert_eq!(check("memory/MEMORY.md").unwrap().len(), 2);
-        assert!(check("memory/daily-notes/2026-12-24.md").is_ok());
+        assert!(check("memory/daily-notes/2026/12/2026-12-24.md").is_ok());
         assert!(check("schedules/ended/bike-check-2026-12-24/log.md").is_ok());
         assert!(check_prefix("").is_ok());
         assert!(check_prefix("memory/").is_ok());

@@ -98,6 +98,15 @@ fn the_declaration_is_what_it_should_be() {
     assert_eq!(input["properties"]["query"]["maxLength"], 500);
     assert_eq!(input["properties"]["limit"]["maximum"], 20);
     assert!(input["properties"]["in"].is_object());
+    // specs/122 FR-021: a past chat's kinds are named and said for what
+    // they are.
+    let about = LIBRARY.about.text();
+    assert!(
+        about.contains("past chats")
+            && about.contains("A `chat` is what was said")
+            && about.contains("a `chat-post` are sesh's record of a run"),
+        "{about}"
+    );
 }
 
 #[tokio::test]

@@ -24,6 +24,7 @@ fn the_walk_has_every_features_seed() {
         seeded,
         [
             "memory",
+            "past_chats",
             "files",
             "browser",
             "schedule",

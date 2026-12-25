@@ -240,7 +240,7 @@ fn place(cx: &Cx<'_>, args: &Remember) -> Result<Place, Refusal> {
     if given.iter().filter(|g| **g).count() > 1 {
         return Err(Refusal::Invalid(ONE_PLACE));
     }
-    let note = Place::At(format!("{}{}.md", store::NOTES, today(cx).0));
+    let note = Place::At(store::note_path(&today(cx).0));
     if unattended(cx) {
         return Ok(note);
     }
@@ -1447,7 +1447,7 @@ pub fn run_ended<'a>(
 ) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
         let (date, time) = local(e.at, &cx.time_zone());
-        let path = format!("{}{date}.md", store::NOTES);
+        let path = store::note_path(&date);
         let section = ledger_section(&time, &e);
         let folder = cx.folder()?;
         let day = date.clone();

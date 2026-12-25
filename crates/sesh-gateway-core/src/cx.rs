@@ -631,6 +631,13 @@ impl<'a> Cx<'a> {
         super::folders::Folder::new(self.within(), self.feature, self.run.clone())
     }
 
+    /// Which of the owner's kept chats the chat app still holds
+    /// (specs/122, ADR 0114): only for the feature that declares
+    /// `Keeps::chats`.
+    pub fn chats(&self) -> Result<super::chats::Chats<'a>, Refusal> {
+        super::chats::Chats::new(self.k, self.feature, self.owner, self.rows)
+    }
+
     /// The feature's grant, for this owner (contracts/grant.md).
     pub fn grant(&self) -> super::grants::GrantOf<'_> {
         super::grants::GrantOf {

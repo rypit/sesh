@@ -586,6 +586,17 @@ impl Marks<'_> {
 /// the scheduler started after the last task's drain) would never end:
 /// the chat takes it and ends it with no reply, then starts.
 pub fn start_chat(http: &dyn Http, admin_token: &str, message: &str) -> Result<run_loop::Handed> {
+    start_chat_in(http, admin_token, message, None)
+}
+
+/// [`start_chat`], in the stored chat `chat` when given (specs/122): a
+/// past chat the eval's person had.
+pub fn start_chat_in(
+    http: &dyn Http,
+    admin_token: &str,
+    message: &str,
+    chat: Option<&str>,
+) -> Result<run_loop::Handed> {
     let admin = |path: &str, body: &Value| {
         http.post(
             &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}{path}"),
@@ -597,7 +608,10 @@ pub fn start_chat(http: &dyn Http, admin_token: &str, message: &str) -> Result<r
     let r = loop {
         let r = admin(
             "/admin/test/chat",
-            &json!({"agent": EVAL_AGENT, "message": message}),
+            &match chat {
+                Some(c) => json!({"agent": EVAL_AGENT, "message": message, "chat": c}),
+                None => json!({"agent": EVAL_AGENT, "message": message}),
+            },
         )?;
         tries += 1;
         if r.status != 409 || tries >= 60 {

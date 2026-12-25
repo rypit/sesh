@@ -100,6 +100,10 @@ pub fn play_steps(cx: &Ctx, task: &Task) -> Result<()> {
                 let (path, body) = command(path, args)?;
                 admin(cx, &path, body)?;
             }
+            Step::Chat { chat, said, reply } => {
+                let run = super::start_chat_in(cx.http, cx.admin_token, said, Some(chat))?.run;
+                end_chat(cx.http, cx.admin_token, run, reply)?;
+            }
             Step::Ran { args } => {
                 let args: Value =
                     serde_json::from_str(args).context("a step's arguments are JSON")?;
