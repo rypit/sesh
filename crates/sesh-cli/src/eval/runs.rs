@@ -171,7 +171,11 @@ pub fn play_runs(cx: &Ctx, task: &Task, runs: &Runs, limits: &Limits) -> Result<
         stopped: None,
         prompt_tokens: vec![],
     };
-    let mut ends: Vec<String> = vec![];
+    // What the steps' runs already logged is not the task's.
+    let logged = || -> Result<Vec<String>> {
+        Ok(ends_of_log(&cx.compose.exec(GATEWAY, &["sh", "-c", LOGS])?))
+    };
+    let before = logged()?.len();
     for i in 1..=runs.times {
         let h = take_run(cx).with_context(|| format!("run {i}"))?;
         let o = long::background(cx, task.id, &h, limits);
@@ -192,7 +196,7 @@ pub fn play_runs(cx: &Ctx, task: &Task, runs: &Runs, limits: &Limits) -> Result<
     }
     // The task's schedule is the only live one: earlier ones were
     // cleared before its steps.
-    ends.extend(ends_of_log(&cx.compose.exec(GATEWAY, &["sh", "-c", LOGS])?));
+    let ends = logged()?.into_iter().skip(before).collect();
     Ok(Played { outcome: all, ends })
 }
 
