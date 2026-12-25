@@ -143,8 +143,7 @@ hand it over with files.give.",
                 id: "give",
                 about: Words::new(
                     "Hand a file to the person: it comes with your reply, to open or download. `id` is \
-one of their files; or `ref`, a reference another tool gave you (a stored document, a browser \
-download), which is first added to their files.",
+one of their files, or `ref` one another tool gave, added to their files first.",
                 ),
                 does: change(true, "handed over"),
                 surfaces: Surfaces::TOOL,
@@ -154,8 +153,8 @@ download), which is first added to their files.",
                 id: "keep",
                 about: Words::new(
                     "Keep a file for the person, with a `title` and `tags` to find it by: `id` is one of \
-their files, or `ref` a reference another tool gave (a browser download), which is first added \
-to their files. A kept file is never removed for its age.",
+their files, or `ref` one another tool gave, added to their files first. A kept file is never \
+removed for its age.",
                 ),
                 does: change(true, "kept"),
                 surfaces: Surfaces::TOOL,

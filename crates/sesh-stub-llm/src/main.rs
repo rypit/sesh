@@ -70,7 +70,7 @@ const AGENT_STEPS: &[&str] = &[
     "schedule",
     "schedule-quiet",
     "schedule-whoami",
-    "schedule-recipe",
+    "schedule-skill",
     "brief",
     "quiet",
     "job",
@@ -620,7 +620,7 @@ const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sail
 const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", each_time: \"Tell me if anything changed at the harbour.\", when: [\"0/4:00\"] })";
 const SCHEDULE_WHOAMI: &str = "async () => await schedule.propose({ title: \"Roll call\", each_time: \"Say who you are.\", when: [\"0/4:00\"] })";
 /// specs/093 FR-040: a schedule that begins a skill by its name.
-const SCHEDULE_RECIPE: &str = "async () => await schedule.propose({ title: \"Beacon mornings\", skill: \"Beacon round\", when: [\"07:00\"] })";
+const SCHEDULE_SKILL: &str = "async () => await schedule.propose({ title: \"Beacon mornings\", skill: \"Beacon round\", when: [\"07:00\"] })";
 /// A scheduled run that uses three features, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
 /// read still comes back while the approval waits.
@@ -1141,7 +1141,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "schedule" => Some(SCHEDULE),
         "schedule-quiet" => Some(SCHEDULE_QUIET),
         "schedule-whoami" => Some(SCHEDULE_WHOAMI),
-        "schedule-recipe" => Some(SCHEDULE_RECIPE),
+        "schedule-skill" => Some(SCHEDULE_SKILL),
         "brief" => Some(BRIEF),
         "quiet" => Some(NOTHING),
         "schedules" => Some(SCHEDULES),
@@ -1185,7 +1185,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "browse" => "Browser",
             "login" => "Login",
             "remember" | "remember-me" => "Remembered",
-            "schedule" | "schedule-quiet" | "schedule-whoami" | "schedule-recipe" => "Schedule",
+            "schedule" | "schedule-quiet" | "schedule-whoami" | "schedule-skill" => "Schedule",
             "brief" => "Brief",
             "quiet" => "Nothing",
             "schedules" => "Schedules",
@@ -1879,14 +1879,14 @@ mod tests {
         // request, and the stored request it would have had is none.
         let req = json!({"model": "agent-main", "tools": [
             {"type": "function", "function": {"name": "tool_sesh_schedule_propose"}}],
-            "messages": [{"role": "user", "content": "[agent:schedule-recipe] each morning"}]});
+            "messages": [{"role": "user", "content": "[agent:schedule-skill] each morning"}]});
         let m = message(&req, true, Some("agent")).0;
         let f = &m["tool_calls"][0]["function"];
         assert_eq!(f["name"], "tool_sesh_schedule_propose", "{m}");
         let args: Value = serde_json::from_str(f["arguments"].as_str().unwrap()).unwrap();
         assert_eq!(args["skill"], "Beacon round", "{args}");
         assert!(args.get("each_time").is_none(), "{args}");
-        assert!(AGENT_STEPS.contains(&"schedule-recipe"));
+        assert!(AGENT_STEPS.contains(&"schedule-skill"));
     }
 
     #[test]
@@ -2225,7 +2225,7 @@ mod tests {
             SCHEDULE,
             SCHEDULE_QUIET,
             SCHEDULE_WHOAMI,
-            SCHEDULE_RECIPE,
+            SCHEDULE_SKILL,
             BRIEF,
             NOTHING,
             SCHEDULES,
@@ -2755,7 +2755,7 @@ mod tests {
             SCHEDULE,
             SCHEDULE_QUIET,
             SCHEDULE_WHOAMI,
-            SCHEDULE_RECIPE,
+            SCHEDULE_SKILL,
             BRIEF,
             NOTHING,
             SCHEDULES,

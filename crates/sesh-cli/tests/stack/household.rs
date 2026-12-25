@@ -96,7 +96,7 @@ pub(crate) fn household_stack() {
 /// A file through Open WebUI, a document kept and read by the converter, a background
 /// run's post, two runs of one agent at once in its runtime (specs/117),
 /// a job from its plan to its Final Review and again from its
-/// recipe on a schedule, a login through the secret store, a person's calendar
+/// skill on a schedule, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
 /// nothing, an agent's name, and the household's rotations.
 #[test]
@@ -1326,9 +1326,9 @@ fn job_card(h: &H) -> Option<String> {
 /// proven by the read it made, and the Final Review's result reaches
 /// sam's chat with the job's card.
 ///
-/// Then FR-040 and FR-044: sam saves that job's plan as a recipe on the
-/// job's card, a schedule that names the recipe is approved, and at its
-/// time a second job begins from the recipe with no run to plan it and
+/// Then FR-040 and specs/119 FR-046: sam saves that job's plan as a
+/// skill on the job's card, a schedule that names the skill is approved,
+/// and at its time a second job begins from the skill with no run to plan it and
 /// nobody asked again, and ends at its own Final Review.
 fn a_job_from_its_plan_to_final_review(h: &H) {
     let s = &h.stack;
@@ -1353,31 +1353,31 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
 
     s.step(
         "specs/093 FR-040",
-        "sam saves the job's plan as a recipe on its card, and a schedule that names the recipe begins a job from it at its time, which ends at its Final Review",
+        "sam saves the job's plan as a skill on its card, and a schedule that names the skill begins a job from it at its time, which ends at its Final Review",
     );
-    const RECIPE: &str = "Beacon round";
-    let recipes = || -> Vec<Value> {
-        let out = s.sesh_ok(&["job", "recipes", "sam"]);
+    const SKILL: &str = "Beacon round";
+    let skills = || -> Vec<Value> {
+        let out = s.sesh_ok(&["job", "skills", "sam"]);
         serde_json::from_str::<Value>(&out)
             .ok()
             .and_then(|v| v.as_array().cloned())
-            .unwrap_or_else(|| panic!("FR-044: the recipes: {out}"))
+            .unwrap_or_else(|| panic!("FR-046: the skills: {out}"))
     };
-    assert!(recipes().is_empty(), "FR-044: a recipe nobody saved");
+    assert!(skills().is_empty(), "FR-046: a skill nobody saved");
     // The card as sam's chat frames it, pressed where the tests reach
     // the cards' port.
     let first_card = job_card(h).expect("FR-044: the job's card");
     let card = Card::from_link(&first_card[first_card.find("/c/").unwrap_or(0)..]);
-    let (st, v) = card.act("save", json!({"id": first, "name": RECIPE}));
-    assert_eq!(st, 200, "FR-044: saving the recipe: {v}");
-    let saved = recipes();
+    let (st, v) = card.act("save", json!({"id": first, "name": SKILL}));
+    assert_eq!(st, 200, "FR-046: saving the skill: {v}");
+    let saved = skills();
     assert!(
-        saved.len() == 1 && saved[0]["name"] == RECIPE && saved[0]["steps"] == 3,
-        "FR-044: the recipe as sam named it: {saved:?}"
+        saved.len() == 1 && saved[0]["name"] == SKILL && saved[0]["steps"] == 3,
+        "FR-046: the skill as sam named it: {saved:?}"
     );
     // The agent proposes a schedule that names it; sam says yes.
     let before = s.notifications("sam").len();
-    let a = webui_chat(&h.sam, SAM, "[agent:schedule-recipe] each morning");
+    let a = webui_chat(&h.sam, SAM, "[agent:schedule-skill] each morning");
     assert!(a.contains("Schedule"), "FR-040: the proposal waits: {a}");
     let ask = s.newest_ask("sam", before);
     let (st, v) = ask.act("yes", json!({"choice_0": "main", "choice_1": false}));
@@ -1386,11 +1386,11 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
         serde_json::from_str(&s.sesh_ok(&["schedule", "list", "sam", "--full"])).unwrap();
     let id = listed
         .as_array()
-        .and_then(|a| a.iter().find(|x| x["skill"] == RECIPE))
+        .and_then(|a| a.iter().find(|x| x["skill"] == SKILL))
         .and_then(|x| x["id"].as_str().map(str::to_string))
-        .unwrap_or_else(|| panic!("FR-040: no schedule with the recipe: {listed}"));
+        .unwrap_or_else(|| panic!("FR-040: no schedule with the skill: {listed}"));
     assert_eq!(jobs(s).len(), 1, "FR-040: a job began before its time");
-    // Its time: the job begins from the recipe's plan, with no ask.
+    // Its time: the job begins from the skill's plan, with no ask.
     let asked = || s.sql("SELECT count(*) FROM asks WHERE feature = 'job'");
     let asks = asked();
     let (searches, forecasts) = (reads(s, "web", "search"), reads(s, "weather", "forecast"));
@@ -1398,7 +1398,7 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
     let second = a_job_ends_proven(h, "FR-040", &[first], searches, forecasts);
     assert_eq!(
         second["request"], "Find out about the Varden beacon and tell me.",
-        "FR-040: the recipe's own request: {second}"
+        "FR-040: the skill's own request: {second}"
     );
     assert_ne!(
         job_card(h),
@@ -1408,13 +1408,13 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
     assert_eq!(
         asked(),
         asks,
-        "FR-040: nobody is asked again for a recipe on a schedule"
+        "FR-040: nobody is asked again for a skill on a schedule"
     );
-    let saved = recipes();
+    let saved = skills();
     assert_eq!(
         (&saved[0]["used"], &saved[0]["proven"], &saved[0]["fails"]),
         (&json!(1), &json!(1), &json!(0)),
-        "FR-045: the recipe counts how it did: {saved:?}"
+        "FR-052: the skill counts how it did: {saved:?}"
     );
 }
 

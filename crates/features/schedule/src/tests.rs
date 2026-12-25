@@ -1626,30 +1626,68 @@ async fn a_scheduled_run_may_hand_over_a_plan_and_the_schedule_waits_for_its_job
     let _ = chats;
 }
 
-/// A recipe of ana's, as if she saved it from a job that ended proven.
-async fn recipe(w: &World, name: &str) {
-    let id = sesh_core::util::random_hex(16).unwrap();
-    let steps = json!([
-        {"kind": "find", "title": "Morning", "about": "Morning sailings"},
-        {"kind": "find", "title": "Evening", "about": "Evening sailings"},
-        {"kind": "find", "title": "Prices", "about": "What each costs"},
-    ]);
+/// A skill of ana's, as if she saved it from a job that ended proven:
+/// its file, and its counts approved at that file's version.
+async fn skill(w: &World, name: &str) -> String {
+    let slug = sesh_gateway_core::folders::paths::slug(name);
+    let path = format!("skills/{slug}.md");
+    let text = sesh_gateway_core::folders::header::write(
+        &[("name", name)],
+        "Compare this week's sailings.\n\n## Steps\n\n\
+1. find: Morning\n   Morning sailings\n\n\
+2. find: Evening\n   Evening sailings\n\n\
+3. find: Prices\n   What each costs\n",
+    );
+    let full = w.folder_of("ana").join(&path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, &text).unwrap();
+    approve_skill(w, &path).await;
+    path
+}
+
+/// The skill at `path` approved as its file now stands.
+async fn approve_skill(w: &World, path: &str) {
+    let text = std::fs::read_to_string(w.folder_of("ana").join(path)).unwrap();
+    let version = blob_id(&text);
+    let digest = sesh_gateway_core::folders::paths::digest(path);
     w.db.admin(&format!(
-        "INSERT INTO job_recipes (id, owner, name, request, steps, made_at) VALUES \
-         ('{id}', 'ana', '{name}', 'Compare this week''s sailings.', '{steps}'::jsonb, {START})"
+        "INSERT INTO job_skill_counts (owner, path_digest, approved, made_at) VALUES \
+         ('ana', '{digest}', '{version}', {START}) ON CONFLICT (owner, path_digest) \
+         DO UPDATE SET approved = '{version}'"
     ))
     .await;
 }
 
+/// A file's version: its git blob id.
+fn blob_id(text: &str) -> String {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .args(["hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
 #[tokio::test]
-async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_is_gone() {
+async fn a_schedule_with_a_skill_begins_its_job_with_no_run_and_pauses_when_it_is_gone() {
     // specs/093 FR-040, FR-042, FR-043, FR-014
     let w = world(REG_WORK, |_| {}).await;
     end_chats(&w).await;
     let rt = Arc::new(FakeRuntime::default());
     let chats = Arc::new(FakeChats::default());
     let sched = Arc::new(Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone()));
-    recipe(&w, "Ferry week").await;
+    let path = skill(&w, "Ferry week").await;
     chats.own("ana", "c-ferry");
     // What it does is the skill, by its name, and it posts in a chat.
     let id = approve(
@@ -1664,7 +1702,7 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
         START + 60
     ))
     .await;
-    // Its time comes: the job begins from the recipe's plan. No run of
+    // Its time comes: the job begins from the skill's plan. No run of
     // the schedule's is started to plan it, and nobody is asked again.
     w.clock.set(START + 60);
     rt.reply(A1, "Nothing yet.");
@@ -1698,16 +1736,16 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     );
     assert_eq!(col(&w, &id, "failures").await.as_deref(), Some("0"));
     assert_eq!(
-        count(&w, "SELECT used::bigint FROM job_recipes").await,
+        count(&w, "SELECT used::bigint FROM job_skill_counts").await,
         1,
-        "the recipe counts its use"
+        "the skill counts its use"
     );
     // The person is told where the schedule posts, with the job's card.
     assert!(
         chats
             .posts()
             .iter()
-            .any(|(p, chat)| chat == "c-ferry" && p.text.contains("from your recipe")),
+            .any(|(p, chat)| chat == "c-ferry" && p.text.contains("from your skill")),
         "{:?}",
         chats.posts()
     );
@@ -1728,15 +1766,39 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
     assert_eq!(col(&w, &id, "skipped").await.as_deref(), Some("1"));
-    assert_eq!(count(&w, "SELECT used::bigint FROM job_recipes").await, 2);
-    // The recipe removed, the schedule pauses at its next time and says
-    // so; nothing begins, and no run is started in its place.
+    assert_eq!(
+        count(&w, "SELECT used::bigint FROM job_skill_counts").await,
+        2
+    );
+    // Its file changed on disk and not approved: the schedule begins
+    // nothing at its next time and pauses.
     w.db.admin("UPDATE jobs SET state = 'stopped'").await;
-    w.db.admin("DELETE FROM job_recipes").await;
-    let told = notes(&w);
+    let full = w.folder_of("ana").join(&path);
+    let text = std::fs::read_to_string(&full).unwrap();
+    std::fs::write(&full, text.replace("Morning sailings", "Early sailings")).unwrap();
     w.clock.set(START + 60 + 3 * 3600);
     sched.pass().await.settled().await;
     assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 2);
+    assert_eq!(col(&w, &id, "paused_why").await.as_deref(), Some("skill"));
+    // Approved, and resumed, it begins again from the file as it is.
+    approve_skill(&w, &path).await;
+    w.kernel
+        .act(&w.person("ana"), "schedule", "resume", json!({"id": id}))
+        .await
+        .unwrap();
+    let next: i64 = col(&w, &id, "next_run_at").await.unwrap().parse().unwrap();
+    w.clock.set(next);
+    sched.pass().await.settled().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 3);
+    // The skill removed, the schedule pauses at its next time and says
+    // so; nothing begins, and no run is started in its place.
+    w.db.admin("UPDATE jobs SET state = 'stopped'").await;
+    std::fs::remove_file(&full).unwrap();
+    let told = notes(&w);
+    let next: i64 = col(&w, &id, "next_run_at").await.unwrap().parse().unwrap();
+    w.clock.set(next);
+    sched.pass().await.settled().await;
+    assert_eq!(count(&w, "SELECT count(*) FROM jobs").await, 3);
     assert_eq!(col(&w, &id, "state").await.as_deref(), Some("paused"));
     assert_eq!(col(&w, &id, "paused_why").await.as_deref(), Some("skill"));
     assert!(
@@ -1765,14 +1827,14 @@ async fn a_schedule_with_a_recipe_begins_its_job_with_no_run_and_pauses_when_it_
     );
     // Each time it began the skill, its log says so.
     let log = std::fs::read_to_string(w.folder_of("ana").join("schedules/ferry/log.md")).unwrap();
-    assert_eq!(log.matches("began ferry WEEK").count(), 2, "{log}");
+    assert_eq!(log.matches("began ferry WEEK").count(), 3, "{log}");
 }
 
 #[tokio::test]
 async fn a_proposal_takes_a_brief_or_a_skill_the_person_has_and_never_both() {
     // specs/093 FR-040, FR-047 (a name that is no skill's starts nothing)
     let w = world(REG_WORK, |_| {}).await;
-    recipe(&w, "Ferry week").await;
+    skill(&w, "Ferry week").await;
     let propose = |args: Value| {
         let w = &w;
         async move {

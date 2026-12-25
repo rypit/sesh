@@ -509,24 +509,37 @@ impl sesh_gateway_core::takes::Works for Jobs {
         cx: &'a mut Cx<'_>,
         name: &'a str,
     ) -> BoxFuture<'a, Result<bool, Refusal>> {
-        Box::pin(async move { Ok(store::recipe_named(&cx.rows, name).await?.is_some()) })
+        Box::pin(async move {
+            Ok(super::actions::skill_named(cx, name)
+                .await?
+                .is_some_and(|f| f.skill.is_some()))
+        })
     }
 
-    /// A schedule fires a recipe (FR-042): the job starts from the
-    /// recipe's plan as it stands, checked as any plan is, with no model
-    /// run to plan it and no second ask. The schedule's own card carried
-    /// the recipe's name to the person.
+    /// A schedule fires a skill (FR-053): the job starts from the plan
+    /// of the skill's file at the version the person last made or
+    /// approved, checked as any plan is, with no model run to plan it and
+    /// no second ask. A file that is gone, is no plan, or was changed and
+    /// not approved begins nothing (`NotFound`): the schedule pauses.
     fn begin<'a>(
         &'a self,
         cx: &'a mut Cx<'_>,
         b: &'a sesh_gateway_core::takes::Begin,
     ) -> BoxFuture<'a, Result<String, Refusal>> {
         Box::pin(async move {
-            let Some(r) = store::recipe_named(&cx.rows, &b.name).await? else {
+            let Some(found) = super::actions::skill_named(cx, &b.name).await? else {
                 return Err(Refusal::NotFound);
             };
+            let Some(skill) = found.skill else {
+                return Err(Refusal::NotFound);
+            };
+            let digest = sesh_gateway_core::folders::paths::digest(&found.path);
+            let approved = store::counts_of(&cx.rows, &digest).await?;
+            if approved.is_none_or(|c| c.approved != found.version) {
+                return Err(Refusal::NotFound);
+            }
             let l = limits(cx);
-            let planned = super::actions::recipe_plan(cx, &l, &b.agent, &r)?;
+            let planned = super::actions::skill_plan(cx, &l, &b.agent, &skill)?;
             if store::unfinished(&cx.rows).await? >= l.unfinished {
                 return Err(Refusal::Conflict(Words::fill(
                     "You have {} jobs that are not finished, the most you may. Nothing was started.",
@@ -542,19 +555,19 @@ impl sesh_gateway_core::takes::Works for Jobs {
                     id: &id,
                     agent: &b.agent.0,
                     chat: b.chat.as_deref(),
-                    request: &r.request,
+                    request: &skill.request,
                     steps: &planned,
-                    recipe: Some(&r.id),
+                    skill: Some(&digest),
                     now: cx.now,
                 },
             )
             .await?;
-            store::recipe_used(&cx.rows, &r.id).await?;
+            store::skill_used(&cx.rows, &digest).await?;
             cx.tell(Tell {
                 agent: b.agent.clone(),
                 chat: b.chat.clone(),
                 words: Words::new(
-                    "This job started from your recipe, at the time you set for it. Its steps run one a sitting, and the card in this message follows it.",
+                    "This job started from your skill, at the time you set for it. Its steps run one a sitting, and the card in this message follows it.",
                 ),
                 card: Some(CardRef::about(TRACK, id.clone())),
                 notify: false,

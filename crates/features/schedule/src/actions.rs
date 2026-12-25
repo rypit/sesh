@@ -56,7 +56,7 @@ pub const FILES: [&str; 3] = ["schedule", "state", "log"];
 pub struct Propose {
     #[schemars(length(min = 1, max = 60))]
     pub title: String,
-    /// What to do each time, written to make sense with nobody present.
+    /// What to do each time, for a run with nobody present.
     #[schemars(length(min = 1, max = 2000))]
     pub each_time: Option<String>,
     /// Or one of your owner's skills, by name.
