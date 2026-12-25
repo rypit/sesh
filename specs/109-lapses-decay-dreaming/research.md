@@ -70,11 +70,15 @@ over the folder) merged.
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,
-  which hold the agent's entries and the gateway's run sections),
-  schedules with state and logs, skills, jobs, and the calendar if
-  granted.
-- **Why**: sesh keeps no conversations; the day's notes are its ledger,
-  and repeated requests show there as entries and run sections. The
+  which hold the agent's entries and the gateway's run sections), the
+  chats of the last 14 days (specs/122), schedules with state and logs,
+  skills, jobs, and the calendar if granted.
+- **Why**: the day's notes are sesh's ledger, and repeated requests show
+  there; the chats hold what the person said that no agent saved, which
+  is most of what a dream can add (the owner, 2026-12-24: "effectively
+  sesh will need access to chat history for this to be effective").
+  specs/122 left writing memory from past chats to this spec; a dream
+  only suggests, so nothing from a chat becomes memory without a tick. The
   calendar is what "coming up" mostly means. Mail is the next most
   useful and the largest surface for a planted instruction: left out
   (choice 5).

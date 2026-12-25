@@ -107,11 +107,12 @@ declares runs). No new conflict found.
   why pull request 2 is set beside main of its day.
 - **Memory gains runs** (low, boundary): memory, which reaches nothing
   outside sesh, now also starts background runs; ADR 0115 records it.
-- **What a dream can know** (medium, product): sesh keeps no
-  conversations, so a dream sees only what the agent saved and what the
-  gateway wrote in the day's notes. The owner's note of 2026-12-24 ("sesh
-  will need access to chat history for this to be effective") applies
-  here most of all; this spec doesn't build it.
+- **Chats in a dream** (resolved 2026-12-25): specs/122 merged (main
+  e731b3c) and keeps each chat; a dream now reads the last 14 days'
+  chats (FR-023, plan D10, T043, T051), as the owner chose. A
+  background run is still given no conversation in its turn
+  (specs/122 FR-015): the dream finds and reads chats through tools.
+  The branch merged main, so its base now has specs/122.
 
 ## What the first draft had that this one drops
 

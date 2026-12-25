@@ -50,9 +50,8 @@ Out:
   draft planned, files, stays out of the folder (specs/119, "Uploaded
   files are a different use case").
 - A dream that tidies memory (merging, moving, trimming the long-term
-  file); a dream over conversations, which sesh does not keep (the
-  owner, 2026-12-24: "effectively sesh will need access to chat
-  history for this to be effective"); topics; sharing.
+  file); topics; sharing. A dream does read recent chats, which sesh
+  keeps since specs/122 (below).
 
 ## Clarifications
 
@@ -98,9 +97,9 @@ draft and fitted to main. The owner accepted all of them as they stand
   memory, so any agent of theirs that keeps their memory can dream; no
   separate grant and no second agent.
 - Q: What may a dream read? → A: the person's folder (memory,
-  the last 14 days' notes, schedules with their logs, skills), their
-  jobs, and, if the agent is granted it, the calendar's next 14 days.
-  No mail, web or browser.
+  the last 14 days' notes and chats, schedules with their logs,
+  skills), their jobs, and, if the agent is granted it, the calendar's
+  next 14 days. No mail, web or browser.
 - Q: What may a dream suggest, and how many? → A: an entry on a
   person's or a subject's page, a job, or a schedule; at most 5 entries
   and 3 tasks a night. Never the long-term file, a skill, a send or an
@@ -110,6 +109,14 @@ draft and fitted to main. The owner accepted all of them as they stand
   ticks what they want. The card never rings in quiet hours, expires
   after 7 days, and a suggestion they left unticked is not made again
   for 90 days.
+- Q: Does a dream read the person's recent chats, now that sesh keeps
+  them (specs/122)? → A: Yes: the chats of the last 14 days, through
+  the library and past chats' read, if the agent keeps chats. Asked
+  "Should dreaming also read your last two weeks of chats once spec
+  122 lands?", the owner answered "122 landed" (2026-12-25), taken as
+  yes. specs/122 left writing memory from past chats to this spec; a
+  dream turns what it finds there into suggestions the person ticks,
+  never into entries it writes itself.
 - Q: How is an entry the person ticked stamped? → A: as coming
   from a dream the person approved (`dream`), with the day it was made.
 
@@ -208,13 +215,14 @@ of any age ranks by relevance alone.
 ### User Story 3 - Dreaming suggests, the person decides (Priority: P2)
 
 Overnight, sesh asks the agent the person chats with to look back over
-their folder and ahead at the next two weeks. The agent sees in the
-day's notes that the person asked by hand for a rental listing scan
+their folder, their recent chats and the next two weeks. The agent sees
+in a chat that the person was told the plumber would come Tuesday, and
+in the day's notes that the person asked by hand for a rental listing scan
 three Fridays running, and on a subject page that the car's
 registration renews next month. In the morning one card shows what it
 suggests: a weekly schedule for the scan, a job to book the
-registration, and an entry for the car's page, each unticked with its
-reason under it. The person ticks the schedule. Only the schedule is
+registration, an entry for the car's page and an entry for the
+plumber's page, each unticked with its reason under it. The person ticks the schedule. Only the schedule is
 made, as if they had approved it in a chat.
 
 **Why this priority**: the most useful idea and the riskiest; it reads
@@ -410,9 +418,12 @@ beside main's run.
   taking its turn as every background run does and making way for
   chats.
 - **FR-023**: A dream MUST be offered reads only of: memory (the
-  long-term file, pages, the last 14 days' notes), the person's
+  long-term file, pages, the last 14 days' notes), the chats kept in
+  the last 14 days (specs/122) if the agent keeps chats, the person's
   schedules with their state and logs, their skills, their jobs, and,
-  if granted, the calendar's next 14 days. Nothing else.
+  if granted, the calendar's next 14 days. Nothing else. A dream is
+  given the list of those chats so it can read them; it is given no
+  conversation in its turn (specs/122 FR-015).
 - **FR-024**: A dream MUST be able to suggest only: an entry on a
   person's or a subject's page, a job, or a schedule. Every such call
   MUST be listed, not made, with the agent's reason (1 to 140
@@ -514,5 +525,7 @@ Mac and set side by side; no threshold gates the change (owner,
   ADR 0108); a dream's run lists every change it may make, not only
   those that would ask.
 - A person's quiet hours are as `notify` keeps them today.
-- sesh keeps no conversations; a dream sees what the day's notes hold.
+- specs/122 as merged (main e731b3c): each chat kept under `chats/`,
+  found under the chat label, read around a hit with `past_chats.read`,
+  and day notes under year and month folders.
 - One household, a few people, hundreds of entries each.

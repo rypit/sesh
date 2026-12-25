@@ -143,10 +143,12 @@ night each.
   job or schedule, as it closes.
 - **D10 What a dream reads.** `memory.read`, `memory.recall`,
   `library.search` (labels memory, run, schedule, schedule state,
-  schedule log, skill), `job.list`, `schedule.list`, and
-  `google_calendar.events` if the agent holds it. The run's request
-  gives the dates of the last 14 days' notes, so it knows which to
-  read.
+  schedule log, skill, chat), `past_chats.read` if the agent keeps
+  chats, `job.list`, `schedule.list`, and `google_calendar.events` if
+  the agent holds it. The run's request gives the dates of the last 14
+  days' notes and the references of the chats kept in those days (from
+  the index's `chat` items), so it knows what to read; no chat is put in
+  its turn (specs/122 FR-015).
 - **D11 Bench.** `bench_stack` turns dreaming off but in `bench-dream`,
   which seeds a week through the build's own save action and runs one
   dream with the clock at the person's quiet hours. Its measures go

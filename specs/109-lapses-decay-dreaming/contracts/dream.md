@@ -19,12 +19,14 @@ if it can't start before quiet hours end.
 
 ## The run
 
-Fixed words: look back over the folder and ahead at the coming weeks;
-suggest only what would help, each with a reason; at most the caps. Its
-request gives the dates of the last 14 days' notes.
+Its request lists the last 14 days' notes and the chats kept in them,
+by reference (no chat is put in its turn). Fixed words: look back over
+the folder and the recent chats and ahead at the coming weeks;
+suggest only what would help, each with a reason; at most the caps.
 
 `Tools::Only`: `memory.read`, `memory.recall`, `library.search`,
-`job.list`, `schedule.list`, `google_calendar.events` (if granted); and,
+`past_chats.read` (if the agent keeps chats), `job.list`,
+`schedule.list`, `google_calendar.events` (if granted); and,
 listed, `memory.remember` (a person's or subject page only),
 `job.start`, `schedule.propose`, each with `why`. Anything else is
 refused in the run with fixed words; so is a suggestion past a cap.
