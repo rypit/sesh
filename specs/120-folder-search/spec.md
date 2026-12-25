@@ -35,6 +35,16 @@ result never reads as something the person said when it is sesh's
 record of a run, and an agent can limit a search to one kind or a
 group of kinds.
 
+## Clarifications
+
+### Session 2026-12-25
+
+- Q: Should a schedule's state and log be searchable in the library? →
+  A: Both, labelled (the owner, 2026-12-25 12:24 AM ET: "Both,
+  labelled"). Today no chat tool reads a schedule's state or log at
+  all; each is found under its own kind, marked as the schedule's
+  record, never as something the person said.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Each memory result says what kind of line it is (Priority: P1)
@@ -136,8 +146,8 @@ agent as something the person said.
 folder. It comes after the brief because the brief is the person's own
 words and the state and log are a run's record. In the research Meta's
 Muse described its runs' state and logs as "the agent's bookkeeping"
-and said nothing that puts them in search, so this is the part most
-likely to be narrowed (Clarifications).
+and said nothing that puts them in search; the owner chose to include
+them, labelled (Clarifications), since no chat tool reads them today.
 
 **Independent Test**: run a schedule four times against a page the
 test controls (unchanged, changed, unreadable, finished). Search the
@@ -361,9 +371,6 @@ finds the new words.
 
 - The ten kinds' names, and the three groups, are this spec's choice
   and the owner's to change (Clarifications).
-- A schedule's state and log are searchable, as the owner asked for
-  "most everything"; whether they stay out, as Muse appears to keep
-  them, is put to him (Clarifications).
 - Files a person sends stay where they are (sesh's own store, not the
   folder) and keep their label; this spec changes nothing about them.
 - Chat history is not in the folder and is not part of this spec.
