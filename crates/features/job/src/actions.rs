@@ -725,6 +725,7 @@ async fn write_skill(
             e => e,
         })?;
     let version = versions.into_iter().next().unwrap_or_default();
+    super::search::sync(cx, path).await?;
     store::approved(&cx.rows, &paths::digest(path), &version, cx.now).await?;
     Ok(version)
 }
@@ -778,6 +779,7 @@ pub fn save<'a>(cx: &'a mut Cx<'_>, a: Save) -> Run<'a> {
                 e => e,
             })?;
         let version = versions.into_iter().next().unwrap_or_default();
+        super::search::sync(cx, &path).await?;
         if !store::skill_saved(&cx.rows, &paths::digest(&path), &job.id, &version, cx.now).await? {
             return Err(Refusal::Conflict(NOT_SAVABLE));
         }
@@ -843,6 +845,7 @@ pub fn skill_edit<'a>(cx: &'a mut Cx<'_>, a: EditSkill) -> Run<'a> {
                     e => e,
                 })?;
             let version = versions.into_iter().next().unwrap_or_default();
+            super::search::sync(cx, &path).await?;
             store::approved(&cx.rows, &paths::digest(&path), &version, cx.now).await?;
             return Ok(
                 Outcome::result(json!({"id": skill::slug_of(&path), "made": true}))
@@ -888,6 +891,7 @@ pub fn put_back<'a>(cx: &'a mut Cx<'_>, a: SkillAt) -> Run<'a> {
             return Err(Refusal::Invalid(NOT_A_PLAN));
         }
         let back = folder.put_back(&path, &version).await?;
+        super::search::sync(cx, &path).await?;
         store::approved(&cx.rows, &digest, &back, cx.now).await?;
         Ok(
             Outcome::result(json!({"id": skill::slug_of(&path), "put_back": true}))
@@ -924,6 +928,7 @@ pub fn remove<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
         if !cx.folder()?.remove(&path).await? {
             return Err(Refusal::NotFound);
         }
+        super::search::sync(cx, &path).await?;
         store::counts_removed(&cx.rows, &paths::digest(&path)).await?;
         Ok(Outcome::result(json!({"id": a.id})).saying(Words::new("Removed.")))
     })
@@ -968,6 +973,8 @@ pub fn changed<'a>(cx: &'a mut Cx<'_>, paths_: Vec<String>) -> BoxFuture<'a, Res
                 store::counts_removed(&cx.rows, &paths::digest(&p)).await?;
             }
         }
+        // Search follows the files as they stand (specs/120).
+        super::search::sync_all(cx).await?;
         Ok(())
     })
 }
