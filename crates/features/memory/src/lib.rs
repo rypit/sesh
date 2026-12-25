@@ -46,6 +46,11 @@ use sesh_gateway_core::declare::{
 
 /// The index's kind for an entry.
 pub const KIND: &str = "memory";
+/// The index's kind for a section the gateway wrote in a day's note: a
+/// run's record, never a memory line (specs/120 FR-009).
+pub const RUN: &str = "run";
+/// The index's kind for another file under `memory/` (specs/120 FR-010).
+pub const OTHER: &str = "memory-other";
 /// The card of the person's memory files, the card of one file, and the
 /// note under a reply.
 pub const MEMORY_CARD: &str = "memory";
@@ -406,13 +411,29 @@ file's name and entry count, to answer from.",
         }],
     },
     keeps: Keeps {
-        searchable: &[Kind {
-            id: KIND,
-            ttl: None,
-            read: None,
-            group: None,
-            about: Some(store::about),
-        }],
+        searchable: &[
+            Kind {
+                id: KIND,
+                ttl: None,
+                read: None,
+                group: None,
+                about: Some(store::about),
+            },
+            Kind {
+                id: RUN,
+                ttl: None,
+                read: None,
+                group: None,
+                about: Some(store::about_run),
+            },
+            Kind {
+                id: OTHER,
+                ttl: None,
+                read: None,
+                group: Some("other"),
+                about: Some(store::about_other),
+            },
+        ],
         folder: &[Place {
             at: store::ROOT,
             label: Words::new("Memory"),

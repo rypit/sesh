@@ -92,12 +92,12 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 4
 
-- [ ] T016 [US4] Failing tests in `crates/features/memory/src/tests.rs`: a run section written by `run_ended` is one `run` item with `about` day, time and source; a search of memory or a recall doesn't find it; the person's edit of a section through the edit action, and a hand edit taken in by the check, are found as they stand; a removed section leaves search; a file under `memory/` of no known kind is found as `memory-other`
+- [x] T016 [US4] Failing tests in `crates/features/memory/src/tests.rs`: a run section written by `run_ended` is one `run` item with `about` day, time and source; a search of memory or a recall doesn't find it; the person's edit of a section through the edit action, and a hand edit taken in by the check, are found as they stand; a removed section leaves search; a file under `memory/` of no known kind is found as `memory-other`
 
 ### Implementation for User Story 4
 
-- [ ] T017 [US4] Add `store::sections` (a note's gateway sections, each with its heading, time and lines) in `crates/features/memory/src/store.rs`
-- [ ] T018 [US4] Make memory's `sync` and `reindex_all` put and remove `run` items for sections and `memory-other` items for other files in `crates/features/memory/src/actions.rs`; call `sync` from `run_ended`; declare the kinds in `lib.rs`
+- [x] T017 [US4] Add `store::sections` (a note's gateway sections, each with its heading, time and lines) in `crates/features/memory/src/store.rs`
+- [x] T018 [US4] Make memory's `sync` and `reindex_all` put and remove `run` items for sections and `memory-other` items for other files in `crates/features/memory/src/actions.rs`; call `sync` from `run_ended`; declare the kinds in `lib.rs`
 
 **Checkpoint**: run sections are found under their own label.
 
