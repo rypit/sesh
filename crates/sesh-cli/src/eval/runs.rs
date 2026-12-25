@@ -10,7 +10,8 @@
 //!   with the operator's `schedule run`, takes each run the scheduler's
 //!   pass hands it (`/admin/test/run`), plays it with the model under
 //!   test and gives the reply back. What each run came to is read from
-//!   the schedule's record of its end, never from what the model wrote.
+//!   the schedule's log, the line the gateway writes at each run's end,
+//!   never from what the model wrote.
 
 use super::long::{self, Ctx, admin, answering};
 use super::run_loop::{self, Outcome};
@@ -48,10 +49,35 @@ pub fn live_schedule(list: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// What one run came to, as the schedule recorded its end; none when the
-/// run never said.
-pub fn outcome_sql(run: i64) -> String {
-    format!("SELECT outcome FROM schedule_run_ends WHERE run = {run};")
+/// The eval gateway's service, and the live schedules' logs in the
+/// person's folder on its volume (a cancelled schedule's are filed under
+/// `schedules/ended/`, which this leaves out).
+const GATEWAY: &str = "gateway-eval";
+const LOGS: &str = "cat /var/lib/sesh/folders/*/schedules/*/log.md 2>/dev/null; true";
+
+/// What each run came to, oldest first, from a schedule's log as the
+/// gateway writes it (newest line first): `changed`, `nothing`,
+/// `cannot_check`, `finished`, or `none` for a run that never said.
+pub fn ends_of_log(log: &str) -> Vec<String> {
+    let mut ends: Vec<String> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("- "))
+        .map(|l| {
+            // The line's words after its date and time.
+            let how = l.splitn(3, ' ').nth(2).unwrap_or_default();
+            let how = how.split(" · ").next().unwrap_or_default();
+            match how {
+                "nothing changed" => "nothing",
+                "could not check" => "cannot_check",
+                "changed" => "changed",
+                "finished" => "finished",
+                _ => "none",
+            }
+            .to_string()
+        })
+        .collect();
+    ends.reverse();
+    ends
 }
 
 /// Plays a task's steps in order.
@@ -145,16 +171,11 @@ pub fn play_runs(cx: &Ctx, task: &Task, runs: &Runs, limits: &Limits) -> Result<
         stopped: None,
         prompt_tokens: vec![],
     };
-    let mut ends = vec![];
+    let mut ends: Vec<String> = vec![];
     for i in 1..=runs.times {
         let h = take_run(cx).with_context(|| format!("run {i}"))?;
         let o = long::background(cx, task.id, &h, limits);
         end_run(cx, h.run, o.answer.as_deref().unwrap_or(""))?;
-        let said = cx.compose.exec_sql("gateway", &outcome_sql(h.run))?;
-        ends.push(match said.trim() {
-            "" => "none".to_string(),
-            s => s.to_string(),
-        });
         all.messages
             .push(json!({"role": "harness", "content": format!("run {i} of {}", runs.times)}));
         all.messages.extend(o.messages.iter().cloned());
@@ -169,6 +190,9 @@ pub fn play_runs(cx: &Ctx, task: &Task, runs: &Runs, limits: &Limits) -> Result<
             all.stopped = o.stopped.clone();
         }
     }
+    // The task's schedule is the only live one: earlier ones were
+    // cleared before its steps.
+    ends.extend(ends_of_log(&cx.compose.exec(GATEWAY, &["sh", "-c", LOGS])?));
     Ok(Played { outcome: all, ends })
 }
 
@@ -228,7 +252,19 @@ mod tests {
         ]});
         assert_eq!(live_schedule(&list).as_deref(), Some("b"));
         assert_eq!(live_schedule(&json!({"result": []})), None);
-        assert!(outcome_sql(42).contains("run = 42"));
+    }
+
+    #[test]
+    fn each_runs_end_is_read_from_the_log_oldest_first() {
+        let log = "- 2026-12-25 03:20 changed · told · \"Now notice N1\"\n\
+                   - 2026-12-25 03:19 could not check · not told\n\
+                   - 2026-12-25 03:18 nothing changed · not told · \"The same notice\"\n\
+                   - 2026-12-25 03:17 ended without a word\n";
+        assert_eq!(
+            ends_of_log(log),
+            vec!["none", "nothing", "cannot_check", "changed"]
+        );
+        assert!(ends_of_log("").is_empty());
     }
 
     #[test]
