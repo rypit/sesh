@@ -227,7 +227,7 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 - [X] T074 Update the stack steps that save, recall and forget, that run a schedule and that save and start a recipe in `crates/sesh-cli/tests/stack/` (`household_stack`, `household_work_stack`), and add the isolation step: one person's agent asks for the other's file and is refused (SC-008)
 - [X] T075 [P] Update `AGENTS.md` (hard rules for the folder store, its one place and its two adopted crates; memory's, schedule's and job's lines in the map and the core's handles; "recipe" becomes "skill" in the vocabulary), `README.md`, and `docs/architecture/solutions-architecture.md` with `diagram.jsx` and `docs/architecture.svg` (what the gateway keeps on its volume)
 - [X] T076 Run `make screenshots`, check `git status docs/screenshots` shows only the memory, schedule, job and folder cards, and leave the pictures for the owner to commit
-- [ ] T077 Run `make check`; then on the pull request keep going until every CI job is green on the latest commit, finding the cause of any failure
+- [X] T077 Run `make check`; then on the pull request keep going until every CI job is green on the latest commit, finding the cause of any failure
 - [ ] T078 Run quickstart.md steps 8 to 10 on a stub stack and record the results in the pull request, with the stub benchmark on this branch set beside T002's; list for the owner what only his Mac can show (the benchmark on his model for SC-002, the turn budget on his model for SC-006 and SC-010)
 
 ---
