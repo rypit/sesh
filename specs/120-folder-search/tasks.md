@@ -124,7 +124,7 @@ story's tests are written and seen failing before its code.
 - [x] T023 [P] Say in the library's tool words which kinds are sesh's record, which a run kept and which an agent wrote and the person approved, and list the kinds and groups in `kind`'s doc comment, within `specs/047-shorter-tool-list/contracts/tool-words.md` (`crates/features/library/src/lib.rs`)
 - [x] T024 [P] Update `docs/architecture/solutions-architecture.md` (the memory store and the index), and `README.md` / `AGENTS.md` wherever they name `memory reindex` or the index's kinds
 - [x] T025 Run `make check` and show it green; run `make screenshots` if any card changed
-- [ ] T026 Open a draft pull request, subscribe to its activity, and keep going until every check is green on the latest commit, also after any merge with main
+- [x] T026 Open a draft pull request, subscribe to its activity, and keep going until every check is green on the latest commit, also after any merge with main
 
 ## Dependencies & Execution Order
 
