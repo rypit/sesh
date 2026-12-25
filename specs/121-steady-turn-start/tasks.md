@@ -114,7 +114,7 @@ story's tests are written and seen failing before its code.
 - [x] T026 [P] Update the runtime paragraph of `docs/architecture/solutions-architecture.md` (memory's long-term file and lists, no recall before a turn; the context at the start of the kept history; the time and notices with the latest message; the stepped cut), and the comments at the head of `runtime/src/context.js`, `chat.js`, `budget.js` and `crates/sesh-gateway-core/src/runs/turn/request.rs` that say where each block goes
 - [x] T027 [P] Check `README.md` and `AGENTS.md` for words that say memory searches before each turn, and correct them
 - [x] T028 Run `cd runtime && npm test`, `cargo test -p sesh-feature-memory -p sesh-gateway-core -p sesh-core -p sesh-stub-llm`, `cargo test -p sesh-features`, `cargo test -p sesh-cli --test principles --test specs`, then `make check`, and show the results (quickstart.md)
-- [ ] T029 Keep every CI check green on the pull request's latest commit, also after a merge with main; find the cause of any failing or flaky check
+- [x] T029 Keep every CI check green on the pull request's latest commit, also after a merge with main; find the cause of any failing or flaky check
 
 ## Dependencies & Execution Order
 
