@@ -41,15 +41,19 @@ function text(content) {
 }
 
 /**
- * The conversation without the gateway's context block and its time
- * line, with each one's text ("" for none). Only a system message that
- * starts with the heading is the block, and only one that starts with
- * `NOW_PREFIX` the time; the first of each is taken, any other is
- * dropped, so the chat app can't add a second one.
+ * The conversation without the gateway's context block, its time line and
+ * its notices, with each one's text ("" for none). Only a system message
+ * that starts with the heading is the block, only one that starts with
+ * `NOW_PREFIX` the time and only one that starts with `NOTICES_HEADER`
+ * the notices; the first of each is taken, any other is dropped, so the
+ * chat app can't add a second one. None of them stays system text: what
+ * changes from turn to turn would make the model's server read the whole
+ * chat again (specs/121 FR-006).
  */
 export function splitContext(messages) {
   let context = "";
   let now = "";
+  let notices = "";
   const rest = [];
   for (const m of Array.isArray(messages) ? messages : []) {
     const t = m?.role === "system" ? text(m.content) : "";
@@ -61,9 +65,13 @@ export function splitContext(messages) {
       if (!now) now = t;
       continue;
     }
+    if (t.startsWith(NOTICES_HEADER)) {
+      if (!notices) notices = t;
+      continue;
+    }
     rest.push(m);
   }
-  return { context, now, rest };
+  return { context, now, notices, rest };
 }
 
 /** Paragraphs joined, the empty ones left out. */

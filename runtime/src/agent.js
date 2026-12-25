@@ -82,13 +82,13 @@ export class Runtime extends Agent {
   /**
    * This turn's blocks, as the gateway sent them (specs/037, specs/121):
    * the context, taken out of the conversation, and the opening of the
-   * latest user turn (the time). The plan fits the context into the
+   * latest user turn (the time, then the notices). The plan fits the context into the
    * model's window and places both (`place`). The runtime calls no
    * feature itself before a turn.
    */
   blocks(messages) {
-    const { context, now, rest } = splitContext(messages);
-    return { rest, context, opening: [now].filter(Boolean).join("\n\n") };
+    const { context, now, notices, rest } = splitContext(messages);
+    return { rest, context, opening: [now, notices].filter(Boolean).join("\n\n") };
   }
 
   /** A reply of the runtime's own words, without a model call. */

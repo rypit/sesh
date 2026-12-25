@@ -97,15 +97,15 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 4
 
-- [ ] T021 [P] [US4] Write failing tests in `runtime/test/context.test.js` (SC-002; FR-006, FR-007): `splitContext` takes the first system message starting with `NOTICES_HEADER` out and drops any other; the instructions of a turn with notices equal a turn's without; the latest message reads time, notices, the person's words; a background run's request (one user message, the stored request) gets the same instructions and the same opening (FR-010)
-- [ ] T022 [P] [US4] Write a failing test in `crates/sesh-stub-llm/src/main.rs` tests: a latest message that opens with the time line and a notices block still yields the person's `[task:…]` tag, and a tag inside a notice is never read
+- [x] T021 [P] [US4] Write failing tests in `runtime/test/context.test.js` (SC-002; FR-006, FR-007): `splitContext` takes the first system message starting with `NOTICES_HEADER` out and drops any other; the instructions of a turn with notices equal a turn's without; the latest message reads time, notices, the person's words; a background run's request (one user message, the stored request) gets the same instructions and the same opening (FR-010)
+- [x] T022 [P] [US4] Write a failing test in `crates/sesh-stub-llm/src/main.rs` tests: a latest message that opens with the time line and a notices block still yields the person's `[task:…]` tag, and a tag inside a notice is never read
 
 ### Implementation for User Story 4
 
-- [ ] T023 [US4] Take the notices out in `splitContext` in `runtime/src/context.js` and add them to the opening in `runtime/src/agent.js`; T021 passes (data-model.md Latest message's opening)
-- [ ] T024 [US4] Make `tag` in `crates/sesh-stub-llm/src/main.rs` skip a notices paragraph after the time line; T022 passes
-- [ ] T030 [US4] Make the eval harness place the notices as the runtime does, in `crates/sesh-cli/src/eval/run_loop.rs`: `Handed::more` leaves the notices out of the system text and `chat_prompt` opens the person's turn with the time, the notices, the context, then the words (contracts/turn.md "The request", one-message chat), with its test `a_handed_chat_is_read_into_the_prompt_a_chats_model_gets` changed first
-- [ ] T025 [US4] Write ADR 0116 in `docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md` (Feature: specs/121-steady-turn-start; amends ADR 0109 decision 2 and specs/071's place of the context; research R4, R5, R8), and add it to `docs/decisions/README.md`
+- [x] T023 [US4] Take the notices out in `splitContext` in `runtime/src/context.js` and add them to the opening in `runtime/src/agent.js`; T021 passes (data-model.md Latest message's opening)
+- [x] T024 [US4] Make `tag` in `crates/sesh-stub-llm/src/main.rs` skip a notices paragraph after the time line; T022 passes
+- [x] T030 [US4] Make the eval harness place the notices as the runtime does, in `crates/sesh-cli/src/eval/run_loop.rs`: `Handed::more` leaves the notices out of the system text and `chat_prompt` opens the person's turn with the time, the notices, the context, then the words (contracts/turn.md "The request", one-message chat), with its test `a_handed_chat_is_read_into_the_prompt_a_chats_model_gets` changed first
+- [x] T025 [US4] Write ADR 0116 in `docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md` (Feature: specs/121-steady-turn-start; amends ADR 0109 decision 2 and specs/071's place of the context; research R4, R5, R8), and add it to `docs/decisions/README.md`
 
 **Checkpoint**: nothing that changes from turn to turn is in the system text.
 

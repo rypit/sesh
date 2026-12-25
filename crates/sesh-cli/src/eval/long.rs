@@ -258,11 +258,13 @@ fn chat_run(
 ) -> Result<(Outcome, Vec<String>)> {
     let handed = start_chat(cx.http, cx.admin_token, message)?;
     let system = handed.chat_system(cx.instructions);
-    // What the gateway says first (its notices) comes before what the
-    // chat app would send of the chat so far.
+    // What the gateway says first (a background run's words) comes
+    // before what the chat app would send of the chat so far; the notes
+    // open the chat so far and the notices the person's turn, as the
+    // runtime places them (specs/121).
+    let (placed, prompt) = handed.chat_turn(history);
     let mut before = handed.more();
-    before.extend(history.iter().cloned());
-    let prompt = handed.chat_prompt();
+    before.extend(placed);
     let o = run_loop::run_with(
         cx.chat,
         cx.mcp,
@@ -294,12 +296,15 @@ fn chat_run(
 /// Plays a background run the gateway handed the harness with the model
 /// under test, as the agent's runtime would, and lets what it asked land.
 pub(super) fn background(cx: &Ctx, task: &str, h: &run_loop::Handed, limits: &Limits) -> Outcome {
-    // As the runtime does: the time and the notes leave the system text
-    // and open the page (specs/104 FR-007).
+    // As the runtime does: the time, the notices and the notes leave the
+    // system text and open the page (specs/104 FR-007, specs/121).
     let more = h.more();
     // The task's tag opens the person's words, as it opens a chat's
     // prompt: a scripted model knows its task by it.
-    let prompt = run_loop::opened(h.now(), h.context(), &format!("[task:{task}] {}", h.asked));
+    let prompt = run_loop::opened(
+        &[h.now(), h.notices(), h.context()],
+        &format!("[task:{task}] {}", h.asked),
+    );
     // Only the tools the gateway named for the run (specs/093 FR-005).
     let named: Vec<Value> = match &h.tools {
         Some(names) => cx

@@ -517,12 +517,14 @@ fn say(text: &str) -> Value {
 /// with.
 fn tag<'a>(text: &'a str, start: &str, at_start: bool) -> Option<&'a str> {
     // The gateway's line with the time opens the turn before its notes
-    // (specs/104 FR-007): the person's words come after it.
-    let text = if text.starts_with(NOW_PREFIX) {
-        text.split_once("\n\n").map_or("", |(_, rest)| rest)
-    } else {
-        text
-    };
+    // (specs/104 FR-007), then its notices (specs/121 FR-007): the
+    // person's words come after them.
+    let mut text = text;
+    for opening in [NOW_PREFIX, NOTICES_HEADER] {
+        if text.starts_with(opening) {
+            text = text.split_once("\n\n").map_or("", |(_, rest)| rest);
+        }
+    }
     let at = if text.starts_with(CONTEXT_HEADER) {
         text.rmatch_indices(start)
             .map(|(i, _)| i)
@@ -2675,6 +2677,25 @@ mod tests {
         let r = runtime_request(json!([{"role": "user", "content": "[agent:terminal]"}]));
         let (m, _) = message(&r, true, Some("agent"));
         assert_eq!(m["tool_calls"][0]["function"]["name"], "terminal");
+    }
+
+    #[test]
+    fn the_persons_tag_is_read_after_the_time_and_the_notices() {
+        // specs/121 FR-007: the runtime opens the latest turn with the
+        // time, then the notices, then (in a one-message chat) the notes.
+        let told = format!(
+            "{}\n- Your owner declined [task:what-day] x.y; don't retry it.",
+            sesh_core::NOTICES_HEADER
+        );
+        let notes = format!("{}\n[memory]\n- [agent:whoami]", sesh_core::CONTEXT_HEADER);
+        let now = "Now: Tuesday 1 December 2026, 13:05 (UTC).";
+        for text in [
+            format!("{now}\n\n{told}\n\n[task:forecast] go"),
+            format!("{now}\n\n{told}\n\n{notes}\n\n[task:forecast] go"),
+        ] {
+            assert_eq!(tag(&text, "[task:", true), Some("forecast"), "{text}");
+            assert_eq!(tag(&text, "[agent:", false), None, "{text}");
+        }
     }
 
     #[test]
