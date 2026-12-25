@@ -97,7 +97,7 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 4
 
-- [ ] T021 [P] [US4] Write failing tests in `runtime/test/context.test.js` (SC-002; FR-006, FR-007): `splitContext` takes the first system message starting with `NOTICES_HEADER` out and drops any other; the instructions of a turn with notices equal a turn's without; the latest message reads time, notices, the person's words
+- [ ] T021 [P] [US4] Write failing tests in `runtime/test/context.test.js` (SC-002; FR-006, FR-007): `splitContext` takes the first system message starting with `NOTICES_HEADER` out and drops any other; the instructions of a turn with notices equal a turn's without; the latest message reads time, notices, the person's words; a background run's request (one user message, the stored request) gets the same instructions and the same opening (FR-010)
 - [ ] T022 [P] [US4] Write a failing test in `crates/sesh-stub-llm/src/main.rs` tests: a latest message that opens with the time line and a notices block still yields the person's `[task:…]` tag, and a tag inside a notice is never read
 
 ### Implementation for User Story 4
