@@ -239,7 +239,8 @@ message, once.
   runtime MUST cut it at a point that holds still from one turn to the
   next: the cut MUST move only when the kept history would no longer
   fit its share, and then MUST move far enough that the kept history
-  is at most half of its share (Clarifications), so it then holds
+  is at most half of its share, give or take the newest exchange and
+  the messages a cut point lands on (Clarifications), so it then holds
   until the history has grown by another half of its share.
 - **FR-004**: The cut MUST depend only on the conversation's messages
   and the share, so the same conversation is cut at the same message

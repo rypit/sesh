@@ -11,10 +11,10 @@ data-model.md and contracts/turn.md, against the constitution.
 | FR-004 | T005, T008 |
 | FR-005 | T005, T007, T010 |
 | FR-006 | T021, T023 |
-| FR-007 | T021, T023, T024 |
+| FR-007 | T021, T023, T024, T030 |
 | FR-008 | T016, T017, T018, T019, T020 |
 | FR-009 | T016, T021 |
-| FR-010 | T021 |
+| FR-010 | T021, T030 |
 | FR-011 | T012, T014 |
 | SC-001 | T006 |
 | SC-002 | T021 |
@@ -34,5 +34,6 @@ SC-004 is the owner's check on his machine (quickstart.md).
 No CRITICAL or HIGH finding; no conflict with the constitution. ADR
 0116 is named in plan.md and written in T025.
 
-Metrics: 11 functional requirements, 5 success criteria, 29 tasks,
-every requirement with at least one task.
+Metrics: 11 functional requirements, 5 success criteria, 30 tasks,
+every requirement with at least one task. T030 (the eval harness places
+the notices as the runtime does) was added during the build.
