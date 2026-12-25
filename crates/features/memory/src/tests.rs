@@ -1579,7 +1579,7 @@ async fn after_a_turn_in_which_memory_changed_the_note_has_the_counts() {
     // A refused one counts nothing; nor does ben's.
     let _ = call(&w, &a1, "remember", json!({"fact": "x".repeat(600)})).await;
     remember(&w, &w.agent("b1", 1), json!({"fact": "Ben's own"})).await;
-    w.kernel.after_turn(&ana(), RunId(1)).await;
+    w.kernel.after_turn(&ana(), RunId(1), None).await;
     let notes: Vec<Delivery> = delivered(&w, "ana", RunId(1))
         .await
         .into_iter()
@@ -1604,7 +1604,7 @@ async fn after_a_turn_in_which_memory_changed_the_note_has_the_counts() {
     );
     assert!(w.draw(&list).await.unwrap().contains("Sam"));
     // A turn that changed nothing: no note.
-    w.kernel.after_turn(&ana(), RunId(2)).await;
+    w.kernel.after_turn(&ana(), RunId(2), None).await;
     assert!(delivered(&w, "ana", RunId(2)).await.is_empty());
     let _ = store::ROOT;
 }

@@ -960,6 +960,7 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
             "messages": [{"role": "user", "content": b["message"].as_str().unwrap_or("")}]}),
         passed: reqwest::header::HeaderMap::new(),
         attached: false,
+        marks: vec![],
     };
     let turn = match hand.turns.begin(&started.row, asked).await {
         Ok(t) => t,
@@ -1457,6 +1458,7 @@ mod tests {
                 "messages": [{"role": "user", "content": "hello"}]}),
             passed: axum::http::HeaderMap::new(),
             attached: false,
+            marks: vec![],
         };
         let turn = relays.begin(&started.row, asked).await.unwrap();
         assert_eq!(&turn.request().messages(), &json!(m2));

@@ -116,6 +116,11 @@ pub struct Keeps {
     /// Its places in the person's folder (specs/119, ADR 0113): the only
     /// ones `cx.folder()` reaches for it. No two features' overlap.
     pub folder: &'static [Place],
+    /// It keeps the person's past chats (specs/122, ADR 0114): its
+    /// after-a-turn hook is told what was said ([`TurnEnded::said`]) and
+    /// it may ask which chats the chat app still holds (`cx.chats()`).
+    /// At most one feature of a registry declares it.
+    pub chats: bool,
 }
 
 /// A place in a person's folder that a feature keeps its files in
@@ -181,6 +186,7 @@ impl Keeps {
         shelf: false,
         knows: None,
         folder: &[],
+        chats: false,
     };
 }
 
@@ -1250,6 +1256,55 @@ pub struct TurnEnded {
     pub run: super::cx::RunId,
     pub kind: TurnKind,
     pub mine: Vec<(String, String)>,
+    /// What was said in a chat's turn (specs/122 contracts/said.md):
+    /// `Some` only for the feature that declares [`Keeps::chats`], and
+    /// only for a chat's turn in a stored chat that ended with a reply.
+    pub said: Option<Said>,
+}
+
+/// What was said in one stored chat, as the chat app sent it with this
+/// turn and the reply the person saw (specs/122 contracts/said.md): the
+/// person's content and the agent's, never an instruction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    /// The stored chat's id, as the relay accepted it.
+    pub chat: String,
+    /// The agent the turn was with.
+    pub agent: String,
+    /// The turn's time, in seconds.
+    pub at: i64,
+    /// The chat's messages in order, the reply last.
+    pub messages: Vec<SaidMessage>,
+}
+
+/// One message of a [`Said`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaidMessage {
+    pub who: SaidWho,
+    /// Its text parts, joined; never a tool's part.
+    pub text: String,
+    /// What was taken out of it: a card shown, a file attached.
+    pub marks: Vec<Mark>,
+}
+
+/// Who said a message of a [`Said`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaidWho {
+    /// The person.
+    Person,
+    /// The agent.
+    Agent,
+    /// The core's post of a background run, with its source's words.
+    Post { called: String },
+}
+
+/// What was taken out of a message: a card's feature, a file's name,
+/// each where it could be read; or the end of a text longer than is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Card(Option<String>),
+    File(Option<String>),
+    Cut,
 }
 
 /// `async fn(&mut Cx, TurnEnded) -> Result<Vec<Effect>, Refusal>`.

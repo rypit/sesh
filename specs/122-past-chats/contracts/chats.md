@@ -72,8 +72,7 @@ removes them. Nothing reaches Open WebUI.
 
 - Only for a feature that declares `Keeps::chats`; refused otherwise.
 - `held(ids) -> Vec<(String, Held | Gone | Unknown)>`: as the
-  transaction's owner, through the seam (`Shelf::chat_ids`,
-  `Shelf::archived_chat_ids`, paged; then `Shelf::chat_gone` for an id
-  in neither list). Any error makes every id not yet answered
-  `Unknown`.
+  transaction's owner, through the seam (`Shelf::chat_held`, one chat
+  at a time through the route the seam already reads). The first error
+  makes that id and every id after it `Unknown`.
 - Nothing about the answer is audited but counts.

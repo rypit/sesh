@@ -150,14 +150,18 @@ else was weighed. Read from main at a5d82e9 (2026-12-25).
 - **Decision**: the feature's housekeeping (hourly, per owner) asks the
   core, through a new handle `cx.chats()` (for a feature that declares
   `Keeps::chats`), which of its kept chat ids Open WebUI still holds.
-  The seam pages through the person's chat list and archived list
-  (ids only); a kept id in neither is then read on its own, and only
-  an answer of gone (`Gone`, with the key accepted) counts. Any error
-  is "unknown" and nothing is removed (FR-017). Each gone chat's
+  The seam reads each kept chat on its own through the route it already
+  reads (`GET /api/v1/chats/{id}`, which answers for an archived chat
+  too), and only an answer of gone (`Gone`, with the key accepted)
+  counts. The first error makes that chat and every one after it
+  "unknown", and nothing unknown is removed (FR-017). (Revised during
+  the build: the plan first paged Open WebUI's chat and archive lists,
+  routes no other part of sesh uses.) Each gone chat's
   directory is removed with its items and its row, in one change with
   the origin "deleted in the chat app" (a new `folders::Origin`).
-- **Weighed**: one read per kept chat each hour (1,000 requests an hour
-  for a heavy year); Open WebUI's webhooks (pinned off, ADR 0025).
+- **Weighed**: paging Open WebUI's chat and archive lists (fewer
+  requests for a large folder, but two routes sesh has never read);
+  Open WebUI's webhooks (pinned off, ADR 0025).
 
 ## R8. Hand edits and the folder check
 

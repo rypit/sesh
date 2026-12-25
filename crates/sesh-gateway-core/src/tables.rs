@@ -562,7 +562,7 @@ CREATE TABLE folder_changes (
   kind         text NOT NULL CHECK (kind IN
     ('made', 'changed', 'put_back', 'forgot', 'moved', 'removed', 'logged')),
   origin       text NOT NULL CHECK (origin IN
-    ('person', 'chat', 'run', 'operator', 'core', 'outside')),
+    ('person', 'chat', 'run', 'operator', 'core', 'outside', 'chat_app')),
   source       text CHECK (source IS NULL OR char_length(source) <= 60),
   agent        uuid,
   run          bigint,

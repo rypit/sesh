@@ -412,6 +412,19 @@ fn buttons_declared(
 /// and purposes, whatever it does.
 fn declarations(registry: &[&Feature]) -> Vec<String> {
     let mut problems = vec![];
+    // One feature keeps the person's past chats, and is told what was said
+    // in a chat's turn (specs/122 FR-009; ADR 0114): never two.
+    let keepers: Vec<&str> = registry
+        .iter()
+        .filter(|f| f.keeps.chats)
+        .map(|f| f.id)
+        .collect();
+    if keepers.len() > 1 {
+        problems.push(format!(
+            "{}: more than one feature keeps past chats (`Keeps::chats`)",
+            keepers.join(", ")
+        ));
+    }
     let mut kinds = std::collections::BTreeSet::new();
     let mut purposes = std::collections::BTreeSet::new();
     let mut components = std::collections::BTreeSet::new();
@@ -1532,7 +1545,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
             .session_started(&r, f.id, SessionRef("conformance".into()))
             .await;
     }
-    w.kernel.after_turn(&ana, run).await;
+    w.kernel.after_turn(&ana, run, None).await;
     for d in w.kernel.deliveries(&ana, RunId(run.0)).await {
         let card = d.key.split('/').next().unwrap_or_default();
         let declared = registry
@@ -2196,6 +2209,35 @@ mod tests {
             "{found}"
         );
         assert!(!found.contains("line's group"), "{found}");
+    }
+
+    #[test]
+    fn only_one_feature_keeps_past_chats() {
+        // specs/122 FR-009: one feature is told what was said in a chat.
+        static ONE: Feature = Feature {
+            id: "one",
+            about: &Words::new("Keeps chats."),
+            keeps: Keeps {
+                chats: true,
+                ..Keeps::NONE
+            },
+            test_only: true,
+            ..Feature::NONE
+        };
+        static TWO: Feature = Feature {
+            id: "two",
+            about: &Words::new("Keeps chats too."),
+            keeps: Keeps {
+                chats: true,
+                ..Keeps::NONE
+            },
+            test_only: true,
+            ..Feature::NONE
+        };
+        let both = declarations(&[&ONE, &TWO]).join("\n");
+        assert!(both.contains("one, two: more than one feature keeps past chats"), "{both}");
+        let one = declarations(&[&ONE]).join("\n");
+        assert!(!one.contains("past chats"), "{one}");
     }
 
     #[test]

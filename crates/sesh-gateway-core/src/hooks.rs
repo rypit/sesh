@@ -248,10 +248,21 @@ impl Kernel {
 
     /// After a turn of `run`, before it ends: each granted feature's hook
     /// is told its own entries of the record, and its effects go to the
-    /// run.
-    pub async fn after_turn(&self, owner: &Owner, run: super::cx::RunId) {
+    /// run. What was said in a chat's turn (`said`, from the turn) is
+    /// told only to the feature that keeps past chats, and only for a
+    /// stored chat (specs/122 contracts/said.md).
+    pub async fn after_turn(
+        &self,
+        owner: &Owner,
+        run: super::cx::RunId,
+        said: Option<Vec<crate::declare::SaidMessage>>,
+    ) {
         let Ok(Some(run)) = self.run_by_id(owner, run).await else {
             return;
+        };
+        let said = match said {
+            Some(messages) => self.said_of(&run, messages).await,
+            None => None,
         };
         let id = run.id;
         let record = self
@@ -266,6 +277,7 @@ impl Kernel {
                 continue;
             };
             let ended = TurnEnded {
+                said: said.clone().filter(|_| f.keeps.chats),
                 run: run.id,
                 kind: run.turn_kind(),
                 mine: record
@@ -278,6 +290,34 @@ impl Kernel {
                 self.hook_effects(&run, f, effects).await;
             }
         }
+    }
+
+    /// What was said in `run`'s turn, whole: its stored chat, its agent
+    /// and the turn's time, with a mark on the reply for each card the
+    /// run showed. None outside a chat or a stored chat.
+    async fn said_of(
+        &self,
+        run: &Run,
+        mut messages: Vec<crate::declare::SaidMessage>,
+    ) -> Option<crate::declare::Said> {
+        let chat = run.chat.clone().filter(|c| !c.is_empty())?;
+        if !run.is_chat() || messages.is_empty() {
+            return None;
+        }
+        let shown = self.deliveries(&run.owner, run.id).await;
+        if let Some(reply) = messages.last_mut() {
+            for d in shown {
+                if d.kind == crate::effects::DeliveryKind::Show {
+                    reply.marks.push(crate::declare::Mark::Card(Some(d.feature)));
+                }
+            }
+        }
+        Some(crate::declare::Said {
+            chat,
+            agent: run.agent.0.clone(),
+            at: self.now(),
+            messages,
+        })
     }
 
     /// The hosts the egress port reached for `run`'s agent since the last
@@ -402,7 +442,7 @@ mod tests {
             "{kinds:?}"
         );
         // After a turn: told its own entries.
-        w.kernel.after_turn(&ana, RunId(2)).await;
+        w.kernel.after_turn(&ana, RunId(2), None).await;
         let notes: Vec<String> = w
             .kernel
             .deliveries(&ana, RunId(2))
@@ -429,7 +469,7 @@ mod tests {
         w.kernel.reached(A1, "news.example");
         w.kernel.take_over_for_test("probe", A1, "g");
         w.kernel.reached(A1, "where-the-person-went.example");
-        w.kernel.after_turn(&ana, RunId(2)).await;
+        w.kernel.after_turn(&ana, RunId(2), None).await;
         let rows: Vec<_> =
             w.db.audit_rows()
                 .await
@@ -450,7 +490,7 @@ mod tests {
         );
         assert!(!r.to_string().contains("where-the-person-went"));
         // Handed out once: the next turn writes nothing.
-        w.kernel.after_turn(&ana, RunId(2)).await;
+        w.kernel.after_turn(&ana, RunId(2), None).await;
         let n =
             w.db.audit_rows()
                 .await

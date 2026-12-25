@@ -99,6 +99,12 @@ pub trait Shelf: Send + Sync {
         id: &'a str,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>>;
+    /// Whether one of `owner`'s stored chats is still in the chat app
+    /// (specs/122 FR-016, FR-017): `Ok(false)` only when the app says it
+    /// is gone, or not theirs, while it accepts the person's key; any
+    /// other answer is an error, never "gone".
+    fn chat_held<'a>(&'a self, owner: &'a str, chat: &'a str)
+    -> BoxFuture<'a, Result<bool, ShelfError>>;
 }
 
 /// No chat app: nothing can be reached.
@@ -140,6 +146,9 @@ impl Shelf for NoShelf {
         _: &'a str,
         _: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>> {
+        Box::pin(async { Err(ShelfError::Down) })
+    }
+    fn chat_held<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<bool, ShelfError>> {
         Box::pin(async { Err(ShelfError::Down) })
     }
 }

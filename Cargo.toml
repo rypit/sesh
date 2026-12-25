@@ -47,6 +47,7 @@ sesh-core = { path = "crates/sesh-core", version = "0.1.0" }
 # One line a feature's crate (specs/116, ADR 0110): its folder under
 # crates/features/ is the feature's id.
 sesh-feature-browser = { path = "crates/features/browser", version = "0.1.0" }
+sesh-feature-chats = { path = "crates/features/chats", version = "0.1.0" }
 sesh-feature-directions = { path = "crates/features/directions", version = "0.1.0" }
 sesh-feature-files = { path = "crates/features/files", version = "0.1.0" }
 sesh-feature-google-calendar = { path = "crates/features/google_calendar", version = "0.1.0" }

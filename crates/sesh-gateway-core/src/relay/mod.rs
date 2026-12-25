@@ -181,14 +181,22 @@ pub fn strip_attachments(v: &mut Value) -> usize {
 /// JSON object. What the gateway says first is the turn's to add
 /// (`runs::turn`).
 pub fn cleaned(body: &[u8]) -> Option<(Value, bool)> {
+    cleaned_marked(body).map(|(v, attached, _)| (v, attached))
+}
+
+/// [`cleaned`], with what was taken out of each remaining message (a
+/// card's feature, a file's name) read before it went, in the order of
+/// the cleaned messages (specs/122 contracts/said.md).
+pub fn cleaned_marked(body: &[u8]) -> Option<(Value, bool, Vec<Vec<crate::declare::Mark>>)> {
     let mut v: Value = serde_json::from_slice(body).ok()?;
     let obj = v.as_object_mut()?;
     for f in TOOL_FIELDS {
         obj.remove(f);
     }
-    let attached = strip_attachments(&mut v) > 0;
     strip_answers(&mut v);
-    Some((v, attached))
+    let marks = turn::said::marks(&v);
+    let attached = strip_attachments(&mut v) > 0;
+    Some((v, attached, marks))
 }
 
 /// Removes every answer the person sent to an ask's card, and the
@@ -441,7 +449,7 @@ async fn chat(
     };
     // The request as it may reach a runtime: cleaned here, before
     // anything is started.
-    let Some((clean, attached)) = cleaned(&body) else {
+    let Some((clean, attached, marks)) = cleaned_marked(&body) else {
         k.audit_relay(
             &agent,
             Some(&user.name),
@@ -489,6 +497,7 @@ async fn chat(
         body: clean,
         passed: passed_on(&headers),
         attached,
+        marks,
     };
     let begun = {
         let (r, k) = (r.clone(), k.clone());

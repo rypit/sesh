@@ -25,6 +25,7 @@ pub mod audit;
 pub mod blobs;
 pub mod cards;
 pub mod channel;
+pub mod chats;
 pub mod commands;
 pub mod confirm;
 pub mod credentials;
