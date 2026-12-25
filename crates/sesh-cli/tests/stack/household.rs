@@ -574,7 +574,12 @@ fn a_past_chat_is_kept_and_found(h: &H) {
         "POST",
         &format!("{WEBUI}/api/chat/completions"),
         Some(&h.sam),
+        // Open WebUI's turn of a stored chat names its new messages: the
+        // person's and the reply's, which it adds to the chat.
         Some(json!({"model": SAM, "stream": false, "chat_id": chat,
+            "id": "sesh-past-reply-1",
+            "user_message": {"id": "sesh-past-said-1", "role": "user", "parentId": null,
+                "content": "The cormorant colony nests on Skarv island."},
             "messages": [{"role": "user", "content": "The cormorant colony nests on Skarv island."}]})),
     );
     assert_eq!(st, 200, "a stored chat's turn: {body}");
