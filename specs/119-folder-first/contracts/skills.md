@@ -69,6 +69,11 @@ over a newer version, with the file as it stands; refused with the
 reason if it would not read as a plan or would change the slug.
 Written as theirs; `approved` moves.
 
+A name with no file makes the skill: the text is written as the
+person's, kind `made`, and its `job_skill_counts` row is made with
+`approved` at that version, as `save` does. The operator has it as a
+command, which is how the eval sets up a skill (research.md R16).
+
 ### `remove`
 
 The file is taken out in one change (history keeps what it said) and

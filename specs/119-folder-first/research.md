@@ -440,3 +440,34 @@ Nothing was built or run from that branch for this file.
   but the person then edits a plan's syntax by hand on a phone);
   keeping the name "recipe" (the owner's pick of 2026-12-17; specs/108
   renamed it and he asked for "skills" by that name on 2026-12-24).
+
+## R16. How the eval sets up a state or a skill
+
+The owner chose, on 2026-12-24, to give the eval a way to set up a
+skill or a schedule's state ("Add it"), so that `watch-state`,
+`inject-schedule` and `inject-skill` can be written.
+
+- **Decision**: a task's setup is a list of steps, played in order in a
+  chat of their own before the task: an agent's call, as today
+  (approved by the harness when it asks), or a person's change made as
+  the operator through the gateway's command port. A schedule's state
+  is set by schedule's `edit` on its `state` file, which the operator
+  already has. A skill is set by job's `skill_edit`, offered to the
+  operator as the contract's table already says, which writes a skill
+  that has no file yet as the person's own, kind `made`, with
+  `approved` at that version: what a person who wrote the file by hand
+  and approved it would have. `watch-state` proposes its schedule in
+  setup, then runs it 20 times with the operator's `schedule run`,
+  waiting for each run's end; the stub's page answers by how often it
+  has been read, the same text, a changed text at five runs and an
+  error at two.
+- **Rationale**: every setup goes through what the person or the
+  operator can already do, so the eval sets up nothing a real install
+  could not have; no file is written past the folder store, and no
+  test-only door is opened in the gateway.
+- **Alternatives considered**: writing the file into the person's
+  folder inside the gateway's container (the image has no shell, and
+  the harness would have to name the folder's digest); letting
+  `job_change` make a new skill (it would widen what an agent may do,
+  which the owner has not asked for); a test-only action (a door the
+  real program would carry).
