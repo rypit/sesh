@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sesh_gateway_core::cards::model::words::Slot;
 use sesh_gateway_core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
-use sesh_gateway_core::declare::{Described, Shows, TurnKind, Words};
+use sesh_gateway_core::declare::{Described, Shows, Words};
 use sesh_gateway_core::folders::{Edit, Files, Kind, header};
 use sesh_gateway_core::index::{Options, Put};
 use sesh_gateway_core::input::NoArgs;
@@ -749,7 +749,6 @@ pub async fn find(
     l: &Limits,
     query: &str,
     limit: usize,
-    beyond_long: bool,
 ) -> Result<Vec<Found>, Refusal> {
     let limit = limit.clamp(1, 20);
     let found = cx
@@ -772,9 +771,6 @@ pub async fn find(
         let Some((path, _)) = store::parse_ref(&h.r#ref) else {
             continue;
         };
-        if beyond_long && path == store::LONG {
-            continue;
-        }
         if !texts.contains_key(&path) {
             let t = folder.read(&path).await?.map(|t| t.text);
             texts.insert(path.clone(), t);
@@ -804,7 +800,7 @@ pub async fn find(
 pub fn recall<'a>(cx: &'a mut Cx<'_>, args: Recall) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
-        let found = find(cx, &l, &args.query, args.limit.unwrap_or(5) as usize, false).await?;
+        let found = find(cx, &l, &args.query, args.limit.unwrap_or(5) as usize).await?;
         Ok(Outcome::result(json!(
             found
                 .iter()
@@ -1347,30 +1343,6 @@ pub fn changed<'a>(cx: &'a mut Cx<'_>, paths: Vec<String>) -> BoxFuture<'a, Resu
 
 // -- Hooks ---------------------------------------------------------------------
 
-/// Too slight a message to recall anything for.
-fn trivial(text: &str) -> bool {
-    let t = text
-        .trim()
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
-    t.chars().count() < 3
-        || matches!(
-            t.as_str(),
-            "ok" | "okay"
-                | "thanks"
-                | "thank you"
-                | "yes"
-                | "yep"
-                | "nope"
-                | "hey"
-                | "hello"
-                | "bye"
-        )
-}
-
-/// The most entries search adds before a turn.
-const RECALLED: usize = 5;
-
 /// `text` up to `words` words, whole lines only.
 fn up_to_words(text: &str, words: usize) -> String {
     let mut out = String::new();
@@ -1386,15 +1358,17 @@ fn up_to_words(text: &str, words: usize) -> String {
     out
 }
 
-/// Before a turn (FR-015): the long-term file whole, the lists of pages
-/// (the most recently changed first), and the entries search finds for
-/// the person's message, each under its file. Every line of memory here
-/// is a line of a file the person can open (SC-001); the headings are
-/// the gateway's own. A background run gets no found entries. The core
-/// cuts it to the hook's bound and puts it under its untrusted header.
+/// Before a turn (FR-015): the long-term file whole and the lists of
+/// pages (the most recently changed first). Nothing is searched for the
+/// person's message (specs/121 FR-001): the notes are the same from turn
+/// to turn until a file changes, so the model's server keeps them, and
+/// the agent recalls what it needs. Every line of memory here is a line
+/// of a file the person can open (SC-001); the headings are the
+/// gateway's own. The core cuts it to the hook's bound and puts it under
+/// its untrusted header.
 pub fn before_turn<'a>(
     cx: &'a mut Cx<'_>,
-    t: sesh_gateway_core::declare::Turn,
+    _: sesh_gateway_core::declare::Turn,
 ) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
     Box::pin(async move {
         let l = limits(cx);
@@ -1426,26 +1400,6 @@ pub fn before_turn<'a>(
             if !part.is_empty() {
                 out.push_str(&format!("{head} ({}):\n", store::short(dir)));
                 out.push_str(&part);
-            }
-        }
-        if t.kind == TurnKind::Chat && !trivial(&t.message) {
-            let found = find(cx, &l, &t.message, RECALLED, true).await?;
-            let mut by: Vec<(String, Vec<String>)> = vec![];
-            for f in found {
-                match by.iter_mut().find(|(p, _)| *p == f.path) {
-                    Some((_, lines)) => lines.push(f.entry.raw),
-                    None => by.push((f.path, vec![f.entry.raw])),
-                }
-            }
-            if !by.is_empty() {
-                out.push_str("Found for this message:\n");
-                for (path, lines) in by {
-                    out.push_str(&format!("In {}:\n", store::short(&path)));
-                    for line in lines {
-                        out.push_str(&line);
-                        out.push('\n');
-                    }
-                }
             }
         }
         let out = out.trim_end().to_string();

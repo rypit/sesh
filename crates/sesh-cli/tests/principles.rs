@@ -1381,7 +1381,10 @@ fn the_notices_heading_is_one_text_everywhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let context = std::fs::read_to_string(root.join("runtime/src/context.js")).unwrap();
     assert!(
-        context.contains(&format!("NOTICES_HEADER = \"{}\"", sesh_core::NOTICES_HEADER)),
+        context.contains(&format!(
+            "NOTICES_HEADER = \"{}\"",
+            sesh_core::NOTICES_HEADER
+        )),
         "runtime/src/context.js's NOTICES_HEADER is not sesh_core::NOTICES_HEADER"
     );
     // The stub reads the person's words after the notices by it.

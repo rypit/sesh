@@ -949,7 +949,6 @@ async fn the_turns_notes_are_lines_of_the_files_within_their_bounds() {
         "Long-term (MEMORY.md):",
         "People (people/):",
         "Subjects (subjects/):",
-        "Found for this message:",
     ];
     let all: String = files(&w, "ana")
         .iter()
@@ -958,7 +957,7 @@ async fn the_turns_notes_are_lines_of_the_files_within_their_bounds() {
     let of_files: Vec<&str> = all.lines().collect();
     for line in block.lines() {
         assert!(
-            labels.contains(&line) || line.starts_with("In ") || of_files.contains(&line),
+            labels.contains(&line) || of_files.contains(&line),
             "not a line of any file: {line}\n{block}"
         );
     }
@@ -978,18 +977,27 @@ async fn the_turns_notes_are_lines_of_the_files_within_their_bounds() {
         .collect();
     assert!(people[0].starts_with("- [Mia](mia.md)"), "{people:?}");
     assert!(people[1].starts_with("- [Sam](sam.md)"), "{people:?}");
-    // Up to five found entries, each under its file; none from the
-    // long-term file, which is there whole.
-    let found = block.split("Found for this message:\n").nth(1).unwrap();
-    let entries = found.lines().filter(|l| l.starts_with("- ")).count();
-    assert!((1..=5).contains(&entries), "{found}");
-    assert!(found.contains("In daily-notes/2027-01-16.md:"), "{found}");
-    assert!(found.contains("The ferry leaves at noon"), "{found}");
-    assert!(!found.contains("Lives in Lauvik"));
-    // A slight message finds nothing; ben is given nothing of ana's.
-    let block = notes(&w, "chat-3", "thanks!").await;
+    // Nothing is searched for the message (specs/121 FR-001): the block
+    // is the same whatever the person wrote, and the agent recalls what
+    // it needs, which still finds the same lines (FR-002).
     assert!(!block.contains("Found for this message"), "{block}");
-    assert!(block.contains("Long-term (MEMORY.md):"));
+    assert!(!block.contains("The ferry leaves at noon"), "{block}");
+    let block_again = notes(&w, "chat-3", "thanks!").await;
+    assert_eq!(block_again, block, "the same notes for any message");
+    quiet(&w).await;
+    let (_, asks) = fresh(&w, A1, "chat-4").await;
+    let found = call(
+        &w,
+        &asks,
+        "recall",
+        json!({"query": "When does the ferry go?"}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        found.to_string().contains("The ferry leaves at noon"),
+        "{found}"
+    );
     quiet(&w).await;
     let (bens, _) = fresh(&w, sesh_gateway_core::testing::world::B1, "chat-b").await;
     let text = w
@@ -1000,6 +1008,17 @@ async fn the_turns_notes_are_lines_of_the_files_within_their_bounds() {
     assert!(
         !text.contains("Lauvik") && !text.contains("ferry leaves"),
         "{text}"
+    );
+}
+
+#[tokio::test]
+async fn memorys_words_say_that_the_agent_recalls_what_it_needs() {
+    // specs/121 FR-011: nothing is searched for the agent before a turn.
+    let about = crate::MEMORY.about.text();
+    assert!(about.contains("memory.recall"), "{about}");
+    assert!(
+        about.contains("Nothing is recalled for you before a turn"),
+        "{about}"
     );
 }
 

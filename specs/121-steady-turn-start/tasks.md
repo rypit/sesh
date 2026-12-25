@@ -59,14 +59,14 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 2
 
-- [ ] T011 [P] [US2] Change the tests in `crates/features/memory/src/tests.rs` that expect "Found for this message" so they fail until it is gone: a chat turn whose message matches memory lines gets the long-term file and the lists and none of the lines; `memory.recall` with the same words still finds them; a background run's text is as before
-- [ ] T012 [P] [US2] Write a failing test in `crates/features/memory/src/tests.rs` (FR-011): memory's feature words say that nothing is recalled before a turn and that the agent uses `memory.recall` when a message may touch on what it knows of the person
+- [x] T011 [P] [US2] Change the tests in `crates/features/memory/src/tests.rs` that expect "Found for this message" so they fail until it is gone: a chat turn whose message matches memory lines gets the long-term file and the lists and none of the lines; `memory.recall` with the same words still finds them; a background run's text is as before
+- [x] T012 [P] [US2] Write a failing test in `crates/features/memory/src/tests.rs` (FR-011): memory's feature words say that nothing is recalled before a turn and that the agent uses `memory.recall` when a message may touch on what it knows of the person
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] Remove the found lines from `before_turn` in `crates/features/memory/src/actions.rs`, with what only they used (the `trivial` check and `RECALLED` if nothing else needs them), and update its doc comment (data-model.md Context)
-- [ ] T014 [US2] Add to memory's `about` in `crates/features/memory/src/lib.rs` one sentence by `specs/047-shorter-tool-list/contracts/tool-words.md`: nothing is recalled for the agent before a turn; it recalls when a message may touch on what it knows of the person
-- [ ] T015 [US2] Update `specs/119-folder-first/contracts/memory.md`'s "Before a turn" only where tests or docs read it as current, else leave it as history; update the stub's scripted turns in `crates/sesh-stub-llm/src/` that read found lines from the context, if any (`rg "Found for this message"`)
+- [x] T013 [US2] Remove the found lines from `before_turn` in `crates/features/memory/src/actions.rs`, with what only they used (the `trivial` check and `RECALLED` if nothing else needs them), and update its doc comment (data-model.md Context)
+- [x] T014 [US2] Add to memory's `about` in `crates/features/memory/src/lib.rs` one sentence by `specs/047-shorter-tool-list/contracts/tool-words.md`: nothing is recalled for the agent before a turn; it recalls when a message may touch on what it knows of the person
+- [x] T015 [US2] Update `specs/119-folder-first/contracts/memory.md`'s "Before a turn" only where tests or docs read it as current, else leave it as history; update the stub's scripted turns in `crates/sesh-stub-llm/src/` that read found lines from the context, if any (`rg "Found for this message"`)
 
 **Checkpoint**: the context changes only when memory or the chat's files do.
 
