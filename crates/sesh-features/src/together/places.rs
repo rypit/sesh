@@ -55,3 +55,35 @@ fn every_places_edit_names_an_action_of_its_feature() {
         }
     }
 }
+
+/// No agent's tool writes a past chat (specs/122 FR-011): `chats/` is one
+/// feature's place, no other's place holds it, it has no edit, and that
+/// feature offers no change at all. A feature writes only its own
+/// places (`cx.folder()`), so only the turn's after-a-turn hook writes
+/// there.
+#[test]
+fn no_agent_tool_writes_a_past_chat() {
+    use sesh_gateway_core::declare::Does;
+    let holders: Vec<_> = places()
+        .into_iter()
+        .filter(|(_, p)| "chats/".starts_with(p.at) || p.at.starts_with("chats/"))
+        .collect();
+    assert_eq!(
+        holders.len(),
+        1,
+        "{:?}",
+        holders.iter().map(|h| h.0).collect::<Vec<_>>()
+    );
+    let (id, place) = holders[0];
+    assert_eq!(place.at, "chats/");
+    assert!(place.edit.is_none(), "{id}'s chats/ is edited");
+    let keeper = crate::REGISTRY.iter().find(|f| f.id == id).unwrap();
+    assert!(keeper.keeps.chats, "{id} keeps chats/ but not the chats");
+    for a in keeper.offers.actions {
+        assert!(
+            !matches!(a.does, Does::Change(_)),
+            "{id} offers a change: {}",
+            a.id
+        );
+    }
+}

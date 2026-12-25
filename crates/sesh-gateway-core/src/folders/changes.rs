@@ -23,7 +23,8 @@ pub(crate) struct Planned {
 /// argument (FR-004).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
-    /// `person`, `chat`, `run`, `operator`, `core` or `outside`.
+    /// `person`, `chat`, `run`, `operator`, `core`, `outside` or
+    /// `chat_app`.
     pub word: &'static str,
     /// The words the run's source declares, when it is a run's.
     pub source: Option<String>,
@@ -35,6 +36,15 @@ impl Origin {
     /// A file changed outside sesh, taken in by the check.
     pub(crate) const OUTSIDE: Origin = Origin {
         word: "outside",
+        source: None,
+        agent: None,
+        run: None,
+    };
+
+    /// A chat the person deleted in the chat app, removed by the feature
+    /// that keeps past chats (specs/122 FR-016).
+    pub(crate) const CHAT_APP: Origin = Origin {
+        word: "chat_app",
         source: None,
         agent: None,
         run: None,
@@ -58,6 +68,7 @@ pub fn words(origin: &str, source: Option<&str>) -> String {
             .unwrap_or_else(|| "a background run".into()),
         "operator" => "operator".into(),
         "outside" => "outside sesh".into(),
+        "chat_app" => "the chat app".into(),
         _ => "sesh".into(),
     }
 }
@@ -290,9 +301,11 @@ mod tests {
             ("operator", None, "operator"),
             ("core", None, "sesh"),
             ("outside", None, "outside sesh"),
+            ("chat_app", None, "the chat app"),
         ] {
             assert_eq!(words(origin, source), want);
         }
         assert_eq!(Origin::OUTSIDE.words(), "outside sesh");
+        assert_eq!(Origin::CHAT_APP.words(), "the chat app");
     }
 }

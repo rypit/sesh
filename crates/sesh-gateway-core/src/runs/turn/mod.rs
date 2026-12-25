@@ -22,6 +22,7 @@
 
 mod linked;
 pub mod request;
+pub mod said;
 
 pub use request::{Chat, RunRequest};
 
@@ -57,6 +58,9 @@ pub enum Asked {
         body: Value,
         passed: reqwest::header::HeaderMap,
         attached: bool,
+        /// What was taken out of each message (a card's feature, a file's
+        /// name), in the order of `body`'s messages (`said::marks`).
+        marks: Vec<Vec<crate::declare::Mark>>,
     },
     /// A background run's: its fixed words, the stored request, what
     /// was done so far, and the tools named for it, if any.
@@ -148,8 +152,15 @@ impl Turns {
             tools: None,
             chat: None,
         };
+        let mut marks = vec![];
         let chat = match asked {
-            Asked::Chat { body, passed, .. } => {
+            Asked::Chat {
+                body,
+                passed,
+                marks: m,
+                ..
+            } => {
+                marks = m;
                 request.chat = Some(Chat { body, passed });
                 true
             }
@@ -186,6 +197,8 @@ impl Turns {
             over: false,
             closed: false,
             ended: false,
+            marks,
+            reply: String::new(),
         })
     }
 }
@@ -219,6 +232,11 @@ pub struct Turn {
     over: bool,
     closed: bool,
     ended: bool,
+    /// What was taken out of each of a chat's messages (`said::marks`).
+    marks: Vec<Vec<crate::declare::Mark>>,
+    /// The reply as the person saw it, after the link check: what was
+    /// said in a chat's turn ends with it (`said::messages`).
+    reply: String,
 }
 
 impl Turn {
@@ -279,6 +297,7 @@ impl Turn {
         self.over = true;
         self.heard = None;
         if let Some(held) = self.linked.flush().await {
+            self.heard_said(&held);
             self.ready.push_back(Piece::Said(held));
         }
         self.turning = true;
@@ -316,6 +335,7 @@ impl Turn {
             match heard.next().await {
                 Some(Ok(Event::Chunk(v))) => {
                     let v = self.linked.chunk(v).await;
+                    self.heard_said(&v);
                     self.ready.push_back(Piece::Said(v));
                 }
                 Some(Ok(Event::Comment(c))) => self.ready.push_back(Piece::Quiet(c)),
@@ -372,7 +392,29 @@ impl Turn {
         let whole = json!({"choices": [{"index": 0, "delta": {"content": said},
             "finish_reason": "stop"}]});
         let checked = self.linked.chunk(whole).await;
-        Ok(reply::answer(&checked).unwrap_or("").to_string())
+        let answer = reply::answer(&checked).unwrap_or("").to_string();
+        self.reply = answer.clone();
+        Ok(answer)
+    }
+
+    /// Keeps a checked piece's text of a chat's reply, within what is
+    /// kept of a message.
+    fn heard_said(&mut self, piece: &Value) {
+        if !self.chat || self.reply.len() > said::TEXT_MAX {
+            return;
+        }
+        self.reply.push_str(reply::answer(piece).unwrap_or(""));
+    }
+
+    /// What was said in a chat's turn that ended with a reply: the chat's
+    /// messages and the reply, as the person saw them; none for a
+    /// background run or a turn that failed or said nothing.
+    fn said(&self) -> Option<Vec<crate::declare::SaidMessage>> {
+        if !self.chat || self.failed || self.reply.trim().is_empty() {
+            return None;
+        }
+        let body = &self.request.chat.as_ref()?.body;
+        Some(said::messages(body, &self.marks, &self.reply))
     }
 
     /// Closes the turn, once: the runtime is read no further (its
@@ -386,8 +428,9 @@ impl Turn {
         self.over = true;
         self.heard = None;
         let (owner, run) = (self.request.owner.clone(), self.request.run);
+        let said = self.said();
         // After the turn, before its run ends: the features' hooks.
-        self.kernel.after_turn(&owner, run).await;
+        self.kernel.after_turn(&owner, run, said).await;
         let mut rows: Vec<Entry> = std::mem::take(&mut self.dropped)
             .into_iter()
             .map(|(kind, n)| self.row(DROPPED, json!({"kind": kind, "count": n})))

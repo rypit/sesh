@@ -144,7 +144,7 @@ of features (`crates/sesh-features/`) and serves the ports.
 - **Features** (`crates/features/<id>/`), each one crate built from
   the core's alone, with one declaration, listed once in
   `sesh_features::REGISTRY`: `memory`,
-  `library`, `web`, `wiki`, `weather`, `places`, `directions`, `news`,
+  `library`, `past_chats`, `web`, `wiki`, `weather`, `places`, `directions`, `news`,
   `files`, `browser`, `schedule` and `job` (and, on a test stack only,
   `testgate` and `testcred`). A feature declares its actions (each a
   read or a change, with its ask and standing rules), its tables, the
@@ -641,7 +641,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 ## Memory, knowledge and skills
 
 Each store has one job:
-- A person's folder on the gateway's volume is the single source of truth for what their agents remember: memory, schedules and skills as plain files (specs/119, ADR 0113). Only `core/folders/` builds a path in it or runs git; a feature reaches its own places through `cx.folder()`, and every change is one commit with its record in the database.
+- A person's folder on the gateway's volume is the single source of truth for what their agents remember: memory, schedules, skills and past chats as plain files (specs/119, ADR 0113; specs/122, ADR 0114). Only `core/folders/` builds a path in it or runs git; a feature reaches its own places through `cx.folder()`, and every change is one commit with its record in the database.
 - The gateway's volume holds each file's bytes, a folder for each owner; its entry is in the gateway's database (ADR 0102).
 - Kiwix holds reference knowledge.
 - The agent runtime keeps nothing: it is stateless per chat (ADR 0027).
@@ -666,7 +666,8 @@ Each store has one job:
   long-term file, which reaches the model on every turn; a page a person
   (`people/`) and a subject (`subjects/`), each directory with a list
   the gateway writes from the pages' headers (`INDEX.md`); and a note a
-  day (`daily-notes/`). An entry is one line, stamped with where it came
+  day, in its year's and month's folders
+  (`daily-notes/<yyyy>/<mm>/<yyyy-mm-dd>.md`, specs/122). An entry is one line, stamped with where it came
   from.
 - One save call, `memory.remember`: an entry goes to today's note, to a
   page, or (in a chat, on the person's yes to the lines before and after)
@@ -694,6 +695,27 @@ Each store has one job:
 - `sesh memory <action> <owner>` shows and removes an owner's
   facts, sets the profile mark, and prints a link to that person's page;
   facts reach the model inside a block marked as untrusted.
+
+**Past chats** (specs/122, ADR 0114)
+
+- The turn builds what was said in a stored chat (the person's and the
+  agent's words, each card's kind and each file's name, never a tool's
+  result or a file's words) and gives it, after the turn, only to the
+  one feature that declares `Keeps::chats`: `past_chats`. It keeps each
+  chat as plain files in the person's folder,
+  `chats/<yyyy>/<mm>/<yyyy-mm-dd>-<chat id>/001.md` and on, twenty
+  messages a part, rewriting only the parts that changed. A temporary
+  chat is never kept.
+- Each message is an index item of kind `chat` (or `chat-post`, for a
+  run's result the core posted, known by its text's digest in the core's
+  `posted` table, never the text), so `library.search` finds it, and
+  `past_chats.read` reads the messages around a hit. Memory's recall and
+  the notes before a turn never hold one.
+- Every hour the feature asks the core which of the person's kept chats
+  Open WebUI still holds (`cx.chats()`, one read a chat with the person's
+  own key); a chat Open WebUI says is gone leaves the folder, its items
+  and its row in one change from "the chat app". A doubt removes
+  nothing. No agent tool writes or removes a kept chat.
 
 **The index and search** (ADR 0034)
 
@@ -1033,6 +1055,7 @@ Everything else is configuration.
 | --- | --- | --- |
 | `memory` (ADR 0015) | `recall`, `profile`, `remember`, `forget`, `show` | never (the owner's own memory) |
 | `library` (ADR 0034) | `search` | never (a read of the owner's own things) |
+| `past_chats` (ADR 0114) | `read` | never (a read of the owner's own past chats) |
 | `files` (ADR 0036, ADR 0102) | `list`, `read`, `write`, `make`, `give`, `keep`, `ref`, `remove` | never (the owner's own files and chat) |
 | `web`, `wiki` | web search (SearXNG); Wikipedia search and articles (Kiwix) | never |
 | `weather`, `places` | forecasts (Open-Meteo); places and addresses (Nominatim, through the core's shared map lookup) | never |

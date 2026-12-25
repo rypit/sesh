@@ -681,6 +681,14 @@ impl Kernel {
                 &[&before],
             )
             .await?;
+        // What the core posted is known by its digest for a year
+        // (specs/122 FR-024).
+        tx.rows()
+            .execute(
+                "DELETE FROM posted WHERE at < $1",
+                &[&(self.now() - 365 * 86_400)],
+            )
+            .await?;
         // So are the records of what was made outside (specs/105 FR-008).
         super::operations::prune(&tx.rows(), before).await?;
         tx.commit().await?;

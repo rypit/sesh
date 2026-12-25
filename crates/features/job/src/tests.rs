@@ -1255,7 +1255,7 @@ async fn a_run_that_used_up_its_calls_gets_the_continue_card() {
     item(&j.w, "one").await;
     // A run that ends within its calls gets no card.
     in_chat(&j, 2, "probe_list", json!({})).await;
-    j.w.kernel.after_turn(&ana, RunId(2)).await;
+    j.w.kernel.after_turn(&ana, RunId(2), None).await;
     assert!(rests(&j.w).await.is_empty());
     // One that used them up and handed a plan over gets none either.
     in_chat(&j, 3, "probe_list", json!({})).await;
@@ -1264,7 +1264,7 @@ async fn a_run_that_used_up_its_calls_gets_the_continue_card() {
     }
     let (_, out) = in_chat(&j, 3, "job_start", finds_for("Plan the other hike.")).await;
     assert!(out.contains("\"asked\":true"), "{out}");
-    j.w.kernel.after_turn(&ana, RunId(3)).await;
+    j.w.kernel.after_turn(&ana, RunId(3), None).await;
     assert!(rests(&j.w).await.is_empty());
     // One that used them up with nothing handed over gets the card.
     in_chat(&j, 1, "probe_list", json!({})).await;
@@ -1273,7 +1273,7 @@ async fn a_run_that_used_up_its_calls_gets_the_continue_card() {
     }
     let (err, out) = in_chat(&j, 1, "probe_list", json!({})).await;
     assert!(err && out.contains("calls"), "{out}");
-    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    j.w.kernel.after_turn(&ana, RunId(1), None).await;
     let all = rests(&j.w).await;
     assert_eq!(all.len(), 1, "{all:?}");
     let (id, state, run, results) = all[0].clone();
@@ -1308,7 +1308,7 @@ async fn a_run_that_used_up_its_calls_gets_the_continue_card() {
     );
     assert!(html.contains("Continue"), "{html}");
     // The turn's end told twice offers it once.
-    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    j.w.kernel.after_turn(&ana, RunId(1), None).await;
     assert_eq!(rests(&j.w).await.len(), 1);
     // Ben can't continue ana's.
     let bens =
@@ -1332,7 +1332,7 @@ async fn continue_starts_one_run_with_the_record_and_its_reply_is_the_result() {
     for t in ["a", "b"] {
         in_chat(&j, 1, "probe_add", json!({"text": t})).await;
     }
-    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    j.w.kernel.after_turn(&ana, RunId(1), None).await;
     let id = rests(&j.w).await[0].0.clone();
     end_chats(&j.w).await;
     // Nothing runs until the person presses Continue.
@@ -1390,7 +1390,7 @@ async fn a_plan_handed_over_after_continue_asks_and_is_a_job_with_what_was_found
     for t in ["a", "b"] {
         in_chat(&j, 1, "probe_add", json!({"text": t})).await;
     }
-    j.w.kernel.after_turn(&ana, RunId(1)).await;
+    j.w.kernel.after_turn(&ana, RunId(1), None).await;
     let id = rests(&j.w).await[0].0.clone();
     end_chats(&j.w).await;
     j.w.press(&rest_card(&j.w, &id).await, "continue", json!({"id": id}))

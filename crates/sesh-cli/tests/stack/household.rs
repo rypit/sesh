@@ -49,7 +49,7 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,browser,memory,library,files,schedule,job,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
+        "web,weather,news,browser,memory,library,past_chats,files,schedule,job,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
     stack.agent(
@@ -87,6 +87,7 @@ pub(crate) fn household_stack() {
     webui_pins_and_policies(&h);
     the_stylesheet(&h);
     a_chat_end_to_end(&h);
+    a_past_chat_is_kept_and_found(&h);
     the_executor(&h);
     the_runtime(&h);
     the_router(&h);
@@ -549,6 +550,54 @@ fn a_chat_end_to_end(h: &H) {
         s.audit_count(&format!("agent = '{BEN}' AND feature IN ('web', 'memory')")),
         rows + 2,
         "L-OTH-010: one audit row a call"
+    );
+}
+
+/// specs/122 SC-001, T044: a stored chat through Open WebUI is kept in
+/// the person's folder, and from a new chat their agent finds what they
+/// said by search.
+fn a_past_chat_is_kept_and_found(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/122 SC-001",
+        "sam's stored chat through Open WebUI is kept, and sam's agent finds it from another chat",
+    );
+    let (st, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/v1/chats/new"),
+        Some(&h.sam),
+        Some(json!({"chat": {"title": "birds", "messages": []}})),
+    );
+    assert_eq!(st, 200, "{body}");
+    let chat = body["id"].as_str().unwrap().to_string();
+    let (st, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/chat/completions"),
+        Some(&h.sam),
+        // Open WebUI's turn of a stored chat names its new messages: the
+        // person's and the reply's, which it adds to the chat.
+        Some(json!({"model": SAM, "stream": false, "chat_id": chat,
+            "id": "sesh-past-reply-1",
+            "user_message": {"id": "sesh-past-said-1", "role": "user", "parentId": null,
+                "content": "The cormorant colony nests on Skarv island."},
+            "messages": [{"role": "user", "content": "The cormorant colony nests on Skarv island."}]})),
+    );
+    assert_eq!(st, 200, "a stored chat's turn: {body}");
+    let mut found = String::new();
+    for _ in 0..30 {
+        found = s.call(
+            SAM,
+            "library_search",
+            json!({"query": "cormorant colony Skarv"}),
+        );
+        if found.contains("\"chat\"") {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(
+        found.contains("\"chat\"") && found.contains(&chat),
+        "SC-001: the past chat is found by search: {found}"
     );
 }
 
@@ -1514,7 +1563,8 @@ fn one_persons_files_are_out_of_anothers_reach(h: &H) {
         "memory_remember",
         json!({"fact": format!("The bike locker code is {mark}.")}),
     );
-    // The note's name, as the answer gives it: `daily-notes/<day>.md`.
+    // The note's name, as the answer gives it:
+    // `daily-notes/<yyyy>/<mm>/<day>.md` (specs/122).
     let at = out
         .find("daily-notes/")
         .unwrap_or_else(|| panic!("SC-008: where it went: {out}"));

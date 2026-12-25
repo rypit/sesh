@@ -1883,6 +1883,7 @@ const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
         "\"files\"",
         &[
             "core/relay/mod.rs",
+            "core/runs/turn/said.rs",
             "core/seams/webui.rs",
             "core/seams/webui/fake.rs",
         ],

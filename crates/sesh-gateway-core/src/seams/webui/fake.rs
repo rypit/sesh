@@ -36,6 +36,8 @@ pub struct State_ {
     pub file_calls: Vec<(String, String)>,
     /// Answer every file request with this status.
     pub files_down: Option<u16>,
+    /// Answer every request for one chat with this status.
+    pub chats_down: Option<u16>,
 }
 
 /// One file in the fake: whose it is, and what its routes serve.
@@ -369,6 +371,11 @@ pub async fn serve(st: St) -> String {
             "/api/v1/chats/{id}",
             get(|State(st): State<St>, h: HeaderMap, Path(id): Path<String>| async move {
                 let s = st.lock().unwrap();
+                if let Some(code) = s.chats_down {
+                    return StatusCode::from_u16(code)
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                        .into_response();
+                }
                 let Some(user) = who(&s, &h) else { return no() };
                 match s.chats.get(&id) {
                     Some(c) if c.user == user => Json(json!({"id": id, "chat": {"history": {

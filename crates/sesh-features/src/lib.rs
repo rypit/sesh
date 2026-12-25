@@ -23,6 +23,7 @@ use sesh_gateway_core::declare::Feature;
 pub static REGISTRY: &[&Feature] = &[
     &sesh_feature_memory::MEMORY,
     &sesh_feature_library::LIBRARY,
+    &sesh_feature_past_chats::PAST_CHATS,
     &sesh_feature_web::WEB,
     &sesh_feature_wiki::WIKI,
     &sesh_feature_weather::WEATHER,
