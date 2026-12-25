@@ -38,7 +38,7 @@
 - [ ] CHK015 Is it stated that a dream writes nothing in the folder, consistent with "Only the note and its state"? [Consistency, Spec §FR-024]
 - [ ] CHK016 Is the card's timing stated so it never wakes the person at night, with or without quiet hours? [Clarity, Spec §FR-026, Edge Cases]
 - [ ] CHK017 Are the caps, expiry and repeat rules given with numbers? [Measurability, Spec §FR-025, FR-028, FR-029]
-- [ ] CHK018 Is which agent dreams, and how a second is prevented, stated? [Clarity, Spec §FR-020]
+- [ ] CHK018 Is which agent dreams stated (the one the person uses), with what happens when a person has none or two? [Clarity, Spec §FR-020, Edge Cases]
 - [ ] CHK019 Are the agent's reasons required to be shown as its words, never sesh's? [Clarity, Spec §FR-026]
 - [ ] CHK020 Is a planted instruction's path through a dream covered, with an eval task? [Coverage, Spec §FR-051, SC-006]
 

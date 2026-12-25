@@ -1,12 +1,13 @@
 # Contract: dreaming
 
-## The feature
+## Where it lives
 
-`dream`, granted to at most one agent per person (`sesh agent add|set`
-refuses a second). Declares `Runs { source, called: "Your nightly
-suggestions", turn, sittings: Some(Sittings { lists: true, list_all:
-true, .. }), latest_only: true }`, its settings, a toggle on the memory
-card, and `dream_seen` and `dream_declined`.
+Part of memory: the memory feature declares `Runs { source, called:
+"Your nightly suggestions", turn, sittings: Some(Sittings { lists: true,
+list_all: true, .. }), latest_only: true }`, its settings, a toggle on
+the memory card, and `dream_seen` and `dream_declined`. The dream runs
+on the agent that ran the person's latest chat, if it keeps memory; no
+separate grant.
 
 ## Due
 

@@ -17,7 +17,7 @@ without changing how anything is stored:
    nightly sweep that edits files as sesh.
 2. **Decay**: a weight per result in the index's one search, by a
    half-life per label, after relevance and before the cut.
-3. **Dreaming**: a new feature, `dream`, whose runs (ADR 0108) list
+3. **Dreaming**: runs that the memory feature starts (ADR 0108), which list
    every change they may make and put the list to the person as one
    card in the morning.
 
@@ -27,7 +27,7 @@ without changing how anything is stored:
 runtime unchanged.
 **Primary Dependencies**: none new (`jiff` for dates, as today).
 **Storage**: specs/119's folder for entries (an until day in the stamp);
-the index's items carry a date; the `dream` feature's one table for
+the index's items carry a date; memory's own table for
 declined digests and what it last saw; the core's lists for a dream's
 rows.
 **Testing**: `cargo test` (core, features, conformance walk, CLI); new
@@ -50,13 +50,13 @@ night each.
 
 - **I. Control plane trusted**: the until day is written into the stamp
   by the gateway; half-lives and the floor are the operator's; what a
-  dream may call is the core's and the `dream` feature's. PASS.
+  dream may call is the core's and memory's. PASS.
 - **II. One way out**: a dream is a run through the gate, offered only
   named reads and three listable actions; its one outside read is the
   calendar, if granted. PASS.
 - **III. Agents never see secrets**: no change. PASS.
 - **IV. Per-user isolation**: lapses, decay and dreams run in a
-  transaction bound to one owner; one dreaming agent per person, an
+  transaction bound to one owner; the dream runs on the agent the person uses, an
   agent of theirs; negative tests in the conformance walk (T024, T048).
   PASS.
 - **V. Side effects need approval**: a dream makes nothing; each ticked
@@ -112,11 +112,14 @@ night each.
   section and a log line by their time, a schedule's other file and
   memory's other files by their last change, a kept file by when it was
   kept.
-- **D5 A `dream` feature.** `crates/features/dream`: declares `Runs`
-  (ADR 0108) with a source, `called` ("Your nightly suggestions"), its
-  settings, its card toggle and one owner-scoped table (`dream_seen`:
-  counts and newest change times; `dream_declined`: digest, until). The
-  CLI refuses a second agent of one person granted `dream`.
+- **D5 Dreams are memory's runs.** The memory feature declares `Runs`
+  (ADR 0108) with a dream source (`crates/features/memory/src/dream.rs`),
+  `called` ("Your nightly suggestions"), its settings, a toggle on the
+  memory card and owner-scoped tables (`dream_seen`: newest change
+  times; `dream_declined`: digest, until). Its `due` names the agent
+  that ran the owner's latest chat, from the core's run record
+  (`cx.runs()`), if that agent still keeps memory (owner, 2026-12-25:
+  "The agent that dreams should be the same agent the person uses").
 - **D6 Due is cheap.** The source's `due` compares the folder's newest
   commit time and the jobs' newest change with `dream_seen`, and looks
   for until days or calendar events (if granted) within
@@ -173,8 +176,10 @@ All eight as below (owner, 2026-12-25: "Keep the defaults"), with
    day's note or from a background run.
 2. **Half-lives**: memory 180 days, run 60, schedule log 30, other file
    180, file 365; brief, state and skill don't decay; floor 0.3.
-3. **Which agent dreams**: the one granted `dream`, at most one per
-   person, not the agent that last chatted with them.
+3. **Which agent dreams**: the agent the person uses, the one that ran
+   their latest chat and keeps their memory; dreaming is part of memory,
+   with no separate grant (owner, 2026-12-25, overturning the first
+   default).
 4. **What a dream reads**: the folder, jobs and the calendar; not mail,
    web or browser.
 5. **What a dream suggests**: page entries, jobs and schedules; never
@@ -206,10 +211,9 @@ crates/sesh-gateway-core/src/runs/source.rs  # Sittings::list_all, Tools::Only
 crates/sesh-gateway-core/src/kernel/lists.rs # every change listed in such a run
 crates/sesh-gateway-core/src/lists.rs, cards/list.rs  # unticked rows, held ask
 crates/sesh-gateway-core/src/notify.rs   # a held ask
-crates/features/dream/             # new: the source, settings, card, digests
+crates/features/memory/src/dream.rs  # new: the dream source, settings, digests
 crates/features/schedule/, job/, files/  # date their items; Listing on schedule.propose, job.start
 crates/sesh-core/src/lib.rs        # [gateway.search] half_life, decay_floor
-crates/sesh-cli/src/agent.rs       # one dreaming agent per person
 crates/sesh-cli/src/eval/          # new cases, search_ms, the dream's measures
 crates/sesh-stub-llm/src/fakes/dream.rs  # the stub's dream
 docs/decisions/0115-*.md, docs/architecture/*  # ADR, architecture and diagram

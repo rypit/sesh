@@ -81,6 +81,17 @@ model, contracts, tasks and this analysis were brought in line:
   T013), so either order of merging works.
 - No new conflict found.
 
+## Re-run after the owner's change of 2026-12-25 (which agent dreams)
+
+"The agent that dreams should be the same agent the person uses": the
+dream now runs on the agent of the person's latest chat, and dreaming
+moves into the memory feature (no `dream` feature, no grant, no
+one-agent check). Spec FR-020 and edge cases, plan D5 and choice 3,
+research R6, the data model, the dream contract and tasks T040, T042,
+T048, T050 and T071 follow. The CLI change of T040 is gone. Memory now
+declares runs, so it reads `cx.runs()` (allowed for a feature that
+declares runs). No new conflict found.
+
 ## Findings, left for the owner
 
 - The eight choices in plan.md: settled, the owner kept every default
@@ -94,6 +105,8 @@ model, contracts, tasks and this analysis were brought in line:
 - **Decay moves recall** (medium, measurement): decay changes the order
   of memory hits before a turn, so main's recall cases may move; that is
   why pull request 2 is set beside main of its day.
+- **Memory gains runs** (low, boundary): memory, which reaches nothing
+  outside sesh, now also starts background runs; ADR 0115 records it.
 - **What a dream can know** (medium, product): sesh keeps no
   conversations, so a dream sees only what the agent saved and what the
   gateway wrote in the day's notes. The owner's note of 2026-12-24 ("sesh

@@ -11,7 +11,7 @@ Prerequisites: main with this spec built; `make test-db`; a stub stack
    asking "when did Mom last stay?" finds it as past.
 2. **Decay**: `cargo test -p sesh-gateway-core index` runs
    `a_newer_hit_ranks_first_on_a_tie` and `an_old_hit_alone_is_found`.
-3. **Dreaming**: grant `dream` to one agent of a test person; `sesh eval
+3. **Dreaming**: chat once as a test person whose agent keeps memory; `sesh eval
    --only bench-dream` seeds a week, runs one dream and prints the
    card's rows, all unticked, and the dream's measures.
 4. **Against main**: `sesh eval --only bench --times 3` on main and on

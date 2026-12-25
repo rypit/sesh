@@ -55,8 +55,8 @@ over the folder) merged.
 
 ## R4. Dreaming's shape on main
 
-- **Decision**: a feature, `dream`, declaring `Runs` (ADR 0108): its run
-  is a background run of the agent granted it. `Sittings` gains
+- **Decision**: runs the memory feature declares (`Runs`, ADR 0108): a
+  dream is a background run of the agent the person uses. `Sittings` gains
   `list_all`, so every change the source allows is listed; `Tools::Only`
   offers exactly the named tools.
 - **Why**: ADR 0108 makes a run's kind the feature that started it, so a
@@ -79,11 +79,16 @@ over the folder) merged.
   useful and the largest surface for a planted instruction: left out
   (choice 5).
 
-## R6. One dreaming agent
+## R6. Which agent dreams
 
-- **Decision**: `dream` granted to at most one agent per person.
-- **Alternative**: the agent that last chatted; rejected as changing
-  without anyone's word.
+- **Decision** (owner, 2026-12-25: "The agent that dreams should be the
+  same agent the person uses"): the agent that ran the person's latest
+  chat, if it keeps their memory. Dreaming is part of memory, so there
+  is no separate grant and nothing to refuse.
+- **Why**: the person knows that agent; its suggestions come in the same
+  voice and with the same tools as the chats they have.
+- **Not chosen**: a separate `dream` grant to one agent (the first
+  default).
 
 ## R7. When a dream is due, and when its card rings
 

@@ -29,8 +29,8 @@ In, built on main as specs/119 and specs/120 left it:
    included, weighs each result by its age, each label at its own pace,
    never below a floor, so a newer entry beats an older one on the same
    subject and an old one that alone matches is still found.
-3. **Dreaming.** Once a night, the one agent of a person granted
-   dreaming reads their folder and the coming weeks and suggests up to
+3. **Dreaming.** Once a night, the agent the person uses reads their
+   folder and the coming weeks and suggests up to
    a few facts and tasks. It changes nothing: every suggestion waits on
    one card for the person to tick.
 
@@ -92,8 +92,11 @@ draft and fitted to main. The owner accepted all of them as they stand
   label: memory 180 days, run 60, schedule log 30, other file 180,
   file 365; a schedule's brief and state and a skill do not decay (each
   is the one current version). Floor 0.3.
-- Q: Which agent dreams? → A: dreaming is a feature the operator
-  grants, at most one agent per person; that agent dreams for them.
+- Q: Which agent dreams? → A: the agent the person uses: the one that
+  ran their latest chat (owner, 2026-12-25: "The agent that dreams
+  should be the same agent the person uses"). Dreaming is part of
+  memory, so any agent of theirs that keeps their memory can dream; no
+  separate grant and no second agent.
 - Q: What may a dream read? → A: the person's folder (memory,
   the last 14 days' notes, schedules with their logs, skills), their
   jobs, and, if the agent is granted it, the calendar's next 14 days.
@@ -204,7 +207,7 @@ of any age ranks by relevance alone.
 
 ### User Story 3 - Dreaming suggests, the person decides (Priority: P2)
 
-Overnight, sesh asks the person's dreaming agent to look back over
+Overnight, sesh asks the agent the person chats with to look back over
 their folder and ahead at the next two weeks. The agent sees in the
 day's notes that the person asked by hand for a rental listing scan
 three Fridays running, and on a subject page that the car's
@@ -230,7 +233,7 @@ exactly that one through its own action.
    their time zone if they set none), **Then** one dream is due for
    them; otherwise none is.
 2. **Given** a dream, **When** it runs, **Then** it is a background run
-   of the person's dreaming agent, makes way for any chat as background
+   of the agent the person uses, makes way for any chat as background
    runs do, and is offered only the reads it may make and the three
    things it may suggest.
 3. **Given** the dream suggests something, **When** it calls the
@@ -318,10 +321,13 @@ beside main's run.
   age zero.
 - A dream is due but the agent is busy until quiet hours end: skipped
   with a reason the operator can see; nothing is posted.
-- A person has no agent granted dreaming: no dream, no card.
+- A person whose agents don't keep memory, or who has never chatted:
+  no dream, no card.
+- A person with two agents that keep memory: the one that ran their
+  latest chat dreams that night.
 - A person with no quiet hours: the dream is due at 02:00 their time and
   its card rings at 07:00.
-- The dreaming agent isn't granted the calendar: it reads only the
+- The person's agent isn't granted the calendar: it reads only the
   folder and jobs.
 - A dream suggests an entry for a page that doesn't exist: the row makes
   the page when ticked, as a save does today.
@@ -389,16 +395,18 @@ beside main's run.
 
 **Dreaming**
 
-- **FR-020**: Dreaming MUST be a feature the operator grants to at most
-  one agent per person; the CLI refuses a second. The person MUST be
-  able to turn it off on their memory card.
+- **FR-020**: The dream MUST be run by the agent the person uses: the
+  agent of theirs that ran their latest chat and keeps their memory.
+  Dreaming is part of memory: no separate grant. The person MUST be
+  able to turn it off on their memory card, and the operator for the
+  install.
 - **FR-021**: One dream MUST be due per person per night, at the start
   of their quiet hours (02:00 local if none), only if their folder or
   jobs changed since the last dream or an entry with an until day or a
   calendar event falls in the next `dream_ahead_days` (14). It is
   skipped, with a reason the operator sees, if it can't start before
   quiet hours end. Deciding calls no model.
-- **FR-022**: A dream MUST be a background run of the dreaming agent,
+- **FR-022**: A dream MUST be a background run of the agent the person uses (FR-020),
   taking its turn as every background run does and making way for
   chats.
 - **FR-023**: A dream MUST be offered reads only of: memory (the

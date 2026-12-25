@@ -29,12 +29,12 @@ day's note for 2026-12-20, after: - Staying with us (2026-12-20, chat, until 202
 
 Weight: `max(decay_floor, 0.5 ^ (max(0, now − dated_at) / half_life))`.
 
-## Dream (the `dream` feature, owner-scoped)
+## Dream (memory's runs, owner-scoped)
 
 | Field | Rule |
 | --- | --- |
 | `DreamSeen.folder_at`, `DreamSeen.jobs_at` | newest change times seen by the last dream |
-| `Dream.agent` | the one agent of the owner granted `dream` |
+| `Dream.agent` | the agent that ran the owner's latest chat, if it keeps memory; read from the core's run record when the dream is due |
 | `Suggestion.action` | `memory.remember` (page only), `job.start` or `schedule.propose` |
 | `Suggestion.why` | the agent's words, 1 to 140 characters |
 | `Suggestion.state` | listed → made, declined, expired or skipped (the core's list row) |
