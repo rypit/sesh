@@ -1110,6 +1110,10 @@ pub struct Hooks {
     pub session_start: Option<SessionStartFn>,
     pub after_turn: Option<AfterTurnFn>,
     pub housekeeping: Option<Housekeeping>,
+    /// The day's ledger (specs/119 FR-041, FR-042; research R11): told
+    /// after a background run that told the person something or changed
+    /// something, and when a stored call made outside any run settles.
+    pub run_ended: Option<RunEndedFn>,
 }
 
 impl Hooks {
@@ -1120,8 +1124,46 @@ impl Hooks {
         session_start: None,
         after_turn: None,
         housekeeping: None,
+        run_ended: None,
     };
 }
+
+/// What the ledger hook is told of a run that ended, or of a stored call
+/// settled outside any run: the core's own words and record, and the
+/// name its source gives it as outside text. Never a call's content.
+#[derive(Clone, Debug)]
+pub struct RunEnded {
+    pub at: i64,
+    /// What started it, in its source's declared words (`Your
+    /// schedule`), or the core's for a stored call (`Your yes`).
+    pub called: Words,
+    /// The name its source knows it by, if any: outside text.
+    pub name: Option<String>,
+    /// How it ended, in fixed words: `finished`, `failed`, `cut short`,
+    /// `gave way`, `waiting for your answer`, `cancelled`, `done`.
+    pub end: &'static str,
+    /// Whether its result was posted to the person.
+    pub told: bool,
+    /// Each change it made, as its record keeps it.
+    pub changes: Vec<ChangeEnded>,
+    /// The run's reply, at most 200 characters on one line: outside
+    /// text. None for a stored call.
+    pub summary: Option<String>,
+}
+
+/// One change a run made, as its record keeps it.
+#[derive(Clone, Debug)]
+pub struct ChangeEnded {
+    /// The change's own declared words for being done (`sent`).
+    pub done: Words,
+    /// `made`, `not made` or `unknown`.
+    pub outcome: &'static str,
+}
+
+/// `async fn(&mut Cx, RunEnded) -> Result<(), Refusal>`: called as the
+/// core, in a transaction bound to the owner.
+pub type RunEndedFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, RunEnded) -> BoxFuture<'a, Result<(), Refusal>>;
 
 /// What kind of run a turn is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

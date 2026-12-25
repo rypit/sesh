@@ -2966,3 +2966,96 @@ async fn a_list_is_a_jobs_only_and_has_its_limit() {
     assert_eq!(e.status, 429, "{}", e.message);
     assert!(e.message.contains("list"), "{}", e.message);
 }
+
+// ---------------------------------------------------------------------------
+// The day's ledger (specs/119 FR-041, research R11)
+
+/// What the probe's ledger hook was told, oldest first.
+async fn ledger(w: &World) -> Vec<String> {
+    w.db.admin_rows("SELECT text FROM probe_ledger ORDER BY id")
+        .await
+        .iter()
+        .map(|r| r.get("text"))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_ledger_is_told_once_of_a_background_run_that_told_or_changed_and_never_of_a_quiet_one()
+{
+    let s = s().await;
+    let w = &s.w;
+    // Changed something, posted nothing.
+    due(w, "ana", "g1", A1, "run", "Bike repair check", None, false).await;
+    let out = results();
+    s.rt.then(
+        A1,
+        script(
+            &w.kernel,
+            A1,
+            vec![("add", json!({"text": "seen"}))],
+            "Status moved to Ready.\nMore lines.",
+            &out,
+        ),
+    );
+    s.sched.pass().await.settled().await;
+    assert_eq!(
+        ledger(w).await,
+        [
+            "ledger: Your probe | Bike repair check | finished | told false | added made | Status moved to Ready."
+        ]
+    );
+    // Quiet: changed nothing, posted nothing.
+    due(w, "ana", "g2", A1, "run", "Quiet one", None, false).await;
+    s.rt.reply(A1, "Nothing new.");
+    s.sched.pass().await.settled().await;
+    assert_eq!(ledger(w).await.len(), 1, "a quiet run is not told");
+    // Posted, changed nothing.
+    due(w, "ana", "g3", A1, "run", "Told one", None, true).await;
+    s.rt.reply(A1, "");
+    s.sched.pass().await.settled().await;
+    assert_eq!(
+        ledger(w).await[1],
+        "ledger: Your probe | Told one | finished | told true |  | -"
+    );
+    assert_eq!(ledger(w).await.len(), 2, "once a run");
+}
+
+#[tokio::test]
+async fn the_ledger_is_told_once_when_a_background_runs_call_settles_after_it_ended() {
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "g1", A1, "work", "Clear x.", None, false).await;
+    let out = results();
+    s.rt.then(
+        A1,
+        script(
+            &w.kernel,
+            A1,
+            vec![("remove", json!({"text": "x"}))],
+            "asked",
+            &out,
+        ),
+    );
+    s.sched.pass().await.settled().await;
+    // It waits on its ask, posted nothing and changed nothing yet.
+    assert!(ledger(w).await.is_empty(), "{:?}", ledger(w).await);
+    let ask = out.lock().unwrap()[0].as_ref().unwrap().result["ask"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    w.kernel
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
+        .await
+        .unwrap();
+    assert_eq!(
+        ledger(w).await,
+        ["ledger: Your yes | - | done | told false | removed made | -"]
+    );
+    // A chat's call settled later is not the ledger's.
+    let (_, ask) = waiting_chat(&s).await;
+    w.kernel
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
+        .await
+        .unwrap();
+    assert_eq!(ledger(w).await.len(), 1);
+}

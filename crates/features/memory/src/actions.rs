@@ -1381,3 +1381,99 @@ pub fn after_turn<'a>(
         ))])
     })
 }
+
+// -- The day's ledger (specs/119 FR-041 to FR-043) ---------------------------------
+
+/// A section's name at most this many characters.
+const LEDGER_NAME_MAX: usize = 80;
+/// A section's name when its source gives none.
+const UNNAMED: &str = "a change you approved";
+
+/// The ledger hook: a section added to the end of the day's note, in the
+/// gateway's words, from what the core's record says. The name and the
+/// run's summary are outside text, kept on one line each.
+pub fn run_ended<'a>(
+    cx: &'a mut Cx<'_>,
+    e: sesh_gateway_core::declare::RunEnded,
+) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let (date, time) = local(e.at, &cx.time_zone());
+        let path = format!("{}{date}.md", store::NOTES);
+        let section = ledger_section(&time, &e);
+        let folder = cx.folder()?;
+        let day = date.clone();
+        let reads = path.clone();
+        folder
+            .change(Kind::Logged, &[reads.as_str()], move |files| {
+                let old = files.get(&path).map(|t| t.text.as_str()).unwrap_or("");
+                let new = match old.trim_end() {
+                    "" => section,
+                    kept => format!("{kept}\n\n{section}"),
+                };
+                Ok((edits(files, &path, Some(&new), &day), ()))
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+/// The section's text, ending with a new line.
+fn ledger_section(time: &str, e: &sesh_gateway_core::declare::RunEnded) -> String {
+    let one_line = |s: &str, max: usize| -> String {
+        let s = store::clean(s);
+        s.chars().take(max).collect::<String>().trim().to_string()
+    };
+    let name = e
+        .name
+        .as_deref()
+        .map(|n| one_line(n, LEDGER_NAME_MAX))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| UNNAMED.to_string());
+    let mut out = format!("## {time} {}: {name}\n", e.called.text());
+    let changed = e.changes.iter().any(|c| c.outcome == "made");
+    let mut said: Vec<&str> = vec![];
+    let ended = match e.end {
+        "waiting for your answer" => Some("It waits for your answer"),
+        "cut short" => Some("It was cut short"),
+        "gave way" => Some("It gave way to a chat"),
+        "failed" => Some("It failed"),
+        "cancelled" => Some("It was cancelled"),
+        "unknown" => Some("Whether it was done is unknown"),
+        "not done" => Some("It was not done"),
+        _ => None,
+    };
+    said.extend(ended);
+    said.push(match (changed, ended.is_some()) {
+        (true, false) => "Something changed",
+        (true, true) => "something changed",
+        (false, false) => "Nothing changed",
+        (false, true) => "nothing changed",
+    });
+    said.push(if e.told {
+        "you were told"
+    } else {
+        "you were not told"
+    });
+    out.push_str(&format!("- {}. (sesh)\n", said.join("; ")));
+    for c in &e.changes {
+        let done = c.done.text();
+        let mut chars = done.chars();
+        let done = match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+            None => continue,
+        };
+        out.push_str(&format!("- {done}: {}. (sesh)\n", c.outcome));
+    }
+    if let Some(s) = e.summary.as_deref() {
+        let first = s
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        let s = one_line(first, 200);
+        if !s.is_empty() {
+            out.push_str(&format!("- Run summary: \"{s}\" (sesh)\n"));
+        }
+    }
+    out
+}

@@ -431,6 +431,10 @@ answer from; the card speaks for itself.",
             run: actions::before_turn,
         }),
         after_turn: Some(actions::after_turn as AfterTurnFn),
+        // The day's ledger: a section of the day's note for a background
+        // run that told the person something or changed something
+        // (specs/119 FR-041).
+        run_ended: Some(actions::run_ended),
         ..Hooks::NONE
     },
     #[cfg(any(test, feature = "testing"))]

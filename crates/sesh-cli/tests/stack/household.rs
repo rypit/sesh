@@ -1386,7 +1386,7 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
         serde_json::from_str(&s.sesh_ok(&["schedule", "list", "sam", "--full"])).unwrap();
     let id = listed
         .as_array()
-        .and_then(|a| a.iter().find(|x| x["recipe"] == RECIPE))
+        .and_then(|a| a.iter().find(|x| x["skill"] == RECIPE))
         .and_then(|x| x["id"].as_str().map(str::to_string))
         .unwrap_or_else(|| panic!("FR-040: no schedule with the recipe: {listed}"));
     assert_eq!(jobs(s).len(), 1, "FR-040: a job began before its time");

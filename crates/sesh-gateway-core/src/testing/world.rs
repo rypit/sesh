@@ -399,6 +399,15 @@ impl World {
             .expect("a known agent")
     }
 
+    /// The day's ledger told `e` for `owner`'s agent `name`, as the
+    /// scheduler tells it after a background run (specs/119 FR-041).
+    pub async fn run_ended(&self, owner: &str, name: &str, e: crate::declare::RunEnded) {
+        let agent = crate::cx::AgentId(id(short(name)).to_string());
+        self.kernel
+            .run_ended(&crate::cx::Owner(owner.into()), &agent, None, e)
+            .await;
+    }
+
     /// Agent `name` as the agents file has it.
     pub fn dir_agent(&self, name: &str) -> sesh_core::Agent {
         use crate::directory::Directory;

@@ -1041,11 +1041,19 @@ async fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Result<Value, R
     if full {
         // What the agent wrote and the person approved: data, like any
         // stored text.
-        let does = match cx.folder()?.read(&s.path()).await? {
-            Some(t) => Def::read(&t.text).map(|d| d.handed()).ok(),
+        let def = match cx.folder()?.read(&s.path()).await? {
+            Some(t) => Def::read(&t.text).ok(),
             None => None,
         };
-        v["does"] = json!(does);
+        v["does"] = json!(def.as_ref().map(Def::handed));
+        // The skill it begins, by name, when it names one.
+        if let Some(Def {
+            what: crate::file::What::Skill(name),
+            ..
+        }) = &def
+        {
+            v["skill"] = json!(name);
+        }
     }
     Ok(v)
 }

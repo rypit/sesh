@@ -182,13 +182,13 @@ the program `crates/sesh-gateway`, the CLI `crates/sesh-cli`, the stub
 
 ### Tests for User Story 5 ⚠️
 
-- [ ] T058 [P] [US5] Tests in `core/hooks.rs` and `core/runs/tests.rs` with the probe feature: `run_ended` is called once for a background run that posted or changed something, with the source's words, the name as outside text, the end and each change's outcome and summary; not for a quiet run; and once when a stored call made outside a run settles
-- [ ] T059 [P] [US5] Tests in `features/memory/tests.rs`: the section's heading and lines in `memory/daily-notes/<date>.md` as data-model.md has them; no call's content beyond the record's summary; an agent's `remember`, replace and `forget` refuse a line in such a section; the person's edit may change it (FR-042, FR-043)
+- [X] T058 [P] [US5] Tests in `core/hooks.rs` and `core/runs/tests.rs` with the probe feature: `run_ended` is called once for a background run that posted or changed something, with the source's words, the name as outside text, the end and each change's outcome and summary; not for a quiet run; and once when a stored call made outside a run settles
+- [X] T059 [P] [US5] Tests in `features/memory/tests.rs`: the section's heading and lines in `memory/daily-notes/<date>.md` as data-model.md has them; no call's content beyond the record's summary; an agent's `remember`, replace and `forget` refuse a line in such a section; the person's edit may change it (FR-042, FR-043)
 
 ### Implementation for User Story 5
 
-- [ ] T060 [US5] Add `Hooks.run_ended` and `RunEnded` to `core/declare.rs` and `core/hooks.rs`, and call it from `core/runs/ending.rs` and `core/kernel/stored.rs` until T058 passes (research R11)
-- [ ] T061 [US5] Declare the hook in `features/memory/lib.rs` and write the section in `features/memory/actions.rs` until T059 passes
+- [X] T060 [US5] Add `Hooks.run_ended` and `RunEnded` to `core/declare.rs` and `core/hooks.rs`, and call it from `core/runs/ending.rs` and `core/kernel/stored.rs` until T058 passes (research R11)
+- [X] T061 [US5] Declare the hook in `features/memory/lib.rs` and write the section in `features/memory/actions.rs` until T059 passes
 
 **Checkpoint**: "what did you do on Tuesday" is answered from a file the person can open
 

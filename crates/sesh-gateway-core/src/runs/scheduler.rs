@@ -846,6 +846,27 @@ impl Scheduler {
                 })
             })
             .await;
+        // The day's ledger: a background run that told the person
+        // something or changed something (specs/119 FR-041).
+        if let Some((f, runs)) = k.runs_of(run) {
+            let src = runs.source;
+            let of = run.source.clone();
+            let name = self
+                .with_source(&run.owner, f, move |cx| src.named(cx, of))
+                .await
+                .flatten();
+            if let Some(e) = super::ending::ledger(
+                k.registry,
+                now,
+                (runs.called.clone(), name),
+                &end,
+                post,
+                &record,
+                said,
+            ) {
+                k.run_ended(&run.owner, &run.agent, Some(run), e).await;
+            }
+        }
         let outcome = match end {
             End::Failed => Logged::Failed,
             _ => Logged::Allowed,
