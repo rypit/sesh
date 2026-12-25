@@ -65,7 +65,12 @@ fn item(chat: &str, n: usize, m: &Message) -> (String, &'static str, String, ser
         reference(chat, n),
         kind,
         format!("{name}, {day}"),
-        json!({"who": m.who.word(), "agent": agent, "at": m.at}),
+        match &m.who {
+            Who::Post(called) => {
+                json!({"who": m.who.word(), "agent": agent, "at": m.at, "called": called})
+            }
+            _ => json!({"who": m.who.word(), "agent": agent, "at": m.at}),
+        },
     )
 }
 

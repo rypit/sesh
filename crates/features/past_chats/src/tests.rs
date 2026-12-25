@@ -443,3 +443,57 @@ async fn a_failed_write_leaves_the_turn_and_the_next_turn_writes_it_all() {
         kept[0].1
     );
 }
+
+/// T033, FR-023: a message the core posted for a run is kept as sesh's
+/// post under its source's words and found as `chat-post`, never as
+/// the agent's `chat`; a post of another person's is never matched.
+#[tokio::test]
+async fn a_runs_post_is_kept_as_seshs_and_found_as_a_post() {
+    let w = world(REG, |_| {}).await;
+    let post = "Finished, nothing was changed\n\nThe gannet ferry is on time.";
+    let mine = sesh_gateway_core::runs::post::digest(post);
+    let theirs = sesh_gateway_core::runs::post::digest("Ben's own post");
+    w.db.admin(&format!(
+        "INSERT INTO posted (owner, digest, run, called, at) VALUES \
+         ('ana', '{mine}', 1001, 'Your schedule', 1), \
+         ('ben', '{theirs}', 1002, 'Your schedule', 1)"
+    ))
+    .await;
+    turn(
+        &w,
+        "c-main",
+        vec![
+            agent(post),
+            agent("Ben's own post"),
+            person("is the gannet ferry late?"),
+            agent("No, on time."),
+        ],
+    )
+    .await;
+    let kept = files(&w, "ana");
+    assert!(
+        kept[0]
+            .1
+            .contains("## sesh, a run's post: Your schedule · "),
+        "{}",
+        kept[0].1
+    );
+    let a1 = w.agent("a1", 1);
+    let found = search(&w, &a1, json!({"query": "gannet ferry on time"})).await;
+    let results = found["results"].as_array().unwrap();
+    assert!(
+        results.iter().any(|r| r["kind"] == "chat-post"
+            && r["about"]["who"] == "post"
+            && r["about"]["called"] == "Your schedule"),
+        "{found}"
+    );
+    let bens = search(&w, &a1, json!({"query": "Ben's own post"})).await;
+    assert!(
+        bens["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["kind"] != "chat-post"),
+        "{bens}"
+    );
+}

@@ -316,6 +316,30 @@ impl Kernel {
         if !run.is_chat() || messages.is_empty() {
             return None;
         }
+        // A message the core posted for a run is sesh's, under its
+        // source's words (specs/122 FR-023): known by its digest, read
+        // in a transaction bound to the owner.
+        let digests: Vec<String> = messages
+            .iter()
+            .filter(|m| m.who == crate::declare::SaidWho::Agent)
+            .map(|m| crate::runs::post::digest(&m.text))
+            .collect();
+        let posted = self
+            .in_tx(&run.owner, |rows| {
+                Box::pin(async move { crate::runs::post::posted_of(&rows, &digests).await })
+            })
+            .await
+            .unwrap_or_default();
+        for m in messages.iter_mut() {
+            if m.who != crate::declare::SaidWho::Agent {
+                continue;
+            }
+            if let Some(called) = posted.get(&crate::runs::post::digest(&m.text)) {
+                m.who = crate::declare::SaidWho::Post {
+                    called: called.clone(),
+                };
+            }
+        }
         let shown = self.deliveries(&run.owner, run.id).await;
         if let Some(reply) = messages.last_mut() {
             for d in shown {

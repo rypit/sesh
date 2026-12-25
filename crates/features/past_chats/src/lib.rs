@@ -138,11 +138,16 @@ fn read_on(r: &str, _from: usize) -> String {
 /// Where a hit is, from its fields: who said it, when, with which agent.
 fn about(r: &str, _title: &str, fields: &Value) -> Value {
     let (chat, n) = parse_ref(r).unwrap_or(("", 0));
-    json!({
+    let mut about = json!({
         "chat_id": chat,
         "message": n,
         "who": fields["who"],
         "agent": fields["agent"],
         "at": fields["at"],
-    })
+    });
+    // A run's post: the words its source is called by.
+    if let Some(called) = fields["called"].as_str() {
+        about["called"] = called.into();
+    }
+    about
 }

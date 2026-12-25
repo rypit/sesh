@@ -1650,7 +1650,8 @@ mod tests {
                 "notify_prefs",
                 "site_logins",
                 "confirmations",
-                "folder_changes"
+                "folder_changes",
+                "posted"
             ])
         );
     }
