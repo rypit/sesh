@@ -1514,7 +1514,8 @@ fn one_persons_files_are_out_of_anothers_reach(h: &H) {
         "memory_remember",
         json!({"fact": format!("The bike locker code is {mark}.")}),
     );
-    // The note's name, as the answer gives it: `daily-notes/<day>.md`.
+    // The note's name, as the answer gives it:
+    // `daily-notes/<yyyy>/<mm>/<day>.md` (specs/122).
     let at = out
         .find("daily-notes/")
         .unwrap_or_else(|| panic!("SC-008: where it went: {out}"));

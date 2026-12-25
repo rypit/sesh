@@ -74,7 +74,7 @@ fn today(w: &World) -> (String, String) {
 }
 
 fn note_path(w: &World) -> String {
-    format!("memory/daily-notes/{}.md", today(w).0)
+    super::store::note_path(&today(w).0)
 }
 
 /// `owner`'s file at `path`, as the disk holds it.
@@ -228,7 +228,7 @@ async fn an_entry_with_no_place_goes_to_todays_note_with_its_time() {
     let r = remember(&w, &a1, json!({"fact": "The ferry leaves at noon"})).await;
     assert_eq!(r["status"], "added");
     let (day, time) = today(&w);
-    assert_eq!(r["file"], format!("daily-notes/{day}.md"));
+    assert_eq!(r["file"], super::store::short(&super::store::note_path(&day)).to_string());
     let note = file(&w, "ana", &note_path(&w)).unwrap();
     assert_eq!(note, format!("- {time} The ferry leaves at noon (chat)\n"));
     assert_eq!(files(&w, "ana"), vec![note_path(&w)]);
@@ -752,7 +752,7 @@ async fn read_gives_a_window_of_a_memory_file_and_only_memorys_place() {
         )
         .await;
     }
-    let name = format!("daily-notes/{}.md", today(&w).0);
+    let name = super::store::short(&super::store::note_path(&today(&w).0)).to_string();
     let r = call(&w, &a1, "read", json!({"file": name})).await.unwrap();
     assert_eq!(
         (r["from"].as_i64(), r["total"].as_i64()),
@@ -849,7 +849,7 @@ async fn a_background_run_adds_to_todays_note_and_changes_nothing_else() {
     ] {
         let r = remember(&w, &alone, args.clone()).await;
         assert_eq!(r["noted_only"], true, "{args}");
-        assert_eq!(r["file"], format!("daily-notes/{}.md", today(&w).0));
+        assert_eq!(r["file"], super::store::short(&super::store::note_path(&today(&w).0)).to_string());
         assert!(r["note"].as_str().unwrap().contains("today's note only"));
     }
     let plain = remember(&w, &alone, json!({"fact": "The post came at ten"})).await;
@@ -983,7 +983,7 @@ async fn the_turns_notes_are_lines_of_the_files_within_their_bounds() {
     let found = block.split("Found for this message:\n").nth(1).unwrap();
     let entries = found.lines().filter(|l| l.starts_with("- ")).count();
     assert!((1..=5).contains(&entries), "{found}");
-    assert!(found.contains("In daily-notes/2027-01-16.md:"), "{found}");
+    assert!(found.contains("In daily-notes/2027/01/2027-01-16.md:"), "{found}");
     assert!(found.contains("The ferry leaves at noon"), "{found}");
     assert!(!found.contains("Lives in Lauvik"));
     // A slight message finds nothing; ben is given nothing of ana's.
@@ -1416,7 +1416,7 @@ async fn the_operator_lists_reads_and_forgets_everything() {
         .iter()
         .map(|f| f["file"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["people/sam.md", "daily-notes/2027-01-15.md"]);
+    assert_eq!(names, vec!["people/sam.md", "daily-notes/2027/01/2027-01-15.md"]);
     let r = call(&w, &op, "read", json!({"file": "people/sam.md"}))
         .await
         .unwrap();
@@ -1520,7 +1520,7 @@ async fn a_files_history_shows_each_change_with_where_it_came_from_and_before_an
     w.clock.set(w.clock.now() + 60);
     let alone = background(&w, 5000, "schedule").await;
     remember(&w, &alone, json!({"fact": "A parcel is due on Friday"})).await;
-    let key = format!("daily-notes:{}.md", today(&w).0);
+    let key = super::store::key(&super::store::note_path(&today(&w).0));
     let card = w.card("ana", "memory", FILE, Some(&key), None).await;
     let html = w.draw(&card).await.unwrap();
     let history = html.split("History").nth(1).unwrap();
@@ -1780,8 +1780,8 @@ async fn an_agent_cannot_change_the_gateways_lines_and_the_person_can() {
     );
     // The person may edit it.
     let date = today(&w).0;
-    let key = format!("daily-notes:{date}.md");
-    let version = version_of(&w, "ana", &format!("daily-notes/{date}.md")).await;
+    let key = super::store::key(&super::store::note_path(&date));
+    let version = version_of(&w, "ana", super::store::short(&super::store::note_path(&date))).await;
     let card = w.card("ana", "memory", FILE, Some(&key), None).await;
     let text = after.replace(&format!("{line}\n"), "");
     w.press(
@@ -1850,7 +1850,7 @@ async fn a_memory_result_is_labelled_memory_and_names_its_page() {
     let mut want = vec![
         json!({"person": "Dana Lee", "file": "people/dana-lee.md"}),
         json!({"subject": "Boat", "file": "subjects/boat.md"}),
-        json!({"day": day, "file": format!("daily-notes/{day}.md")}),
+        json!({"day": day, "file": super::store::short(&super::store::note_path(&day)).to_string()}),
         json!({"page": "long-term", "file": "MEMORY.md"}),
     ];
     want.sort_by_key(|v| v.to_string());
@@ -1916,7 +1916,7 @@ async fn a_run_section_is_found_as_a_run_and_never_as_a_memory_line() {
     assert_eq!(
         hit["about"],
         json!({"run": "Your schedule: Bike repair check", "day": day, "time": time,
-            "file": format!("daily-notes/{day}.md")})
+            "file": super::store::short(&super::store::note_path(&day)).to_string()})
     );
     let mem = library(&w, &a1, json!({"query": "collection", "kind": "memory"})).await;
     assert_eq!(mem["results"], json!([]), "{mem}");
@@ -1975,4 +1975,82 @@ async fn another_file_under_memory_is_found_as_written_and_an_index_list_never()
     std::fs::remove_file(root.join("memory/ideas.md")).unwrap();
     assert_eq!(w.kernel.folders_check().await, 1);
     assert!(items(&w, "ana", "memory-other").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_days_note_is_kept_in_its_year_and_month_and_a_stray_file_is_plain_text() {
+    // specs/122 T034, T036; FR-025, FR-026, FR-027.
+    let w = world(WITH_LIBRARY, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    // 2027-01-31 23:30 UTC, then past midnight into February.
+    w.clock.set(1_801_438_200);
+    assert_eq!(today(&w).0, "2027-01-31");
+    remember(&w, &a1, json!({"fact": "The cormorant left the pier"})).await;
+    w.clock.set(1_801_438_200 + 3600);
+    remember(&w, &a1, json!({"fact": "The cormorant came back"})).await;
+    let notes: Vec<String> = files(&w, "ana")
+        .into_iter()
+        .filter(|p| p.contains("daily-notes"))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "memory/daily-notes/2027/01/2027-01-31.md",
+            "memory/daily-notes/2027/02/2027-02-01.md"
+        ]
+    );
+    // A note straight under daily-notes/, or in another month's folder,
+    // is plain text: found as written, never a note.
+    let root = w.folder_of("ana");
+    std::fs::write(
+        root.join("memory/daily-notes/2027-01-30.md"),
+        "- 09:00 The petrel nested\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("memory/daily-notes/2027/02/2027-01-29.md"),
+        "- 09:00 The shearwater flew\n",
+    )
+    .unwrap();
+    assert_eq!(w.kernel.folders_check().await, 2);
+    for word in ["petrel", "shearwater"] {
+        let found = library(&w, &a1, json!({"query": word})).await;
+        assert_eq!(found["results"][0]["kind"], "memory-other", "{found}");
+    }
+}
+
+#[tokio::test]
+async fn notes_are_listed_newest_first_across_month_folders() {
+    // specs/122 T037: the card's recent notes are the newest seven of
+    // this order (`cards::memory` splits it at seven).
+    let w = world(REG, |_| {}).await;
+    let root = w.folder_of("ana");
+    let days = [
+        "2026-11-30",
+        "2026-12-01",
+        "2026-12-30",
+        "2026-12-31",
+        "2027-01-01",
+        "2027-01-02",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-02-01",
+    ];
+    for d in days {
+        let p = root.join(super::store::note_path(d));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, format!("- 09:00 On {d}\n")).unwrap();
+    }
+    w.kernel.folders_check().await;
+    let op = w.operator("ana").await;
+    let list = call(&w, &op, "list", json!({})).await.unwrap();
+    let names: Vec<String> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["title"].as_str().unwrap().to_string())
+        .collect();
+    let mut newest: Vec<String> = days.iter().map(|d| d.to_string()).collect();
+    newest.reverse();
+    assert_eq!(names, newest);
 }

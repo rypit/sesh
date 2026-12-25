@@ -22,7 +22,7 @@ impl sesh_gateway_core::declare::Seed for MemorySeed {
     > {
         Box::pin(async move {
             let (date, time) = super::actions::today(cx);
-            let path = format!("{}{date}.md", store::NOTES);
+            let path = store::note_path(&date);
             let folder = cx.folder()?;
             let line = store::line_for(
                 FileKind::Note,
