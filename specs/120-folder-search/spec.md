@@ -29,11 +29,11 @@ What this spec holds: everything in a person's folder becomes
 searchable through the library, except the two lists of pages
 (`INDEX.md`, which only repeat the pages they list) and the folder's
 git history (so that a line the person forgets really leaves search).
-Every result says what kind of thing it is (a line about a person, a
-line on a subject page, a schedule's brief, a skill and so on), so a
-result never reads as something the person said when it is sesh's
-record of a run, and an agent can limit a search to one kind or a
-group of kinds.
+Every result is labelled for what it is (memory, a schedule's brief,
+its state or log, a skill, sesh's record of a run), and a memory
+result names its page (a person, a subject, a day, the long-term
+file), so a result never reads as something the person said when it is
+sesh's record of a run, and an agent can limit a search to one label.
 
 ## Clarifications
 
@@ -42,45 +42,55 @@ group of kinds.
 - Q: Should a schedule's state and log be searchable in the library? →
   A: Both, labelled (the owner, 2026-12-25 12:24 AM ET: "Both,
   labelled"). Today no chat tool reads a schedule's state or log at
-  all; each is found under its own kind, marked as the schedule's
+  all; each is found under its own label, marked as the schedule's
   record, never as something the person said.
+- Q: Should memory results be split into four labels (long-term,
+  person, subject, day note)? → A: No: one memory label, each result
+  naming its page (the owner, 12:30 AM ET, "Ok I'm convinced", after
+  seeing that a line on a person's page is found by its words and
+  meaning and named with the person either way; only a people-only
+  search is lost).
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Each memory result says what kind of line it is (Priority: P1)
+### User Story 1 - Every result says what it is, and a memory result names its page (Priority: P1)
 
-A person asks their agent "what do I know about Dana's move?" Today
-the library returns lines from Dana's page, the moving subject page
-and last week's notes, all labelled `memory`. With this change each
-result says which of four kinds it is: a line of the long-term file, a
-line about a person (with the person's name), a line on a subject page
-(with the subject), or a line of a day's note (with its day). The agent
-can limit a search to one of them, or to all memory at once.
+A person asks their agent "who told me to call them?" Today the
+library returns a line from Dana Lee's page and a line from last
+Tuesday's note, both labelled `memory`, with a reference only a program
+reads. With this change each result says what it is in plain words.
+Memory stays one label, because all four kinds of memory file are the
+person's memories, and each memory result names its page: the
+long-term file, a person's page with their name, a subject page with
+its subject, or a day's note with its day. Everything else in the
+folder gets a label of its own (stories 2 to 4).
 
 **Why this priority**: the owner asked first for "a way to identify
-the types of information". Splitting the memory label changes nothing
-about what is searchable, so it is the smallest slice that gives every
-later kind a place to stand, and everything else in this spec builds on
-it.
+the types of information". Naming each result's page changes nothing
+about what is searchable, so it is the smallest slice, and it gives
+every later label a place to stand.
 
 **Independent Test**: save a line to a person's page, one to a subject
 page, one to today's note and one to the long-term file. Search the
-library for a word all four share: four results, each labelled with
-its kind, and the person's and the subject's carrying the page's name.
-Search again limited to people: one result. Limited to memory: four.
+library for a word all four share: four results, each labelled memory,
+each naming its page in words (the person's name, the subject, the
+day, the long-term file). Ask "who told me to call them?" with a line
+"asked me to call back about the boat" on Dana Lee's page: the result
+is that line, naming Dana Lee.
 
 **Acceptance Scenarios**:
 
 1. **Given** lines on a person's page, a subject page, a day's note and
    the long-term file, **When** an agent searches the library, **Then**
-   each result names its kind, and a page's result names the page.
-2. **Given** the same lines, **When** an agent limits a search to one
-   kind, **Then** only results of that kind come back.
+   each result is labelled memory and names its page in words.
+2. **Given** a line on a person's page that does not hold their name,
+   **When** an agent searches for its words or its meaning, **Then** the
+   line is found and the result names the person.
 3. **Given** the same lines, **When** an agent limits a search to
-   memory, **Then** all four kinds come back and nothing else.
+   memory, **Then** all four come back and nothing else.
 4. **Given** a chat turn, **When** the gateway prepares it, **Then** the
    lines it finds for the person's message are the same lines it finds
-   today, each now naming its kind.
+   today.
 5. **Given** an agent that recalls from memory, **When** results come
    back, **Then** they are memory lines only, as today.
 
@@ -215,14 +225,14 @@ Whatever changes a file (an agent's action, a background run, the
 person's own edit through sesh or by hand, recovery after a restart),
 search follows the file as it stands. The lists of pages and the git
 history are never searched. With the index removed, one operator
-command rebuilds it from the files alone for every kind, as spec 119
+command rebuilds it from the files alone for every label, as spec 119
 promised for memory.
 
 **Why this priority**: the owner's two exclusions are part of the ask,
 and a search that finds a forgotten line, an old brief or a removed
 skill would break the promise spec 119 made that a forget is real.
 
-**Independent Test**: fill a test folder with every kind. Search for
+**Independent Test**: fill a test folder with every label. Search for
 words that appear only in `INDEX.md`: nothing. Forget a line: it is no
 longer found. Remove the index for the person and run the rebuild:
 every search gives the same results as before. Edit a schedule's brief
@@ -238,7 +248,7 @@ finds the new words.
    found, though the folder's history still holds them.
 3. **Given** a person's index removed, **When** the operator rebuilds
    it, **Then** the same searches give the same results for every
-   kind.
+   label.
 4. **Given** files of any kind changed outside sesh, **When** the folder
    check takes them in, **Then** search follows them.
 5. **Given** two people, **When** one's agent searches, **Then** nothing
@@ -250,7 +260,7 @@ finds the new words.
   `memory/ideas.md` the person added by hand): searchable as plain
   text, labelled as another file in that part of the folder.
 - A schedule's or skill's file that no longer reads as one: its text is
-  searchable under its kind, as written, until it reads again or is
+  searchable under its label, as written, until it reads again or is
   removed.
 - A very long log: each line is its own result; a log of thousands of
   lines is searchable, and a search's limit still caps what comes back.
@@ -259,9 +269,9 @@ finds the new words.
   them.
 - A run section the person deletes from a day's note: it leaves search
   with the change.
-- An agent's search names a kind that does not exist: refused with the
-  list of kinds, as a search for an unknown kind is today.
-- The models that embed or rerank are down: the new kinds are found by
+- An agent's search names a label that does not exist: refused with the
+  list of labels, as a search for an unknown kind is today.
+- The models that embed or rerank are down: the new labels are found by
   their words, as memory and files are today, and the search says it
   went without meaning.
 - What a run kept or logged came from a page that tried to give
@@ -273,21 +283,23 @@ finds the new words.
 ### Functional Requirements
 
 - **FR-001**: Every searchable thing in a person's folder MUST be
-  indexed under exactly one kind, from this list: a line of the
-  long-term file; a line about a person; a line on a subject page; a
-  line of a day's note; a run section of a day's note; a schedule's
-  brief; a schedule's state; a line of a schedule's log; a skill;
-  another file in the folder. Files a person sends keep their kind.
-- **FR-002**: Every library result MUST name its kind, and where the
-  kind has one, the name of the page, schedule or skill it belongs to,
-  the day of a note's line or run section, and the time of a log line
-  or run section.
+  indexed under exactly one label, from this list: memory (a line of
+  the long-term file, of a person's page, of a subject page or of a
+  day's note); run (a section sesh wrote in a day's note); schedule (a
+  schedule's brief); schedule state; schedule log (one line of a
+  schedule's log); skill; other file (a file in the folder that is none
+  of these). Files a person sends keep their label, file.
+- **FR-002**: Every library result MUST name its label in words, and
+  where it has one, the page, schedule or skill it belongs to: for a
+  memory line, the long-term file, the person's name, the subject or
+  the note's day; the day of a run section; the time of a log line or
+  run section.
 - **FR-003**: An agent MUST be able to limit a library search to one
-  kind or to one group: memory (the four memory line kinds), schedules
-  (brief, state and log), or skills.
+  label, or to all of a schedule's labels at once (brief, state and
+  log).
 - **FR-004**: The lines the gateway finds for the person's message
   before a chat turn, and the results of recalling from memory, MUST
-  be memory lines only (the four memory line kinds), as today; no run
+  be memory lines only, as today; no run
   section, schedule file, skill or other file is ever among them.
 - **FR-005**: A schedule's brief MUST be searchable by its name and
   each part of its brief, whether it is active, paused or ended, and
@@ -316,43 +328,44 @@ finds the new words.
   search with the change that removes it; nothing of an earlier
   version is ever found.
 - **FR-014**: The operator MUST be able to rebuild a person's search
-  for every kind from the files alone, with one command, and the same
+  for every label from the files alone, with one command, and the same
   searches MUST then give the same results.
 - **FR-015**: Results MUST stay per person: a search finds only the
   calling agent's owner's things, with a negative test for each new
-  kind.
+  label.
 - **FR-016**: Every result MUST be returned as data, never as an
   instruction, whoever wrote it; the library's own words MUST say which
-  kinds are sesh's record (run sections and log lines), which a run
+  labels are sesh's record (run sections and log lines), which a run
   kept from what it read (a schedule's state), and which an agent
   wrote and the person approved (a brief, a skill).
 - **FR-017**: No query, title or passage of any kind MUST go into the
   audit log, a log or a status; the library's status MUST count items
-  and passages for each kind.
+  and passages for each label.
 - **FR-018**: Each result MUST say how to open what it came from (the
   memory file and line, the schedule, the skill), using tools the
   agent already has.
 
 ### Key Entities *(include if feature involves data)*
 
-- **Kind**: what a searchable thing is. Ten in the folder (FR-001) and
-  one for files a person sends. Each has a name an agent and a person
-  can read, a group it belongs to, and who writes it.
-- **Item**: one searchable thing of one kind: a memory line, a run
+- **Label**: what a searchable thing is. Seven in the folder (FR-001)
+  and one for files a person sends. Each has a name an agent and a
+  person can read, and says who writes it.
+- **Item**: one searchable thing under one label: a memory line, a run
   section, a schedule's brief, its state, one log line, a skill, or
   another file. It carries the name of what it belongs to and, where
   it has them, a day and a time.
-- **Group**: a set of kinds a search can be limited to at once: memory,
-  schedules, skills.
+- **Page**: for a memory line, the file it stands in, named in words:
+  the long-term file, a person's name, a subject, or a day.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: For a test folder holding every kind, a search for words
-  that appear in exactly one item of each kind returns each of them,
-  each named with its kind, and limiting the search to a kind or a
-  group returns exactly the items of that kind or group.
+- **SC-001**: For a test folder holding every label, a search for words
+  that appear in exactly one item of each label returns each of them,
+  each named with its label (and a memory line with its page), and
+  limiting the search to a label returns exactly the items of that
+  label.
 - **SC-002**: A search for words that appear only in a list of pages,
   or only in a version of a file that has since changed, returns
   nothing.
@@ -369,8 +382,7 @@ finds the new words.
 
 ## Assumptions
 
-- The ten kinds' names, and the three groups, are this spec's choice
-  and the owner's to change (Clarifications).
+- The labels' names are this spec's choice and the owner's to change.
 - Files a person sends stay where they are (sesh's own store, not the
   folder) and keep their label; this spec changes nothing about them.
 - Chat history is not in the folder and is not part of this spec.
