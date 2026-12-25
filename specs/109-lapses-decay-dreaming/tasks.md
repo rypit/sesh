@@ -4,7 +4,7 @@ description: "Task list for spec 109: until days, decay in search and dreaming"
 
 # Tasks: Passing facts lapse, search favours what is newer, and a nightly dream suggests what to do
 
-**Input**: `specs/109-lapses-decay-dreaming/` (spec, plan, research, data-model, contracts, quickstart, checklists), ADR 0114
+**Input**: `specs/109-lapses-decay-dreaming/` (spec, plan, research, data-model, contracts, quickstart, checklists), ADR 0115
 
 **Tests**: test-first (the constitution): each task's test is written and seen failing before its code. Run one `cargo test` process at a time.
 
@@ -12,7 +12,7 @@ description: "Task list for spec 109: until days, decay in search and dreaming"
 
 ## Phase 1: Setup
 
-- [ ] T001 ADR 0114 "Until days, decay and dreams" in `docs/decisions/` (plan D1 to D11; research R1 to R8; `Sittings::list_all`, `Tools::Only`, the held ask, the decayed order) and its row in `docs/decisions/README.md`.
+- [ ] T001 ADR 0115 "Until days, decay and dreams" in `docs/decisions/` (plan D1 to D11; research R1 to R8; `Sittings::list_all`, `Tools::Only`, the held ask, the decayed order) and its row in `docs/decisions/README.md`.
 
 ## Phase 2: Foundational (blocks Phases 3 to 5)
 

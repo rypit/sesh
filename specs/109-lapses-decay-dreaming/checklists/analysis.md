@@ -90,7 +90,7 @@ model, contracts, tasks and this analysis were brought in line:
   apart from one they said in a chat.
 - **Lists outside a job** (medium, boundary): a dream is the second user
   of ADR 0098's lists, with three new options (`list_all`, rows
-  unticked, a held ask). ADR 0114 records it (T001).
+  unticked, a held ask). ADR 0115 records it (T001).
 - **Decay moves recall** (medium, measurement): decay changes the order
   of memory hits before a turn, so main's recall cases may move; that is
   why pull request 2 is set beside main of its day.

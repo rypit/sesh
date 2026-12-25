@@ -1,6 +1,6 @@
 # Implementation Plan: Passing facts lapse, search favours what is newer, and a nightly dream suggests what to do
 
-**Branch**: `claude/project-thread-wgxye4` | **Date**: 2026-12-25 | **Spec**: [spec.md](spec.md) | **ADR**: 0114 (to write, T001)
+**Branch**: `claude/project-thread-wgxye4` | **Date**: 2026-12-25 | **Spec**: [spec.md](spec.md) | **ADR**: 0115 (to write, T001)
 
 **Input**: Feature specification from `specs/109-lapses-decay-dreaming/spec.md`
 
@@ -212,7 +212,7 @@ crates/sesh-core/src/lib.rs        # [gateway.search] half_life, decay_floor
 crates/sesh-cli/src/agent.rs       # one dreaming agent per person
 crates/sesh-cli/src/eval/          # new cases, search_ms, the dream's measures
 crates/sesh-stub-llm/src/fakes/dream.rs  # the stub's dream
-docs/decisions/0114-*.md, docs/architecture/*  # ADR, architecture and diagram
+docs/decisions/0115-*.md, docs/architecture/*  # ADR, architecture and diagram
 ```
 
 ## Complexity Tracking
