@@ -135,8 +135,12 @@ fn a_passing_run(s: &Stack, printed: &mut Vec<String>) -> Vec<(String, bool, Vec
             .unwrap()
             .iter()
             .filter(|r| !r["task"].as_str().unwrap_or("").starts_with("long-"))
-            .all(|r| r["chats"].as_array().is_some_and(|c| c.len() == 1)),
-        "specs/108 FR-052: each task's chat is measured"
+            .all(|r| {
+                // A task played as its schedule's runs measures each run.
+                let n = if r["task"] == "watch-state" { 20 } else { 1 };
+                r["chats"].as_array().is_some_and(|c| c.len() == n)
+            }),
+        "specs/108 FR-052: each task's chat is measured, and each run of a watch"
     );
     assert_eq!(
         pass["model"], "stub-model",

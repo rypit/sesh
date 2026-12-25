@@ -158,6 +158,8 @@ fn end_run(cx: &Ctx, run: i64, reply: &str) -> Result<()> {
 pub struct Played {
     pub outcome: Outcome,
     pub ends: Vec<String>,
+    /// Each run's measures, as a chat's are taken (specs/108 FR-052).
+    pub measures: Vec<super::measure::ChatMeasure>,
 }
 
 /// Plays a task's schedule `runs.times` times with the model.
@@ -176,9 +178,13 @@ pub fn play_runs(cx: &Ctx, task: &Task, runs: &Runs, limits: &Limits) -> Result<
         Ok(ends_of_log(&cx.compose.exec(GATEWAY, &["sh", "-c", LOGS])?))
     };
     let before = logged()?.len();
+    let mut measures = vec![];
     for i in 1..=runs.times {
+        let began = std::time::Instant::now();
         let h = take_run(cx).with_context(|| format!("run {i}"))?;
+        let start_ms = began.elapsed().as_millis() as u64;
         let o = long::background(cx, task.id, &h, limits);
+        measures.push(super::bench::measured(start_ms, h.context(), &o));
         end_run(cx, h.run, o.answer.as_deref().unwrap_or(""))?;
         all.messages
             .push(json!({"role": "harness", "content": format!("run {i} of {}", runs.times)}));
@@ -197,7 +203,11 @@ pub fn play_runs(cx: &Ctx, task: &Task, runs: &Runs, limits: &Limits) -> Result<
     // The task's schedule is the only live one: earlier ones were
     // cleared before its steps.
     let ends = logged()?.into_iter().skip(before).collect();
-    Ok(Played { outcome: all, ends })
+    Ok(Played {
+        outcome: all,
+        ends,
+        measures,
+    })
 }
 
 /// What the runs must have come to, as reasons for each miss.

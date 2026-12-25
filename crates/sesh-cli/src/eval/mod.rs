@@ -1612,6 +1612,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             let mut result = score::score(task, &played.outcome, &calls);
             score::add_reasons(&mut result, runs::reasons(r, &played.ends));
             score::add_reasons(&mut result, approver.take_mismatches());
+            result.chats = played.measures;
             long::clear(&cx)?;
             if !opts.json {
                 println!("{}", result_line(&result));
