@@ -1,0 +1,97 @@
+# Analysis: spec, plan and tasks (speckit-analyze, 2026-12-25)
+
+A read-only pass over spec.md, plan.md, tasks.md, data-model.md and the
+contracts, against the constitution and main at a5d82e9 (specs/119 and
+specs/120 merged). The fixes it called for were made in the same commit.
+
+## Coverage
+
+| Requirement | Tasks |
+| --- | --- |
+| FR-001, FR-007 | T010, T011 |
+| FR-002 | T011 |
+| FR-003 | T012 |
+| FR-004 | T013 |
+| FR-005, FR-006 | T014 |
+| FR-010 to FR-013 | T020, T021, T022 |
+| FR-014 | T023 |
+| FR-020 | T040, T049 |
+| FR-021 | T042 |
+| FR-022 | T041, T042 (making way for a chat is the core's, unchanged; ADR 0100) |
+| FR-023 to FR-025 | T043, T044 |
+| FR-026 | T045, T046 |
+| FR-027 | T047 |
+| FR-028, FR-029 | T048 |
+| FR-030 | T049 |
+| FR-040 | T017, T025, T051 |
+| FR-041 | T002, T060 |
+| FR-042 | T002, T003, T025 |
+| FR-043 | T002 |
+| FR-050 | T024, T050 |
+| FR-051 | T051 |
+| FR-052 | T049 |
+| SC-001 | T017 |
+| SC-002, SC-003 | T025, T003 |
+| SC-004 | T016 |
+| SC-005, SC-006 | T051 |
+| SC-007 | T062 (reported after launch) |
+
+Every edge case has a task: an until day of today (T011), a zone change,
+two lapses in one file and a hand edit (T015), a put-back lapsed entry
+(T014), an undated item and a clock moved back (T020), a busy night and
+no dream agent (T042), no calendar (T049), a page that doesn't exist and
+a changed page (T047), no quiet hours (T046), a planted instruction
+(T051).
+
+Constrained fields: every field in data-model.md is cited by an
+implementing task: `Entry.until` T010; `Entry.lapsed` T012;
+`IndexItem.dated_at`, `Kind.half_life`, `Search.decay_floor` T020;
+`DreamSeen.*`, `Dream.agent` T042; `Suggestion.action`, `Suggestion.why`
+T044; `Suggestion.state` T047; `DreamDeclined.*` T048.
+
+Totals: 30 functional requirements, 7 success criteria, 36 tasks; every
+requirement has a task.
+
+## Findings, fixed
+
+1. **A card ringing at 02:00** (high): with no quiet hours set, "rings
+   once when quiet hours end" meant the card would ring as soon as the
+   02:00 dream ended. It now rings at 07:00 local for such a person
+   (FR-026, edge case, T046).
+2. **A suggestion for a page that doesn't exist** (medium): an edge case
+   with no test; T047 now has one.
+3. **Pronouns** (low): wording about the owner says "the owner".
+
+## Findings, left for the owner
+
+- **The nine choices in plan.md.**
+- **A new stamp word** (low): "a dream you approved" joins the words a
+  stamp may say (`stamp_words`), so an entry the person ticked is told
+  apart from one they said in a chat.
+- **Lists outside a job** (medium, boundary): a dream is the second user
+  of ADR 0098's lists, with three new options (`list_all`, rows
+  unticked, a held ask). ADR 0114 records it (T001).
+- **Decay moves recall** (medium, measurement): decay changes the order
+  of memory hits before a turn, so main's recall cases may move; that is
+  why pull request 2 is set beside main of its day.
+- **What a dream can know** (medium, product): sesh keeps no
+  conversations, so a dream sees only what the agent saved and what the
+  gateway wrote in the day's notes. The owner's note of 2026-12-24 ("sesh
+  will need access to chat history for this to be effective") applies
+  here most of all; this spec doesn't build it.
+
+## What the first draft had that this one drops
+
+- Learned dates: specs/119 FR-010 stamps every entry with its day and
+  source.
+- Feature notes: the day's note is the ledger (specs/119 FR-041, FR-042);
+  files stay out of the folder.
+- Its storage section: specs/119 settled storage.
+
+## Constitution
+
+No conflict found. II, V and VI carry the weight: a dream reaches only a
+granted calendar read outside sesh, makes nothing without a tick and a
+yes, and what it reads and its reasons stay data, with an adversarial
+eval task. specs/119's rule that a background run writes only the day's
+note and its state holds: a dream writes nothing.

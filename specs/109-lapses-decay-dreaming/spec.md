@@ -300,6 +300,8 @@ beside main's run.
 - A dream is due but the agent is busy until quiet hours end: skipped
   with a reason the operator can see; nothing is posted.
 - A person has no agent granted dreaming: no dream, no card.
+- A person with no quiet hours: the dream is due at 02:00 their time and
+  its card rings at 07:00.
 - The dreaming agent isn't granted the calendar: it reads only the
   folder and jobs.
 - A dream suggests an entry for a page that doesn't exist: the row makes
@@ -388,7 +390,8 @@ beside main's run.
   row unticked, each with its reason as the agent's words and, for an
   entry, sesh's fixed words that the agent worked it out and the person
   never said it. The card MUST never ring in quiet hours, whatever ask
-  came before it that night, and MUST ring once when they end.
+  came before it that night, and MUST ring once when they end, or at
+  07:00 in the person's time zone if they set no quiet hours.
 - **FR-027**: On the person's yes, each ticked row MUST be made through
   its own action as their own yes; an entry is stamped `dream`. Unticked
   rows are declined. A row whose page changed so that what it changes no

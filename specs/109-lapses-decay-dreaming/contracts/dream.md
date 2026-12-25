@@ -43,7 +43,7 @@ Your nightly suggestions
 ```
 
 Quoted words are the agent's, drawn as outside text. Held through quiet
-hours, rings once when they end, expires after `dream_card_days`. On the
+hours, rings once when they end (07:00 local if the person set none), expires after `dream_card_days`. On the
 yes each ticked row is made through its own action as the person's; an
 entry stamped `a dream you approved`; a row whose "before" changed is
 skipped.

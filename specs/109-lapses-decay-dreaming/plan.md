@@ -122,7 +122,7 @@ night each.
   ask with two options a job's list doesn't use: every row starts
   unticked, and the ask is held (`notify` gains a held ask that never
   takes the night's one ringing ask and rings once when quiet hours
-  end). It expires after `dream_card_days`. A ticked entry is saved with
+  end, or at 07:00 local for a person who set none). It expires after `dream_card_days`. A ticked entry is saved with
   the stamp `a dream you approved`, a word `stamp_words` learns.
 - **D9 Declined digests.** SHA-256 of the action and its normalized
   arguments, `why` left out, kept `dream_declined_days`; the list drops
