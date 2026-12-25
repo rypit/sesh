@@ -308,7 +308,9 @@ impl Kernel {
         if let Some(reply) = messages.last_mut() {
             for d in shown {
                 if d.kind == crate::effects::DeliveryKind::Show {
-                    reply.marks.push(crate::declare::Mark::Card(Some(d.feature)));
+                    reply
+                        .marks
+                        .push(crate::declare::Mark::Card(Some(d.feature)));
                 }
             }
         }

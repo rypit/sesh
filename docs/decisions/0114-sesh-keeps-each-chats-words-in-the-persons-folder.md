@@ -41,7 +41,7 @@ folders like the chats.
    told `Said` in its after-a-turn hook; every other feature is told
    nothing of it. The hook runs only for an agent granted that feature,
    as every hook does; `sesh setup` grants it by default.
-3. **A chat is a directory of small parts.** The feature `chats` owns
+3. **A chat is a directory of small parts.** The feature `past_chats` owns
    the place `chats/`. A chat is
    `chats/<yyyy>/<mm>/<yyyy-mm-dd>-<chat id>/`, named by the day it
    started, holding parts of at most 20 messages; a turn rewrites only
@@ -51,7 +51,7 @@ folders like the chats.
 4. **What was said is found, never pushed.** Each message is an index
    item of kind `chat`, or `chat-post` for the core's post of a
    background run, in the group `chats`, naming who said it, the day
-   and the agent. `chats.read` reads around a hit within a fixed size.
+   and the agent. `past_chats.read` reads around a hit within a fixed size.
    Nothing of a past chat is added before a turn, and memory's recall
    stays memory lines only.
 5. **The core asks the chat app one question.** `cx.chats()`, only for
@@ -103,7 +103,7 @@ folders like the chats.
   unchanged.
 - The person's key reaches one more route's use: reading one chat to
   learn whether it is still there.
-- One more tool, `chats_read`, is in the tool list of an agent granted
+- One more tool, `past_chats_read`, is in the tool list of an agent granted
   the feature.
 - The folder's history grows with use; nothing prunes it.
 - Notes at the old place are not moved: sesh has no users, and nothing

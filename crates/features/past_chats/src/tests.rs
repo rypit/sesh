@@ -3,14 +3,14 @@
 //! Open WebUI, with a chat's turn played by telling the after-a-turn
 //! hooks what was said, as the turn does.
 
-use super::{CHATS, parts};
+use super::{PAST_CHATS, parts};
 use serde_json::{Value, json};
 use sesh_gateway_core::cx::{AgentId, Owner, RunId};
 use sesh_gateway_core::declare::{Feature, Mark, SaidMessage, SaidWho};
 use sesh_gateway_core::kernel::{Authorised, Refused};
 use sesh_gateway_core::testing::world::{A1, World, world};
 
-static REG: &[&Feature] = &[&CHATS, &sesh_feature_library::LIBRARY];
+static REG: &[&Feature] = &[&PAST_CHATS, &sesh_feature_library::LIBRARY];
 
 fn ana() -> Owner {
     Owner("ana".into())
@@ -55,7 +55,10 @@ fn files(w: &World, owner: &str) -> Vec<(String, String)> {
                 walk(root, &p, out);
             } else {
                 let text = std::fs::read_to_string(&p).unwrap_or_default();
-                out.push((p.strip_prefix(root).unwrap().to_string_lossy().into_owned(), text));
+                out.push((
+                    p.strip_prefix(root).unwrap().to_string_lossy().into_owned(),
+                    text,
+                ));
             }
         }
     }
@@ -75,7 +78,10 @@ async fn search(w: &World, who: &Authorised, args: Value) -> Value {
 }
 
 async fn read(w: &World, who: &Authorised, args: Value) -> Result<Value, Refused> {
-    w.kernel.act(who, "chats", "read", args).await.map(|o| o.result)
+    w.kernel
+        .act(who, "past_chats", "read", args)
+        .await
+        .map(|o| o.result)
 }
 
 /// The kinds of `found`'s results.
@@ -95,15 +101,27 @@ async fn a_chat_is_kept_as_files_and_found_from_a_new_chat() {
     turn(
         &w,
         "c-plumber",
-        vec![person("the plumber quoted $340 for the heater"), agent("Noted.")],
+        vec![
+            person("the plumber quoted $340 for the heater"),
+            agent("Noted."),
+        ],
     )
     .await;
     let kept = files(&w, "ana");
     assert_eq!(kept.len(), 1, "{kept:?}");
     let (path, text) = &kept[0];
-    assert!(path.starts_with("chats/") && path.ends_with("-c-plumber/001.md"), "{path}");
-    assert!(text.contains("chat: c-plumber") && text.contains(&format!("agents: {A1}")), "{text}");
-    assert!(text.contains("## You · ") && text.contains("## Robin · "), "{text}");
+    assert!(
+        path.starts_with("chats/") && path.ends_with("-c-plumber/001.md"),
+        "{path}"
+    );
+    assert!(
+        text.contains("chat: c-plumber") && text.contains(&format!("agents: {A1}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("## You · ") && text.contains("## Robin · "),
+        "{text}"
+    );
     // From a new chat, the agent finds it.
     let a1 = w.agent("a1", 1);
     let found = search(&w, &a1, json!({"query": "plumber quoted"})).await;
@@ -116,14 +134,19 @@ async fn a_chat_is_kept_as_files_and_found_from_a_new_chat() {
         .clone();
     assert_eq!(hit["about"]["who"], "you", "{hit}");
     assert_eq!(hit["about"]["chat_id"], "c-plumber");
-    assert!(hit["read"].as_str().unwrap().contains("chats.read"), "{hit}");
+    assert!(
+        hit["read"].as_str().unwrap().contains("past_chats.read"),
+        "{hit}"
+    );
     let agent_hit = search(&w, &a1, json!({"query": "Noted"})).await;
     assert!(
         agent_hit["results"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["kind"] == "chat" && r["about"]["who"] == "agent" && r["about"]["agent"] == "Robin"),
+            .any(|r| r["kind"] == "chat"
+                && r["about"]["who"] == "agent"
+                && r["about"]["agent"] == "Robin"),
         "{agent_hit}"
     );
     // Limited to the group, only chats; limited to another kind, none.
@@ -141,11 +164,17 @@ async fn reading_around_a_hit_gives_its_neighbours_and_refuses_another_owners_ch
     let w = world(REG, |_| {}).await;
     let mut said = vec![];
     for i in 1..=9 {
-        said.push(if i % 2 == 1 { person(&format!("p{i}")) } else { agent(&format!("a{i}")) });
+        said.push(if i % 2 == 1 {
+            person(&format!("p{i}"))
+        } else {
+            agent(&format!("a{i}"))
+        });
     }
     turn(&w, "c-long", said).await;
     let a1 = w.agent("a1", 1);
-    let got = read(&w, &a1, json!({"chat_id": "c-long", "from": 5})).await.unwrap();
+    let got = read(&w, &a1, json!({"chat_id": "c-long", "from": 5}))
+        .await
+        .unwrap();
     let ns: Vec<u64> = got["messages"]
         .as_array()
         .unwrap()
@@ -153,10 +182,21 @@ async fn reading_around_a_hit_gives_its_neighbours_and_refuses_another_owners_ch
         .map(|m| m["n"].as_u64().unwrap())
         .collect();
     assert_eq!(ns, vec![2, 3, 4, 5, 6, 7, 8], "{got}");
-    assert_eq!((got["more_before"].clone(), got["more_after"].clone()), (json!(true), json!(true)));
-    assert!(read(&w, &a1, json!({"chat_id": "c-long", "from": 10})).await.is_err());
+    assert_eq!(
+        (got["more_before"].clone(), got["more_after"].clone()),
+        (json!(true), json!(true))
+    );
+    assert!(
+        read(&w, &a1, json!({"chat_id": "c-long", "from": 10}))
+            .await
+            .is_err()
+    );
     let b1 = w.agent("b1", 1);
-    assert!(read(&w, &b1, json!({"chat_id": "c-long", "from": 1})).await.is_err());
+    assert!(
+        read(&w, &b1, json!({"chat_id": "c-long", "from": 1}))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -164,7 +204,13 @@ async fn a_later_turn_rewrites_only_what_changed_and_an_edit_replaces_its_words(
     // US2 scenarios 2 and 3; FR-006.
     let w = world(REG, |_| {}).await;
     let mut said: Vec<SaidMessage> = (1..=20)
-        .map(|i| if i % 2 == 1 { person(&format!("p{i}")) } else { agent(&format!("a{i}")) })
+        .map(|i| {
+            if i % 2 == 1 {
+                person(&format!("p{i}"))
+            } else {
+                agent(&format!("a{i}"))
+            }
+        })
         .collect();
     turn(&w, "c-grow", said.clone()).await;
     let first = files(&w, "ana");
@@ -177,7 +223,12 @@ async fn a_later_turn_rewrites_only_what_changed_and_an_edit_replaces_its_words(
     let first_part_after = &second[0].1;
     assert!(first_part_after.contains("first: 1"));
     // Its messages kept their times (only `changed` differs).
-    let strip = |t: &str| t.lines().filter(|l| !l.starts_with("changed: ")).collect::<Vec<_>>().join("\n");
+    let strip = |t: &str| {
+        t.lines()
+            .filter(|l| !l.starts_with("changed: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     assert_eq!(strip(&first[0].1), strip(first_part_after));
     // A reply asked for again replaces the last message.
     said.pop();
@@ -229,28 +280,35 @@ async fn a_chat_deleted_in_the_chat_app_leaves_the_folder_and_doubt_removes_noth
         s.new_chat("ana", "c-keep");
         s.new_chat("ana", "c-drop");
     }
-    turn(&w, "c-keep", vec![person("keep the lighthouse"), agent("ok")]).await;
+    turn(
+        &w,
+        "c-keep",
+        vec![person("keep the lighthouse"), agent("ok")],
+    )
+    .await;
     turn(&w, "c-drop", vec![person("drop the windmill"), agent("ok")]).await;
     assert_eq!(files(&w, "ana").len(), 2);
     // Down: nothing goes.
     w.webui.lock().unwrap().chats.remove("c-drop");
     w.webui.lock().unwrap().chats_down = Some(503);
-    w.kernel.housekeep(&CHATS).await;
+    w.kernel.housekeep(&PAST_CHATS).await;
     assert_eq!(files(&w, "ana").len(), 2);
     // Back up: the deleted chat goes, the other stays.
     w.webui.lock().unwrap().chats_down = None;
-    w.kernel.housekeep(&CHATS).await;
+    w.kernel.housekeep(&PAST_CHATS).await;
     let left = files(&w, "ana");
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(left[0].0.contains("-c-keep/"));
     let a1 = w.agent("a1", 1);
     assert!(kinds(&search(&w, &a1, json!({"query": "windmill"})).await).is_empty());
-    assert_eq!(kinds(&search(&w, &a1, json!({"query": "lighthouse"})).await), vec!["chat".to_string()]);
+    assert_eq!(
+        kinds(&search(&w, &a1, json!({"query": "lighthouse"})).await),
+        vec!["chat".to_string()]
+    );
     // The history keeps it, recorded as from the chat app.
-    let rows = w
-        .db
-        .admin_rows("SELECT kind, origin FROM folder_changes WHERE origin = 'chat_app'")
-        .await;
+    let rows =
+        w.db.admin_rows("SELECT kind, origin FROM folder_changes WHERE origin = 'chat_app'")
+            .await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get::<_, String>("kind"), "removed");
 }
@@ -267,7 +325,10 @@ async fn a_hand_delete_is_taken_in_and_reaches_nothing_in_the_chat_app() {
     w.kernel.folder_check(&ana()).await.unwrap();
     let a1 = w.agent("a1", 1);
     assert!(kinds(&search(&w, &a1, json!({"query": "anchor"})).await).is_empty());
-    assert!(w.webui.lock().unwrap().chats.contains_key("c-hand"), "Open WebUI is untouched");
+    assert!(
+        w.webui.lock().unwrap().chats.contains_key("c-hand"),
+        "Open WebUI is untouched"
+    );
 }
 
 #[tokio::test]

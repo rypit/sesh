@@ -75,11 +75,7 @@ fn file_name(f: &Value) -> Option<String> {
     ]
     .into_iter()
     .find_map(Value::as_str)?;
-    let clean: String = name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(120)
-        .collect();
+    let clean: String = name.chars().filter(|c| !c.is_control()).take(120).collect();
     let clean = clean.trim().to_string();
     (!clean.is_empty()).then_some(clean)
 }
@@ -103,7 +99,12 @@ pub fn cut(text: &str) -> (String, bool) {
 /// only called tools).
 pub fn messages(body: &Value, marks: &[Vec<Mark>], reply: &str) -> Vec<SaidMessage> {
     let mut out = vec![];
-    for (i, m) in body["messages"].as_array().into_iter().flatten().enumerate() {
+    for (i, m) in body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         let who = match m["role"].as_str() {
             Some("user") => SaidWho::Person,
             Some("assistant") => SaidWho::Agent,
@@ -171,7 +172,10 @@ mod tests {
             {"role": "user", "content": [{"type": "text", "text": "when?"}]},
         ]});
         let said = messages(&body, &marks(&body), "on the 9th");
-        let got: Vec<(SaidWho, &str)> = said.iter().map(|m| (m.who.clone(), m.text.as_str())).collect();
+        let got: Vec<(SaidWho, &str)> = said
+            .iter()
+            .map(|m| (m.who.clone(), m.text.as_str()))
+            .collect();
         assert_eq!(
             got,
             vec![

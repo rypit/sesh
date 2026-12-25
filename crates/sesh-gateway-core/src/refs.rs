@@ -103,8 +103,11 @@ pub trait Shelf: Send + Sync {
     /// (specs/122 FR-016, FR-017): `Ok(false)` only when the app says it
     /// is gone, or not theirs, while it accepts the person's key; any
     /// other answer is an error, never "gone".
-    fn chat_held<'a>(&'a self, owner: &'a str, chat: &'a str)
-    -> BoxFuture<'a, Result<bool, ShelfError>>;
+    fn chat_held<'a>(
+        &'a self,
+        owner: &'a str,
+        chat: &'a str,
+    ) -> BoxFuture<'a, Result<bool, ShelfError>>;
 }
 
 /// No chat app: nothing can be reached.

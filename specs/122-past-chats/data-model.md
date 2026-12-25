@@ -62,7 +62,7 @@ as plain text under `chat` until its next turn rewrites it.
 
 ## In Postgres (built from the files, or the core's record)
 
-### `chats_kept` (feature `chats`; owner under forced row-level security)
+### `chats_kept` (feature `past_chats`; owner under forced row-level security)
 
 | Column | Meaning |
 |--------|---------|
@@ -97,7 +97,7 @@ housekeeping.
 | `chat-post` | `<chat id>#<n>` | the source words, the day | `called`, `agent`, `at` | the post's words |
 
 Both in the group `chats`. `about` names who, the day and time and the
-agent; `read` gives `chats.read({chat: "<chat id>", from: <n>})`.
+agent; `read` gives `past_chats.read({chat: "<chat id>", from: <n>})`.
 
 ## In memory only (the turn)
 

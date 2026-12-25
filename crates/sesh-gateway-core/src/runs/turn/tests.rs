@@ -989,8 +989,16 @@ mod said_tests {
         let _ = pieces(&mut turn).await;
         turn.end().await;
         let got = told();
-        let keeper: Vec<&Option<Said>> = got.iter().filter(|(f, _)| *f == "keeper").map(|(_, s)| s).collect();
-        let plain: Vec<&Option<Said>> = got.iter().filter(|(f, _)| *f == "plain").map(|(_, s)| s).collect();
+        let keeper: Vec<&Option<Said>> = got
+            .iter()
+            .filter(|(f, _)| *f == "keeper")
+            .map(|(_, s)| s)
+            .collect();
+        let plain: Vec<&Option<Said>> = got
+            .iter()
+            .filter(|(f, _)| *f == "plain")
+            .map(|(_, s)| s)
+            .collect();
         assert_eq!(plain, vec![&None], "only the keeper is told what was said");
         let said = keeper[0].as_ref().expect("the keeper is told");
         assert_eq!((said.chat.as_str(), said.agent.as_str()), ("c-keep", A1));
@@ -1007,7 +1015,11 @@ mod said_tests {
                     "the plumber quoted $340",
                     &[Mark::File(Some("quote.pdf".into())), Mark::File(None)][..]
                 ),
-                (SaidWho::Agent, "Noted.", &[Mark::Card(Some("weather".into()))][..]),
+                (
+                    SaidWho::Agent,
+                    "Noted.",
+                    &[Mark::Card(Some("weather".into()))][..]
+                ),
                 (SaidWho::Person, "when can he come?", &[][..]),
                 (SaidWho::Agent, "On the 9th.", &[][..]),
             ]

@@ -2235,7 +2235,10 @@ mod tests {
             ..Feature::NONE
         };
         let both = declarations(&[&ONE, &TWO]).join("\n");
-        assert!(both.contains("one, two: more than one feature keeps past chats"), "{both}");
+        assert!(
+            both.contains("one, two: more than one feature keeps past chats"),
+            "{both}"
+        );
         let one = declarations(&[&ONE]).join("\n");
         assert!(!one.contains("past chats"), "{one}");
     }

@@ -123,7 +123,10 @@ fn one_line(s: &str, max: usize) -> String {
 /// The words a message's text is kept as: no trailing space or blank
 /// lines, line ends as `\n`.
 pub fn tidy(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").trim_end().to_string()
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_end()
+        .to_string()
 }
 
 /// A chat's directory: by the day it started (`yyyy-mm-dd`) and its id.
@@ -219,7 +222,11 @@ fn unescape(line: &str) -> &str {
 /// The text of each part of `chat`, its id `id`, in order.
 pub fn write(id: &str, chat: &Chat) -> Vec<String> {
     let groups: Vec<&[Message]> = chat.messages.chunks(PER_PART).collect();
-    let groups = if groups.is_empty() { vec![&[][..]] } else { groups };
+    let groups = if groups.is_empty() {
+        vec![&[][..]]
+    } else {
+        groups
+    };
     groups
         .iter()
         .enumerate()
@@ -342,8 +349,16 @@ mod tests {
             started: "2026-12-25 09:14".into(),
             changed: "2026-12-25 09:20".into(),
             messages: vec![
-                msg(Who::Person, "the plumber quoted $340\n\nok?", vec![Mark::File(Some("quote.pdf".into()))]),
-                msg(Who::Agent("Robin".into()), "## not a heading\n [card shown: x]\n[file attached]", vec![Mark::Card(Some("weather".into()))]),
+                msg(
+                    Who::Person,
+                    "the plumber quoted $340\n\nok?",
+                    vec![Mark::File(Some("quote.pdf".into()))],
+                ),
+                msg(
+                    Who::Agent("Robin".into()),
+                    "## not a heading\n [card shown: x]\n[file attached]",
+                    vec![Mark::Card(Some("weather".into()))],
+                ),
                 msg(Who::Post("Your schedule".into()), "Ferry: on time", vec![]),
                 msg(Who::Person, "", vec![Mark::File(None), Mark::Cut]),
             ],
@@ -357,7 +372,9 @@ mod tests {
 
     #[test]
     fn twenty_messages_make_a_part() {
-        let messages: Vec<Message> = (0..21).map(|i| msg(Who::Person, &format!("m{i}"), vec![])).collect();
+        let messages: Vec<Message> = (0..21)
+            .map(|i| msg(Who::Person, &format!("m{i}"), vec![]))
+            .collect();
         let chat = Chat {
             agents: vec!["a1".into()],
             started: "s".into(),
@@ -367,7 +384,10 @@ mod tests {
         let texts = write("c1", &chat);
         assert_eq!(texts.len(), 2);
         assert!(texts[1].contains("first: 21"));
-        assert_eq!(read_chat(texts.iter().map(String::as_str)).messages.len(), 21);
+        assert_eq!(
+            read_chat(texts.iter().map(String::as_str)).messages.len(),
+            21
+        );
     }
 
     #[test]
@@ -379,7 +399,11 @@ mod tests {
             chat_of("chats/2026/12/2026-12-25-8a1e-77/001.md"),
             Some(("8a1e-77".into(), "2026-12-25".into()))
         );
-        assert_eq!(chat_of("chats/2026/11/2026-12-25-x/001.md"), None, "month must match");
+        assert_eq!(
+            chat_of("chats/2026/11/2026-12-25-x/001.md"),
+            None,
+            "month must match"
+        );
         assert_eq!(chat_of("chats/2026/12/notes.md"), None);
     }
 }

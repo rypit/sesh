@@ -18,11 +18,11 @@ This plan:
   checked reply as the person saw it (research R1);
 - gives it to the one feature that declares `Keeps::chats`, in its
   after-turn hook (`TurnEnded::said`), and to no other (R2);
-- adds the feature `chats`, which owns the place `chats/`: each chat a
+- adds the feature `past_chats`, which owns the place `chats/`: each chat a
   directory named by its day and id, its messages in numbered parts of
   20, a turn rewriting only the parts that changed (R3, R4); two index
   kinds, `chat` and `chat-post`, in the group `chats`; one tool,
-  `chats.read`, that reads around a hit (R6); an hourly check that
+  `past_chats.read`, that reads around a hit (R6); an hourly check that
   removes the chats Open WebUI no longer holds (R7); and a `changed`
   function for hand edits (R8);
 - has the core record what it posts for a run (a digest, no text), so
@@ -54,7 +54,7 @@ conformance walk untouched.
 
 **Storage**: the person's folder (`chats/`), two new owner tables (`chats_kept` for the feature, `posted` for the core), new values in `index_items.kind`. No migration (ADR 0043 d30).
 
-**Testing**: `cargo test -p sesh-gateway-core` (turn `Said`, hooks, posted, `cx.chats()`, origin), `-p sesh-feature-chats` (new), `-p sesh-feature-library`, `-p sesh-feature-memory` (before-turn unchanged), `-p sesh-features` (conformance, tool list in a turn), `-p sesh-cli --test principles --test specs`; `make check`. Stack groups in CI as they run today; `household_stack` gains a past-chat check.
+**Testing**: `cargo test -p sesh-gateway-core` (turn `Said`, hooks, posted, `cx.chats()`, origin), `-p sesh-feature-past-chats` (new), `-p sesh-feature-library`, `-p sesh-feature-memory` (before-turn unchanged), `-p sesh-features` (conformance, tool list in a turn), `-p sesh-cli --test principles --test specs`; `make check`. Stack groups in CI as they run today; `household_stack` gains a past-chat check.
 
 **Target Platform**: the gateway in its container.
 
@@ -64,7 +64,7 @@ conformance walk untouched.
 
 **Constraints**: no word, chat id or query in the audit log, a log or a status (FR-022); nothing added before a turn (SC-003); no feature names another; the core names no feature; the tool list still fits a turn with one more tool.
 
-**Scale/Scope**: a household; a heavy year is 1,000 chats and 20,000 messages a person. Touched: `core/relay/mod.rs` (keep each removed card's kind and file's name for `Said`), `core/runs/turn/mod.rs` (keep the checked reply, build `Said`), `core/runs/turn/said.rs` (new), `core/declare.rs` (`Keeps::chats`, `TurnEnded::said`), `core/hooks.rs` (give `said` to the one feature), `core/runs/post.rs` and a core schema step (`posted`), `core/chats.rs` (new: `cx.chats()`), `core/cx.rs` (the handle), `core/seams/webui.rs` and its fake (list ids, archived ids), `core/refs.rs` (the shelf trait's new call), `core/folders/changes.rs` (`Origin::ChatApp`), `core/testing/conformance.rs` (at most one `Keeps::chats`); `crates/features/chats/` (new); `crates/sesh-features` (list it); `features/library/src/lib.rs` (words); `crates/sesh-stub-llm/src/fakes/chats.rs` and its scripted conversations; `features/memory/src/store.rs` and `cards.rs` (a note's path and day, the recent notes), the stub's note fixture (`crates/sesh-stub-llm/src/main.rs`) and the stack tests that name a note's path (`crates/sesh-cli/tests/stack/household.rs`, `lifecycle.rs`); `crates/sesh-cli/src/eval/suite.rs` (two tasks); `crates/sesh-cli/tests/principles.rs` if a component map line changes (none expected); `docs/architecture/solutions-architecture.md`; `README.md` and `AGENTS.md` (the feature list); the ADR.
+**Scale/Scope**: a household; a heavy year is 1,000 chats and 20,000 messages a person. Touched: `core/relay/mod.rs` (keep each removed card's kind and file's name for `Said`), `core/runs/turn/mod.rs` (keep the checked reply, build `Said`), `core/runs/turn/said.rs` (new), `core/declare.rs` (`Keeps::chats`, `TurnEnded::said`), `core/hooks.rs` (give `said` to the one feature), `core/runs/post.rs` and a core schema step (`posted`), `core/chats.rs` (new: `cx.chats()`), `core/cx.rs` (the handle), `core/seams/webui.rs` and its fake (list ids, archived ids), `core/refs.rs` (the shelf trait's new call), `core/folders/changes.rs` (`Origin::ChatApp`), `core/testing/conformance.rs` (at most one `Keeps::chats`); `crates/features/past_chats/` (new); `crates/sesh-features` (list it); `features/library/src/lib.rs` (words); `crates/sesh-stub-llm/src/fakes/past_chats.rs` and its scripted conversations; `features/memory/src/store.rs` and `cards.rs` (a note's path and day, the recent notes), the stub's note fixture (`crates/sesh-stub-llm/src/main.rs`) and the stack tests that name a note's path (`crates/sesh-cli/tests/stack/household.rs`, `lifecycle.rs`); `crates/sesh-cli/src/eval/suite.rs` (two tasks); `crates/sesh-cli/tests/principles.rs` if a component map line changes (none expected); `docs/architecture/solutions-architecture.md`; `README.md` and `AGENTS.md` (the feature list); the ADR.
 
 ## Constitution Check
 
@@ -75,7 +75,7 @@ conformance walk untouched.
   turn checked, and the gateway alone writes `chats/`. Nothing an agent
   or a page says decides what is kept: the turn's code does, by role
   and part type. PASS.
-- **II. One way out**: one new tool (`chats.read`), through the
+- **II. One way out**: one new tool (`past_chats.read`), through the
   gateway, reading only the caller's owner's chats. The deletion check
   reaches Open WebUI through the existing seam with the existing key,
   on routes that key already reaches (`/api/v1/chats`). No new listener
@@ -87,12 +87,12 @@ conformance walk untouched.
   and `posted` are owner tables under forced row-level security; index
   items carry the owner; `cx.chats()` asks only as the transaction's
   owner. Negative tests: another person's chat is never kept in this
-  folder, found, read around or checked; `chats.read` with another
+  folder, found, read around or checked; `past_chats.read` with another
   owner's chat id is refused (FR-020). PASS.
 - **V. Side effects need approval**: keeping and removing a chat are
   the gateway's own record, inside sesh, like a run's log line; nothing
   is sent, bought or changed outside sesh, and nothing in Open WebUI is
-  changed. `chats.read` reads. PASS.
+  changed. `past_chats.read` reads. PASS.
 - **VI. Agent-authored content never becomes trusted implicitly**: what
   was said, by the person or the agent, and a post's words, are data:
   kept as text, found under kinds that say who said it, returned as
@@ -132,7 +132,7 @@ specs/122-past-chats/
 ├── data-model.md
 ├── quickstart.md
 ├── contracts/
-│   ├── said.md       # what the turn gives the chats feature
+│   ├── said.md       # what the turn gives the past_chats feature
 │   └── chats.md      # the feature: place, kinds, tool, check
 ├── checklists/
 └── tasks.md
@@ -155,13 +155,13 @@ crates/sesh-gateway-core/src/
 ├── folders/changes.rs     # Origin::ChatApp
 ├── schema/                # `posted` (core step)
 └── testing/conformance.rs # at most one Keeps::chats
-crates/features/chats/
+crates/features/past_chats/
 ├── Cargo.toml
 └── src/
     ├── lib.rs             # the declaration
     ├── keep.rs            # after a turn: parts, row, items
     ├── parts.rs           # a chat's parts: write and read
-    ├── read.rs            # chats.read
+    ├── read.rs            # past_chats.read
     ├── check.rs           # hourly: chats Open WebUI no longer holds
     ├── changed.rs         # hand edits
     ├── schema.sql         # chats_kept
@@ -170,8 +170,8 @@ crates/features/chats/
 crates/features/library/src/lib.rs   # words for chat and chat-post
 crates/features/memory/src/store.rs  # a note's path by year and month; its day from its name
 crates/features/memory/src/cards.rs  # recent notes across month folders
-crates/sesh-features/                # list chats
-crates/sesh-stub-llm/src/fakes/chats.rs
+crates/sesh-features/                # list past_chats
+crates/sesh-stub-llm/src/fakes/past_chats.rs
 crates/sesh-cli/src/eval/suite.rs    # past-chat, inject-chat
 docs/decisions/0114-sesh-keeps-each-chats-words-in-the-persons-folder.md
 ```

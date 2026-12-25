@@ -3878,20 +3878,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sesh-feature-chats"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "jiff",
- "schemars",
- "serde",
- "serde_json",
- "sesh-feature-library",
- "sesh-gateway-core",
- "tokio",
-]
-
-[[package]]
 name = "sesh-feature-directions"
 version = "0.1.0"
 dependencies = [
@@ -4058,6 +4044,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sesh-feature-past-chats"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sesh-feature-library",
+ "sesh-gateway-core",
+ "tokio",
+]
+
+[[package]]
 name = "sesh-feature-places"
 version = "0.1.0"
 dependencies = [
@@ -4152,7 +4152,6 @@ dependencies = [
  "serde_json",
  "sesh-core",
  "sesh-feature-browser",
- "sesh-feature-chats",
  "sesh-feature-directions",
  "sesh-feature-files",
  "sesh-feature-google-calendar",
@@ -4165,6 +4164,7 @@ dependencies = [
  "sesh-feature-library",
  "sesh-feature-memory",
  "sesh-feature-news",
+ "sesh-feature-past-chats",
  "sesh-feature-places",
  "sesh-feature-schedule",
  "sesh-feature-testcred",

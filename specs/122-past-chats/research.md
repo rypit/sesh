@@ -34,16 +34,20 @@ else was weighed. Read from main at a5d82e9 (2026-12-25).
   closed list of hooks has "after a turn" (`TurnEnded`: run, kind, the
   feature's own record entries), called inside `Turn::close` for each
   feature the agent is granted, before the run ends.
-- **Decision**: a new feature, `chats`, owns the place `chats/`. A
+- **Decision**: a new feature, `past_chats`, owns the place `chats/`. A
   feature that declares `Keeps::chats` (at most one in the registry, a
   conformance check) is given `TurnEnded::said: Some(Said)` for a chat
   turn; every other feature gets `None`. Its after-turn hook writes the
   chat's files through `cx.folder()` and puts their search items in
   the same change. A failure is returned as a refusal the core records
   without content (FR-024); the reply has already reached the person.
-- **Grants**: the hook runs only for an agent granted `chats`, as every
+- **Name**: the feature is `past_chats` (its tool `past_chats_read`).
+  `chats` was the first name; the core and the CLI already use the word,
+  which the check that the core names no feature catches (found in the
+  build).
+- **Grants**: the hook runs only for an agent granted `past_chats`, as every
   hook does. `sesh setup` offers every feature that needs no account
-  connected first, so `chats` is granted by default; the operator can
+  connected first, so `past_chats` is granted by default; the operator can
   leave it off for an agent, and then that agent's chats are not kept.
   The spec's FR-001 is read as "for an agent granted keeping chats";
   nothing grants a hook past the agent's grants.
@@ -126,8 +130,8 @@ else was weighed. Read from main at a5d82e9 (2026-12-25).
   the day, its fields `who`, `agent`, `at`, its body the words; the
   index cuts long ones into passages as it does every body. Each kind's
   `about` names who, the day and time and the agent (specs/120 FR-002);
-  `read` points to `chats.read({chat, from})`.
-- **Reading around**: a new tool `chats.read`: given a chat id from a
+  `read` points to `past_chats.read({chat, from})`.
+- **Reading around**: a new tool `past_chats.read`: given a chat id from a
   result and a message number, it returns that message with up to three
   before and three after, at most 6,000 characters, as data; refused
   for a chat the owner does not have. Its words are short
@@ -219,7 +223,7 @@ else was weighed. Read from main at a5d82e9 (2026-12-25).
   removes a gone chat and nothing when Open WebUI is down or answers
   oddly; archived chats are kept; a hand edit is taken in.
 - Isolation: a second person's chats are never found, read around or
-  checked; `chats.read` refuses another owner's chat id.
+  checked; `past_chats.read` refuses another owner's chat id.
 - Conformance walk untouched; the tool list still fits a turn.
 - Memory: a note is written in its year and month folders; a day
   across a month's end lands in the new month; a hand-placed flat or

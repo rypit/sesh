@@ -1,4 +1,4 @@
-# Contract: what the turn gives the chats feature
+# Contract: what the turn gives the past_chats feature
 
 ## Who gets it
 

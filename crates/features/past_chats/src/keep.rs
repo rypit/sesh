@@ -79,7 +79,9 @@ pub async fn sync_index(
     before: usize,
 ) -> Result<(), Refusal> {
     for &n in changed {
-        let Some(m) = messages.get(n - 1) else { continue };
+        let Some(m) = messages.get(n - 1) else {
+            continue;
+        };
         let (r, kind, title, fields) = item(chat, n, m);
         let other = if kind == CHAT { POST } else { CHAT };
         cx.index.remove(other, &r).await?;

@@ -1,4 +1,4 @@
-//! `chats.read` (specs/122 FR-013, contracts/chats.md): the messages
+//! `past_chats.read` (specs/122 FR-013, contracts/chats.md): the messages
 //! around a past chat's result, within a fixed size, as data. A chat the
 //! owner does not keep is refused, whoever's it is.
 
@@ -23,10 +23,10 @@ const PAST_END: Words = Words::new("That chat has no message with that number.")
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Read {
-    /// The chat_id a result's `read` names.
+    /// As `read` gives it.
     #[schemars(length(min = 1, max = 64))]
     pub chat_id: String,
-    /// The message to read around, as the result's `read` names it.
+    /// As `read` gives it.
     #[schemars(range(min = 1, max = 100000))]
     pub from: u64,
 }

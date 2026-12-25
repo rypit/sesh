@@ -11,7 +11,7 @@ publish.workspace = true
 serde_json.workspace = true
 sesh-gateway-core.workspace = true
 sesh-feature-browser.workspace = true
-sesh-feature-chats.workspace = true
+sesh-feature-past-chats.workspace = true
 sesh-feature-directions.workspace = true
 sesh-feature-files.workspace = true
 sesh-feature-google-calendar.workspace = true
@@ -39,7 +39,7 @@ sesh-core.workspace = true
 tokio.workspace = true
 sesh-gateway-core = { workspace = true, features = ["testing"] }
 sesh-feature-browser = { workspace = true, features = ["testing"] }
-sesh-feature-chats = { workspace = true, features = ["testing"] }
+sesh-feature-past-chats = { workspace = true, features = ["testing"] }
 sesh-feature-directions = { workspace = true, features = ["testing"] }
 sesh-feature-files = { workspace = true, features = ["testing"] }
 sesh-feature-google-calendar = { workspace = true, features = ["testing"] }

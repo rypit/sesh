@@ -91,7 +91,12 @@ mod tests {
 
     static REG: &[&Feature] = &[&KEEP, &PROBE];
 
-    async fn ask(w: &World, f: &'static Feature, who: &str, ids: &[&str]) -> Result<Vec<(String, Held)>, String> {
+    async fn ask(
+        w: &World,
+        f: &'static Feature,
+        who: &str,
+        ids: &[&str],
+    ) -> Result<Vec<(String, Held)>, String> {
         let owner = Owner(who.into());
         let actor = Actor::Core {
             owner: owner.clone(),
@@ -117,7 +122,9 @@ mod tests {
             s.new_chat("ana", "c-ana-2");
             s.new_chat("ben", "c-ben-1");
         }
-        let got = ask(&w, &KEEP, "ana", &["c-ana-1", "c-ana-gone", "c-ben-1"]).await.unwrap();
+        let got = ask(&w, &KEEP, "ana", &["c-ana-1", "c-ana-gone", "c-ben-1"])
+            .await
+            .unwrap();
         assert_eq!(
             got,
             vec![
@@ -129,12 +136,17 @@ mod tests {
         );
         // The app down: nothing is gone.
         w.webui.lock().unwrap().chats_down = Some(500);
-        let got = ask(&w, &KEEP, "ana", &["c-ana-1", "c-ana-gone"]).await.unwrap();
+        let got = ask(&w, &KEEP, "ana", &["c-ana-1", "c-ana-gone"])
+            .await
+            .unwrap();
         assert!(got.iter().all(|(_, h)| *h == Held::Unknown), "{got:?}");
         w.webui.lock().unwrap().chats_down = None;
         // A person with no key: unknown.
         let got = ask(&w, &KEEP, "cara", &["c-x"]).await;
-        assert!(got.map(|g| g.iter().all(|(_, h)| *h == Held::Unknown)).unwrap_or(true));
+        assert!(
+            got.map(|g| g.iter().all(|(_, h)| *h == Held::Unknown))
+                .unwrap_or(true)
+        );
     }
 
     #[tokio::test]
