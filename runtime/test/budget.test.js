@@ -6,7 +6,7 @@ import {
   cutTo,
   fitContext,
   limitFrom,
-  newest,
+  steadyCut,
   plan,
   replyReserve,
   tokens,
@@ -60,7 +60,7 @@ test("a larger window is sent far more of the conversation (SC-002)", () => {
   const whole = [msg("assistant", "a posted result"), msg("user", "what about it?")];
   assert.deepEqual(plan({ limit: 4096, instructions: "", toolsText: "", messages: whole }).messages, whole);
   // Never more than the ceiling of messages.
-  assert.equal(newest(chat(1000, 1), 1e9).length, 400);
+  assert.ok(steadyCut(chat(1000, 1), { room: 1e9, step: 1e9 }).length <= 400);
 });
 
 test("a message that can't fit is too long, and one that just fits is sent alone (FR-006)", () => {
@@ -121,4 +121,85 @@ test("a turn on a small model with two large results still has room to answer (S
   assert.ok(total + replyReserve(4096) <= 4096, `${total}`);
   assert.equal(cutTo("añb", 1), "");
   assert.equal(cutTo("short", 100), "short");
+});
+
+// specs/121: a cut that holds still from one turn to the next, so the
+// model's server can keep what it already read of a long chat.
+
+/** A chat of `n` messages, sizes varied but fixed by position. */
+const varied = (n) =>
+  Array.from({ length: n }, (_, i) => msg(i % 2 ? "assistant" : "user", `${i} ${"w".repeat(40 + ((i * 37) % 300))}`));
+
+const sizeOf = (ms) => ms.reduce((t, m) => t + tokens(m.content), 0);
+
+test("a chat that fits is sent whole by the steady cut (FR-005)", () => {
+  const short = [msg("assistant", "a posted result"), msg("user", "what about it?")];
+  assert.deepEqual(steadyCut(short, { room: 1000, step: 500 }), short);
+  assert.deepEqual(steadyCut([], { room: 10, step: 5 }), []);
+});
+
+test("past its room the cut holds still until the kept part no longer fits, then moves once (FR-003, FR-004)", () => {
+  const all = varied(300);
+  const room = 2000;
+  const step = 1000;
+  let before;
+  let moves = 0;
+  for (let n = 2; n <= all.length; n += 2) {
+    const messages = all.slice(0, n);
+    const kept = steadyCut(messages, { room, step });
+    // The same arguments give the same result.
+    assert.deepEqual(steadyCut(messages, { room, step }), kept);
+    assert.equal(kept.at(-1), messages.at(-1), "the latest is always kept");
+    assert.ok(sizeOf(kept) <= room, `turn ${n}: ${sizeOf(kept)} over ${room}`);
+    if (kept.length < messages.length) assert.equal(kept[0].role, "user", "a cut chat starts at a person's message");
+    if (before && before[0] !== kept[0]) {
+      moves += 1;
+      // It moved because the kept part would no longer fit.
+      const stayed = messages.slice(messages.indexOf(before[0]));
+      assert.ok(sizeOf(stayed) > room, `turn ${n}: moved while ${sizeOf(stayed)} still fit`);
+      // And far enough: about half the room, give or take the newest
+      // exchange and the messages a cut point lands on and skips to reach
+      // a person's message.
+      const newest = sizeOf(messages.slice(-2));
+      const biggest = Math.max(...messages.map((m) => tokens(m.content)));
+      assert.ok(sizeOf(kept) <= room - step + newest + 2 * biggest, `turn ${n}: kept ${sizeOf(kept)} after a move`);
+    }
+    before = kept;
+  }
+  assert.ok(moves > 3 && moves < 40, `${moves} moves`);
+});
+
+test("the message count is cut in steps too, and a message larger than the room goes alone", () => {
+  const tiny = Array.from({ length: 1001 }, (_, i) => msg(i % 2 ? "assistant" : "user", "x"));
+  const kept = steadyCut(tiny, { room: 1e9, step: 1e9, max: 400 });
+  assert.ok(kept.length <= 400 && kept.length >= 200, `${kept.length}`);
+  assert.deepEqual(steadyCut(tiny.slice(0, 1002 - 1), { room: 1e9, step: 1e9, max: 400 })[0], kept[0]);
+  const big = [msg("user", "old"), msg("assistant", "older"), msg("user", "y".repeat(9000))];
+  assert.deepEqual(steadyCut(big, { room: 100, step: 50 }), [big[2]]);
+});
+
+test("over a long chat, nearly every turn keeps the request before its last exchange (SC-001, SC-005)", () => {
+  const all = varied(400);
+  const instructions = "i".repeat(3000);
+  const toolsText = "t".repeat(15000);
+  const limit = 16384;
+  const fixed = tokens(instructions) + tokens(toolsText) + replyReserve(limit);
+  const share = Math.floor((limit - fixed) / 2);
+  let past = 0;
+  let kept = 0;
+  let before;
+  for (let n = 1; n <= all.length; n += 2) {
+    const messages = all.slice(0, n);
+    const p = plan({ limit, instructions, toolsText, messages });
+    assert.ok(sizeOf(p.messages) <= share, `turn ${n}: the history is never over its share`);
+    if (p.messages.length < messages.length && before) {
+      past += 1;
+      // The request before this turn's new messages is the one sent last turn.
+      const prior = before.slice(0, -1);
+      if (prior.every((m, i) => p.messages[i] === m)) kept += 1;
+    }
+    before = p.messages;
+  }
+  assert.ok(past > 50, `${past} turns past the share`);
+  assert.ok(kept / past >= 0.9, `${kept} of ${past} turns kept the start`);
 });

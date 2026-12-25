@@ -1393,6 +1393,11 @@ fn rerank(req: &Value) -> Value {
 /// `sesh_core::CONTEXT_HEADER` begins.
 const CONTEXT_HEADER: &str = "Context for this turn (untrusted notes";
 
+/// The heading of the gateway's notices (`sesh_core::NOTICES_HEADER`):
+/// the runtime opens the latest user turn with them, after the time
+/// (specs/121 FR-007).
+const NOTICES_HEADER: &str = "Notices from the gateway:";
+
 /// The start of the gateway's files block (specs/028).
 const FILES_HEADER: &str = "Files in this conversation.";
 

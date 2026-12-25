@@ -101,3 +101,25 @@ test("the uncut parts are what a turn's plan works from (specs/030)", async () =
   assert.equal(p.messages.at(-2).content, "notes\n\nm98", "the notes in the latest user turn");
   assert.equal(parts([]).instructions, undefined);
 });
+
+test("with no limit known, a long chat is cut in steps that hold still (specs/121 FR-003)", () => {
+  const turn = (i) => [
+    { role: "user", content: `question ${i} ${"q".repeat((i * 53) % 400)}` },
+    { role: "assistant", content: `answer ${i} ${"a".repeat((i * 31) % 900)}` },
+  ];
+  const all = Array.from({ length: 150 }, (_, i) => turn(i)).flat();
+  let before;
+  let held = 0;
+  let turns = 0;
+  for (let n = 1; n <= all.length; n += 2) {
+    const kept = budget(all.slice(0, n));
+    const chars = kept.reduce((t, m) => t + m.content.length, 0);
+    assert.ok(kept.length <= HISTORY_MESSAGES && (chars <= HISTORY_CHARS || kept.length === 1));
+    if (before && kept.length < n) {
+      turns += 1;
+      if (kept[0] === before[0]) held += 1;
+    }
+    before = kept;
+  }
+  assert.ok(turns > 50 && held / turns >= 0.85, `${held} of ${turns}`);
+});

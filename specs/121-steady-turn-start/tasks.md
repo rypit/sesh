@@ -19,15 +19,15 @@ story's tests are written and seen failing before its code.
 
 ## Phase 1: Setup
 
-- [ ] T001 Start the tests' Postgres (`make test-db`), run `cd runtime && npm ci && npm test` and `cargo test -p sesh-feature-memory` on the branch as it is, to know the starting point
+- [x] T001 Start the tests' Postgres (`make test-db`), run `cd runtime && npm ci && npm test` and `cargo test -p sesh-feature-memory` on the branch as it is, to know the starting point
 
 ## Phase 2: Foundational (blocking)
 
 **Purpose**: the notices' heading in one place, which US4 and the stub's reading need.
 
-- [ ] T002 Write a failing check in `crates/sesh-cli/tests/principles.rs` beside the context heading's: `runtime/src/context.js` holds `NOTICES_HEADER` equal to `sesh_core::NOTICES_HEADER`, and the stub's notices heading starts it
-- [ ] T003 Add `pub const NOTICES_HEADER: &str = "Notices from the gateway:";` to `crates/sesh-core/src/lib.rs` beside `CONTEXT_HEADER`, and make `crates/sesh-gateway-core/src/effects.rs` `notices_block` use it in place of its own `NOTICES` (data-model.md Notices)
-- [ ] T004 Export `NOTICES_HEADER` from `runtime/src/context.js` with a comment naming `sesh_core::NOTICES_HEADER`, so T002 passes
+- [x] T002 Write a failing check in `crates/sesh-cli/tests/principles.rs` beside the context heading's: `runtime/src/context.js` holds `NOTICES_HEADER` equal to `sesh_core::NOTICES_HEADER`, and the stub's notices heading starts it
+- [x] T003 Add `pub const NOTICES_HEADER: &str = "Notices from the gateway:";` to `crates/sesh-core/src/lib.rs` beside `CONTEXT_HEADER`, and make `crates/sesh-gateway-core/src/effects.rs` `notices_block` use it in place of its own `NOTICES` (data-model.md Notices)
+- [x] T004 Export `NOTICES_HEADER` from `runtime/src/context.js` with a comment naming `sesh_core::NOTICES_HEADER`, so T002 passes
 
 **Checkpoint**: the notices are found by one heading in the gateway, the runtime and the stub.
 
@@ -39,15 +39,15 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 1
 
-- [ ] T005 [P] [US1] Write failing tests in `runtime/test/budget.test.js` for `steadyCut` (contracts/turn.md "The cut"; data-model.md Cut point): a chat that fits is sent whole; past its room the kept part fits the room and the most messages; one more exchange keeps the same first message until the kept part would no longer fit; then the cut moves once and the kept part is at most half the share plus the newest exchange; a cut history starts at a `user` message; the latest is always kept, alone when it is larger than the room; the same arguments give the same result
-- [ ] T006 [P] [US1] Write a failing test in `runtime/test/budget.test.js` (SC-001, SC-005): a simulated chat grown to 200 messages of varied sizes, planned turn by turn with a fixed limit, instructions and tools; on at least 9 turns in 10, the planned messages of turn n+1 start with those of turn n except its latest message; the kept history never exceeds its share
-- [ ] T007 [P] [US1] Write a failing test in `runtime/test/chat.test.js`: with no limit known, a chat past 40 messages or 24,000 characters is cut by `steadyCut` (step 20 messages, 12,000 characters), the same first message on the next turn unless it no longer fits
+- [x] T005 [P] [US1] Write failing tests in `runtime/test/budget.test.js` for `steadyCut` (contracts/turn.md "The cut"; data-model.md Cut point): a chat that fits is sent whole; past its room the kept part fits the room and the most messages; one more exchange keeps the same first message until the kept part would no longer fit; then the cut moves once and the kept part is at most half the share plus the newest exchange; a cut history starts at a `user` message; the latest is always kept, alone when it is larger than the room; the same arguments give the same result
+- [x] T006 [P] [US1] Write a failing test in `runtime/test/budget.test.js` (SC-001, SC-005): a simulated chat grown to 200 messages of varied sizes, planned turn by turn with a fixed limit, instructions and tools; on at least 9 turns in 10, the planned messages of turn n+1 start with those of turn n except its latest message; the kept history never exceeds its share
+- [x] T007 [P] [US1] Write a failing test in `runtime/test/chat.test.js`: with no limit known, a chat past 40 messages or 24,000 characters is cut by `steadyCut` (step 20 messages, 12,000 characters), the same first message on the next turn unless it no longer fits
 
 ### Implementation for User Story 1
 
-- [ ] T008 [US1] Add `steadyCut(messages, { room, step, max, size })` to `runtime/src/budget.js` (contracts/turn.md "The cut"; data-model.md Step, Room, Cut point), keeping `newest` only if another caller still needs it, else removing it
-- [ ] T009 [US1] Make `plan` in `runtime/src/budget.js` reckon `share = ⌊left/2⌋` and `step = ⌊share/2⌋` from the instructions, the tools and the reply's reserve alone, and cut with `steadyCut` (data-model.md Share, Step); T005 and T006 pass for the cut
-- [ ] T010 [US1] Make `budget` in `runtime/src/chat.js` cut with `steadyCut` by characters and count (contracts/turn.md "The no-limit path"); T007 passes
+- [x] T008 [US1] Add `steadyCut(messages, { room, step, max, size })` to `runtime/src/budget.js` (contracts/turn.md "The cut"; data-model.md Step, Room, Cut point), keeping `newest` only if another caller still needs it, else removing it
+- [x] T009 [US1] Make `plan` in `runtime/src/budget.js` reckon `share = ⌊left/2⌋` and `step = ⌊share/2⌋` from the instructions, the tools and the reply's reserve alone, and cut with `steadyCut` (data-model.md Share, Step); T005 and T006 pass for the cut
+- [x] T010 [US1] Make `budget` in `runtime/src/chat.js` cut with `steadyCut` by characters and count (contracts/turn.md "The no-limit path"); T007 passes
 
 **Checkpoint**: a long chat's first kept message holds still; the context and notices still sit where they did.
 

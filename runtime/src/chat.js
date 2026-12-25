@@ -1,6 +1,8 @@
 // The OpenAI-style chat format the relay speaks (contracts/runtime.md),
 // to and from the AI SDK's. Pure functions, tested on their own.
 
+import { steadyCut } from "./budget.js";
+
 /** The text of a message's content: a string, or an array of text parts. */
 function text(content) {
   if (typeof content === "string") return content;
@@ -82,27 +84,22 @@ export const HISTORY_MESSAGES = 40;
 export const HISTORY_CHARS = 24000;
 
 /**
- * The newest messages of a conversation, within a budget: a chat that
- * collects a schedule's results for months would otherwise cost the local
- * model its whole context on every reply. The latest message is always
- * kept, and a cut chat starts at a user's message when there is one, so
- * the model never starts mid-answer. This is about quality, not
- * safety: the gateway's limits don't rest on it.
+ * The newest part of a conversation, within a budget, when the model's
+ * limit isn't known: a chat that collects a schedule's results for months
+ * would otherwise cost the local model its whole context on every reply.
+ * It is cut in steps that hold still from one turn to the next
+ * (`steadyCut`, specs/121), by characters and by count. The latest message
+ * is always kept, and a cut chat starts at a user's message when there is
+ * one, so the model never starts mid-answer. This is about quality and
+ * speed, not safety: the gateway's limits don't rest on it.
  */
 export function budget(messages, maxMessages = HISTORY_MESSAGES, maxChars = HISTORY_CHARS) {
-  const kept = [];
-  let chars = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const size = messages[i].content.length;
-    if (kept.length > 0 && (kept.length >= maxMessages || chars + size > maxChars)) break;
-    kept.unshift(messages[i]);
-    chars += size;
-  }
-  // A chat sent whole keeps its first message, even a posted result:
-  // the reply is about it. Only a cut chat is moved on to a user's turn.
-  if (kept.length === messages.length) return kept;
-  const first = kept.findIndex((m) => m.role === "user");
-  return first > 0 ? kept.slice(first) : kept;
+  return steadyCut(messages, {
+    room: maxChars,
+    step: Math.floor(maxChars / 2),
+    max: maxMessages,
+    size: (m) => m.content.length,
+  });
 }
 
 /** The AI SDK's finish reason as OpenAI's. */
