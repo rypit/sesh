@@ -32,7 +32,7 @@ SC-004 is the owner's check on his machine (quickstart.md).
 | I1 | Terminology | LOW | plan.md, contracts/turn.md | "opening" used for the latest message's start | Defined in data-model.md |
 
 No CRITICAL or HIGH finding; no conflict with the constitution. ADR
-0114 is named in plan.md and written in T025.
+0116 is named in plan.md and written in T025.
 
 Metrics: 11 functional requirements, 5 success criteria, 29 tasks,
 every requirement with at least one task.

@@ -162,7 +162,7 @@ real runtime puts the notices there.
 The change moves the notices from where ADR 0109 decision 2 says the
 model reads them (system text) and the context from where specs/071
 put it (the latest message), both under the threat model's rule F8:
-ADR 0114, written in its task.
+ADR 0116, written in its task.
 
 ## R9. What is still read again
 

@@ -104,7 +104,7 @@ story's tests are written and seen failing before its code.
 
 - [ ] T023 [US4] Take the notices out in `splitContext` in `runtime/src/context.js` and add them to the opening in `runtime/src/agent.js`; T021 passes (data-model.md Latest message's opening)
 - [ ] T024 [US4] Make `tag` in `crates/sesh-stub-llm/src/main.rs` skip a notices paragraph after the time line; T022 passes
-- [ ] T025 [US4] Write ADR 0114 in `docs/decisions/0114-what-changes-each-turn-comes-after-what-stays.md` (Feature: specs/121-steady-turn-start; amends ADR 0109 decision 2 and specs/071's place of the context; research R4, R5, R8), and add it to `docs/decisions/README.md`
+- [ ] T025 [US4] Write ADR 0116 in `docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md` (Feature: specs/121-steady-turn-start; amends ADR 0109 decision 2 and specs/071's place of the context; research R4, R5, R8), and add it to `docs/decisions/README.md`
 
 **Checkpoint**: nothing that changes from turn to turn is in the system text.
 
@@ -134,5 +134,5 @@ story's tests are written and seen failing before its code.
 1. Phase 1 and 2.
 2. US1 (the cut): the largest share of the speed; a checkpoint where a long chat already holds still.
 3. US2 (found lines gone): the owner's choice of Dec 25; independent.
-4. US3 and US4 (places): the context and the notices move; ADR 0114.
+4. US3 and US4 (places): the context and the notices move; ADR 0116.
 5. Polish, every check, the pull request on the owner's word.

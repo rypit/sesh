@@ -31,7 +31,7 @@ This plan:
 - moves the notices' heading into `sesh_core` (`NOTICES_HEADER`), so
   the runtime finds that block by it, as it finds the context and the
   time, and `principles.rs` keeps the two texts one;
-- writes ADR 0114, which amends ADR 0109 (decision 2: where the
+- writes ADR 0116, which amends ADR 0109 (decision 2: where the
   notices are read) and specs/071's rule on where the context goes
   (research R5, R8).
 
@@ -60,7 +60,7 @@ request whose latest message opens with notices.
 
 **Constraints**: the context stays in one of the person's messages under the untrusted heading, never system text (threat model F8, specs/071); the cut depends only on the messages and the share (the runtime is stateless); the latest message is always kept and a cut history starts at one of the person's messages; no new tool, listener or setting.
 
-**Scale/Scope**: a household. Touched: `runtime/src/budget.js` (the stepped cut, the plan's placing), `runtime/src/chat.js` (no-limit path, placing), `runtime/src/context.js` (notices taken out), `runtime/src/agent.js` (context's parts), their tests; `crates/sesh-core/src/lib.rs` (`NOTICES_HEADER`); `crates/sesh-gateway-core/src/effects.rs` (uses it); `crates/features/memory/src/actions.rs`, `lib.rs` (found lines gone, words), tests; `crates/sesh-stub-llm/src/main.rs` (reads the person's words after the notices); `crates/sesh-cli/tests/principles.rs` (the runtime's notices heading is the core's); `docs/architecture/solutions-architecture.md`; `docs/decisions/0114-…`.
+**Scale/Scope**: a household. Touched: `runtime/src/budget.js` (the stepped cut, the plan's placing), `runtime/src/chat.js` (no-limit path, placing), `runtime/src/context.js` (notices taken out), `runtime/src/agent.js` (context's parts), their tests; `crates/sesh-core/src/lib.rs` (`NOTICES_HEADER`); `crates/sesh-gateway-core/src/effects.rs` (uses it); `crates/features/memory/src/actions.rs`, `lib.rs` (found lines gone, words), tests; `crates/sesh-stub-llm/src/main.rs` (reads the person's words after the notices); `crates/sesh-cli/tests/principles.rs` (the runtime's notices heading is the core's); `docs/architecture/solutions-architecture.md`; `docs/decisions/0116-…`.
 
 ## Constitution Check
 
@@ -93,7 +93,7 @@ request whose latest message opens with notices.
   notices' heading one text. No check is weakened. PASS.
 - **XI. sesh knows what it did**: untouched. PASS.
 
-ADR 0114 (`docs/decisions/0114-what-changes-each-turn-comes-after-what-stays.md`):
+ADR 0116 (`docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md`):
 the plan changes where the model reads the gateway's notices (ADR 0109
 decision 2) and where the context sits (specs/071), which the threat
 model's rule F8 governs; it is written in its task (tasks.md), not
@@ -134,7 +134,7 @@ crates/features/memory/src/lib.rs            # memory's words: recall what you n
 crates/sesh-stub-llm/src/main.rs             # tag(): after the time and the notices
 crates/sesh-cli/tests/principles.rs          # runtime's NOTICES_HEADER is the core's
 docs/architecture/solutions-architecture.md  # the runtime's paragraph
-docs/decisions/0114-what-changes-each-turn-comes-after-what-stays.md
+docs/decisions/0116-what-changes-each-turn-comes-after-what-stays.md
 ```
 
 **Structure Decision**: the gateway keeps writing its lines in one
