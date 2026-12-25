@@ -550,11 +550,15 @@ pub static PROBE: Feature = Feature {
                 id: "note",
                 ttl: None,
                 read: Some(|r, from| format!("probe.read({{ref: \"{r}\", from: {from}}})")),
+                group: Some("jots"),
+                about: Some(|r, _, _| serde_json::json!({ "note": r })),
             },
             IndexKind {
                 id: "scrap",
                 ttl: Some(60),
                 read: None,
+                group: Some("jots"),
+                about: None,
             },
         ],
         files: Some(&FILES),
@@ -1542,7 +1546,7 @@ fn find<'a>(cx: &'a mut Cx<'_>, args: Find) -> BoxFuture<'a, Result<Outcome, Ref
             .map(|h| {
                 json!({"kind": h.kind, "ref": h.r#ref, "title": h.title.as_data(),
                     "passage": h.passage.as_data(), "matched": h.matched.names(),
-                    "part": h.part, "read": h.read})
+                    "part": h.part, "read": h.read, "about": h.about})
             })
             .collect();
         Ok(Outcome::result(json!({"hits": hits, "more": f.more,

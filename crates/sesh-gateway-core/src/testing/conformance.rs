@@ -739,6 +739,20 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
             }
         }
     }
+    // A kind's group is a name a search may give (specs/120 FR-003):
+    // lower-case letters and `-`, and no kind's id.
+    for f in registry {
+        for k in f.keeps.searchable {
+            let Some(g) = k.group else { continue };
+            let ok = !g.is_empty() && g.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+            if !ok || kinds.contains(g) {
+                problems.push(format!(
+                    "{}: index kind {}'s group {} is badly named or a kind's id",
+                    f.id, k.id, g
+                ));
+            }
+        }
+    }
     problems
 }
 
@@ -2134,6 +2148,54 @@ mod tests {
                 .join("\n")
                 .contains("what its tools are for")
         );
+    }
+
+    #[test]
+    fn a_kinds_group_is_well_named_and_no_kinds_id() {
+        // specs/120 FR-003: a planted case of each.
+        use crate::declare::{Keeps, Kind};
+        static GROUPED: Feature = Feature {
+            id: "grouped",
+            about: &Words::new("Keeps grouped things."),
+            keeps: Keeps {
+                searchable: &[
+                    Kind {
+                        id: "pad",
+                        ttl: None,
+                        read: None,
+                        group: Some("pad"),
+                        about: None,
+                    },
+                    Kind {
+                        id: "jot",
+                        ttl: None,
+                        read: None,
+                        group: Some("Bad Name"),
+                        about: None,
+                    },
+                    Kind {
+                        id: "line",
+                        ttl: None,
+                        read: None,
+                        group: Some("lines"),
+                        about: None,
+                    },
+                ],
+                ..Keeps::NONE
+            },
+            test_only: true,
+            ..Feature::NONE
+        };
+        let found = declarations(&[&GROUPED]).join("\n");
+        assert!(
+            found.contains("index kind pad's group pad is badly named"),
+            "{found}"
+        );
+        assert!(
+            found.contains("index kind jot's group Bad Name is badly named"),
+            "{found}"
+        );
+        assert!(!found.contains("line's group"), "{found}");
     }
 
     #[test]

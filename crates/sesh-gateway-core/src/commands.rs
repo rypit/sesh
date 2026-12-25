@@ -49,9 +49,10 @@
 //! - The core's own commands, served beside the features' by the same
 //!   client: `rules` (`sesh rules list|allow|deny|revoke <owner>`), a
 //!   person's standing rules, made and revoked as the operator's; and
-//!   `folder` (`sesh folder where|list|read|check|remove <owner>`,
+//!   `folder` (`sesh folder where|list|read|check|reindex|remove <owner>`,
 //!   specs/119 FR-007, FR-020), a person's folder as the operator reads
-//!   it, checks it for files changed outside sesh, and removes it whole.
+//!   it, checks it for files changed outside sesh, rebuilds its search
+//!   from the files (specs/120), and removes it whole.
 //!
 //! Every route needs the admin token; an agent's token in its place is
 //! refused and audited against that agent.
@@ -262,6 +263,8 @@ fn folder_commands() -> Value {
              "input": path, "change": false, "print": "json"},
             {"id": "check", "about": "Finishes any change that was cut off, and takes in files changed outside sesh, each as a change of its own.",
              "input": none, "change": true, "print": "json"},
+            {"id": "reindex", "about": "Rebuilds what search holds of the person's folder from its files alone, for every kind.",
+             "input": none, "change": true, "print": "json"},
             {"id": "remove", "about": "Removes the person's folder whole: its files, their history and what search holds of them. It cannot be undone.",
              "input": none, "change": true, "print": "json"},
         ],
@@ -293,7 +296,7 @@ impl Kernel {
         };
         let obj = args.as_object().cloned().unwrap_or_default();
         let allowed: &[&str] = match action {
-            "where" | "list" | "check" | "remove" => &[],
+            "where" | "list" | "check" | "reindex" | "remove" => &[],
             "read" => &["path"],
             _ => return Err(stop(404, "no such action")),
         };
@@ -346,29 +349,31 @@ impl Kernel {
                 }
             }
             change => {
-                let removing = change == "remove";
+                let which = change.to_string();
                 let step = self.with_core(owner, |w| {
                     Box::pin(async move {
-                        if removing {
-                            whole::remove(&w).await
-                        } else {
-                            super::folders::check(&w).await
+                        match which.as_str() {
+                            "remove" => whole::remove(&w).await,
+                            "reindex" => whole::reindex(&w).await,
+                            _ => super::folders::check(&w).await,
                         }
                     })
                 });
+                let reindex = change == "reindex";
                 let done = self
                     .audit
                     .step(entry, step, |r| match r {
+                        Ok(n) if reindex => (Logged::Allowed, Some(format!("{n} places rebuilt"))),
                         Ok(n) => (Logged::Allowed, Some(format!("{n} files"))),
                         Err(_) => (Logged::Failed, None),
                     })
                     .await
                     .map_err(|_| down())?
                     .map_err(|l| super::kernel::refused_of(l.into()))?;
-                Ok(if removing {
-                    json!({ "removed": done })
-                } else {
-                    json!({ "taken_in": done })
+                Ok(match change {
+                    "remove" => json!({ "removed": done }),
+                    "reindex" => json!({ "rebuilt": done }),
+                    _ => json!({ "taken_in": done }),
                 })
             }
         }
@@ -1975,7 +1980,7 @@ mod tests {
             .iter()
             .filter_map(|a| a["id"].as_str())
             .collect();
-        assert_eq!(ids, ["where", "list", "read", "check", "remove"]);
+        assert_eq!(ids, ["where", "list", "read", "check", "reindex", "remove"]);
         let (s, b2) = post(
             &format!("{base}/admin/commands/folder/list"),
             ADMIN,

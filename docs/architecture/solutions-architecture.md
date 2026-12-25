@@ -673,9 +673,12 @@ Each store has one job:
   to the long-term file. A scheduled or job run adds to today's note
   only. A restated entry replaces the old one where it stands.
 - Each entry is also an item of kind `memory` in the index (below),
-  built from the files and rebuilt from them alone; `memory.recall` and
-  the notes before each turn run on it. A forgotten entry leaves the
-  index with its change. A file changed outside sesh is taken in.
+  built from the files and rebuilt from them alone (`sesh folder
+  reindex`); `memory.recall` and the notes before each turn run on it,
+  and on nothing else. A section of the day's ledger is an item of kind
+  `run`, and any other file under `memory/` one of `memory-other`
+  (specs/120). A forgotten entry leaves the index with its change. A
+  file changed outside sesh is taken in.
 - **The day's ledger**: a background run that told the person something
   or changed something, and a change it made that is settled later,
   each add a section to the day's note in the gateway's words, from its
@@ -699,8 +702,14 @@ Each store has one job:
   optional expiry) and `index_passages` (its text in passages of about
   1,200 characters, each with its place, a `simple` full-text vector
   and an embedding). A feature hands its items to the gateway's `index`
-  module and never touches the tables. Kinds are code: `memory` today,
-  `file` with specs/028.
+  module and never touches the tables. Kinds are code, each declared by
+  the feature that keeps the thing: `memory` and `run` (memory),
+  `schedule-brief`, `schedule-state` and `schedule-log` (schedule),
+  `skill` (job), `file` (files), and each place's other files
+  (`memory-other`, `schedule-other`, `skill-other`). A kind may name a
+  group a search can give for several (`schedule`, `other`), and says
+  where a result is in words (`about`); the two lists of pages and a
+  folder's git history are never indexed (specs/120).
 - **A search matches three ways**: an exact phrase (text in double
   quotes, together and in order), the words (as written, no stemming),
   and the meaning. The three lists are fused by reciprocal rank with
@@ -720,13 +729,16 @@ Each store has one job:
   The reply says which step was skipped, and `sesh doctor`'s `search`
   check says what is missing.
 - **Agents call `library.search({query, kind?, in?, limit?})`.** The
-  owner comes from the agent's token. Results are untrusted data. The
+  owner comes from the agent's token; `kind` names a kind or a group,
+  and only the kinds of features the agent may use are read. Each result
+  carries its kind and where it is. Results are untrusted data. The
   audit log records that a search ran, its limits and how many results
   it returned, never the question or a passage.
 - **Time to live.** An item may expire; it is then never returned, and
   an hourly sweep deletes it.
 - **The operator**: `sesh library status` (counts per person and kind),
-  `sesh library rebuild`, and `sesh library check`, which runs a fixed set
+  `sesh library rebuild`, `sesh folder reindex` (every kind of a
+  person's folder rebuilt from its files), and `sesh library check`, which runs a fixed set
   of 40 questions over a made-up manual against the configured models.
 
 **Files** (ADR 0036, ADR 0102)

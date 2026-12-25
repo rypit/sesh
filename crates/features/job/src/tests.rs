@@ -2416,3 +2416,66 @@ async fn a_skill_counts_how_it_does_and_is_marked_after_two_failures() {
         "{html}"
     );
 }
+
+// -- specs/120: a skill is searchable ---------------------------------------------
+
+/// Ana's index items of `kind`: (ref, title, body text), by ref.
+async fn items(w: &World, kind: &str) -> Vec<(String, String, String)> {
+    w.db.admin_rows(&format!(
+        "SELECT i.ref, i.title, string_agg(p.text, '\n' ORDER BY p.seq) FILTER (WHERE p.seq > 0) AS text \
+         FROM index_items i LEFT JOIN index_passages p ON p.item = i.id \
+         WHERE i.owner = 'ana' AND i.kind = '{kind}' GROUP BY i.ref, i.title ORDER BY i.ref"
+    ))
+    .await
+    .iter()
+    .map(|r| {
+        (
+            r.get("ref"),
+            r.get("title"),
+            r.get::<_, Option<String>>("text").unwrap_or_default(),
+        )
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_skill_is_found_by_its_words_and_stays_in_step_with_its_file() {
+    // specs/120 US2, FR-008, FR-010, FR-012, FR-013.
+    let j = j().await;
+    saved(&j).await;
+    let skills = items(&j.w, "skill").await;
+    assert_eq!(skills.len(), 1, "{skills:?}");
+    assert_eq!(
+        (skills[0].0.as_str(), skills[0].1.as_str()),
+        (HIKE, "Saturday hike")
+    );
+    assert!(skills[0].2.contains("## Steps"), "{skills:?}");
+    let about = (super::search::SKILL.about.unwrap())(HIKE, "Saturday hike", &json!({}));
+    assert_eq!(about, json!({"skill": "Saturday hike"}));
+    // Edited outside sesh: search follows once the folder is checked; a
+    // file of no skill's form beside it is another file.
+    let text = file(&j.w, "ana", HIKE).unwrap();
+    write_outside(
+        &j.w,
+        "ana",
+        HIKE,
+        &text.replace("## Steps", "Bring the thermos.\n\n## Steps"),
+    );
+    write_outside(
+        &j.w,
+        "ana",
+        "skills/ideas.txt",
+        "A coastal walk in spring\n",
+    );
+    assert!(j.w.kernel.folders_check().await >= 1);
+    assert!(items(&j.w, "skill").await[0].2.contains("thermos"));
+    let others = items(&j.w, "skill-other").await;
+    assert_eq!(others.len(), 1, "{others:?}");
+    assert_eq!(others[0].0, "skills/ideas.txt");
+    // Removed on the person's page: it leaves search.
+    let page = skills_card(&j.w, Some("saturday-hike")).await;
+    j.w.press(&page, "remove", json!({"id": "saturday-hike"}))
+        .await
+        .unwrap();
+    assert!(items(&j.w, "skill").await.is_empty());
+}

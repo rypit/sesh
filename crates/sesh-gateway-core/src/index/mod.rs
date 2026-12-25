@@ -49,6 +49,12 @@ pub struct Kind {
     /// How an agent reads around a result, given the item's reference and
     /// the passage's first character; `None` when the passage is all.
     pub read: Option<fn(&str, usize) -> String>,
+    /// A name a search may give for this kind and the others that share
+    /// it (specs/120 FR-003): lower-case letters and `-`, no kind's id.
+    pub group: Option<&'static str>,
+    /// Where a hit is, in a few words, from its reference, title and
+    /// short fields (specs/120 FR-002): never searched, only returned.
+    pub about: Option<fn(&str, &str, &Value) -> Value>,
 }
 
 /// An item to index: one thing of a declared kind, of the handler's owner.
@@ -99,6 +105,8 @@ pub struct Hit {
     pub matched: Matched,
     /// How to read around the passage, when the kind has a way.
     pub read: Option<String>,
+    /// Where the hit is, when the kind says.
+    pub about: Option<Value>,
 }
 
 /// A search's answer.
@@ -416,6 +424,20 @@ impl<'a> Index<'a> {
             .collect())
     }
 
+    /// This owner's references of one of its kinds that start with
+    /// `prefix` (a directory's items, say), by reference.
+    pub async fn held_under(&self, kind: &str, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.own(kind)?;
+        let rows = self
+            .rows
+            .query(
+                "SELECT ref FROM index_items WHERE kind = $1 AND starts_with(ref, $2) ORDER BY ref",
+                &[&kind, &prefix],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get::<_, String>("ref")).collect())
+    }
+
     /// The short fields of this owner's item of one of its kinds, as it
     /// was last put; none if it holds no such item.
     pub async fn fields(&self, kind: &str, r#ref: &str) -> Result<Option<Value>, Refusal> {
@@ -496,16 +518,24 @@ impl<'a> Index<'a> {
     /// Searches this owner's items of the kinds this feature reads.
     pub async fn search(&self, question: &str, o: &Options<'_>) -> Result<Found, Refusal> {
         let readable = self.readable();
+        let open: Vec<&'static Kind> = readable
+            .iter()
+            .copied()
+            .filter(|k| !o.leave_out.contains(&k.id))
+            .collect();
+        // A name is a kind's id, or a group's, which reads every kind in
+        // it (specs/120 FR-003).
         let kinds: Vec<&str> = match o.kind {
-            Some(k) if o.leave_out.contains(&k) => return Err(Refusal::Invalid(UNDECLARED)),
-            Some(k) if readable.iter().any(|r| r.id == k) => vec![k],
-            Some(_) => return Err(Refusal::Invalid(UNDECLARED)),
-            None => readable
+            Some(name) => open
                 .iter()
+                .filter(|k| k.id == name || k.group == Some(name))
                 .map(|k| k.id)
-                .filter(|k| !o.leave_out.contains(k))
                 .collect(),
+            None => open.iter().map(|k| k.id).collect(),
         };
+        if o.kind.is_some() && kinds.is_empty() {
+            return Err(Refusal::Invalid(UNDECLARED));
+        }
         let owner = self.owner()?.to_string();
         let s = &self.k.settings.search;
         let limit = if o.limit == 0 {
@@ -552,11 +582,11 @@ impl<'a> Index<'a> {
             .take(limit)
             .map(|(id, matched)| {
                 let r = &rows[&id];
-                let read = readable
-                    .iter()
-                    .find(|k| k.id == r.kind)
-                    .and_then(|k| k.read)
-                    .map(|f| f(&r.r#ref, r.starts));
+                let kind = readable.iter().find(|k| k.id == r.kind);
+                let read = kind.and_then(|k| k.read).map(|f| f(&r.r#ref, r.starts));
+                let about = kind
+                    .and_then(|k| k.about)
+                    .map(|f| f(&r.r#ref, &r.title, &r.fields));
                 Hit {
                     kind: r.kind.clone(),
                     r#ref: r.r#ref.clone(),
@@ -568,6 +598,7 @@ impl<'a> Index<'a> {
                     to: r.ends,
                     matched,
                     read,
+                    about,
                 }
             })
             .collect();

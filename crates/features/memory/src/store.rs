@@ -106,6 +106,31 @@ pub fn path_of(named: &str) -> Option<String> {
     kind_of(&path).map(|_| path)
 }
 
+/// Where a memory line is, in words, for a search's result (specs/120
+/// FR-002): its page, and the file `memory.read` takes. From the item's
+/// reference and title alone: nothing of it is searched.
+pub fn about(r: &str, title: &str, _: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    let Some((path, _)) = parse_ref(r) else {
+        return json!({});
+    };
+    let file = short(&path).to_string();
+    match kind_of(&path) {
+        Some(FileKind::Long) => json!({"page": "long-term", "file": file}),
+        Some(FileKind::Person) => json!({"person": title, "file": file}),
+        Some(FileKind::Subject) => json!({"subject": title, "file": file}),
+        Some(FileKind::Note) => {
+            let day = file
+                .strip_prefix("daily-notes/")
+                .and_then(|n| n.strip_suffix(".md"))
+                .unwrap_or_default()
+                .to_string();
+            json!({"day": day, "file": file})
+        }
+        _ => json!({"file": file}),
+    }
+}
+
 /// A file's key on a card: its short name with `:` where a path has
 /// `/`, so it is safe as a row's id.
 pub fn key(path: &str) -> String {
@@ -238,6 +263,116 @@ pub fn entries(kind: FileKind, text: &str) -> Vec<Entry> {
         });
     }
     out
+}
+
+// -- The gateway's sections of a note (specs/120 FR-009) ------------------------
+
+/// One section the gateway wrote in a day's note: a run's record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// `HH:MM`, from its heading.
+    pub time: String,
+    /// Its heading after the time: `Your schedule: Bike repair check`.
+    pub called: String,
+    /// Its lines under the heading, as they stand.
+    pub lines: String,
+    /// The heading and the lines, as they stand.
+    pub raw: String,
+}
+
+/// Every section the gateway wrote in a day's note, in order: a heading
+/// of the gateway's form and the lines up to the next heading.
+pub fn sections(text: &str) -> Vec<Section> {
+    let mut out: Vec<Section> = vec![];
+    let mut open = false;
+    for raw in text.lines() {
+        if raw.starts_with('#') {
+            open = gateway_heading(raw);
+            if open {
+                let rest = raw.trim_start_matches("## ");
+                let (time, called) = split_time(rest);
+                out.push(Section {
+                    time: time.unwrap_or_default().to_string(),
+                    called: called.trim().to_string(),
+                    lines: String::new(),
+                    raw: format!("{raw}\n"),
+                });
+            }
+            continue;
+        }
+        if let (true, Some(s)) = (open, out.last_mut()) {
+            s.raw.push_str(raw);
+            s.raw.push('\n');
+            if !raw.trim().is_empty() {
+                s.lines.push_str(raw.trim());
+                s.lines.push('\n');
+            }
+        }
+    }
+    for s in &mut out {
+        s.raw = s.raw.trim_end().to_string();
+    }
+    out
+}
+
+/// A section's reference: its note's key, `r`, and a digest of the
+/// section as it stands. A section that is edited is another item.
+pub fn run_reference(path: &str, raw: &str) -> String {
+    format!("{}:r:{}", key(path), &paths::digest(raw)[..12])
+}
+
+/// The note's path a section's reference names.
+pub fn parse_run_ref(r: &str) -> Option<String> {
+    let (key, digest) = r.trim().rsplit_once(":r:")?;
+    if digest.len() != 12 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    path_of_key(key).filter(|p| kind_of(p) == Some(FileKind::Note))
+}
+
+/// Where a run section is, in words: its source and name, its day and
+/// time, and the note `memory.read` takes.
+pub fn about_run(r: &str, title: &str, fields: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    let Some(path) = parse_run_ref(r) else {
+        return json!({"run": title});
+    };
+    let file = short(&path).to_string();
+    let day = file
+        .strip_prefix("daily-notes/")
+        .and_then(|n| n.strip_suffix(".md"))
+        .unwrap_or_default()
+        .to_string();
+    let time = fields["minute"]
+        .as_i64()
+        .map(|m| format!("{:02}:{:02}", m / 60, m % 60))
+        .unwrap_or_default();
+    json!({"run": title, "day": day, "time": time, "file": file})
+}
+
+/// A section's time as minutes of the day, kept as a number so it is
+/// never a searched word.
+pub fn minute_of(time: &str) -> Option<i64> {
+    let (h, m) = time.split_once(':')?;
+    Some(h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?)
+}
+
+// -- Other files under `memory/` (specs/120 FR-010) --------------------------------
+
+/// A file under `memory/` that is none of memory's kinds and no list:
+/// searchable as written. A list (`INDEX.md`, anywhere) never is.
+pub fn is_other(path: &str) -> bool {
+    path.starts_with(ROOT) && kind_of(path).is_none() && path.rsplit('/').next() != Some(LIST)
+}
+
+/// Text that reads as text: no NUL and nothing that failed to decode.
+pub fn is_text(text: &str) -> bool {
+    !text.contains('\0') && !text.contains('\u{FFFD}')
+}
+
+/// Where another file is: its path in the folder.
+pub fn about_other(r: &str, _: &str, _: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"file": r})
 }
 
 /// An entry's words as they are kept: on one line, spaces single, and

@@ -12,7 +12,7 @@
 
 use super::cards;
 use super::store::{self, Entry, FileKind};
-use super::{KIND, Limits, limits};
+use super::{KIND, Limits, OTHER, RUN, limits};
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -379,9 +379,15 @@ async fn sync(
     new: Option<&str>,
     run: Option<i64>,
 ) -> Result<(), Refusal> {
+    if store::is_other(path) {
+        return sync_other(cx, path, new).await;
+    }
     let Some(kind) = store::kind_of(path) else {
         return Ok(());
     };
+    if kind == FileKind::Note {
+        sync_runs(cx, path, old, new).await?;
+    }
     let of = |t: Option<&str>| -> Vec<Entry> {
         t.map(|t| store::entries(kind, t))
             .unwrap_or_default()
@@ -422,6 +428,65 @@ async fn sync(
             .await?;
     }
     Ok(())
+}
+
+/// Brings search in step with the gateway's sections of one note: each
+/// section one `run` item, never a memory line (specs/120 FR-009).
+async fn sync_runs(
+    cx: &Cx<'_>,
+    path: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+) -> Result<(), Refusal> {
+    let of = |t: Option<&str>| t.map(store::sections).unwrap_or_default();
+    let (was, is) = (of(old), of(new));
+    for s in &was {
+        if !is.iter().any(|n| n.raw == s.raw) {
+            cx.index
+                .remove(RUN, &store::run_reference(path, &s.raw))
+                .await?;
+        }
+    }
+    for s in &is {
+        if !was.iter().any(|o| o.raw == s.raw) {
+            put_run(cx, path, s).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn put_run(cx: &Cx<'_>, path: &str, s: &store::Section) -> Result<(), Refusal> {
+    cx.index
+        .put(Put {
+            kind: RUN,
+            r#ref: &store::run_reference(path, &s.raw),
+            title: &s.called,
+            fields: json!({ "minute": store::minute_of(&s.time) }),
+            body: &s.lines,
+            ttl: None,
+        })
+        .await
+}
+
+/// Brings search in step with another file under `memory/`: its text
+/// as written, or nothing once it is gone (specs/120 FR-010).
+async fn sync_other(cx: &Cx<'_>, path: &str, new: Option<&str>) -> Result<(), Refusal> {
+    match new.filter(|t| !t.trim().is_empty() && store::is_text(t)) {
+        Some(text) => {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            cx.index
+                .put(Put {
+                    kind: OTHER,
+                    r#ref: path,
+                    title: name,
+                    fields: json!({}),
+                    body: text,
+                    ttl: None,
+                })
+                .await
+        }
+        None => cx.index.remove(OTHER, path).await.map(|_| ()),
+    }
 }
 
 /// The title an entry is searched under: its page's name, so "Mia" finds
@@ -1198,15 +1263,45 @@ async fn reindex_all(cx: &Cx<'_>) -> Result<usize, Refusal> {
         cx.index.remove(KIND, r).await?;
         changed += 1;
     }
+    // The gateway's sections of each note, and other files (specs/120).
+    let held_runs: Vec<String> = cx.index.held(RUN).await?.into_iter().map(|h| h.0).collect();
+    let held_other: Vec<String> = cx
+        .index
+        .held(OTHER)
+        .await?
+        .into_iter()
+        .map(|h| h.0)
+        .collect();
+    let (mut runs, mut others) = (vec![], vec![]);
+    for (path, t) in &all {
+        if store::kind_of(path) == Some(FileKind::Note) {
+            for s in store::sections(&t.text) {
+                let r = store::run_reference(path, &s.raw);
+                if !held_runs.contains(&r) {
+                    changed += 1;
+                    put_run(cx, path, &s).await?;
+                }
+                runs.push(r);
+            }
+        } else if store::is_other(path) && !t.text.trim().is_empty() && store::is_text(&t.text) {
+            // Put again each time: the text of a file may have changed
+            // under the same path.
+            sync_other(cx, path, Some(&t.text)).await?;
+            if !held_other.contains(path) {
+                changed += 1;
+            }
+            others.push(path.clone());
+        }
+    }
+    for r in held_runs.iter().filter(|r| !runs.contains(r)) {
+        cx.index.remove(RUN, r).await?;
+        changed += 1;
+    }
+    for r in held_other.iter().filter(|r| !others.contains(r)) {
+        cx.index.remove(OTHER, r).await?;
+        changed += 1;
+    }
     Ok(changed)
-}
-
-/// `memory.reindex`: search rebuilt from the files alone (SC-003).
-pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
-    Box::pin(async move {
-        let changed = reindex_all(cx).await?;
-        Ok(Outcome::result(json!({"changed": changed})))
-    })
 }
 
 /// `Place::changed`: files of memory's changed without it (edited
@@ -1403,16 +1498,18 @@ pub fn run_ended<'a>(
         let folder = cx.folder()?;
         let day = date.clone();
         let reads = path.clone();
-        folder
+        let (_, (old, new)) = folder
             .change(Kind::Logged, &[reads.as_str()], move |files| {
-                let old = files.get(&path).map(|t| t.text.as_str()).unwrap_or("");
-                let new = match old.trim_end() {
+                let was = files.get(&path).map(|t| t.text.clone());
+                let new = match was.as_deref().unwrap_or("").trim_end() {
                     "" => section,
                     kept => format!("{kept}\n\n{section}"),
                 };
-                Ok((edits(files, &path, Some(&new), &day), ()))
+                Ok((edits(files, &path, Some(&new), &day), (was, new)))
             })
             .await?;
+        // The section is found as a run (specs/120 FR-009).
+        sync_runs(cx, &reads, old.as_deref(), Some(&new)).await?;
         Ok(())
     })
 }

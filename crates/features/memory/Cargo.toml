@@ -24,6 +24,7 @@ sesh-gateway-core.workspace = true
 [dev-dependencies]
 sesh-gateway-core = { workspace = true, features = ["testing"] }
 sesh-feature-schedule.workspace = true
+sesh-feature-library.workspace = true
 tokio.workspace = true
 
 [lints]

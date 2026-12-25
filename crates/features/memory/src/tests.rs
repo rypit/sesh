@@ -1095,9 +1095,15 @@ async fn search_is_rebuilt_from_the_files_alone() {
     w.db.admin("DELETE FROM index_items WHERE kind = 'memory'")
         .await;
     assert_eq!(recall("bees").await, json!([]));
+    // `sesh folder reindex` (specs/120 FR-014): every place rebuilt from
+    // the files alone.
     let op = w.operator("ana").await;
-    let r = call(&w, &op, "reindex", json!({})).await.unwrap();
-    assert_eq!(r["changed"], 3);
+    let r = w
+        .kernel
+        .folder_command(&op, "reindex", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(r["rebuilt"], 1);
     assert_eq!(indexed(&w, "ana").await, items);
     assert_eq!(
         (
@@ -1108,10 +1114,12 @@ async fn search_is_rebuilt_from_the_files_alone() {
         before,
         "the same answers (SC-003)"
     );
-    assert_eq!(
-        call(&w, &op, "reindex", json!({})).await.unwrap()["changed"],
-        0
-    );
+    // Again: nothing to change.
+    w.kernel
+        .folder_command(&op, "reindex", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(indexed(&w, "ana").await, items);
 }
 
 #[tokio::test]
@@ -1784,4 +1792,187 @@ async fn an_agent_cannot_change_the_gateways_lines_and_the_person_can() {
     .await
     .unwrap();
     assert_eq!(file(&w, "ana", &path).unwrap(), text);
+}
+
+// -- specs/120: each result says where it is ---------------------------------------
+
+/// With the library, so an agent searches as it would.
+static WITH_LIBRARY: &[&Feature] = &[&MEMORY, &sesh_feature_library::LIBRARY];
+
+async fn library(w: &World, who: &Authorised, args: Value) -> Value {
+    w.kernel
+        .act(who, "library", "search", args)
+        .await
+        .unwrap()
+        .result
+}
+
+#[tokio::test]
+async fn a_memory_result_is_labelled_memory_and_names_its_page() {
+    // specs/120 US1, FR-002: one label, each result naming its page and
+    // the file memory.read takes.
+    let w = world(WITH_LIBRARY, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    remember(
+        &w,
+        &a1,
+        json!({"fact": "Asked me to call back about the boat", "about": "Dana Lee"}),
+    )
+    .await;
+    remember(
+        &w,
+        &a1,
+        json!({"fact": "The boat needs paint", "subject": "Boat"}),
+    )
+    .await;
+    remember(&w, &a1, json!({"fact": "Saw the boat at the quay"})).await;
+    let r = remember(
+        &w,
+        &a1,
+        json!({"fact": "Keeps the boat at Lauvik", "lasting": true}),
+    )
+    .await;
+    yes(&w, &r).await;
+    let day = today(&w).0;
+    let found = library(&w, &a1, json!({"query": "boat"})).await;
+    let mut abouts: Vec<Value> = found["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            assert_eq!(h["kind"], "memory", "{h}");
+            h["about"].clone()
+        })
+        .collect();
+    abouts.sort_by_key(|v| v.to_string());
+    // A page's name is a passage of its own, so a page can match twice.
+    abouts.dedup();
+    let mut want = vec![
+        json!({"person": "Dana Lee", "file": "people/dana-lee.md"}),
+        json!({"subject": "Boat", "file": "subjects/boat.md"}),
+        json!({"day": day, "file": format!("daily-notes/{day}.md")}),
+        json!({"page": "long-term", "file": "MEMORY.md"}),
+    ];
+    want.sort_by_key(|v| v.to_string());
+    assert_eq!(abouts, want);
+    // A line that doesn't hold the person's name is found by its words,
+    // and names the person.
+    let found = library(&w, &a1, json!({"query": "call back", "kind": "memory"})).await;
+    assert_eq!(
+        found["results"][0]["about"]["person"], "Dana Lee",
+        "{found}"
+    );
+}
+
+/// `owner`'s index items of `kind`: (ref, title, text).
+async fn items(w: &World, owner: &str, kind: &str) -> Vec<(String, String, String)> {
+    w.db.admin_rows(&format!(
+        "SELECT i.ref, i.title, string_agg(p.text, '\n' ORDER BY p.seq) FILTER (WHERE p.seq > 0) AS text \
+         FROM index_items i LEFT JOIN index_passages p ON p.item = i.id \
+         WHERE i.owner = '{owner}' AND i.kind = '{kind}' GROUP BY i.ref, i.title ORDER BY i.ref"
+    ))
+    .await
+    .iter()
+    .map(|r| {
+        (
+            r.get("ref"),
+            r.get("title"),
+            r.get::<_, Option<String>>("text").unwrap_or_default(),
+        )
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_run_section_is_found_as_a_run_and_never_as_a_memory_line() {
+    // specs/120 US4, FR-009: one `run` item a section, with its day,
+    // time and source; memory alone and recall don't find it.
+    let w = world(WITH_LIBRARY, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    remember(&w, &a1, json!({"fact": "The post came at ten"})).await;
+    let (day, time) = today(&w);
+    let now = w.clock.now();
+    w.run_ended(
+        "ana",
+        "a1",
+        ended(
+            "Your schedule",
+            Some("Bike repair check"),
+            "finished",
+            true,
+            &[],
+            Some("Status moved to Ready for collection."),
+            now,
+        ),
+    )
+    .await;
+    let runs = items(&w, "ana", "run").await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].1, "Your schedule: Bike repair check");
+    assert!(runs[0].2.contains("Ready for collection"), "{runs:?}");
+    let found = library(&w, &a1, json!({"query": "collection"})).await;
+    let hit = &found["results"][0];
+    assert_eq!(hit["kind"], "run", "{found}");
+    assert_eq!(
+        hit["about"],
+        json!({"run": "Your schedule: Bike repair check", "day": day, "time": time,
+            "file": format!("daily-notes/{day}.md")})
+    );
+    let mem = library(&w, &a1, json!({"query": "collection", "kind": "memory"})).await;
+    assert_eq!(mem["results"], json!([]), "{mem}");
+    let recalled = call(&w, &a1, "recall", json!({"query": "collection"}))
+        .await
+        .unwrap();
+    assert!(!recalled.to_string().contains("collection"), "{recalled}");
+    // A hand edit of the section is taken in, and search follows it; a
+    // removed section leaves.
+    let path = w.folder_of("ana").join(note_path(&w));
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replace("Ready for collection", "Ready at the counter"),
+    )
+    .unwrap();
+    assert_eq!(w.kernel.folders_check().await, 1);
+    let runs = items(&w, "ana", "run").await;
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].2.contains("at the counter"), "{runs:?}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let cut = text.find("\n## ").unwrap();
+    std::fs::write(&path, format!("{}\n", &text[..cut])).unwrap();
+    assert_eq!(w.kernel.folders_check().await, 1);
+    assert!(items(&w, "ana", "run").await.is_empty());
+}
+
+#[tokio::test]
+async fn another_file_under_memory_is_found_as_written_and_an_index_list_never() {
+    // specs/120 FR-010, FR-011.
+    let w = world(WITH_LIBRARY, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    remember(&w, &a1, json!({"fact": "Sam keeps bees", "about": "Sam"})).await;
+    let root = w.folder_of("ana");
+    std::fs::write(root.join("memory/ideas.md"), "A greenhouse by the shed\n").unwrap();
+    assert_eq!(w.kernel.folders_check().await, 1);
+    let found = library(&w, &a1, json!({"query": "greenhouse"})).await;
+    assert_eq!(found["results"][0]["kind"], "memory-other", "{found}");
+    assert_eq!(
+        found["results"][0]["about"],
+        json!({"file": "memory/ideas.md"})
+    );
+    // The list of people holds Sam's summary words; nothing of it is an
+    // item, so a word only there is found nowhere.
+    let list = std::fs::read_to_string(root.join("memory/people/INDEX.md")).unwrap();
+    assert!(list.contains("sam.md") || list.contains("Sam"), "{list}");
+    for kind in ["memory", "memory-other", "run"] {
+        assert!(
+            items(&w, "ana", kind)
+                .await
+                .iter()
+                .all(|(r, _, _)| !r.contains("INDEX")),
+            "{kind}"
+        );
+    }
+    std::fs::remove_file(root.join("memory/ideas.md")).unwrap();
+    assert_eq!(w.kernel.folders_check().await, 1);
+    assert!(items(&w, "ana", "memory-other").await.is_empty());
 }

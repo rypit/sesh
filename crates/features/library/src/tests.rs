@@ -217,6 +217,36 @@ async fn a_reply_carries_the_place_only_where_there_is_more_to_read() {
     );
 }
 
+#[tokio::test]
+async fn a_reply_says_where_each_result_is_and_takes_a_group() {
+    // specs/120 FR-002, FR-003: a kind's `about` comes back with each
+    // result; a group's name reads every kind in it.
+    static WITH_PROBE: &[&Feature] = &[&PROBE, &LIBRARY];
+    let w = world(WITH_PROBE, |_| {}).await;
+    let op = w.operator("ana").await;
+    for (r, kind) in [("ferry", "note"), ("ferry-scrap", "scrap")] {
+        w.kernel
+            .act(
+                &op,
+                "probe",
+                "note",
+                json!({"ref": r, "body": "The ferry leaves at noon.", "kind": kind}),
+            )
+            .await
+            .unwrap();
+    }
+    let a1 = w.agent("a1", 1);
+    let v = search(&w, &a1, json!({"query": "ferry"})).await;
+    let r = v["results"].as_array().unwrap();
+    let note = r.iter().find(|h| h["kind"] == "note").unwrap();
+    assert_eq!(note["about"], json!({"note": "ferry"}));
+    let scrap = r.iter().find(|h| h["kind"] == "scrap").unwrap();
+    assert!(scrap.get("about").is_none(), "{scrap}");
+    let mut both = kinds(&search(&w, &a1, json!({"query": "ferry", "kind": "jots"})).await);
+    both.sort();
+    assert_eq!(both, ["note", "scrap"]);
+}
+
 #[test]
 fn the_set_is_forty_questions_each_with_its_one_passage() {
     // L-IDX-009 (the set itself)
@@ -404,4 +434,179 @@ async fn the_operator_sees_one_persons_counts_and_has_them_embedded_again() {
         .unwrap();
     assert_eq!(s["counts"][0]["waiting"], 0);
     assert_eq!(s["meaning"], json!({"model": null, "dimensions": null}));
+}
+
+// -- specs/120: every label of a person's folder ------------------------------------
+
+static FOLDER_REG: &[&Feature] = &[
+    &MEMORY,
+    &sesh_feature_schedule::SCHEDULE,
+    &sesh_feature_job::JOB,
+    &LIBRARY,
+];
+
+/// One search's results as (kind, ref), in order.
+fn found(v: &Value) -> Vec<(String, String)> {
+    v["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["kind"].as_str().unwrap().to_string(),
+                h["ref"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn every_label_of_a_folder_is_found_named_and_rebuilt_from_the_files() {
+    // specs/120 SC-001 to SC-003, FR-001 to FR-003, FR-011, FR-014,
+    // FR-015, FR-017.
+    use sesh_gateway_core::declare::{RunEnded, Words};
+    let w = world(FOLDER_REG, |_| {}).await;
+    let (a1, b1) = (w.agent("a1", 1), w.agent("b1", 1));
+    w.kernel
+        .act(
+            &a1,
+            "memory",
+            "remember",
+            json!({"fact": "Dana asked about the albatross", "about": "Dana Lee"}),
+        )
+        .await
+        .unwrap();
+    w.run_ended(
+        "ana",
+        "a1",
+        RunEnded {
+            at: w.clock.now(),
+            called: Words::new("Your schedule"),
+            name: Some("Bike check".into()),
+            end: "finished",
+            told: true,
+            changes: vec![],
+            summary: Some("The bike is ready, said the cormorant.".into()),
+        },
+    )
+    .await;
+    let root = w.folder_of("ana");
+    let write = |path: &str, text: &str| {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write("memory/ideas.md", "A heron feeder by the shed\n");
+    write(
+        "schedules/ferry/schedule.md",
+        "---\nname: Ferry\nwhen: *-*-* 07:00\ntz: UTC\n---\n## Each time\nCheck the puffin sailing.\n",
+    );
+    write(
+        "schedules/ferry/state.md",
+        "Last seen: the gannet timetable\n",
+    );
+    write(
+        "schedules/ferry/log.md",
+        "- 2026-12-24 07:00 something changed · told · \"The kittiwake ferry is late\"\n",
+    );
+    write("schedules/ferry/notes.md", "Ask about the guillemot fare\n");
+    write(
+        "skills/hike.md",
+        "---\nname: Saturday hike\n---\nPlan the osprey hike.\n\n## Steps\n\n1. find: Check the weather\n   Saturday's forecast for the hills\n",
+    );
+    write("skills/ideas.txt", "A plover walk in spring\n");
+    assert!(w.kernel.folders_check().await >= 1);
+    // One search for each label: found, named with its kind, and saying
+    // where it is.
+    let cases = [
+        ("albatross", "memory"),
+        ("cormorant", "run"),
+        ("heron", "memory-other"),
+        ("puffin", "schedule-brief"),
+        ("gannet", "schedule-state"),
+        ("kittiwake", "schedule-log"),
+        ("guillemot", "schedule-other"),
+        ("osprey", "skill"),
+        ("plover", "skill-other"),
+    ];
+    let mut before = vec![];
+    for (word, kind) in cases {
+        let v = search(&w, &a1, json!({ "query": word })).await;
+        let hits = found(&v);
+        assert!(!hits.is_empty(), "{word}: {v}");
+        assert!(hits.iter().all(|(k, _)| k == kind), "{word}: {v}");
+        assert!(v["results"][0]["about"].is_object(), "{word}: {v}");
+        before.push(hits);
+        // Ben's agent finds nothing of ana's, of any kind.
+        let theirs = search(&w, &b1, json!({ "query": word })).await;
+        assert_eq!(theirs["results"], json!([]), "{word}");
+    }
+    // Groups: a schedule's three kinds, and every place's other files.
+    let mut sched = kinds(
+        &search(
+            &w,
+            &a1,
+            json!({"query": "puffin gannet kittiwake guillemot", "kind": "schedule"}),
+        )
+        .await,
+    );
+    sched.sort();
+    sched.dedup();
+    assert_eq!(sched, ["schedule-brief", "schedule-log", "schedule-state"]);
+    let mut other = kinds(
+        &search(
+            &w,
+            &a1,
+            json!({"query": "heron guillemot plover", "kind": "other"}),
+        )
+        .await,
+    );
+    other.sort();
+    other.dedup();
+    assert_eq!(other, ["memory-other", "schedule-other", "skill-other"]);
+    // A list of pages is never an item, whatever its words.
+    assert!(root.join("memory/people/INDEX.md").exists());
+    assert!(
+        w.db.admin_rows("SELECT 1 FROM index_items WHERE ref LIKE '%INDEX%'")
+            .await
+            .is_empty()
+    );
+    // An old version's words are found nowhere.
+    write("schedules/ferry/state.md", "Last seen: nothing\n");
+    assert!(w.kernel.folders_check().await >= 1);
+    assert_eq!(
+        search(&w, &a1, json!({"query": "gannet"})).await["results"],
+        json!([])
+    );
+    write(
+        "schedules/ferry/state.md",
+        "Last seen: the gannet timetable\n",
+    );
+    assert!(w.kernel.folders_check().await >= 1);
+    // The status counts each kind.
+    let status = call(&w, &w.operator("ana").await, "status", json!({}))
+        .await
+        .unwrap();
+    let counted: Vec<&str> = status["counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    for (_, kind) in cases {
+        assert!(counted.contains(&kind), "{kind}: {status}");
+    }
+    // Rebuilt from the files alone: the same results.
+    w.db.admin("DELETE FROM index_items WHERE owner = 'ana'")
+        .await;
+    let r = w
+        .kernel
+        .folder_command(&w.operator("ana").await, "reindex", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(r["rebuilt"], 3);
+    for ((word, _), was) in cases.iter().zip(&before) {
+        let v = search(&w, &a1, json!({ "query": word })).await;
+        assert_eq!(&found(&v), was, "{word}");
+    }
 }

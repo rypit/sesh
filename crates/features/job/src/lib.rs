@@ -38,6 +38,7 @@ mod looks;
 mod page;
 mod plan;
 mod proof;
+mod search;
 #[cfg(any(test, feature = "testing"))]
 mod seed;
 mod skill;
@@ -682,6 +683,8 @@ wait_run, wake_at, began_at)",
             card: Some(SKILLS),
             changed: Some(actions::changed),
         }],
+        // Each skill, and other files under `skills/` (specs/120).
+        searchable: &[search::SKILL, search::OTHER],
         ..Keeps::NONE
     },
     background: Background {

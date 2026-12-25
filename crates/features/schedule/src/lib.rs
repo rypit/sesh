@@ -32,6 +32,7 @@
 mod actions;
 mod cards;
 mod file;
+mod search;
 #[cfg(any(test, feature = "testing"))]
 mod seed;
 mod source;
@@ -618,8 +619,11 @@ last_run_at, last_end, run_now, rings, job, unread, unread_told, finished_at)",
             label: Words::new("Schedules"),
             edit: Some("edit"),
             card: Some(LIST),
-            changed: None,
+            changed: Some(search::changed),
         }],
+        // A schedule's brief, state and log lines, and other files under
+        // `schedules/` (specs/120).
+        searchable: &[search::BRIEF, search::STATE, search::LOG, search::OTHER],
         ..Keeps::NONE
     },
     background: Background {
