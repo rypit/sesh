@@ -1601,6 +1601,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 approver: &approver,
             };
             long::clear(&cx).with_context(|| format!("{}'s start", task.id))?;
+            runs::drain(&cx)?;
             runs::play_steps(&cx, task).with_context(|| format!("{}'s setup", task.id))?;
             approver.take_mismatches();
             after = read_audit(compose, after)?.1;
@@ -1614,6 +1615,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             score::add_reasons(&mut result, approver.take_mismatches());
             result.chats = played.measures;
             long::clear(&cx)?;
+            runs::drain(&cx)?;
             if !opts.json {
                 println!("{}", result_line(&result));
             }

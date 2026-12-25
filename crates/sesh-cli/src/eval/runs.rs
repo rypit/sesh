@@ -134,13 +134,39 @@ fn take_run(cx: &Ctx) -> Result<run_loop::Handed> {
         "/admin/commands/schedule/run",
         json!({"owner": EVAL_USER, "args": {"id": id}}),
     )?;
-    for _ in 0..TRIES {
+    let mut tries = 0;
+    while tries < TRIES {
         let v = admin(cx, "/admin/test/run", json!({"agent": EVAL_AGENT}))?;
-        if let Some(h) = run_loop::handed(&v) {
-            return Ok(h);
+        match run_loop::handed(&v) {
+            Some(h) if of_a_schedule(&h.system) => return Ok(h),
+            // Another's run (a job an earlier task left): none of this
+            // task's, ended so it holds nothing up.
+            Some(h) => end_run(cx, h.run, "")?,
+            None => tries += 1,
         }
     }
     bail!("the schedule's run never started")
+}
+
+/// Whether the gateway's words for a background run are a schedule's.
+fn of_a_schedule(system: &[String]) -> bool {
+    system
+        .iter()
+        .any(|m| m.contains("a scheduled run of a schedule"))
+}
+
+/// Ends every background run the gateway still has for the agent, so the
+/// next task's chat finds the agent free: a chat the eval starts is
+/// refused while a background run is in progress.
+pub fn drain(cx: &Ctx) -> Result<()> {
+    for _ in 0..TRIES {
+        let v = admin(cx, "/admin/test/run", json!({"agent": EVAL_AGENT}))?;
+        match run_loop::handed(&v) {
+            Some(h) => end_run(cx, h.run, "")?,
+            None => return Ok(()),
+        }
+    }
+    Ok(())
 }
 
 fn end_run(cx: &Ctx, run: i64, reply: &str) -> Result<()> {
@@ -247,6 +273,17 @@ pub fn reasons(runs: &Runs, ends: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_schedules_run_is_known_by_its_words() {
+        let words = |m: &str| vec!["who".to_string(), m.to_string()];
+        assert!(of_a_schedule(&words(
+            "This is a scheduled run of a schedule your owner approved."
+        )));
+        assert!(!of_a_schedule(&words(
+            "This is a sitting of a job your owner started."
+        )));
+    }
 
     #[test]
     fn a_command_step_is_the_operators_command_for_the_eval_person() {
