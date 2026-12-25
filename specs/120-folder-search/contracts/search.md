@@ -23,7 +23,7 @@ Each result:
 
 ```json
 {"kind": "schedule-log", "ref": "...", "title": "Ferry times",
- "about": {"schedule": "Ferry times", "id": "ferry", "ended": false},
+ "about": {"schedule": "Ferry times", "ended": false},
  "passage": "...", "matched": ["words"]}
 ```
 

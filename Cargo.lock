@@ -4005,7 +4005,9 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sesh-feature-job",
  "sesh-feature-memory",
+ "sesh-feature-schedule",
  "sesh-gateway-core",
  "tokio",
 ]

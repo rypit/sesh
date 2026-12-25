@@ -109,20 +109,20 @@ story's tests are written and seen failing before its code.
 
 ### Tests for User Story 5
 
-- [ ] T019 [US5] Failing core test in `crates/sesh-gateway-core/src/folders/tests.rs` (or the commands' tests): `folder reindex` calls each place's `changed` with every path of the place and answers how many places
-- [ ] T020 [US5] Failing test in `crates/features/library/src/tests.rs` over a folder holding every label: one search per label finds it, each named with its kind and `about`; a word only in `INDEX.md` is found nowhere; an old version's words are found nowhere; `kind: "schedule"` gives the three schedule kinds only and `kind: "other"` the three others; after the person's index is removed, `folder reindex` gives the same 20 results; a second person's agent finds nothing of the first's, for every new kind; `sesh library status` counts items for each kind
-- [ ] T021 [US5] Move memory's reindex test to `folder reindex` in `crates/features/memory/src/tests.rs`
+- [x] T019 [US5] Failing core test in `crates/sesh-gateway-core/src/folders/tests.rs` (or the commands' tests): `folder reindex` calls each place's `changed` with every path of the place and answers how many places
+- [x] T020 [US5] Failing test in `crates/features/library/src/tests.rs` over a folder holding every label: one search per label finds it, each named with its kind and `about`; a word only in `INDEX.md` is found nowhere; an old version's words are found nowhere; `kind: "schedule"` gives the three schedule kinds only and `kind: "other"` the three others; after the person's index is removed, `folder reindex` gives the same 20 results; a second person's agent finds nothing of the first's, for every new kind; `sesh library status` counts items for each kind
+- [x] T021 [US5] Move memory's reindex test to `folder reindex` in `crates/features/memory/src/tests.rs`
 
 ### Implementation for User Story 5
 
-- [ ] T022 [US5] Add `reindex` to the core's folder commands in `crates/sesh-gateway-core/src/commands.rs` and `folders/mod.rs`; remove `memory.reindex` from `crates/features/memory/src/actions.rs` and `lib.rs`
+- [x] T022 [US5] Add `reindex` to the core's folder commands in `crates/sesh-gateway-core/src/commands.rs` and `folders/mod.rs`; remove `memory.reindex` from `crates/features/memory/src/actions.rs` and `lib.rs`
 
 **Checkpoint**: search is rebuilt from the files alone, for every label.
 
 ## Phase 8: Polish & cross-cutting
 
-- [ ] T023 [P] Say in the library's tool words which kinds are sesh's record, which a run kept and which an agent wrote and the person approved, and list the kinds and groups in `kind`'s doc comment, within `specs/047-shorter-tool-list/contracts/tool-words.md` (`crates/features/library/src/lib.rs`)
-- [ ] T024 [P] Update `docs/architecture/solutions-architecture.md` (the memory store and the index), and `README.md` / `AGENTS.md` wherever they name `memory reindex` or the index's kinds
+- [x] T023 [P] Say in the library's tool words which kinds are sesh's record, which a run kept and which an agent wrote and the person approved, and list the kinds and groups in `kind`'s doc comment, within `specs/047-shorter-tool-list/contracts/tool-words.md` (`crates/features/library/src/lib.rs`)
+- [x] T024 [P] Update `docs/architecture/solutions-architecture.md` (the memory store and the index), and `README.md` / `AGENTS.md` wherever they name `memory reindex` or the index's kinds
 - [ ] T025 Run `make check` and show it green; run `make screenshots` if any card changed
 - [ ] T026 Open a draft pull request, subscribe to its activity, and keep going until every check is green on the latest commit, also after any merge with main
 

@@ -1304,14 +1304,6 @@ async fn reindex_all(cx: &Cx<'_>) -> Result<usize, Refusal> {
     Ok(changed)
 }
 
-/// `memory.reindex`: search rebuilt from the files alone (SC-003).
-pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
-    Box::pin(async move {
-        let changed = reindex_all(cx).await?;
-        Ok(Outcome::result(json!({"changed": changed})))
-    })
-}
-
 /// `Place::changed`: files of memory's changed without it (edited
 /// outside sesh, or finished by recovery). Search follows the files as
 /// they stand, and each list is written again from its pages' headers.

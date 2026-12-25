@@ -1389,6 +1389,35 @@ pub(crate) mod whole {
         Ok(bytes.map(|b| text_of(&b)))
     }
 
+    /// Tells every place whose feature follows its files (`changed`) of
+    /// every file under it, even none, so each brings its search items in
+    /// step with the files alone (specs/120 FR-014). How many places.
+    pub(crate) async fn reindex(w: &Within<'_>) -> Result<u64, Refusal> {
+        let (k, owner, _, _, _) = w.parts();
+        let dir = k.seams.folders.dir(owner.as_str())?;
+        let core = Actor::Core {
+            owner: owner.clone(),
+        };
+        let mut told = 0;
+        for f in k.registry {
+            for place in f.keeps.folder {
+                let Some(changed) = place.changed else {
+                    continue;
+                };
+                let (d, at) = (dir.clone(), place.at);
+                let paths: Vec<String> = blocking(move || Ok(disk_walk(&d, at)?))
+                    .await?
+                    .into_iter()
+                    .map(|(p, _)| p)
+                    .collect();
+                let mut cx = w.cx_as(f, &core);
+                changed(&mut cx, paths).await?;
+                told += 1;
+            }
+        }
+        Ok(told)
+    }
+
     /// Removes the folder whole: the directory with its repository, and
     /// every record of a change to it. Each place's feature is told of
     /// the files that went, so its search items go. How many files.

@@ -42,7 +42,7 @@ anything under `.git/`.
 |------|---------|
 | `memory` | `{"page": "long-term"}`, `{"person": <title>}`, `{"subject": <title>}` or `{"day": "YYYY-MM-DD"}`, each with `"file"`, the name `memory.read` takes |
 | `run` | `{"run": <title>, "day": "YYYY-MM-DD", "time": "HH:MM", "file": <note's name>}` |
-| `schedule-*` | `{"schedule": <title>, "id": <directory's name>, "ended": bool}` |
+| `schedule-*` | `{"schedule": <title>, "ended": bool}` (the agent finds its id with `schedule.list`) |
 | `skill` | `{"skill": <title>}` |
 | `*-other` | `{"file": <path>}` |
 

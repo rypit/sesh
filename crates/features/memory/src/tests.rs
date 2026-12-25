@@ -1095,9 +1095,15 @@ async fn search_is_rebuilt_from_the_files_alone() {
     w.db.admin("DELETE FROM index_items WHERE kind = 'memory'")
         .await;
     assert_eq!(recall("bees").await, json!([]));
+    // `sesh folder reindex` (specs/120 FR-014): every place rebuilt from
+    // the files alone.
     let op = w.operator("ana").await;
-    let r = call(&w, &op, "reindex", json!({})).await.unwrap();
-    assert_eq!(r["changed"], 3);
+    let r = w
+        .kernel
+        .folder_command(&op, "reindex", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(r["places"], 1);
     assert_eq!(indexed(&w, "ana").await, items);
     assert_eq!(
         (
@@ -1108,10 +1114,12 @@ async fn search_is_rebuilt_from_the_files_alone() {
         before,
         "the same answers (SC-003)"
     );
-    assert_eq!(
-        call(&w, &op, "reindex", json!({})).await.unwrap()["changed"],
-        0
-    );
+    // Again: nothing to change.
+    w.kernel
+        .folder_command(&op, "reindex", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(indexed(&w, "ana").await, items);
 }
 
 #[tokio::test]

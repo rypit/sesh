@@ -264,15 +264,6 @@ file's name and entry count, to answer from.",
                 surfaces: Surfaces::COMMAND,
                 run: sesh_gateway_core::typed!(actions::forget_all),
             },
-            Action {
-                id: "reindex",
-                about: Words::new(
-                    "Rebuilds search from the memory files alone: adds what is missing, removes what no entry stands behind.",
-                ),
-                does: change(true, "re-indexed"),
-                surfaces: Surfaces::COMMAND,
-                run: sesh_gateway_core::typed!(actions::reindex),
-            },
         ],
         cards: &[
             CardDecl {

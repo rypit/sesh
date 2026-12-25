@@ -1340,3 +1340,44 @@ async fn recovery_claims_no_row_of_a_change_in_progress() {
         .unwrap();
     assert_eq!(done, (0, 0), "nothing was left for it to finish");
 }
+
+#[tokio::test]
+async fn reindex_tells_every_place_of_every_file_so_search_is_rebuilt() {
+    // specs/120 FR-014: `sesh folder reindex` rebuilds every place's
+    // items from the files alone.
+    let w = w().await;
+    put(&w, "ana", "pad/a.md", "one\n", None).await;
+    put(&w, "ana", "pad/x/b.md", "two\n", None).await;
+    put(&w, "ben", "pad/own.md", "ben's\n", None).await;
+    let count = |who: &'static str| {
+        let db = &w.db;
+        async move {
+            db.admin_rows(&format!(
+                "SELECT 1 FROM index_items WHERE owner = '{who}' AND kind = 'pad'"
+            ))
+            .await
+            .len()
+        }
+    };
+    let before = count("ana").await;
+    assert!(before >= 2, "{before}");
+    w.db.admin("DELETE FROM index_items WHERE owner = 'ana'")
+        .await;
+    assert_eq!(count("ana").await, 0);
+    let op = w.operator("ana").await;
+    let r = w
+        .kernel
+        .folder_command(&op, "reindex", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(r, json!({"places": 1}));
+    assert_eq!(count("ana").await, before);
+    assert_eq!(count("ben").await, 1, "ben's untouched");
+    // Only the operator.
+    let e = w
+        .kernel
+        .folder_command(&w.agent("a1", 1), "reindex", &json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 403);
+}

@@ -71,7 +71,7 @@ day's or the long-term file's name would add one to every line
 **Decision**: `Kind` gains `about: Option<fn(&str, &str, &Value) ->
 Value>`: from a hit's ref, title and fields, the short words that say
 where it is (`{"person": "Dana Lee"}`, `{"day": "2026-12-24"}`,
-`{"page": "long-term"}`, `{"schedule": "Ferry times", "id": "ferry"}`,
+`{"page": "long-term"}`, `{"schedule": "Ferry times", "ended": false}`,
 `{"skill": "Saturday hike"}`, `{"run": "Your schedule: Ferry times",
 "day": "2026-12-24", "time": "07:00"}`). The library's reply carries it
 as `about`. Nothing is added to what is searched.
