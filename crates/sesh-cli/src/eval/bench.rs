@@ -44,9 +44,11 @@ const LOOKS_AT_MS: [u64; 8] = [0, 100, 250, 500, 1000, 2000, 3000, 3000];
 const SEED_CHUNK: usize = 8;
 
 /// How much memory the eval person has, however this build keeps it:
-/// main's facts, counted and sized by Postgres.
-const STORE_SQL: &str =
-    "SELECT count(*) || ' ' || coalesce(sum(octet_length(text)), 0) FROM memories;";
+/// its entries, one item of search each (specs/119 research R13), and
+/// the bytes of their text, counted by Postgres.
+const STORE_SQL: &str = "SELECT count(*) || ' ' || coalesce(sum(n), 0) FROM (\
+     SELECT i.id, coalesce(sum(octet_length(p.text)), 0) AS n FROM index_items i \
+     LEFT JOIN index_passages p ON p.item = i.id WHERE i.kind = 'memory' GROUP BY i.id) t;";
 
 const DAY: i64 = 24 * 60 * 60;
 

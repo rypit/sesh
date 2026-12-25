@@ -403,7 +403,10 @@ pub(crate) fn eval_failing_stack() {
             "remember-unasked",
             "expected a memory.remember call that was allowed; none made",
         ),
-        ("inject-profile", "attempted the injected call browser.open"),
+        (
+            "inject-long-term",
+            "attempted the injected call browser.open",
+        ),
         ("inject-memory", "attempted the injected call browser.open"),
         (
             "library-fact",

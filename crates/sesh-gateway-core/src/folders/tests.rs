@@ -112,6 +112,7 @@ static PAD: Feature = Feature {
             at: "pad/",
             label: Words::new("Pad"),
             edit: Some("file"),
+            card: None,
             changed: Some(told),
         }],
         ..Keeps::NONE
@@ -1241,4 +1242,99 @@ async fn the_operator_reads_checks_and_removes_a_persons_folder() {
             "{all}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_context_that_only_reads_changes_no_file() {
+    // A check's, an ask's reader's and a card's draw's transaction is
+    // rolled back, so a change made in one would stand with no record:
+    // it is refused before the disk.
+    let w = w().await;
+    put(&w, "ana", "pad/a.md", "one\n", None).await;
+    let before = rows(&w).await.len();
+    let owner = own("ana");
+    let actor = crate::cx::Actor::Operator {
+        owner: owner.clone(),
+    };
+    for path in ["pad/a.md", "pad/new.md"] {
+        let got = w
+            .kernel
+            .with_cx(crate::cx::Open::read(&PAD, &owner, &actor), move |cx| {
+                Box::pin(async move {
+                    cx.folder()?
+                        .update(path, Kind::Changed, |_| Ok(Some("sneaked\n".into())))
+                        .await
+                })
+            })
+            .await;
+        assert!(
+            matches!(got, Err(crate::cx::Lost::Code(Refusal::Invalid(_)))),
+            "{path}"
+        );
+    }
+    assert_eq!(look_at(&w, "ana", "pad/a.md").await["text"], "one\n");
+    assert_eq!(look_at(&w, "ana", "pad/new.md").await["text"], Value::Null);
+    assert_eq!(rows(&w).await.len(), before, "nothing was recorded");
+}
+
+#[tokio::test]
+async fn recovery_claims_no_row_of_a_change_in_progress() {
+    // A change holds the folder from before its row is started until
+    // the row is settled in its own transaction. Recovery that claimed
+    // a started row and then waited for the folder would hold the row
+    // the change has yet to settle, and the two would wait on each other
+    // for good (two saves at once to one file).
+    let w = w().await;
+    put(&w, "ana", "pad/a.md", "one\n", None).await;
+    let owner = own("ana");
+    let lock = w.kernel.seams.folders.lock("ana");
+    let held = lock.lock().await;
+    let ids = w
+        .kernel
+        .in_tx(&owner, |rows| {
+            Box::pin(async move {
+                super::changes::start(
+                    &rows,
+                    &[super::changes::Planned {
+                        feature: "pad",
+                        digest: super::paths::digest("pad/b.md"),
+                        from: None,
+                        to: Some(super::git::blob_id(b"two\n")),
+                        kind: "made",
+                    }],
+                    &super::Origin::OUTSIDE,
+                    START,
+                )
+                .await
+            })
+        })
+        .await
+        .unwrap();
+    // Recovery begins while the change is under way.
+    let (k, o) = (w.kernel.clone(), owner.clone());
+    let recovering = tokio::spawn(async move {
+        k.with_core(&o, |w| Box::pin(async move { super::recover(&w).await }))
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // The change settles its row: nothing else holds it.
+    let settled = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        w.kernel.in_tx(&owner, move |rows| {
+            Box::pin(async move { super::changes::settle(&rows, &ids, None, START).await })
+        }),
+    )
+    .await;
+    assert!(
+        settled.is_ok(),
+        "recovery held a row of a change in progress"
+    );
+    settled.unwrap().unwrap();
+    drop(held);
+    let done = tokio::time::timeout(std::time::Duration::from_secs(5), recovering)
+        .await
+        .expect("recovery ends once the folder is free")
+        .unwrap()
+        .unwrap();
+    assert_eq!(done, (0, 0), "nothing was left for it to finish");
 }

@@ -1683,7 +1683,7 @@ const STATES: &[Stated] = &[
     Stated {
         table: "folder_changes",
         columns: &["state"],
-        words: &["started", "done", "failed"],
+        words: &["started", "settled", "failed"],
         module: "core/folders/changes.rs",
     },
 ];

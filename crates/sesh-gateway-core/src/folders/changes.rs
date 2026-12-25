@@ -142,9 +142,23 @@ pub(crate) struct Orphan {
     pub source: Option<String>,
 }
 
+/// Whether this owner has a started row at all: a look that claims
+/// nothing, for before the folder is held.
+pub(crate) async fn any_started(rows: &Rows<'_>) -> Result<bool, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 AS one FROM folder_changes WHERE state = 'started' LIMIT 1",
+            &[],
+        )
+        .await?
+        .is_some())
+}
+
 /// This owner's started rows whose own transaction is over, claimed for
 /// this one: a row another transaction is settling right now is locked
-/// and left to it.
+/// and left to it. Called only with the owner's folder held: a change
+/// holds it from before its row is started until the row is settled in
+/// its own transaction, so a row claimed here is no change in progress.
 pub(crate) async fn orphans(rows: &Rows<'_>) -> Result<Vec<Orphan>, Error> {
     let found = rows
         .query(

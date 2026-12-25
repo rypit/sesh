@@ -35,7 +35,7 @@ use crate::cx::{Actor, Owner, Refusal, RunOf, Within};
 use crate::data::Rows;
 use crate::declare::{Feature, Place, Words};
 use crate::kernel::Kernel;
-pub use changes::{Origin, Was};
+pub use changes::{Origin, Was, words as origin_words};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,6 +55,7 @@ const UNDECLARED: Words = Words::new("That place in the folder isn't one this ca
 const NOT_A_FILE: Words =
     Words::new("That path isn't a plain file in the folder; nothing was read or changed.");
 const TOO_LONG: Words = Words::new("A file's text is at most 256 KiB, with no NUL character.");
+const READ_ONLY: Words = Words::new("Nothing is changed while only reading.");
 const NO_VERSION: Words = Words::new("That version isn't one of this file's.");
 const AUDIT_DOWN: Words =
     Words::new("The audit log is unavailable; nothing in the folder was changed.");
@@ -635,13 +636,18 @@ impl<'a> Folder<'a> {
                 self.allowed(r)?;
             }
         }
+        // A read, a check or a card's draw changes no file: its
+        // transaction is rolled back, and the file would stand without it.
+        if self.w.reads() {
+            return Err(Refusal::Invalid(READ_ONLY));
+        }
         let k = self.k();
         let owner = self.owner();
         let dir = self.dir()?;
         // What an earlier change left half made is finished first.
         recover(&self.w).await?;
         let lock = k.seams.folders.lock(owner.as_str());
-        let _held = lock.lock().await;
+        let held = lock.lock().await;
         let wanted: Vec<String> = reads.iter().map(|r| r.to_string()).collect();
         let d = dir.clone();
         let (tip, tip_files, files) = blocking(move || {
@@ -711,6 +717,9 @@ impl<'a> Folder<'a> {
             })
             .collect();
         let mut tip = tip;
+        // The files taken in, which their feature is told of once this
+        // change is made.
+        let taken: Vec<String> = drift.iter().map(|d| d.0.clone()).collect();
         if !drift.is_empty() {
             let (ids, new_tip) = take_in(k, owner, &dir, tip.clone(), &drift, self.now()).await?;
             changes::settle(&self.rows(), &ids, Some(&new_tip), self.now()).await?;
@@ -833,6 +842,13 @@ impl<'a> Folder<'a> {
             .zip(&todo)
             .map(|(p, (path, _, _))| (path.clone(), p.to))
             .collect();
+        // A file that was changed outside sesh is its feature's to bring
+        // in step, as the check would have it: told with the lock free,
+        // since it may write.
+        drop(held);
+        if !taken.is_empty() {
+            tell(&self.w, &taken).await?;
+        }
         Ok((written, back))
     }
 
@@ -1119,13 +1135,20 @@ async fn tell(w: &Within<'_>, told: &[String]) -> Result<(), Refusal> {
 /// not. How many of each.
 pub(crate) async fn recover(w: &Within<'_>) -> Result<(u64, u64), Refusal> {
     let (k, owner, _, rows, now) = w.parts();
+    // A look first, claiming nothing: most calls find nothing started.
+    if !changes::any_started(&rows).await? {
+        return Ok((0, 0));
+    }
+    // The folder, then the rows: a change in progress holds the folder
+    // until its row is settled, so claiming a row first would hold the
+    // row it has yet to settle while waiting for the folder it holds.
+    let lock = k.seams.folders.lock(owner.as_str());
+    let held = lock.lock().await;
     let orphans = changes::orphans(&rows).await?;
     if orphans.is_empty() {
         return Ok((0, 0));
     }
     let dir = k.seams.folders.dir(owner.as_str())?;
-    let lock = k.seams.folders.lock(owner.as_str());
-    let held = lock.lock().await;
     let places: Vec<&'static str> = k
         .registry
         .iter()

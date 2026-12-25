@@ -104,6 +104,11 @@ pub struct Cx<'a> {
     k: &'a Kernel,
     /// Set when deferred work is added in this transaction.
     added: Arc<AtomicBool>,
+    /// The mark an ask's reader left ([`Cx::see`]).
+    saw: std::sync::Mutex<Option<String>>,
+    /// Nothing this context writes is kept (a read, a check, a card's
+    /// draw): its transaction is rolled back, so it changes no file.
+    reads: bool,
 }
 
 /// What a context is opened for.
@@ -190,6 +195,8 @@ pub(crate) struct Within<'a> {
     rows: Rows<'a>,
     now: i64,
     added: Arc<AtomicBool>,
+    /// Its transaction is rolled back whatever happens: no file changes.
+    reads: bool,
 }
 
 impl<'a> Within<'a> {
@@ -197,7 +204,7 @@ impl<'a> Within<'a> {
     /// the worker when the transaction is kept, as the outer context's
     /// does.
     pub(crate) fn cx(&self, f: &'static Feature) -> Cx<'a> {
-        Cx::new(
+        let mut cx = Cx::new(
             self.k,
             f,
             self.owner,
@@ -205,7 +212,15 @@ impl<'a> Within<'a> {
             self.rows,
             self.now,
             self.added.clone(),
-        )
+        );
+        cx.reads = self.reads;
+        cx
+    }
+
+    /// Whether this transaction is only read in: nothing it writes is
+    /// kept, so nothing outside it (a person's folder) may change.
+    pub(crate) fn reads(&self) -> bool {
+        self.reads
     }
 
     /// A transaction of the core's own, for `owner`: what the folder
@@ -225,6 +240,7 @@ impl<'a> Within<'a> {
             rows,
             now,
             added,
+            reads: false,
         }
     }
 
@@ -239,7 +255,7 @@ impl<'a> Within<'a> {
     where
         'a: 'b,
     {
-        Cx::new(
+        let mut cx = Cx::new(
             self.k,
             f,
             self.owner,
@@ -247,7 +263,9 @@ impl<'a> Within<'a> {
             self.rows,
             self.now,
             self.added.clone(),
-        )
+        );
+        cx.reads = self.reads;
+        cx
     }
 }
 
@@ -280,6 +298,7 @@ impl Kernel {
             if let Some(run) = open.run {
                 cx = cx.in_run(run);
             }
+            cx.reads = !open.keep;
             code(&mut cx).await
         };
         match r {
@@ -351,10 +370,36 @@ impl Kernel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chosen(pub(crate) Value);
 
+/// Where the kernel keeps an ask's mark among what the person chose: no
+/// choice's key can be this (a key is `[a-z_]`).
+pub(crate) const SEEN_KEY: &str = "#seen";
+
 impl Cx<'_> {
     /// This call is the stored call of the person's yes to an ask.
     pub fn on_yes(&self) -> bool {
         self.chosen.is_some()
+    }
+
+    /// Leaves a mark of what an ask is about as it stands now: a file's
+    /// version, never content. Called by a change's reader
+    /// (`Ask::Reading`) when it says the call asks; the kernel keeps the
+    /// mark with the ask and gives it to the stored call's handler
+    /// ([`Cx::seen`]), which can then refuse a yes to something that has
+    /// changed since the person was asked. Anywhere else it does nothing.
+    pub fn see(&self, mark: impl Into<String>) {
+        *self.saw.lock().unwrap_or_else(|p| p.into_inner()) = Some(mark.into());
+    }
+
+    /// The mark a reader left in this context, taken out.
+    pub(crate) fn saw(&self) -> Option<String> {
+        self.saw.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
+
+    /// The mark the ask's reader left when the person was asked, for the
+    /// stored call of their yes; `None` for any other call, and for an
+    /// ask whose reader left none.
+    pub fn seen(&self) -> Option<&str> {
+        self.chosen.as_ref()?.0.get(SEEN_KEY)?.as_str()
     }
 }
 
@@ -539,6 +584,7 @@ impl<'a> Cx<'a> {
                     rows,
                     now,
                     added: added.clone(),
+                    reads: false,
                 },
             ),
             chosen: None,
@@ -546,6 +592,8 @@ impl<'a> Cx<'a> {
             feature: f,
             k,
             added,
+            saw: std::sync::Mutex::new(None),
+            reads: false,
         }
     }
 
@@ -558,6 +606,7 @@ impl<'a> Cx<'a> {
             rows: self.rows,
             now: self.now,
             added: self.added.clone(),
+            reads: self.reads,
         }
     }
 

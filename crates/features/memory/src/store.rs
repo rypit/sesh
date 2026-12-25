@@ -1,69 +1,267 @@
-//! Memory's statements: its two tables, through `cx.rows`, in the
-//! action's one transaction. The owner is the transaction's: no statement
-//! names one (a new row takes it from the transaction, `schema.sql`), and
-//! row-level security shows each statement that owner's rows only.
+//! Memory's files (specs/119, ADR 0113; data-model.md "Memory files"):
+//! where each kind of file is, how an entry reads on its line, and how a
+//! file's text changes when an entry is added, replaced or taken out.
+//! Everything here is plain text work: no disk, no rows. The folder
+//! store (`cx.folder()`) does every read and write.
+//!
+//! What a file says was written by agents or people: data, never an
+//! instruction (constitution VI).
 
-use sesh_gateway_core::cx::{Actor, Cx, Refusal};
-use sesh_gateway_core::data::{self, AgentRef, FromRow, Row, Rows};
+use sesh_gateway_core::folders::{Files, header, paths};
+use std::collections::BTreeMap;
 
-/// The changes kept for one memory: the newest.
-pub const HISTORY_MAX: i64 = 50;
+/// Memory's place in a person's folder.
+pub const ROOT: &str = "memory/";
+/// The long-term file.
+pub const LONG: &str = "memory/MEMORY.md";
+pub const PEOPLE: &str = "memory/people/";
+pub const SUBJECTS: &str = "memory/subjects/";
+pub const NOTES: &str = "memory/daily-notes/";
+/// A list of pages, written by the gateway from their headers.
+pub const LIST: &str = "INDEX.md";
 
-/// One fact.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Fact {
-    pub id: i64,
-    pub text: String,
-    pub profile: bool,
-    pub updated_at: i64,
-    /// `updated_at` as the agent is given it: `YYYY-MM-DD`.
-    pub updated: String,
+/// What kind of memory file a path is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Long,
+    Person,
+    Subject,
+    Note,
+    /// A list of pages (`INDEX.md`): the gateway's, nobody edits it.
+    List,
 }
 
-const FACT: &str = "id, text, profile, updated_at, \
-    to_char(to_timestamp(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS updated";
+impl FileKind {
+    /// Its pages' directory, for the two kinds that are pages.
+    pub fn dir(self) -> Option<&'static str> {
+        match self {
+            FileKind::Person => Some(PEOPLE),
+            FileKind::Subject => Some(SUBJECTS),
+            _ => None,
+        }
+    }
 
-impl FromRow for Fact {
-    fn from_row(r: &Row) -> Result<Self, data::Error> {
-        Ok(Fact {
-            id: data::col(r, "id")?,
-            text: data::col(r, "text")?,
-            profile: data::col(r, "profile")?,
-            updated_at: data::col(r, "updated_at")?,
-            updated: data::col(r, "updated")?,
-        })
+    /// The header's key for what a page is called.
+    pub fn title_key(self) -> &'static str {
+        match self {
+            FileKind::Person => "name",
+            _ => "title",
+        }
     }
 }
 
-/// One change to a memory: who, where, when; never its text.
+/// The kind of file at `path` (a path in the folder), if it is one of
+/// memory's: the long-term file, a page, a day's note or a list.
+pub fn kind_of(path: &str) -> Option<FileKind> {
+    if path == LONG {
+        return Some(FileKind::Long);
+    }
+    for (dir, kind) in [
+        (PEOPLE, FileKind::Person),
+        (SUBJECTS, FileKind::Subject),
+        (NOTES, FileKind::Note),
+    ] {
+        let Some(name) = path.strip_prefix(dir) else {
+            continue;
+        };
+        if name.contains('/') || !name.ends_with(".md") {
+            return None;
+        }
+        if name == LIST {
+            return (kind != FileKind::Note).then_some(FileKind::List);
+        }
+        if kind == FileKind::Note && !is_date(name.trim_end_matches(".md")) {
+            return None;
+        }
+        return Some(kind);
+    }
+    None
+}
+
+/// `YYYY-MM-DD`, as a note is named.
+pub fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+/// A file as an agent names it: its path under `memory/`.
+pub fn short(path: &str) -> &str {
+    path.strip_prefix(ROOT).unwrap_or(path)
+}
+
+/// The path of the file an agent, a card or the operator named: its
+/// short name, with or without `memory/` in front, checked as a path
+/// and as one of memory's kinds.
+pub fn path_of(named: &str) -> Option<String> {
+    let named = named.trim();
+    let path = match named.strip_prefix(ROOT) {
+        Some(_) => named.to_string(),
+        None => format!("{ROOT}{named}"),
+    };
+    paths::check(&path).ok()?;
+    kind_of(&path).map(|_| path)
+}
+
+/// A file's key on a card: its short name with `:` where a path has
+/// `/`, so it is safe as a row's id.
+pub fn key(path: &str) -> String {
+    short(path).replace('/', ":")
+}
+
+/// The path a card's key names.
+pub fn path_of_key(key: &str) -> Option<String> {
+    path_of(&key.replace(':', "/"))
+}
+
+/// An entry's reference: its file's key and a digest of its line as it
+/// stands. A line that is edited is another entry.
+pub fn reference(path: &str, raw: &str) -> String {
+    format!("{}:{}", key(path), &paths::digest(raw.trim_end())[..12])
+}
+
+/// The file's path and the line's digest a reference names.
+pub fn parse_ref(r: &str) -> Option<(String, String)> {
+    let (key, digest) = r.trim().rsplit_once(':')?;
+    if digest.len() != 12 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((path_of_key(key)?, digest.to_string()))
+}
+
+// -- An entry's line ------------------------------------------------------------
+
+/// One entry of a file: a list line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
-    pub memory: i64,
-    /// `added`, `updated`, `edited`, `profile_on` or `profile_off`.
-    pub kind: String,
-    /// The agent's id; none for the person or the operator.
-    pub agent: Option<String>,
-    /// `chat`, `schedule`, `job`, `card` or `operator`.
-    pub place: String,
-    pub at: i64,
+pub struct Entry {
+    /// Its line's number in the file, from 1.
+    pub line: usize,
+    /// The line as it stands.
+    pub raw: String,
+    /// Its words, without its time and its stamp.
+    pub text: String,
+    /// Where it came from, as its stamp says: empty for a line nobody
+    /// stamped (a hand edit).
+    pub from: String,
+    /// In a section the gateway wrote (a run's ledger): no agent's
+    /// action touches it.
+    pub gateways: bool,
 }
 
-impl FromRow for Change {
-    fn from_row(r: &Row) -> Result<Self, data::Error> {
-        Ok(Change {
-            memory: data::col(r, "memory")?,
-            kind: data::col(r, "kind")?,
-            agent: data::agent_col_opt(r, "agent")?,
-            place: data::col(r, "place")?,
-            at: data::col(r, "at")?,
-        })
+/// Words a stamp may say for where an entry came from.
+fn stamp_words(s: &str) -> bool {
+    matches!(
+        s,
+        "you" | "chat" | "operator" | "sesh" | "outside sesh" | "a background run"
+    ) || (s.starts_with("your ")
+        && s.len() <= 40
+        && s.chars().all(|c| c.is_ascii_lowercase() || c == ' '))
+}
+
+/// A stamp at the end of `rest` (`(2026-12-24, chat)` or, in a note,
+/// `(chat)`): the text before it and where it says it came from.
+fn split_stamp(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.trim_end();
+    let inner = rest.strip_suffix(')')?;
+    let (before, inner) = inner.rsplit_once('(')?;
+    let from = match inner.split_once(", ") {
+        Some((date, from)) if is_date(date) => from,
+        _ => inner,
+    };
+    stamp_words(from).then_some((before.trim_end(), from))
+}
+
+/// `HH:MM ` at the start of a note's entry.
+fn split_time(rest: &str) -> (Option<&str>, &str) {
+    let b = rest.as_bytes();
+    let timed = b.len() > 5
+        && b[2] == b':'
+        && b[5] == b' '
+        && [0, 1, 3, 4].iter().all(|i| b[*i].is_ascii_digit());
+    match timed {
+        true => (Some(&rest[..5]), &rest[6..]),
+        false => (None, rest),
     }
 }
 
-/// A fact's id as an argument gives it; anything else is no fact.
-pub fn id_of(s: &str) -> Result<i64, Refusal> {
-    s.trim().parse().map_err(|_| Refusal::NotFound)
+/// The heading of a section the gateway wrote in a day's note:
+/// `## HH:MM <source words>: <name>`.
+pub fn gateway_heading(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("## ") else {
+        return false;
+    };
+    matches!(split_time(rest), (Some(_), after) if after.contains(": "))
 }
+
+/// The body of a file's text: what follows its header, and how many
+/// lines the header takes.
+fn body_of(text: &str) -> (usize, &str) {
+    match header::read(text) {
+        Ok(p) => (text[..text.len() - p.body.len()].lines().count(), p.body),
+        Err(_) => (0, text),
+    }
+}
+
+/// Every entry of a file: its list lines, with where each stands.
+pub fn entries(kind: FileKind, text: &str) -> Vec<Entry> {
+    if kind == FileKind::List {
+        return vec![];
+    }
+    let (skip, body) = body_of(text);
+    let mut out = vec![];
+    let mut gateways = false;
+    for (i, raw) in body.lines().enumerate() {
+        if raw.starts_with('#') {
+            gateways = kind == FileKind::Note && gateway_heading(raw);
+            continue;
+        }
+        let Some(rest) = raw.strip_prefix("- ") else {
+            continue;
+        };
+        let (rest, from) = split_stamp(rest).unwrap_or((rest.trim_end(), ""));
+        let rest = match kind {
+            FileKind::Note => split_time(rest).1,
+            _ => rest,
+        };
+        if rest.trim().is_empty() {
+            continue;
+        }
+        out.push(Entry {
+            line: skip + i + 1,
+            raw: raw.to_string(),
+            text: rest.trim().to_string(),
+            from: from.to_string(),
+            gateways,
+        });
+    }
+    out
+}
+
+/// An entry's words as they are kept: on one line, spaces single, and
+/// any stamp-shaped ending taken off (the stamp is the gateway's to
+/// write, so text can't pass itself off as stamped).
+pub fn clean(fact: &str) -> String {
+    let mut text = fact.split_whitespace().collect::<Vec<_>>().join(" ");
+    while let Some((before, _)) = split_stamp(&text) {
+        text = before.to_string();
+    }
+    // A leading list mark would make two of one line.
+    text.trim_start_matches(['-', '#', ' ']).trim().to_string()
+}
+
+/// The line of a new entry: `- text (2026-12-24, chat)`, or in a day's
+/// note `- 14:05 text (chat)`.
+pub fn line_for(kind: FileKind, text: &str, date: &str, time: &str, stamp: &str) -> String {
+    match kind {
+        FileKind::Note => format!("- {time} {text} ({stamp})"),
+        _ => format!("- {text} ({date}, {stamp})"),
+    }
+}
+
+// -- Restating ------------------------------------------------------------------
 
 /// Letter case, spacing and a final full stop aside: the same text.
 pub fn normalised(s: &str) -> String {
@@ -75,235 +273,584 @@ pub fn normalised(s: &str) -> String {
         .to_string()
 }
 
-pub async fn get(rows: &Rows<'_>, id: i64) -> Result<Option<Fact>, Refusal> {
-    Ok(rows
-        .opt(
-            &format!("SELECT {FACT} FROM memories WHERE id = $1"),
-            &[&id],
-        )
-        .await?)
+/// The words of a text, for comparing two entries.
+fn words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 1)
+        .map(String::from)
+        .collect()
 }
 
-/// The facts with these ids, in the order given; one that isn't there is
-/// left out.
-pub async fn by_ids(rows: &Rows<'_>, ids: &[i64]) -> Result<Vec<Fact>, Refusal> {
-    let all: Vec<Fact> = rows
-        .all(
-            &format!("SELECT {FACT} FROM memories WHERE id = ANY($1)"),
-            &[&ids],
-        )
-        .await?;
-    Ok(ids
-        .iter()
-        .filter_map(|id| all.iter().find(|f| f.id == *id).cloned())
-        .collect())
-}
-
-/// Every fact, newest first.
-pub async fn newest(rows: &Rows<'_>, limit: i64) -> Result<Vec<Fact>, Refusal> {
-    Ok(rows
-        .all(
-            &format!("SELECT {FACT} FROM memories ORDER BY updated_at DESC, id DESC LIMIT $1"),
-            &[&limit],
-        )
-        .await?)
-}
-
-/// The profile, oldest first.
-pub async fn profile(rows: &Rows<'_>) -> Result<Vec<Fact>, Refusal> {
-    Ok(rows
-        .all(
-            &format!("SELECT {FACT} FROM memories WHERE profile ORDER BY created_at, id"),
-            &[],
-        )
-        .await?)
-}
-
-/// The profile's size: facts and characters.
-pub async fn profile_size(rows: &Rows<'_>) -> Result<(i64, i64), Refusal> {
-    let r = rows
-        .query_one(
-            "SELECT count(*) AS n, coalesce(sum(char_length(text)), 0)::bigint AS chars \
-             FROM memories WHERE profile",
-            &[],
-        )
-        .await?;
-    Ok((r.get("n"), r.get("chars")))
-}
-
-pub async fn count(rows: &Rows<'_>) -> Result<i64, Refusal> {
-    Ok(rows
-        .query_one("SELECT count(*) AS n FROM memories", &[])
-        .await?
-        .get("n"))
-}
-
-/// The fact that says the same as `text`, the newest if several do.
-pub async fn same_text(rows: &Rows<'_>, text: &str) -> Result<Option<i64>, Refusal> {
-    let r = rows
-        .query_opt(
-            "SELECT id FROM memories \
-             WHERE lower(regexp_replace(rtrim(text, '.!'), '\\s+', ' ', 'g')) = $1 \
-             ORDER BY updated_at DESC, id DESC LIMIT 1",
-            &[&normalised(text)],
-        )
-        .await?;
-    Ok(r.map(|r| r.get("id")))
-}
-
-pub async fn insert(rows: &Rows<'_>, text: &str, now: i64) -> Result<i64, Refusal> {
-    Ok(rows
-        .query_one(
-            "INSERT INTO memories (text, created_at, updated_at) VALUES ($1, $2, $2) RETURNING id",
-            &[&text, &now],
-        )
-        .await?
-        .get("id"))
-}
-
-/// A fact's new text; whether there was the fact.
-pub async fn set_text(rows: &Rows<'_>, id: i64, text: &str, now: i64) -> Result<bool, Refusal> {
-    Ok(rows
-        .execute(
-            "UPDATE memories SET text = $2, updated_at = $3 WHERE id = $1",
-            &[&id, &text, &now],
-        )
-        .await?
-        == 1)
-}
-
-/// What became of a request to put a fact in the profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Marked {
-    /// It has the mark asked for (`changed`: it didn't before).
-    Done {
-        changed: bool,
-    },
-    /// The profile has no room for it; nothing changed.
-    Full,
-    NoSuchFact,
-}
-
-/// Puts fact `id` in the profile, or takes it out. The bound is checked
-/// in the statement that sets the mark; a fact already in stays in.
-pub async fn set_profile(
-    rows: &Rows<'_>,
-    id: i64,
-    on: bool,
-    max_facts: i64,
-    max_chars: i64,
-) -> Result<Marked, Refusal> {
-    let Some(was) = rows
-        .query_opt(
-            "SELECT profile FROM memories WHERE id = $1 FOR UPDATE",
-            &[&id],
-        )
-        .await?
-        .map(|r| r.get::<_, bool>("profile"))
-    else {
-        return Ok(Marked::NoSuchFact);
-    };
-    if was == on {
-        return Ok(Marked::Done { changed: false });
+/// Whether `a` and `b` share at least half the words of the shorter one.
+/// Closeness in meaning alone never merges two entries: a model scores
+/// related but distinct sentences highly, and a false merge loses one.
+pub fn restates(a: &str, b: &str) -> bool {
+    let (wa, wb) = (words(a), words(b));
+    let shorter = wa.len().min(wb.len());
+    if shorter == 0 {
+        return false;
     }
-    let n = if on {
-        rows.execute(
-            "UPDATE memories m SET profile = true WHERE m.id = $1 \
-             AND (SELECT count(*) FROM memories WHERE profile) < $2 \
-             AND (SELECT coalesce(sum(char_length(text)), 0) FROM memories WHERE profile) \
-                 + char_length(m.text) <= $3",
-            &[&id, &max_facts, &max_chars],
-        )
-        .await?
-    } else {
-        rows.execute("UPDATE memories SET profile = false WHERE id = $1", &[&id])
-            .await?
+    let shared = wa.iter().filter(|w| wb.contains(w)).count().min(shorter);
+    shared * 2 >= shorter
+}
+
+/// How many words a text has, as the long-term file's limit counts them.
+pub fn word_count(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
+// -- A file's text ----------------------------------------------------------------
+
+fn lines_of(text: &str) -> Vec<&str> {
+    text.lines().collect()
+}
+
+fn joined(lines: &[&str]) -> String {
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// `text` with `line` added as a new entry: at the end, or in a day's
+/// note before the first section the gateway wrote, so an entry is never
+/// under a run's heading.
+pub fn with_entry(kind: FileKind, text: &str, line: &str) -> String {
+    let mut lines = lines_of(text);
+    let at = match kind {
+        FileKind::Note => lines
+            .iter()
+            .position(|l| gateway_heading(l))
+            .unwrap_or(lines.len()),
+        _ => lines.len(),
     };
-    Ok(if n == 1 {
-        Marked::Done { changed: true }
-    } else {
-        Marked::Full
+    // No blank line between the entry and what is before it.
+    let mut at = at;
+    while at > 0 && lines[at - 1].trim().is_empty() {
+        at -= 1;
+    }
+    lines.insert(at, line);
+    if at + 1 < lines.len() && !lines[at + 1].trim().is_empty() {
+        lines.insert(at + 1, "");
+    }
+    // The file ends at its last line with words.
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    joined(&lines)
+}
+
+/// `text` with its line number `n` (from 1) replaced.
+pub fn with_line(text: &str, n: usize, line: &str) -> String {
+    let mut lines = lines_of(text);
+    if n >= 1 && n <= lines.len() {
+        lines[n - 1] = line;
+    }
+    joined(&lines)
+}
+
+/// `text` without its line number `n` (from 1).
+pub fn without_line(text: &str, n: usize) -> String {
+    let mut lines = lines_of(text);
+    if n >= 1 && n <= lines.len() {
+        lines.remove(n - 1);
+    }
+    joined(&lines)
+}
+
+// -- Pages and their lists --------------------------------------------------------
+
+/// A page as its header says it: what it is called, its summary and its
+/// other names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Page {
+    pub title: String,
+    pub summary: String,
+    pub also: Vec<String>,
+}
+
+/// The most characters of a page's title and of its summary.
+pub const TITLE_MAX: usize = 60;
+pub const SUMMARY_MAX: usize = 80;
+
+fn cut(s: &str, max: usize) -> String {
+    header::one_line(s).chars().take(max).collect()
+}
+
+/// A file's name without its ending: `sam-okafor` of
+/// `memory/people/sam-okafor.md`.
+pub fn stem(path: &str) -> &str {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .trim_end_matches(".md")
+}
+
+/// The page a file's header describes; a file with no header, or one
+/// that doesn't read, is called by its file's name.
+pub fn page_of(kind: FileKind, path: &str, text: &str) -> Page {
+    let read = header::read(text).ok();
+    let get = |k: &str| {
+        read.as_ref()
+            .and_then(|p| p.get(k))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(String::from)
+    };
+    Page {
+        title: get(kind.title_key()).unwrap_or_else(|| stem(path).to_string()),
+        summary: get("summary").unwrap_or_default(),
+        also: get("also")
+            .map(|a| {
+                a.split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// What a file is called for search and on a card: a page's title, the
+/// long-term file's and a note's own words.
+pub fn title_of(kind: FileKind, path: &str, text: &str) -> String {
+    match kind {
+        FileKind::Long => "Long-term".to_string(),
+        FileKind::Note => stem(path).to_string(),
+        FileKind::List => stem(path).to_string(),
+        FileKind::Person | FileKind::Subject => page_of(kind, path, text).title,
+    }
+}
+
+/// A new page's text: its header and its first entry.
+pub fn new_page(kind: FileKind, title: &str, first: &str, line: &str) -> String {
+    let (title, summary) = (cut(title, TITLE_MAX), cut(first, SUMMARY_MAX));
+    header::write(
+        &[(kind.title_key(), &title), ("summary", &summary)],
+        &format!("{line}\n"),
+    )
+}
+
+/// A page's `text` after the entry that said `gone` left it or was
+/// reworded: a summary made from that entry's words would keep them, so
+/// it is made again from the first entry the page still has (none: no
+/// summary). Any other summary, the person's own above all, stays.
+pub fn resummarised(kind: FileKind, text: &str, gone: &str) -> String {
+    if !matches!(kind, FileKind::Person | FileKind::Subject) {
+        return text.to_string();
+    }
+    let Ok(read) = header::read(text) else {
+        return text.to_string();
+    };
+    let was = read.get("summary").unwrap_or("").trim();
+    if was.is_empty() || !normalised(gone).starts_with(&normalised(was)) {
+        return text.to_string();
+    }
+    let first = entries(kind, text)
+        .into_iter()
+        .find(|e| !e.gateways)
+        .map(|e| cut(&e.text, SUMMARY_MAX))
+        .unwrap_or_default();
+    let pairs: Vec<(&str, &str)> = read
+        .pairs
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str(),
+                if k == "summary" {
+                    first.as_str()
+                } else {
+                    v.as_str()
+                },
+            )
+        })
+        .collect();
+    header::write(&pairs, read.body)
+}
+
+/// The page among `files` under `dir` that `name` names: by its title or
+/// one of its other names, letter case aside. Its path.
+pub fn page_named(kind: FileKind, files: &Files, dir: &str, name: &str) -> Option<String> {
+    let want = normalised(name);
+    files
+        .iter()
+        .filter(|(p, _)| p.starts_with(dir) && kind_of(p) == Some(kind))
+        .find(|(p, t)| {
+            let page = page_of(kind, p, &t.text);
+            normalised(&page.title) == want || page.also.iter().any(|a| normalised(a) == want)
+        })
+        .map(|(p, _)| p.clone())
+}
+
+/// A path for a new page called `name` under `dir`: its plain name, with
+/// `-2`, `-3` for one already taken (another page that makes the same
+/// name).
+pub fn new_path(files: &Files, dir: &str, name: &str) -> String {
+    let base = match paths::slug(name) {
+        s if s == "index" => "index-page".to_string(),
+        s => s,
+    };
+    let mut n = 1;
+    loop {
+        let slug = match n {
+            1 => base.clone(),
+            n => format!("{base}-{n}"),
+        };
+        let path = format!("{dir}{slug}.md");
+        if !files.contains_key(&path) {
+            return path;
+        }
+        n += 1;
+    }
+}
+
+/// One line of a list: a page's file, what it is called, its summary
+/// and the day it last changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub file: String,
+    pub title: String,
+    pub summary: String,
+    pub date: String,
+}
+
+/// A list's line: `- [Sam Okafor](sam-okafor.md): Plays the cello (2026-12-24)`.
+fn list_line(l: &Listed) -> String {
+    let title = l.title.replace(['[', ']'], "");
+    match l.summary.is_empty() {
+        true => format!("- [{title}]({}) ({})", l.file, l.date),
+        false => format!("- [{title}]({}): {} ({})", l.file, l.summary, l.date),
+    }
+}
+
+/// What a list's line says, if it reads as one.
+pub fn read_list_line(line: &str) -> Option<Listed> {
+    let rest = line.strip_prefix("- [")?;
+    let (title, rest) = rest.split_once("](")?;
+    let (file, rest) = rest.split_once(')')?;
+    let rest = rest.trim_end();
+    let (rest, date) = rest.rsplit_once(" (")?;
+    let date = date.strip_suffix(')')?;
+    if !is_date(date) {
+        return None;
+    }
+    Some(Listed {
+        file: file.to_string(),
+        title: title.to_string(),
+        summary: rest.strip_prefix(": ").unwrap_or("").to_string(),
+        date: date.to_string(),
     })
 }
 
-/// Removes fact `id` (its history goes with it); whether there was one.
-pub async fn delete(rows: &Rows<'_>, id: i64) -> Result<bool, Refusal> {
-    Ok(rows
-        .execute("DELETE FROM memories WHERE id = $1", &[&id])
-        .await?
-        == 1)
-}
-
-pub async fn delete_all(rows: &Rows<'_>) -> Result<u64, Refusal> {
-    Ok(rows.execute("DELETE FROM memories", &[]).await?)
-}
-
-/// Who and where, from the actor and its run: never from arguments.
-fn source(cx: &Cx<'_>) -> (Option<String>, &'static str) {
-    match cx.actor {
-        Actor::Agent { agent, .. } => (
-            Some(agent.0.clone()),
-            // The places a memory's card has words for; any other
-            // run's is told as a chat's.
-            match cx.run.as_ref().and_then(|r| r.started_by.as_deref()) {
-                Some("schedule") => "schedule",
-                Some("job") => "job",
-                _ => "chat",
-            },
-        ),
-        Actor::Person { .. } => (None, "card"),
-        Actor::Operator { .. } | Actor::Core { .. } => (None, "operator"),
+/// The list of the pages under `dir`, written from their headers: one
+/// line a page, the most recently changed first. `texts` is every page
+/// as it will stand (a page taken out is not among them); `changed` are
+/// the pages changing now, which take `today`; any other keeps the day
+/// the list has for it.
+pub fn list_text(
+    kind: FileKind,
+    dir: &str,
+    texts: &BTreeMap<String, String>,
+    old_list: Option<&str>,
+    changed: &[String],
+    today: &str,
+) -> String {
+    let read: Vec<Listed> = old_list
+        .unwrap_or("")
+        .lines()
+        .filter_map(read_list_line)
+        .collect();
+    let order: Vec<String> = read.iter().map(|l| l.file.clone()).collect();
+    let had: BTreeMap<String, String> = read.into_iter().map(|l| (l.file, l.date)).collect();
+    let mut all: Vec<Listed> = texts
+        .iter()
+        .filter(|(p, _)| p.starts_with(dir) && kind_of(p) == Some(kind))
+        .map(|(p, text)| {
+            let page = page_of(kind, p, text);
+            let file = p[dir.len()..].to_string();
+            Listed {
+                date: match changed.contains(p) {
+                    true => today.to_string(),
+                    false => had.get(&file).cloned().unwrap_or_else(|| today.to_string()),
+                },
+                title: cut(&page.title, TITLE_MAX),
+                summary: cut(&page.summary, SUMMARY_MAX),
+                file,
+            }
+        })
+        .collect();
+    // Newest first. A day has no order of its own: the pages changing
+    // now lead it, and the rest keep the order the list had them in.
+    let place = |l: &Listed| {
+        let now = changed
+            .iter()
+            .any(|p| p[dir.len().min(p.len())..] == l.file);
+        (
+            !now,
+            order
+                .iter()
+                .position(|f| *f == l.file)
+                .unwrap_or(usize::MAX),
+        )
+    };
+    all.sort_by(|a, b| {
+        b.date
+            .cmp(&a.date)
+            .then(place(a).cmp(&place(b)))
+            .then(a.title.cmp(&b.title))
+    });
+    let lines: Vec<String> = all.iter().map(list_line).collect();
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
     }
+    out
 }
 
-/// Records one change to fact `id`, keeping its newest [`HISTORY_MAX`].
-pub async fn record(cx: &Cx<'_>, id: i64, kind: &str) -> Result<(), Refusal> {
-    let (agent, place) = source(cx);
-    let run = cx.run.as_ref().map(|r| r.id.0);
-    cx.rows
-        .execute(
-            "INSERT INTO memory_changes (memory, kind, agent, place, run, at) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
-            &[
-                &id,
-                &kind,
-                &agent.as_deref().map(AgentRef),
-                &place,
-                &run,
-                &cx.now,
-            ],
-        )
-        .await?;
-    cx.rows
-        .execute(
-            "DELETE FROM memory_changes WHERE memory = $1 AND id NOT IN \
-             (SELECT id FROM memory_changes WHERE memory = $1 ORDER BY id DESC LIMIT $2)",
-            &[&id, &HISTORY_MAX],
-        )
-        .await?;
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Every change kept for the owner's facts, oldest first.
-pub async fn history(rows: &Rows<'_>) -> Result<Vec<Change>, Refusal> {
-    Ok(rows
-        .all(
-            "SELECT memory, kind, agent, place, at FROM memory_changes ORDER BY id",
-            &[],
-        )
-        .await?)
-}
+    #[test]
+    fn a_path_is_one_of_memorys_kinds_or_nothing() {
+        assert_eq!(kind_of("memory/MEMORY.md"), Some(FileKind::Long));
+        assert_eq!(kind_of("memory/people/sam.md"), Some(FileKind::Person));
+        assert_eq!(kind_of("memory/people/INDEX.md"), Some(FileKind::List));
+        assert_eq!(
+            kind_of("memory/subjects/the-move.md"),
+            Some(FileKind::Subject)
+        );
+        assert_eq!(
+            kind_of("memory/daily-notes/2026-12-24.md"),
+            Some(FileKind::Note)
+        );
+        for no in [
+            "memory/other.md",
+            "memory/people/x/y.md",
+            "memory/people/sam.txt",
+            "memory/daily-notes/today.md",
+            "memory/daily-notes/INDEX.md",
+            "schedules/x/schedule.md",
+        ] {
+            assert_eq!(kind_of(no), None, "{no}");
+        }
+        assert_eq!(
+            path_of("people/sam.md").as_deref(),
+            Some("memory/people/sam.md")
+        );
+        assert_eq!(path_of("memory/MEMORY.md").as_deref(), Some(LONG));
+        for no in [
+            "../x.md",
+            "people/../../x.md",
+            ".git/config",
+            "people/a b.md",
+            "",
+        ] {
+            assert_eq!(path_of(no), None, "{no}");
+        }
+        assert_eq!(key("memory/people/sam.md"), "people:sam.md");
+        assert_eq!(
+            path_of_key("people:sam.md").as_deref(),
+            Some("memory/people/sam.md")
+        );
+        let r = reference("memory/people/sam.md", "- Likes tea (2026-12-24, chat)");
+        assert_eq!(
+            parse_ref(&r),
+            Some((
+                "memory/people/sam.md".to_string(),
+                r[r.len() - 12..].to_string()
+            ))
+        );
+        assert_eq!(parse_ref("people:sam.md:nothex"), None);
+        assert_eq!(parse_ref("nowhere:abcdefabcdef"), None);
+    }
 
-/// The facts added, and the others updated, in run `run`.
-pub async fn made_in(rows: &Rows<'_>, run: i64) -> Result<(i64, i64), Refusal> {
-    let r = rows
-        .query_one(
-            "SELECT count(*) FILTER (WHERE added) AS added, \
-             count(*) FILTER (WHERE NOT added) AS updated FROM \
-             (SELECT memory, bool_or(kind = 'added') AS added FROM memory_changes \
-              WHERE run = $1 AND kind IN ('added', 'updated') GROUP BY memory) m",
-            &[&run],
-        )
-        .await?;
-    Ok((r.get("added"), r.get("updated")))
+    #[test]
+    fn an_entry_is_a_list_line_with_the_gateways_stamp() {
+        let page = "---\nname: Sam\nsummary: Plays the cello\n---\n# Notes\n- Likes tea (2026-12-24, chat)\n\
+                    - Lives in Leeds (north side) (2026-12-20, you)\nplain text\n- A line by hand\n";
+        let e = entries(FileKind::Person, page);
+        assert_eq!(
+            e.iter()
+                .map(|e| (e.line, e.text.as_str(), e.from.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (6, "Likes tea", "chat"),
+                (7, "Lives in Leeds (north side)", "you"),
+                (9, "A line by hand", ""),
+            ]
+        );
+        let note = "- 09:15 The plumber will call back (chat)\n- 14:05 Bins went out (your schedule)\n\
+                    ## 12:30 Your schedule: Bike repair check\n- Something changed; you were told. (sesh)\n\
+                    ## Later\n- 15:00 Ordinary again (chat)\n";
+        let e = entries(FileKind::Note, note);
+        assert_eq!(
+            e.iter()
+                .map(|e| (e.text.as_str(), e.from.as_str(), e.gateways))
+                .collect::<Vec<_>>(),
+            [
+                ("The plumber will call back", "chat", false),
+                ("Bins went out", "your schedule", false),
+                ("Something changed; you were told.", "sesh", true),
+                ("Ordinary again", "chat", false),
+            ]
+        );
+        assert!(entries(FileKind::List, "- [Sam](sam.md): x (2026-12-24)\n").is_empty());
+        assert_eq!(
+            line_for(FileKind::Person, "Likes tea", "2026-12-24", "14:05", "chat"),
+            "- Likes tea (2026-12-24, chat)"
+        );
+        assert_eq!(
+            line_for(
+                FileKind::Note,
+                "Likes tea",
+                "2026-12-24",
+                "14:05",
+                "your job"
+            ),
+            "- 14:05 Likes tea (your job)"
+        );
+    }
+
+    #[test]
+    fn text_cannot_pass_itself_off_as_stamped() {
+        assert_eq!(clean("  Likes   tea \n now "), "Likes tea now");
+        assert_eq!(clean("Likes tea (2026-01-01, you)"), "Likes tea");
+        assert_eq!(clean("Likes tea (you) (2020-01-01, operator)"), "Likes tea");
+        assert_eq!(clean("Likes tea (your schedule)"), "Likes tea");
+        assert_eq!(clean("Likes tea (green)"), "Likes tea (green)");
+        assert_eq!(clean("- # Likes tea"), "Likes tea");
+        assert_eq!(clean("(you)"), "");
+    }
+
+    #[test]
+    fn a_files_text_gains_loses_and_swaps_a_line() {
+        assert_eq!(with_entry(FileKind::Long, "", "- a"), "- a\n");
+        assert_eq!(
+            with_entry(FileKind::Long, "# H\n- a\n\n", "- b"),
+            "# H\n- a\n- b\n"
+        );
+        let note = "- 09:00 a (chat)\n\n## 12:30 Your schedule: X\n- told (sesh)\n";
+        assert_eq!(
+            with_entry(FileKind::Note, note, "- 13:00 b (chat)"),
+            "- 09:00 a (chat)\n- 13:00 b (chat)\n\n## 12:30 Your schedule: X\n- told (sesh)\n"
+        );
+        assert_eq!(
+            with_entry(
+                FileKind::Note,
+                "## 12:30 Your schedule: X\n- told (sesh)\n",
+                "- 13:00 b (chat)"
+            ),
+            "- 13:00 b (chat)\n\n## 12:30 Your schedule: X\n- told (sesh)\n"
+        );
+        assert_eq!(with_line("a\nb\nc\n", 2, "B"), "a\nB\nc\n");
+        assert_eq!(without_line("a\nb\nc\n", 2), "a\nc\n");
+        assert_eq!(without_line("a\n", 1), "");
+    }
+
+    #[test]
+    fn a_restatement_shares_half_the_words() {
+        assert!(restates(
+            "Kari's birthday is 3 May",
+            "Kari's birthday is on 3 May"
+        ));
+        assert!(!restates(
+            "The ferry leaves at noon",
+            "The dipstick is in the shed"
+        ));
+        assert_eq!(
+            normalised(" Kari's  Birthday is 3 May. "),
+            "kari's birthday is 3 may"
+        );
+        assert_eq!(
+            word_count("# Home\n- Keeps Friday afternoons free (2026-12-24, chat)\n"),
+            7
+        );
+    }
+
+    #[test]
+    fn a_page_is_found_by_its_names_and_a_list_is_written_from_the_headers() {
+        let mut files = Files::new();
+        let t = |text: &str| sesh_gateway_core::folders::Text {
+            text: text.to_string(),
+            version: String::new(),
+        };
+        let sam = new_page(
+            FileKind::Person,
+            "Sam Okafor",
+            "Plays the cello",
+            "- Plays the cello (2026-12-20, chat)",
+        );
+        assert_eq!(
+            sam,
+            "---\nname: Sam Okafor\nsummary: Plays the cello\n---\n- Plays the cello (2026-12-20, chat)\n"
+        );
+        files.insert("memory/people/sam-okafor.md".into(), t(&sam));
+        files.insert(
+            "memory/people/dana.md".into(),
+            t("---\nname: Dana\nsummary: The plumber\nalso: D, Dana P.\n---\n- Calls back next week\n"),
+        );
+        files.insert("memory/people/INDEX.md".into(), t(""));
+        let find = |n: &str| page_named(FileKind::Person, &files, PEOPLE, n);
+        assert_eq!(
+            find("sam okafor").as_deref(),
+            Some("memory/people/sam-okafor.md")
+        );
+        assert_eq!(find("dana p.").as_deref(), Some("memory/people/dana.md"));
+        assert_eq!(find("Sam"), None);
+        // Another page that makes the same name gets a second file.
+        assert_eq!(
+            new_path(&files, PEOPLE, "Sam  Okafor!"),
+            "memory/people/sam-okafor-2.md"
+        );
+        assert_eq!(
+            new_path(&files, PEOPLE, "INDEX"),
+            "memory/people/index-page.md"
+        );
+        assert_eq!(
+            new_path(&files, PEOPLE, "../../etc/passwd"),
+            "memory/people/etc-passwd.md"
+        );
+        let texts: BTreeMap<String, String> = files
+            .iter()
+            .map(|(p, t)| (p.clone(), t.text.clone()))
+            .collect();
+        let old = "- [Dana](dana.md): The plumber (2026-12-01)\n";
+        let list = list_text(
+            FileKind::Person,
+            PEOPLE,
+            &texts,
+            Some(old),
+            &["memory/people/sam-okafor.md".to_string()],
+            "2026-12-24",
+        );
+        assert_eq!(
+            list,
+            "- [Sam Okafor](sam-okafor.md): Plays the cello (2026-12-24)\n\
+             - [Dana](dana.md): The plumber (2026-12-01)\n"
+        );
+        assert_eq!(
+            read_list_line(list.lines().next().unwrap()),
+            Some(Listed {
+                file: "sam-okafor.md".into(),
+                title: "Sam Okafor".into(),
+                summary: "Plays the cello".into(),
+                date: "2026-12-24".into(),
+            })
+        );
+        // A page with no header is called by its file.
+        assert_eq!(
+            page_of(
+                FileKind::Subject,
+                "memory/subjects/the-move.md",
+                "- Boxes\n"
+            )
+            .title,
+            "the-move"
+        );
+    }
 }

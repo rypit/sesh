@@ -304,7 +304,7 @@ async fn a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it() 
     for _ in 0..20 {
         match w.press(&note, "open", json!({})).await {
             Ok(Pressed::Opened(c)) => {
-                assert_eq!((c.feature.as_str(), c.card.as_str()), ("memory", "list"))
+                assert_eq!((c.feature.as_str(), c.card.as_str()), ("memory", "memory"))
             }
             other => panic!("{other:?}"),
         }
@@ -312,7 +312,7 @@ async fn a_grant_opens_only_so_many_cards_and_each_says_which_grant_opened_it() 
     let e = w.press(&note, "open", json!({})).await.unwrap_err();
     assert_eq!(e.status, 429);
     let opened: Vec<Option<String>> =
-        w.db.admin_rows("SELECT opened_by FROM card_grants WHERE card = 'list'")
+        w.db.admin_rows("SELECT opened_by FROM card_grants WHERE card = 'memory'")
             .await
             .iter()
             .map(|r| r.get(0))

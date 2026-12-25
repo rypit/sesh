@@ -184,7 +184,42 @@ async fn snapshot(w: &World, f: &Feature) -> BTreeMap<String, Vec<String>> {
             rows.iter().map(|r| r.get::<_, String>("r")).collect(),
         );
     }
+    // Its files in each person's folder count as its rows do (specs/119):
+    // one row a file, with its owner, its path and its text.
+    if !f.keeps.folder.is_empty() {
+        let mut files = vec![];
+        for owner in ["ana", "ben"] {
+            let root = w.folder_of(owner);
+            for place in f.keeps.folder {
+                let mut found = vec![];
+                files_under(&root, &root.join(place.at), &mut found);
+                for (path, text) in found {
+                    files.push(json!({"owner": owner, "path": path, "text": text}).to_string());
+                }
+            }
+        }
+        files.sort();
+        out.insert("folder files".to_string(), files);
+    }
     out
+}
+
+/// Every file under `dir`, by its path from `root`, with its text.
+fn files_under(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files_under(root, &p, out);
+        } else if let Ok(rel) = p.strip_prefix(root) {
+            out.push((
+                rel.to_string_lossy().into_owned(),
+                String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default()).into_owned(),
+            ));
+        }
+    }
 }
 
 /// The rights the gateway's role holds on `table`, by name.

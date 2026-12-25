@@ -128,6 +128,9 @@ pub struct Place {
     /// The feature's action the person's Save runs, if a file of it can
     /// be edited.
     pub edit: Option<&'static str>,
+    /// The feature's card that shows this place's files, which the
+    /// folder card opens; none for a place with no card of its own.
+    pub card: Option<&'static str>,
     /// What the feature does when files of this place changed without
     /// it (changed outside sesh, or finished by recovery): it is given
     /// their paths and brings its search items and its records in step.

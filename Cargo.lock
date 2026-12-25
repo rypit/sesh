@@ -4006,10 +4006,12 @@ name = "sesh-feature-memory"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "jiff",
  "schemars",
  "serde",
  "serde_json",
  "sesh-core",
+ "sesh-feature-schedule",
  "sesh-gateway-core",
  "tokio",
 ]

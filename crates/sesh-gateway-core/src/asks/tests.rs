@@ -24,6 +24,7 @@ fn ask(id: &str, text: &str) -> Ask {
         created_at: START,
         expires_at: START + 900,
         args,
+        seen: None,
     })
 }
 

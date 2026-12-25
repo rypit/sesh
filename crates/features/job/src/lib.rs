@@ -358,6 +358,7 @@ also the finished and stopped ones.",
                 opens: &[Opens {
                     verb: "recipes",
                     card: RECIPES,
+                    about: false,
                 }],
                 fixtures: cards::track_fixtures,
                 forecast: false,

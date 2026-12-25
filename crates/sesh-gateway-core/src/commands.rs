@@ -634,6 +634,42 @@ impl Kernel {
                 expires_at: self.now() + self.settings.login_card_secs,
             });
         }
+        // The core's folder card: the person's page of what sesh keeps
+        // for them as files.
+        if feature == super::cards::CORE && card == super::cards::folder::FOLDER {
+            let mut e = Entry::new(Who::Operator, Logged::Allowed);
+            e.owner = Some(owner.0.clone());
+            e.feature = Some(super::cards::CORE.into());
+            e.action = Some(super::cards::folder::FOLDER.into());
+            e.reason = Some("card grant issued".into());
+            if self.audit.write(&e).await.is_err() {
+                return Err(Refused {
+                    status: 503,
+                    message: "audit log unavailable; no grant was issued".into(),
+                });
+            }
+            let lifetime = super::cards::folder::LIFETIME;
+            let link = self
+                .grant_card(
+                    owner,
+                    super::cards::CORE,
+                    super::cards::folder::FOLDER,
+                    None,
+                    None,
+                    lifetime,
+                    false,
+                )
+                .await
+                .map_err(|_| Refused {
+                    status: 503,
+                    message: "the database is unavailable; no grant was issued".into(),
+                })?;
+            return Ok(PageLink {
+                path: link.path.replacen("/c/", "/p/", 1),
+                secret: link.secret,
+                expires_at: self.now() + lifetime,
+            });
+        }
         let Some((f, c)) = self.card_decl(feature, card) else {
             return Err(Refused {
                 status: 404,

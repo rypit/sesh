@@ -195,7 +195,10 @@ CREATE TABLE asks (
   hold_until    bigint,
   delivered_at  bigint,
   -- What the person chose with their yes (an ask's choices): never content.
-  chosen        jsonb
+  chosen        jsonb,
+  -- A mark of what the ask was about when it was made (`cx.see`): a
+  -- version, never content. The stored call's handler is given it.
+  seen          text
 );
 CREATE INDEX asks_identity ON asks (agent, identity, seq);
 -- One pending ask a call: an identical call made at the same moment holds

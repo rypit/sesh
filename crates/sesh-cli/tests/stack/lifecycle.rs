@@ -486,6 +486,20 @@ fn backup_and_restore(
         .to_string();
     let schedules_before = s.sesh_ok(&["schedule", "list", "sam"]);
     let runs_before = s.sql("SELECT count(*) FROM run_entries");
+    // specs/119 FR-007: sam's files, their history and search, as they
+    // stand when the backup is taken.
+    let memory_before = s.sesh_ok(&["memory", "list", "sam"]);
+    let folder_before = s.sesh_ok(&["folder", "list", "sam"]);
+    let history_before = s.sql(
+        "SELECT count(*) || ' ' || string_agg(coalesce(to_version, '-'), ',' ORDER BY id) \
+         FROM folder_changes WHERE owner = 'sam' AND state = 'settled'",
+    );
+    let items_before =
+        s.sql("SELECT string_agg(ref, ',' ORDER BY ref) FROM index_items WHERE kind = 'memory'");
+    assert!(
+        memory_before.contains("daily-notes/"),
+        "the remembered entry is in today's note: {memory_before}"
+    );
 
     s.step(
         "L-OPS-021",
@@ -588,6 +602,40 @@ fn backup_and_restore(
     assert!(
         out.contains(fact),
         "L-OPS-021: the memory and its index: {out}"
+    );
+    s.step(
+        "specs/119 FR-007",
+        "a person's files, their history and search are as they were when the backup was taken",
+    );
+    assert_eq!(
+        s.sesh_ok(&["memory", "list", "sam"]),
+        memory_before,
+        "FR-007: the memory files"
+    );
+    assert_eq!(
+        s.sesh_ok(&["folder", "list", "sam"]),
+        folder_before,
+        "FR-007: the folder's files"
+    );
+    assert_eq!(
+        s.sql(
+            "SELECT count(*) || ' ' || string_agg(coalesce(to_version, '-'), ',' ORDER BY id) \
+             FROM folder_changes WHERE owner = 'sam' AND state = 'settled'"
+        ),
+        history_before,
+        "FR-007: the history"
+    );
+    assert_eq!(
+        s.sql("SELECT string_agg(ref, ',' ORDER BY ref) FROM index_items WHERE kind = 'memory'"),
+        items_before,
+        "FR-007: search"
+    );
+    // The repository came back with the files: nothing differs from its
+    // last commit, so nothing is taken in from outside sesh.
+    let checked = s.sesh_ok(&["folder", "check", "sam"]);
+    assert!(
+        checked.contains("\"taken_in\": 0") || checked.contains("\"taken_in\":0"),
+        "FR-007: the folder and its history agree: {checked}"
     );
     assert!(
         s.sesh_ok(&["rules", "list", "sam"])

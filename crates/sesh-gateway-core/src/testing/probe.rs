@@ -434,7 +434,12 @@ pub static PROBE: Feature = Feature {
                         confirm: false,
                     },
                 ],
-                opens: &[],
+                // The row's own card, about that row.
+                opens: &[crate::cards::Opens {
+                    verb: "one",
+                    card: "other",
+                    about: true,
+                }],
                 fixtures: items_fixtures,
                 forecast: false,
                 map: false,
@@ -1580,6 +1585,12 @@ fn items_card(items: &[(i64, String, bool)]) -> Card {
                         path: "act",
                         collect: &[],
                     },
+                },
+                card::Action {
+                    verb: "one",
+                    label: W::new("Open"),
+                    style: Style::Small,
+                    target: Target::Open,
                 },
                 card::Action {
                     verb: "forget",
