@@ -286,8 +286,20 @@ impl Kernel {
                     .map(|e| (e.action.clone(), e.outcome.clone()))
                     .collect(),
             };
-            if let Some(effects) = self.with_hook(&run, f, move |cx| h(cx, ended)).await {
-                self.hook_effects(&run, f, effects).await;
+            match self.with_hook(&run, f, move |cx| h(cx, ended)).await {
+                Some(effects) => self.hook_effects(&run, f, effects).await,
+                // A hook that fails changes nothing and is written down,
+                // with nothing of what it was told (specs/122 FR-016).
+                None => {
+                    let mut row = Entry::new(Who::Core, Logged::Failed);
+                    row.owner = Some(owner.0.clone());
+                    row.agent = Some(run.agent.0.clone());
+                    row.run = Some(run.id.0);
+                    row.feature = Some(f.id.to_string());
+                    row.action = Some("after_turn".into());
+                    row.reason = Some("the after-a-turn hook failed".into());
+                    self.audit.note(&row).await;
+                }
             }
         }
     }

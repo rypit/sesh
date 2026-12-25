@@ -156,6 +156,22 @@ async fn a_chat_is_kept_as_files_and_found_from_a_new_chat() {
     let b1 = w.agent("b1", 1);
     let theirs = search(&w, &b1, json!({"query": "plumber quoted"})).await;
     assert!(kinds(&theirs).is_empty(), "{theirs}");
+    // FR-022: the operator's status counts the chat kind with the rest.
+    let op = w.operator("ana").await;
+    let status = w
+        .kernel
+        .act(&op, "library", "status", json!({}))
+        .await
+        .unwrap()
+        .result;
+    assert!(
+        status["counts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "chat" && c["items"] == 2),
+        "{status}"
+    );
 }
 
 #[tokio::test]
@@ -343,4 +359,87 @@ async fn nothing_is_kept_without_what_was_said() {
     w.kernel.after_turn(&ana(), started.run, None).await;
     w.kernel.end_chat(&ana(), started.run, false).await.unwrap();
     assert!(files(&w, "ana").is_empty());
+}
+
+/// FR-014: memory's lines before a chat turn and its recall never hold a
+/// past chat's words: memory searches its own kind only.
+#[tokio::test]
+async fn memory_before_a_turn_and_its_recall_hold_no_past_chat() {
+    static WITH_MEMORY: &[&Feature] = &[
+        &PAST_CHATS,
+        &sesh_feature_library::LIBRARY,
+        &sesh_feature_memory::MEMORY,
+    ];
+    let w = world(WITH_MEMORY, |_| {}).await;
+    turn(
+        &w,
+        "c-ferry",
+        vec![
+            person("the kittiwake ferry leaves Lauvik at nine"),
+            agent("Noted."),
+        ],
+    )
+    .await;
+    let a1 = w.agent("a1", 1);
+    let found = search(&w, &a1, json!({"query": "kittiwake ferry"})).await;
+    assert!(kinds(&found).contains(&"chat".to_string()), "{found}");
+    let recalled = w
+        .kernel
+        .act(&a1, "memory", "recall", json!({"query": "kittiwake ferry"}))
+        .await
+        .unwrap()
+        .result;
+    assert!(!recalled.to_string().contains("kittiwake"), "{recalled}");
+    let started = w
+        .kernel
+        .start_chat(&AgentId(A1.into()), Some("c-new"))
+        .await
+        .unwrap();
+    let before = w
+        .kernel
+        .before_turn(
+            &ana(),
+            started.run,
+            "when does the kittiwake ferry leave?",
+            false,
+        )
+        .await
+        .unwrap_or_default();
+    assert!(!before.contains("Lauvik"), "{before}");
+    w.kernel.end_chat(&ana(), started.run, false).await.unwrap();
+}
+
+/// T024, FR-016: a write cut off leaves the turn as it was and records
+/// a row that holds nothing of the chat; the next turn writes the whole
+/// chat, since what was said is always the whole chat.
+#[tokio::test]
+async fn a_failed_write_leaves_the_turn_and_the_next_turn_writes_it_all() {
+    use sesh_gateway_core::folders::Cut;
+    let w = world(REG, |_| {}).await;
+    w.cut_next_folder_write(Cut::AfterStarted);
+    let first = vec![person("the heron nests by the mill"), agent("Noted.")];
+    turn(&w, "c-heron", first.clone()).await;
+    assert!(files(&w, "ana").is_empty());
+    let failed =
+        w.db.admin_rows(
+            "SELECT coalesce(reason, ''), coalesce(args_summary::text, '') FROM audit \
+             WHERE feature = 'past_chats' AND action = 'after_turn' AND outcome = 'failed'",
+        )
+        .await;
+    assert_eq!(failed.len(), 1, "one row says the keeping failed");
+    let (reason, args): (String, String) = (failed[0].get(0), failed[0].get(1));
+    assert!(
+        !reason.contains("heron") && !args.contains("heron"),
+        "{reason} {args}"
+    );
+    let mut second = first;
+    second.extend([person("and the otters?"), agent("By the weir.")]);
+    turn(&w, "c-heron", second).await;
+    let kept = files(&w, "ana");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(
+        kept[0].1.contains("the heron nests") && kept[0].1.contains("By the weir."),
+        "{}",
+        kept[0].1
+    );
 }

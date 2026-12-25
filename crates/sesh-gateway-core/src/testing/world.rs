@@ -348,6 +348,12 @@ impl World {
             .join(crate::blobs::owner_folder(owner))
     }
 
+    /// Cuts the next folder change at `at`, as a crash there would: for
+    /// a feature's test of a write that fails (specs/122 T024).
+    pub fn cut_next_folder_write(&self, at: crate::folders::Cut) {
+        self.kernel.seams.folders.cut_next(Some(at));
+    }
+
     /// The bytes kept on the volume for file `id`, read from its owner's
     /// folder as the admin sees the entry's owner (specs/106).
     pub async fn kept_bytes(&self, id: &str) -> Option<Vec<u8>> {
