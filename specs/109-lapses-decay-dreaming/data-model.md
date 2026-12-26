@@ -69,8 +69,14 @@ At most `dream_max_entries` (5) and `dream_max_tasks` (3) a dream.
 | `dream_ahead_days` | 14 | 1 to 60 | dream |
 | `dream_dates_days` | 30 | 1 to 60 | dream |
 | `dream_every_days` | 7 | 1 to 30 | dream |
+| `dream_forgot_similarity` | 0.85 | 0.5 to 1.0 | dream |
 | `dream_guide_chars` | 2,000 | 200 to 8,000 | dream |
 | `dream_entries`, `dream_jobs`, `dream_schedules`, `dream_dates` | on | on or off, per person (memory card) | dream |
+
+A forgotten mark (index kind `forgotten`, hidden, `ttl` 90 days): the
+file, the day, `HMAC-SHA-256(owner key, normalized words)`, the meaning
+vector. No words. Never searched or given; matched only in a dream's
+run; dropped by `forget_all`.
 
 The dreaming file, `memory/dreaming.md`: the person's words, written by
 the person or by their agent in chat on their yes; given whole to every

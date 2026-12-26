@@ -177,6 +177,18 @@ draft and fitted to main. The owner accepted all of them as they stand
   (specs/119 FR-018) and that this changes that choice for dreams. It
   also settles whether a date missed in a chat goes straight onto the
   person's page: it does.
+- Q: May a dream write back an entry the person forgot? → A: No, from
+  any source, whoever first saved it. A forget removes an entry from its
+  file and search (specs/119 FR-017), but the chat it was said in is
+  still kept (specs/122), and a dream reads the last 14 days of chats
+  and now writes pages without asking. So sesh keeps, for each entry
+  forgotten in the last `dream_declined_days` (90), a mark that holds no
+  words: a keyed fingerprint of its words and its meaning vector, with
+  its file. A dream's save that matches one is refused in the run, and
+  so is a long-term suggestion. Found by a check of main 3295bd6
+  (2026-12-26); the thread's default, the owner's to overturn. Words
+  that stay in kept chats after a forget are left to a spec of their
+  own.
 - Q: What half-life do the chat labels of specs/122 get? → open, the
   owner's to choose; none until then.
 
@@ -317,6 +329,12 @@ that one through its own action.
    dream file; a restated entry replaces the old one, and the file shows
    what it replaced. If the person later forgets or changes that entry,
    no dream writes it again for 90 days.
+3b. **Given** the person forgot an entry, from a chat, the memory card
+   or by hand, which is still in a chat kept in the last 14 days,
+   **When** a dream reads that chat and saves the same fact to a page,
+   in the same or other words, **Then** sesh refuses the save in the
+   run with fixed words, nothing is written, and the dream file shows
+   nothing of it.
 4. **Given** the dream calls anything else (the day's note, a skill, a
    send, a forget, an edit, a site, a payment), **When**
    it calls, **Then** the call is refused in the run with fixed words.
@@ -567,6 +585,15 @@ beside main's run.
   A page entry a dream made that the person later forgets or changes
   MUST be marked so in its dream file at the folder check and MUST NOT
   be saved again by a dream for `dream_declined_days`.
+- **FR-028a**: For `dream_declined_days` (90) after any entry is
+  forgotten, by the person or any agent, sesh MUST keep a forgotten
+  mark holding no words: its file, its day, an owner-keyed fingerprint
+  of its normalized words, and its meaning vector. A dream's page save
+  or long-term suggestion to the same file whose fingerprint matches,
+  or whose meaning is within `dream_forgot_similarity` (0.85) of one,
+  MUST be refused in the run with fixed words and leave no trace in the
+  dream file. The marks are never given to an agent, shown, searched or
+  logged, and are dropped after 90 days or when the person forgets all.
 - **FR-029**: An unanswered dream card MUST expire after
   `dream_card_days` (7); every row counts as declined.
 - **FR-030**: A dream's every call, listed or refused, MUST be in its

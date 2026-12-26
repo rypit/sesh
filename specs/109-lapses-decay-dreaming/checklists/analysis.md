@@ -216,3 +216,16 @@ note and its state holds: a dream writes nothing.
   `principles.rs` record the exception (T001, T048a). The long-term file
   still changes only on the person's yes.
 - **Open**: the chat labels' half-life (next question to the owner).
+
+## Re-run 2026-12-26 (a forget and a dream)
+
+- **A dream could undo a forget** (high, specs/119 FR-017 and SC-004):
+  a check-in found it reading main 3295bd6, checked here in
+  `memory.forget` and specs/119's text. Fixed: clarify, scenario 3b,
+  FR-028a, plan D16, research R14, data-model.md, T048c (41 tasks). The
+  thread's default (marks with a fingerprint and a meaning vector, no
+  words) is the owner's to overturn.
+- **Words in kept chats after a forget** (high, outside this spec):
+  on main a forget leaves the words in kept chats and chat search, so
+  specs/119 SC-004 ("in no search result") no longer holds since
+  specs/122. A spec of its own; told to the owner.

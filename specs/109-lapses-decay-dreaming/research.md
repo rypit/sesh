@@ -136,6 +136,21 @@ over the folder) merged.
 - **Alternative**: every page entry on the card (the thread's lean,
   for keeping specs/119 FR-018 whole); not chosen.
 
+## R14. What a forget leaves for a dream
+
+- **Decision**: a forgotten mark per forget for 90 days, fingerprint and
+  meaning vector, no words; a dream's matching save is refused.
+- **Why**: main 3295bd6's `memory.forget` removes an entry from its file
+  and memory's search only; specs/122 keeps the chat it was said in, and
+  a dream reads those chats and writes pages unasked, so it could undo
+  the forget (specs/119 FR-017, SC-004). The dream's own rows were
+  already held back (FR-028); this covers every forget.
+- **Alternatives**: exact fingerprint only (a reworded fact gets
+  through); keeping forgotten words to compare (breaks specs/119
+  SC-004); keeping dreams out of chats (loses most of what a dream
+  adds); removing the words from kept chats (right, but a change to
+  specs/122's copies and search, so a spec of its own).
+
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,

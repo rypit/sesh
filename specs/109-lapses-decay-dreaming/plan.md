@@ -182,6 +182,18 @@ night each.
   an ordinary read, so a chat may use it too. Owner, 2026-12-25: "Or
   even beyond that, significant dates coming up, like anniversaries,
   etc".
+- **D16 Nothing forgotten comes back.** `memory.forget` (any actor) and
+  memory's `changed` (a hand delete) write a forgotten mark: the file,
+  the day, HMAC-SHA-256 of the normalized words under an owner key the
+  gateway keeps in the secret store, and the entry's meaning vector, as
+  an index item of a hidden memory kind, `forgotten` (never searched,
+  never given, `ttl` `dream_declined_days`), never its words. In a
+  dream's run memory's `allows` refuses a page save or a long-term
+  suggestion to the same file whose fingerprint matches or whose vector
+  is within `dream_forgot_similarity` (0.85) of a mark. `forget_all`
+  drops every mark. specs/119 FR-017 and SC-004 hold: no words are kept.
+  Kept chats still hold the words (specs/122); that gap is a spec of its
+  own.
 - **D15 Pages without asking.** In a dream's run `memory.remember` to a
   person's or subject's page is not listed: `Sittings::list_all` lists
   every change but that one, which runs as the dream's own call, stamped
