@@ -7,7 +7,7 @@
 #   docker build -f deploy/inference.Dockerfile -t sesh-inference:dev .
 #
 # It holds no secrets and stores nothing; only the router reaches it.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS models
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS models
 # Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
 # proxy's CA, for this step only; CI passes none and nothing changes.
 RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
@@ -31,7 +31,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
  && get ggml-org/SmolVLM-256M-Instruct-GGUF b9e4379657e1450d04d02eec8e345667265b0a00 mmproj-SmolVLM-256M-Instruct-Q8_0.gguf \
  && grep -v '^#' /models.sha256 | sha256sum -c -
 
-FROM ghcr.io/ggml-org/llama.cpp:server@sha256:b5197d09c3a2c93bd2b8348b4e9c1080975213ed101f3af1b96276f27ab9a30b
+FROM ghcr.io/ggml-org/llama.cpp:server@sha256:0bdbfe8a95b3dfb83830697b688eaf14dbd2ca890eab3eb88626d7d42e28d1e9
 COPY --from=models /models /models
 COPY deploy/inference/start.sh /start.sh
 ENV HOME=/tmp LLAMA_CACHE=/tmp
