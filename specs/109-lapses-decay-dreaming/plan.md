@@ -125,7 +125,11 @@ night each.
   commit time and the jobs' newest change with the `seen` line of the
   newest dream file (commits by place `dreams` don't count), and looks
   for until days or calendar events (if granted) within
-  `dream_ahead_days`, at the start of the owner's quiet hours. No model.
+  `dream_ahead_days`, at the start of the owner's quiet hours; and a
+  dream is due anyway when the core's run record shows none in the last
+  `dream_every_days` (7), because a significant date can't be found
+  without a model (owner, 2026-12-25: birthdays "regardless of where it
+  finds that information"). No model.
 - **D7 A dream lists every change.** `Sittings` gains `list_all: bool`:
   in such a run the kernel lists every change the source allows, not
   only those declared `InStep::Listed` where they would ask. The
@@ -160,11 +164,24 @@ night each.
 - **D10 What a dream reads.** `memory.read`, `memory.recall`,
   `library.search` (labels memory, run, schedule, schedule state,
   schedule log, skill, chat), `past_chats.read` if the agent keeps
-  chats, `job.list`, `schedule.list`, and `google_calendar.events` if
-  the agent holds it. The run's request gives the dates of the last 14
+  chats, `job.list`, `schedule.list`, `google_calendar.events` if the
+  agent holds it (up to `dream_dates_days` ahead), and
+  `google_contacts.dates` if it holds that. The run's request gives the dates of the last 14
   days' notes and the references of the chats kept in those days (from
   the index's `chat` items), so it knows what to read; no chat is put in
   its turn (specs/122 FR-015).
+- **D12 Significant dates.** The run's fixed words ask the dream to look
+  for birthdays, anniversaries and other yearly dates in the next
+  `dream_dates_days` (30) in everything it reads, and to suggest for
+  each one nothing active already covers. `google_contacts` gains one
+  read action, `dates` (days ahead, 1 to 60): each contact's name with
+  their birthday and the People API's dated events (anniversary and the
+  others), next occurrence within the window, through its own
+  `client.rs` and grant (People REST API, as today, `personFields`
+  names, birthdays and events only); nothing else of a contact. It is
+  an ordinary read, so a chat may use it too. Owner, 2026-12-25: "Or
+  even beyond that, significant dates coming up, like anniversaries,
+  etc".
 - **D11 Bench.** `bench_stack` turns dreaming off but in `bench-dream`,
   which seeds a week through the build's own save action and runs one
   dream with the clock at the person's quiet hours. Its measures go
@@ -230,6 +247,7 @@ crates/sesh-gateway-core/src/kernel/lists.rs # every change listed in such a run
 crates/sesh-gateway-core/src/lists.rs, cards/list.rs  # unticked rows, held ask
 crates/sesh-gateway-core/src/notify.rs   # a held ask
 crates/features/memory/src/dream.rs  # new: the dream source, settings, the dream file
+crates/features/google_contacts/src/  # new read action dates (D12)
 crates/features/schedule/, job/, files/  # date their items; Listing on schedule.propose, job.start
 crates/sesh-core/src/lib.rs        # [gateway.search] half_life, decay_floor
 crates/sesh-cli/src/eval/          # new cases, search_ms, the dream's measures

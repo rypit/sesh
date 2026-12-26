@@ -144,3 +144,17 @@ note and its state holds: a dream writes nothing.
   sections. ADR 0115 records it; T048a updates AGENTS.md and
   `principles.rs`.
 - **Coverage**: every FR has a task; FR-031 → T048a.
+
+## Re-run 2026-12-25 (significant dates)
+
+- **Significant dates** (resolved): the owner asked that a dream think
+  about birthdays coming up in the next 30 days wherever it finds them,
+  then about significant dates such as anniversaries. Clarify adds the
+  question; scenario 8b, FR-023a, FR-021 (weekly floor), FR-023 and
+  FR-052 follow; plan D6, D10, D12; research R10; data-model.md's
+  settings; the dream contract; T042, T043, T043a, T051 (39 tasks).
+- **google_contacts gains a read** (low, boundary): `dates` reads the
+  People API's names, birthdays and events only, through the feature's
+  own `client.rs`; no new component or module reaches Google. ADR 0115
+  names it.
+- **Coverage**: FR-023a → T043, T043a.

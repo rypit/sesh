@@ -14,19 +14,23 @@ separate grant.
 At the start of the owner's quiet hours (02:00 local if none), once a
 night, if since the last dream the folder's newest commit or the jobs'
 newest change moved, or an until day or (if granted) calendar event
-falls within `dream_ahead_days`. Skipped with a reason for the operator
+falls within `dream_ahead_days`, or if no dream has run in the last
+`dream_every_days` (the core's run record). Skipped with a reason for the operator
 if it can't start before quiet hours end.
 
 ## The run
 
 Its request lists the last 14 days' notes and the chats kept in them,
 by reference (no chat is put in its turn). Fixed words: look back over
-the folder and the recent chats and ahead at the coming weeks;
+the folder and the recent chats and ahead at the coming weeks; look for
+birthdays, anniversaries and other yearly dates in the next 30 days
+wherever they appear;
 suggest only what would help, each with a reason; at most the caps.
 
 `Tools::Only`: `memory.read`, `memory.recall`, `library.search`,
 `past_chats.read` (if the agent keeps chats), `job.list`,
-`schedule.list`, `google_calendar.events` (if granted); and,
+`schedule.list`, `google_calendar.events` (if granted; up to 30 days
+ahead), `google_contacts.dates` (if granted); and,
 listed, `memory.remember` (a person's or subject page only),
 `job.start`, `schedule.propose`, each with `why`. Anything else is
 refused in the run with fixed words; so is a suggestion past a cap.

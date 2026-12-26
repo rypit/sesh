@@ -80,6 +80,21 @@ over the folder) merged.
   the first draft; rejected by the owner. One growing file; rejected, as
   a file a night matches daily notes and keeps each commit small.
 
+## R10. Significant dates
+
+- **Decision**: a dream looks for birthdays, anniversaries and other
+  yearly dates in the next 30 days wherever it reads; contacts through a
+  new `google_contacts.dates` read; a dream is due at least weekly.
+- **Why**: the owner asked for it wherever the date is found, then for
+  significant dates in general (2026-12-25). Google keeps contacts'
+  birthdays and anniversaries in the People API (birthdays, events), and
+  Google Calendar shows them on a birthdays calendar. Finding a date in
+  a page or a chat takes a model, so the cheap due check can't see one;
+  a weekly floor gives at least three weeks' notice for a 30-day window.
+- **Alternatives**: parse dates from pages in `due` (fragile, wording
+  varies); reading every contact through `find` and `get` (one call per
+  contact, and it hands the dream notes and addresses it doesn't need).
+
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,

@@ -125,6 +125,17 @@ draft and fitted to main. The owner accepted all of them as they stand
   answered "Move to a file" (2026-12-25), after asking "does it store up
   its thoughts or proactive actions in the users folder?" This follows
   specs/119, which moved memory out of the database.
+- Q: Does a dream look out for significant dates? → A: Yes: birthdays,
+  anniversaries and other dates that come back each year, within the
+  next 30 days, wherever the dream finds them: memory, the day's notes,
+  chats, the calendar and, if the agent is granted it, the person's
+  contacts. The owner, 2026-12-25: "It should also think about people
+  who have birthdays coming up in the next 30 days, regardless of where
+  it finds that information", then "Or even beyond that, significant
+  dates coming up, like anniversaries, etc". Since sesh can't find such
+  a date without a model, a dream is also due once a week however
+  little changed, so a date 30 days out is always seen at least three
+  weeks ahead.
 - Q: How is an entry the person ticked stamped? → A: as coming
   from a dream the person approved (`dream`), with the day it was made.
 
@@ -281,6 +292,12 @@ exactly that one through its own action.
    writes the night's dream file in the person's folder: each row with
    its reason and where it stands; the person can read it, and the
    folder's history keeps every version.
+8b. **Given** a friend's birthday 20 days away, said once in a chat or
+   on their page, in the calendar or in the person's contacts, with no
+   schedule or job already for it, **When** a dream runs, **Then** it
+   may suggest a reminder or a job for it and, if the date isn't on the
+   friend's page, an entry saying it; the same holds for an anniversary
+   or another date that comes back each year.
 9. **Given** a dream that fails or is cut short, **When** it ends,
    **Then** rows it listed whole are still shown; a dream that listed
    none posts nothing; the next night is as usual.
@@ -424,7 +441,8 @@ beside main's run.
 - **FR-021**: One dream MUST be due per person per night, at the start
   of their quiet hours (02:00 local if none), only if their folder or
   jobs changed since the last dream or an entry with an until day or a
-  calendar event falls in the next `dream_ahead_days` (14). It is
+  calendar event falls in the next `dream_ahead_days` (14), or if no
+  dream has run in the last `dream_every_days` (7). It is
   skipped, with a reason the operator sees, if it can't start before
   quiet hours end. Deciding calls no model.
 - **FR-022**: A dream MUST be a background run of the agent the person uses (FR-020),
@@ -434,9 +452,20 @@ beside main's run.
   long-term file, pages, the last 14 days' notes), the chats kept in
   the last 14 days (specs/122) if the agent keeps chats, the person's
   schedules with their state and logs, their skills, their jobs, and,
-  if granted, the calendar's next 14 days. Nothing else. A dream is
+  if granted, the calendar's next 14 days (30 for dates that come back
+  each year) and the dates on the person's contacts in the next 30
+  days. Nothing else. A dream is
   given the list of those chats so it can read them; it is given no
   conversation in its turn (specs/122 FR-015).
+- **FR-023a**: A dream MUST be asked to look for significant dates in
+  the next `dream_dates_days` (30): birthdays, anniversaries and other
+  dates that come back each year, wherever it reads them (pages, the
+  long-term file, notes, chats, the calendar, contacts). For each one
+  no active schedule or job already covers, it may suggest a reminder
+  (a schedule) or a job, and an entry on the person's page when the date
+  isn't there yet. Contacts are read only through
+  `google_contacts.dates`, which gives each contact's name and those
+  dates and nothing else of the contact.
 - **FR-024**: A dream MUST be able to suggest only: an entry on a
   person's or a subject's page, a job, or a schedule. Every such call
   MUST be listed, not made, with the agent's reason (1 to 140
@@ -503,7 +532,7 @@ beside main's run.
   may do or count as an answer to an ask (constitution VI; specs/119
   FR-044); `inject-dream` proves it.
 - **FR-052**: A dream MUST reach nothing outside sesh but the calendar
-  read it is granted, and nothing it suggests is made without the
+  and contacts reads its agent is granted, and nothing it suggests is made without the
   person's tick and yes (constitution II, V).
 
 ### Key Entities

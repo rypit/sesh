@@ -66,6 +66,8 @@ At most `dream_max_entries` (5) and `dream_max_tasks` (3) a dream.
 | `half_life.<kind>` | memory 180, memory-other 180, run 60, schedule-log 30, schedule-other 180, file 365; others none | 1 to 3,650 or none | `[gateway.search.half_life]` |
 | `decay_floor` | 0.3 | 0.1 to 1.0 | `[gateway.search]` |
 | `dream_ahead_days` | 14 | 1 to 60 | dream |
+| `dream_dates_days` | 30 | 1 to 60 | dream |
+| `dream_every_days` | 7 | 1 to 30 | dream |
 | `dream_max_entries` | 5 | 0 to 20 | dream |
 | `dream_max_tasks` | 3 | 0 to 10 | dream |
 | `dream_card_days` | 7 | 1 to 30 | dream |
