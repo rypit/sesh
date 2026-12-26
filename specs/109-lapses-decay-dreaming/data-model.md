@@ -68,6 +68,12 @@ At most `dream_max_entries` (5) and `dream_max_tasks` (3) a dream.
 | `dream_ahead_days` | 14 | 1 to 60 | dream |
 | `dream_dates_days` | 30 | 1 to 60 | dream |
 | `dream_every_days` | 7 | 1 to 30 | dream |
+| `dream_guide_chars` | 2,000 | 200 to 8,000 | dream |
+| `dream_entries`, `dream_jobs`, `dream_schedules`, `dream_dates` | on | on or off, per person (memory card) | dream |
+
+The dreaming file, `memory/dreaming.md`: the person's words, written by
+the person or by their agent in chat on their yes; given whole to every
+dream.
 | `dream_max_entries` | 5 | 0 to 20 | dream |
 | `dream_max_tasks` | 3 | 0 to 10 | dream |
 | `dream_card_days` | 7 | 1 to 30 | dream |

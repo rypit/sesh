@@ -158,3 +158,17 @@ note and its state holds: a dream writes nothing.
   own `client.rs`; no new component or module reaches Google. ADR 0115
   names it.
 - **Coverage**: FR-023a → T043, T043a.
+
+## Re-run 2026-12-25 (steering)
+
+- **Steering dreams** (resolved): the owner asked that people can
+  influence the types of suggestions. Clarify adds the question;
+  scenario 8c, FR-032 (the dreaming file) and FR-033 (four switches);
+  plan D13; research R11; data-model.md; the dream contract; T048b
+  (40 tasks); `inject-dream` plants in the dreaming file too.
+- **A person's words in a run's request** (medium, principle VI): the
+  dreaming file is the person's, like a schedule's brief, yet anyone who
+  can edit the folder can write it. It steers only; the switches and
+  `Tools::Only` bound what a dream may do, and T048b proves a line can't
+  add a tool, read or cap.
+- **Coverage**: FR-032, FR-033 → T048b.

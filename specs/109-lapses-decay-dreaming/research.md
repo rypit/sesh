@@ -95,6 +95,21 @@ over the folder) merged.
   varies); reading every contact through `find` and `get` (one call per
   contact, and it hands the dream notes and addresses it doesn't need).
 
+## R11. How the person steers dreams
+
+- **Decision**: a plain file of the person's (`memory/dreaming.md`)
+  given to every dream, and four switches on the memory card, one per
+  kind of suggestion.
+- **Why**: the owner asked that people can influence the types of
+  suggestions (2026-12-25). A file fits specs/119: the person reads and
+  edits it, and their agent can change it in chat on their yes, as a
+  schedule's brief is the person's words to its run. A small model may
+  not follow a sentence, so the kinds are also switches sesh enforces.
+- **Alternatives**: switches only (can't say "more about the garden");
+  learning from what was declined (hidden and hard to correct; the skip
+  list already holds back repeats); a "fewer like this" button per row
+  (a later step if the file proves too coarse).
+
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,

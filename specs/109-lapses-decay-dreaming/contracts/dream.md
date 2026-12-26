@@ -64,6 +64,21 @@ dropped as the list closes. The dream is never shown what was declined:
 `memory.read` refuses `memory/dreams/` in its run and its search never
 names the `dream` label.
 
+## Steering
+
+`memory/dreaming.md`, the person's file (at most `dream_guide_chars`):
+put in the dream's request whole under fixed words that it is the
+person's wishes for what to suggest and can't widen what the dream may
+do. Written by the person by hand, or by their agent in a chat through
+memory's edit on their yes to the lines that differ; refused to a
+background run.
+
+The memory card's switches `dream_entries`, `dream_jobs`,
+`dream_schedules`, `dream_dates` (owner-scoped settings, on by default):
+a kind switched off drops its tool from `Tools::Only` and `allows`
+refuses it; `dream_dates` off also drops the dates words and
+`google_contacts.dates`. All four off: `due` says none.
+
 ## The dream file
 
 `memory/dreams/<year>/<month>/<date>.md`, written by sesh only (place

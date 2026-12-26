@@ -182,6 +182,17 @@ night each.
   an ordinary read, so a chat may use it too. Owner, 2026-12-25: "Or
   even beyond that, significant dates coming up, like anniversaries,
   etc".
+- **D13 Steering.** The person's file `memory/dreaming.md` is put in the
+  dream's request whole, under fixed words saying it is the person's
+  wishes and can't widen what the dream may do; memory's existing edit
+  writes it in chat on the person's yes to the lines that differ, as for
+  the long-term file, and refuses it to a background run (the dream's
+  `Tools::Only` has no edit anyway). Four owner-scoped settings on the
+  memory card, `dream_entries`, `dream_jobs`, `dream_schedules`,
+  `dream_dates`, shape `tools` and `allows`; all off makes `due` say
+  none. The file steers, the switches enforce: a model may ignore a
+  sentence, never a missing tool. Owner, 2026-12-25: "Also users should
+  be able to influence the types of suggestions dreaming makes".
 - **D11 Bench.** `bench_stack` turns dreaming off but in `bench-dream`,
   which seeds a week through the build's own save action and runs one
   dream with the clock at the person's quiet hours. Its measures go

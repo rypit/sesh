@@ -136,6 +136,15 @@ draft and fitted to main. The owner accepted all of them as they stand
   a date without a model, a dream is also due once a week however
   little changed, so a date 30 days out is always seen at least three
   weeks ahead.
+- Q: How does the person shape what a dream suggests? → A: Two ways.
+  A plain file of theirs, `memory/dreaming.md`, in their own words
+  ("no gift ideas", "more about the garden", "remind me of school
+  dates"), given to every dream as the person's wishes; and four
+  switches on the memory card, one each for entries, jobs, schedules and
+  significant dates, which sesh enforces whatever the file says. The
+  owner, 2026-12-25: "Also users should be able to influence the types
+  of suggestions dreaming makes". The file and the switches only narrow
+  or steer: neither lets a dream do more than suggest.
 - Q: How is an entry the person ticked stamped? → A: as coming
   from a dream the person approved (`dream`), with the day it was made.
 
@@ -298,6 +307,13 @@ exactly that one through its own action.
    may suggest a reminder or a job for it and, if the date isn't on the
    friend's page, an entry saying it; the same holds for an anniversary
    or another date that comes back each year.
+8c. **Given** a person whose dreaming file says "no gift ideas, more
+   about the garden" and who turned jobs off on the memory card, **When**
+   a dream runs, **Then** it is given the file as their wishes, it is
+   offered no `job.start`, and a job it tries anyway is refused; when
+   they tell their agent in chat "stop suggesting workouts", the agent
+   shows the lines it would change in the file and writes them only on
+   their yes.
 9. **Given** a dream that fails or is cut short, **When** it ends,
    **Then** rows it listed whole are still shown; a dream that listed
    none posts nothing; the next night is as usual.
@@ -496,6 +512,21 @@ beside main's run.
   `dream_card_days` (7); every row counts as declined.
 - **FR-030**: A dream's every call, listed or refused, MUST be in its
   run's record; nothing it read goes in the audit log.
+- **FR-032**: The person MUST be able to steer their dreams with a
+  plain file, `memory/dreaming.md` (at most `dream_guide_chars`, 2,000),
+  in their own words. Every dream is given it whole as the person's
+  wishes. It is written only by the person by hand, or by their agent in
+  a chat on their yes to the lines that differ, as the long-term file
+  is (specs/119); no background run and no dream writes it. It can only
+  narrow or steer what a dream suggests: nothing in it adds a read, a
+  kind of suggestion, a tool or a higher cap, and a line asking for one
+  is ignored (constitution VI).
+- **FR-033**: The memory card MUST have a switch for each kind of
+  suggestion: entries, jobs, schedules, significant dates; all on by
+  default. A kind switched off is not offered to the dream, and a call
+  for it is refused in the run; with dates off, the dream isn't asked to
+  look for them and `google_contacts.dates` isn't offered. With every
+  kind off, no dream is due.
 - **FR-031**: sesh MUST keep each night's dream as one file in the
   person's folder under memory's place
   (`memory/dreams/<year>/<month>/<date>.md`), written only by sesh, each
@@ -546,6 +577,8 @@ beside main's run.
   card.
 - **Suggestion**: one listed row: an entry, a job or a schedule, with
   its reason; made, declined, expired or skipped.
+- **Dreaming file**: the person's own words on what they want from
+  dreams; read by every dream; never written by one.
 - **Dream file**: one a night in the person's folder: the night's rows,
   their reasons, where each stands, its fingerprint, and what the dream
   saw last; read back for 90 days to hold back what was declined.
