@@ -100,7 +100,7 @@ night each.
   first, as specs/119 FR-020 does.
 - **D3a An ended line is past.** The index puts an ended line as a
   memory item with fields `ended` and its stamp day as `dated_at`, so it
-  decays from when it was said; memory's before-turn and recall show it
+  decays from when it was said; recall and the library show it
   as past (`said <day>, ended <day>`), never as current. An agent's save
   can't write an `ended` field: it is stamp-shaped and taken off.
 - **D4 Decay in `core/index`.** `Kind` gains `half_life: Option<u32>`

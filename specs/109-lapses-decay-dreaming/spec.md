@@ -25,8 +25,8 @@ In, built on main as specs/119 and specs/120 left it:
    day no agent is given it as current, and sesh moves it into the note
    of the day it was said, marked as ended, where it is still found as
    something that happened.
-2. **Decay in search.** Every library search, the one before a turn
-   included, weighs each result by its age, each label at its own pace,
+2. **Decay in search.** Every library search and memory's recall
+   weighs each result by its age, each label at its own pace,
    never below a floor, so a newer entry beats an older one on the same
    subject and an old one that alone matches is still found.
 3. **Dreaming.** Once a night, the agent the person uses reads their
@@ -161,6 +161,15 @@ draft and fitted to main. The owner accepted all of them as they stand
 - Q: How is an entry the person ticked stamped? → A: as coming
   from a dream the person approved (`dream`), with the day it was made.
 
+### Session 2026-12-26
+
+- Q: Does decay still weigh a search before each turn? → A: No such
+  search remains: specs/121 (merged Dec 25) took it out, and memory's
+  before-turn now gives only the long-term file and the page lists.
+  Decay weighs the library's search and memory's recall.
+- Q: What half-life do the chat labels of specs/122 get? → open, the
+  owner's to choose; none until then.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A passing fact lapses on its own (Priority: P1)
@@ -245,9 +254,9 @@ of any age ranks by relevance alone.
 3. **Given** results under a label that doesn't decay (a schedule's
    brief or state, a skill), **When** ranked, **Then** age plays no
    part.
-4. **Given** the search before a turn and memory's recall, **When** they
-   run, **Then** they use the same weighed order as the library's
-   search.
+4. **Given** memory's recall, **When** it runs, **Then** it uses the
+   same weighed order as the library's search. (Nothing is searched
+   before a turn since specs/121.)
 5. **Given** a result, **When** returned, **Then** its date is shown
    with it, so the agent can see why an older one ranks lower.
 
@@ -449,9 +458,10 @@ beside main's run.
   operator may set each within 1 to 3,650 days or none
   (`[gateway.search.half_life]`). Defaults: memory 180, run 60, schedule
   log 30, other file 180, file 365; schedule brief, schedule state and
-  skill none.
-- **FR-012**: Every search (the library's, memory's recall and the one
-  before a turn) MUST weigh each result's score by
+  skill none. Chat and run's post (specs/122): no half-life until the
+  owner chooses one (open; see analysis).
+- **FR-012**: Every search (the library's and memory's recall; nothing
+  is searched before a turn since specs/121) MUST weigh each result's score by
   `max(floor, 0.5 ^ (age / half-life))`, the floor 0.3 (`decay_floor`,
   0.1 to 1.0), after relevance and before the results are cut to their
   number; a result dated after now has age zero.
@@ -616,8 +626,9 @@ Mac and set side by side; no threshold gates the change (owner,
 - **SC-002**: `bench-newer`: the newer of two facts on one subject is
   answered; `bench-old-alone` and main's scale cases are answered as
   often as on main.
-- **SC-003**: Characters added before a turn and search time, p95, are
-  reported beside main's.
+- **SC-003**: Search time per search, p95, is reported beside main's,
+  and so are characters added before a turn (the long-term file and the
+  page lists, which decay doesn't change).
 - **SC-004**: No entry is given or found as current after its until day,
   in any run, and after the sweep it is found as past in the day's note
   it was said on (the stack group checks both, every time).

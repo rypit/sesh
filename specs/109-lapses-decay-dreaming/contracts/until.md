@@ -48,6 +48,6 @@ forgets the ended line (`memory.forget`).
 ## An ended line
 
 A memory item with `ended` and `dated_at` = the stamp's day. Search and
-recall show it as past, `said Dec 20, ended Dec 29`; it is never given
-as current before a turn, and it decays as memory does. An agent's text
+recall show it as past, `said Dec 20, ended Dec 29`; it is never found
+as current, and it decays as memory does. An agent's text
 ending in `ended <date>` is stamp-shaped and taken off.

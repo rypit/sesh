@@ -104,7 +104,7 @@ declares runs). No new conflict found.
   of ADR 0098's lists, with three new options (`list_all`, rows
   unticked, a held ask). ADR 0115 records it (T001).
 - **Decay moves recall** (medium, measurement): decay changes the order
-  of memory hits before a turn, so main's recall cases may move; that is
+  of recall's and the library's hits, so main's recall cases may move; that is
   why pull request 2 is set beside main of its day.
 - **Memory gains runs** (low, boundary): memory, which reaches nothing
   outside sesh, now also starts background runs; ADR 0115 records it.
@@ -186,3 +186,20 @@ note and its state holds: a dream writes nothing.
   background run writes the long-term file.
 - **Open**: whether a dream may add a date missed in chat to a page
   without asking (asked of the owner 2026-12-25 9:20 PM ET).
+
+## Re-run 2026-12-26 (main moved)
+
+- **specs/121 merged** (PR 281, Dec 25, 9:03 PM ET, checked in main's
+  spec FR-011): nothing is searched before a turn any more; memory's
+  before-turn gives the long-term file and the page lists only. Fixed:
+  the overview, FR-012, story 2 scenario 4, SC-003, quickstart, plan
+  D3a, the until contract. Lapsed entries in the long-term file are
+  still skipped before a turn (FR-003, plan D2), which stands.
+- **Chat labels have no half-life** (open, the owner's choice): specs/122
+  added `chat` and `chat-post`. The spec leaves them undecayed until the
+  owner picks a default; the thread's lean is 60 days, as runs.
+- **Pages unasked vs specs/119** (open): on Dec 24 the owner chose "Only
+  the note and its state" for what a background run writes (specs/119
+  FR-018: no page or long-term change). A dream updating pages without
+  asking would change that choice; the question to the owner says so.
+- The branch merged main (3295bd6).

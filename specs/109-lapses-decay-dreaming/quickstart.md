@@ -5,8 +5,8 @@ Prerequisites: main with this spec built; `make test-db`; a stub stack
 
 1. **Until days**: in a chat, "Mom is staying with us until <the day
    after tomorrow>". `sesh memory read <owner>` on her page shows the
-   entry with `until` in its stamp. Move the eval clock two days: still
-   given before a turn. Three days: not given as current; after the
+   entry with `until` in its stamp. Move the eval clock two days: recall
+   still finds it as current. Three days: not found as current; after the
    sweep the day's note it was said on holds it marked ended, and
    asking "when did Mom last stay?" finds it as past.
 2. **Decay**: `cargo test -p sesh-gateway-core index` runs
