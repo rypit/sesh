@@ -1374,6 +1374,33 @@ fn the_context_heading_is_one_text_everywhere() {
 }
 
 #[test]
+fn the_notices_heading_is_one_text_everywhere() {
+    // specs/121 FR-007: the gateway writes its notices under it, and the
+    // runtime finds that block by it, to move it out of the system text
+    // and into the latest message.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let context = std::fs::read_to_string(root.join("runtime/src/context.js")).unwrap();
+    assert!(
+        context.contains(&format!(
+            "NOTICES_HEADER = \"{}\"",
+            sesh_core::NOTICES_HEADER
+        )),
+        "runtime/src/context.js's NOTICES_HEADER is not sesh_core::NOTICES_HEADER"
+    );
+    // The stub reads the person's words after the notices by it.
+    let stub = std::fs::read_to_string(root.join("crates/sesh-stub-llm/src/main.rs")).unwrap();
+    let prefix = stub
+        .split("const NOTICES_HEADER: &str = \"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .expect("the stub's NOTICES_HEADER");
+    assert!(
+        prefix.len() > 10 && sesh_core::NOTICES_HEADER.starts_with(prefix),
+        "the stub looks for {prefix:?}"
+    );
+}
+
+#[test]
 fn the_time_lines_prefix_is_one_text_everywhere() {
     // specs/104 FR-007: the gateway sends the time apart from its identity
     // block, and the runtime finds that line by how it starts.

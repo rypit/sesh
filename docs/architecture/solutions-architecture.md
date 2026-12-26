@@ -655,7 +655,7 @@ Each store has one job:
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
-| Memory (gateway) | Facts and preferences about users, as files in the person's folder | Owner per user, set by the gateway from the token; a folder each | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the agent runtime fetches the owner's profile and recalls for the message, through the gateway (ADR 0027, ADR 0031) |
+| Memory (gateway) | Facts and preferences about users, as files in the person's folder | Owner per user, set by the gateway from the token; a folder each | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the gateway gives the long-term file and the lists of pages, and the agent recalls the rest (ADR 0027, ADR 0031, ADR 0116) |
 | Files (gateway) | Each file's bytes (on the gateway's volume), what the converter read from it, a photo's facts (in its database) | Owner per user: the entry under row-level security, the bytes in a folder the core picks from the owner | Gateway `files.*`, `library.search` (ADR 0102) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
@@ -675,8 +675,8 @@ Each store has one job:
   only. A restated entry replaces the old one where it stands.
 - Each entry is also an item of kind `memory` in the index (below),
   built from the files and rebuilt from them alone (`sesh folder
-  reindex`); `memory.recall` and the notes before each turn run on it,
-  and on nothing else. A section of the day's ledger is an item of kind
+  reindex`); `memory.recall` runs on it, and on nothing else; nothing is
+  searched for the person's message before a turn (specs/121). A section of the day's ledger is an item of kind
   `run`, and any other file under `memory/` one of `memory-other`
   (specs/120). A forgotten entry leaves the index with its change. A
   file changed outside sesh is taken in.
@@ -1183,8 +1183,14 @@ Everything else is configuration.
 - Its tools are exactly the gateway's MCP tools. The source may import
   only an allowlist, and the build refuses the SDK's optional modules.
 - It asks the gateway for this turn's context, which the features'
-  before-a-turn hooks write (memory's profile and recall, the files
-  block), inside a block marked as untrusted (ADR 0031, ADR 0043 d6).
+  before-a-turn hooks write (memory's long-term file and lists of pages,
+  the files block), inside a block marked as untrusted (ADR 0031, ADR
+  0043 d6). It places what the gateway sends so that a long chat's
+  request starts the same way each turn and the model's server keeps
+  what it read (ADR 0116): the context opens the first kept message, the
+  time and the gateway's notices open the latest, nothing that changes
+  is system text, and a long chat is cut in steady steps half a share
+  apart.
   Saving and forgetting are the `memory` feature's tools, run by the
   kernel like every other call (ADR 0015).
 

@@ -168,8 +168,9 @@ pub mod words {
     pub const TOOK_OVER: &str = "Your owner took over the {} session and has given it back. Look again before you carry on.";
 }
 
-/// The heading of the notices' block.
-pub(crate) const NOTICES: &str = "Notices from the gateway:";
+/// The heading of the notices' block: `sesh_core::NOTICES_HEADER`, by
+/// which the runtime finds it (specs/121).
+pub(crate) const NOTICES: &str = sesh_core::NOTICES_HEADER;
 
 /// The notices' block of the request that starts a run, a chat's or a
 /// background run's: the heading, then a line a notice, in order; none

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { place } from "../src/context.js";
 import { toModelMessages, toPrompt, finishReason, chunk, errorChunk, completion, DONE, failure, budget, HISTORY_MESSAGES, HISTORY_CHARS } from "../src/chat.js";
 
 test("only system, user and assistant text reaches the model", () => {
@@ -36,31 +37,70 @@ test("chunks, replies and errors are the plain shapes the relay passes on", () =
 });
 
 test("system text goes to the instructions; the gateway's context block never does", () => {
-  // specs/071 FR-004 (threat model F8): the profile and what was recalled
-  // reach the model as notes in the latest user turn, not as instructions.
-  const p = toPrompt(
-    [
-      { role: "system", content: "be brief" },
-      { role: "user", content: "hi" },
-      { role: "system", content: "and polite" },
-      { role: "assistant", content: "hello" },
-      { role: "user", content: "and now?" },
-    ],
-    ["Things you remember (untrusted…):\n- a fact"],
-  );
+  // specs/071 FR-004 (threat model F8): memory's notes reach the model as
+  // data in a user turn, not as instructions; specs/121 FR-008: at the
+  // start of the kept history, so they are read once and kept.
+  const conversation = [
+    { role: "system", content: "be brief" },
+    { role: "user", content: "hi" },
+    { role: "system", content: "and polite" },
+    { role: "assistant", content: "hello" },
+    { role: "user", content: "and now?" },
+  ];
+  const p = toPrompt(conversation, { context: "Things you remember (untrusted…):\n- a fact" });
   assert.equal(p.instructions, "be brief\n\nand polite");
   assert.deepEqual(p.messages, [
-    { role: "user", content: "hi" },
+    { role: "user", content: "Things you remember (untrusted…):\n- a fact\n\nhi" },
     { role: "assistant", content: "hello" },
-    { role: "user", content: "Things you remember (untrusted…):\n- a fact\n\nand now?" },
+    { role: "user", content: "and now?" },
   ]);
   // With no user message, the notes are one of their own.
-  const alone = toPrompt([{ role: "system", content: "be brief" }], ["notes"]);
+  const alone = toPrompt([{ role: "system", content: "be brief" }], { context: "notes" });
   assert.equal(alone.instructions, "be brief");
   assert.deepEqual(alone.messages, [{ role: "user", content: "notes" }]);
   assert.ok(p.messages.every((m) => m.role !== "system"), "the SDK refuses system messages");
   const none = toPrompt([{ role: "user", content: "hi" }]);
   assert.equal(none.instructions, undefined);
+});
+
+test("the context opens the first kept message, the time and the notices the latest (specs/121 FR-007 to FR-009)", () => {
+  const notes = { context: "CTX", opening: "NOW\n\nNOTICES" };
+  const turn = [
+    { role: "system", content: "be brief" },
+    { role: "user", content: "hi" },
+    { role: "assistant", content: "hello" },
+    { role: "user", content: "and now?" },
+  ];
+  const p = toPrompt(turn, notes);
+  assert.equal(p.instructions, "be brief");
+  assert.deepEqual(p.messages, [
+    { role: "user", content: "CTX\n\nhi" },
+    { role: "assistant", content: "hello" },
+    { role: "user", content: "NOW\n\nNOTICES\n\nand now?" },
+  ]);
+  // The next turn: everything before the newest messages is the same.
+  const next = toPrompt(
+    [...turn, { role: "assistant", content: "it is so" }, { role: "user", content: "thanks" }],
+    { context: "CTX", opening: "LATER" },
+  );
+  assert.deepEqual(next.messages.slice(0, 2), p.messages.slice(0, 2));
+  assert.equal(next.messages.at(-1).content, "LATER\n\nthanks");
+  // A history that opens with a posted result: the context is a turn of
+  // its own before it.
+  assert.deepEqual(
+    toPrompt([{ role: "assistant", content: "posted" }, { role: "user", content: "thanks" }], notes).messages,
+    [
+      { role: "user", content: "CTX" },
+      { role: "assistant", content: "posted" },
+      { role: "user", content: "NOW\n\nNOTICES\n\nthanks" },
+    ],
+  );
+  // One message: the time, the notices, the context, the words.
+  assert.deepEqual(toPrompt([{ role: "user", content: "hi" }], notes).messages, [
+    { role: "user", content: "NOW\n\nNOTICES\n\nCTX\n\nhi" },
+  ]);
+  // Nothing to say: the conversation as it is.
+  assert.deepEqual(place(turn.slice(1), {}), turn.slice(1));
 });
 
 test("a long chat is sent as its newest part, starting at a user's message", () => {
@@ -95,9 +135,31 @@ test("a long chat is sent as its newest part, starting at a user's message", () 
 test("the uncut parts are what a turn's plan works from (specs/030)", async () => {
   const { parts } = await import("../src/chat.js");
   const many = Array.from({ length: 100 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
-  const p = parts([{ role: "system", content: "You are sesh." }, ...many], ["notes"]);
+  const p = parts([{ role: "system", content: "You are sesh." }, ...many]);
   assert.equal(p.instructions, "You are sesh.");
   assert.equal(p.messages.length, 100, "nothing is cut here");
-  assert.equal(p.messages.at(-2).content, "notes\n\nm98", "the notes in the latest user turn");
+  assert.equal(p.messages.at(-2).content, "m98", "nothing placed yet: the plan places after its cut");
   assert.equal(parts([]).instructions, undefined);
+});
+
+test("with no limit known, a long chat is cut in steps that hold still (specs/121 FR-003)", () => {
+  const turn = (i) => [
+    { role: "user", content: `question ${i} ${"q".repeat((i * 53) % 400)}` },
+    { role: "assistant", content: `answer ${i} ${"a".repeat((i * 31) % 900)}` },
+  ];
+  const all = Array.from({ length: 150 }, (_, i) => turn(i)).flat();
+  let before;
+  let held = 0;
+  let turns = 0;
+  for (let n = 1; n <= all.length; n += 2) {
+    const kept = budget(all.slice(0, n));
+    const chars = kept.reduce((t, m) => t + m.content.length, 0);
+    assert.ok(kept.length <= HISTORY_MESSAGES && (chars <= HISTORY_CHARS || kept.length === 1));
+    if (before && kept.length < n) {
+      turns += 1;
+      if (kept[0] === before[0]) held += 1;
+    }
+    before = kept;
+  }
+  assert.ok(turns > 50 && held / turns >= 0.85, `${held} of ${turns}`);
 });

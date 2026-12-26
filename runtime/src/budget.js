@@ -4,6 +4,8 @@
 // Pure functions. It is about a turn working, not about safety: no limit
 // of the gateway's rests on it.
 
+import { place } from "./context.js";
+
 const encoder = new TextEncoder();
 
 /** An estimate of a text's tokens: one for every three bytes of UTF-8,
@@ -66,39 +68,85 @@ export function fitContext(block, room) {
 }
 
 /**
- * The newest messages within `room` tokens and `max` messages. The
- * latest is always kept; a cut conversation starts at a user's message
- * when there is one, so the model never starts mid-answer.
+ * The history the model is sent, cut at a point that holds still from one
+ * turn to the next (specs/121 FR-003 to FR-005), so the model's server
+ * reads a long chat once and keeps it. The runtime keeps nothing between
+ * turns: the cut comes from the messages alone.
+ *
+ * The cut points sit at fixed places in the conversation: point k is the
+ * first message at which the sizes of the messages before it reach k
+ * steps (and, for the count, k halves of `max`), moved on to the next of
+ * the person's messages. An earlier message's size never changes, so the
+ * points never move as a chat grows. The first point whose kept part
+ * fits `room` and `max` is taken: it moves only when the kept part would
+ * no longer fit, and then by one step, leaving about `room - step`.
+ *
+ * A chat that fits is sent whole; the latest message is always kept,
+ * alone when it is larger than the room.
  */
-export function newest(messages, room, max = MESSAGES_MAX) {
-  const kept = [];
-  let used = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const size = tokens(messages[i].content);
-    if (kept.length > 0 && (kept.length >= max || used + size > room)) break;
-    kept.unshift(messages[i]);
-    used += size;
-  }
-  if (kept.length === messages.length) return kept;
-  const first = kept.findIndex((m) => m.role === "user");
-  return first > 0 ? kept.slice(first) : kept;
+export function steadyCut(messages, { room, step, max = MESSAGES_MAX, size = (m) => tokens(m.content) }) {
+  const n = messages.length;
+  if (n === 0) return [];
+  const sizes = messages.map(size);
+  const before = [0];
+  for (const s of sizes) before.push(before[before.length - 1] + s);
+  const total = before[n];
+  if (total <= room && n <= max) return messages.slice();
+  // The next of the person's messages at or after `i`; `i` when none.
+  const moved = (i) => {
+    for (let j = i; j < n; j++) if (messages[j].role === "user") return j;
+    return i;
+  };
+  const fitsSize = (c) => total - before[c] <= room;
+  const fitsCount = (c) => n - c <= max;
+  const last = n - 1;
+  const first = (fits, at) => {
+    if (fits(0)) return 0;
+    for (let k = 1; ; k++) {
+      const i = at(k);
+      if (i === undefined || i >= last) return last;
+      const c = Math.min(moved(i), last);
+      if (fits(c)) return c;
+    }
+  };
+  const unit = Math.max(1, Math.floor(step));
+  const bySize = first(fitsSize, (k) => {
+    let i = 1;
+    while (i <= n && before[i] < k * unit) i++;
+    return i <= n ? i : undefined;
+  });
+  const half = Math.max(1, Math.floor(max / 2));
+  const byCount = first(fitsCount, (k) => (k * half <= n ? k * half : undefined));
+  return messages.slice(Math.max(bySize, byCount));
 }
 
 /**
- * What a turn sends, within `limit` tokens (FR-002, FR-003, FR-006):
- * the fixed parts and the latest message always, then the newest
- * conversation in half of what is left, and the rest for tool results.
- * `{tooLong: true}` when even the fixed parts and the latest message
- * can't fit with the reply's reserve.
+ * What a turn sends, within `limit` tokens (specs/030 FR-002, FR-003,
+ * FR-006; specs/121; contracts/turn.md): the fixed parts and the latest
+ * message always; the context, within a quarter of the window; the
+ * history cut in steady steps within half of what is left, less the
+ * context; the rest for tool results. The share and its step come from
+ * the fixed parts alone, so the cut points don't move with memory; the
+ * context opens the kept history and the opening (the time, the notices)
+ * the latest message (`place`). `{tooLong: true}` when even the fixed
+ * parts, the opening and the latest message can't fit with the reply's
+ * reserve.
  */
-export function plan({ limit, instructions, toolsText, messages }) {
+export function plan({ limit, instructions, toolsText, messages, context = "", opening = "" }) {
   const fixed = tokens(instructions ?? "") + tokens(toolsText ?? "") + replyReserve(limit);
   const latest = messages.length ? tokens(messages[messages.length - 1].content) : 0;
-  if (fixed + latest > limit) return { tooLong: true };
+  const open = opening ? tokens(opening) : 0;
+  if (fixed + open + latest > limit) return { tooLong: true };
   const left = limit - fixed;
-  const sent = newest(messages, Math.max(latest, Math.floor(left / 2)));
+  const share = Math.floor(left / 2);
+  const notes = context ? fitContext(context, Math.min(Math.floor(limit / 4), left - open - latest)) : "";
+  const noted = notes ? tokens(notes) : 0;
+  const sent = steadyCut(messages, { room: Math.max(latest, share - noted), step: Math.floor(share / 2) });
   const used = sent.reduce((n, m) => n + tokens(m.content), 0);
-  return { messages: sent, toolRoom: left - used };
+  return {
+    messages: place(sent, { context: notes, opening }),
+    toolRoom: Math.max(0, left - used - noted - open),
+  };
 }
 
 /**
