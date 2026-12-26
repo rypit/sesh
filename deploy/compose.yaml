@@ -143,7 +143,7 @@ services:
     networks: [infisical-redis]
 
   litellm:
-    image: ghcr.io/berriai/litellm:1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
+    image: ghcr.io/berriai/litellm:1.115.1@sha256:77a5829661ef3bcf03ba661ce9e59668ceaab6e1d1dc6dc52b14811209c43110
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?run sesh init}
@@ -408,7 +408,7 @@ services:
   # loopback port, which `infisical-port` holds only while the CLI talks
   # to Infisical (specs/067): Infisical itself has no way out (specs/054).
   infisical:
-    image: infisical/infisical:v0.167.29@sha256:f734ecff139662a9fe37af530706fda2cbef8510ddd35a360ef427a71385542a
+    image: infisical/infisical:v0.167.31@sha256:2cf70ad7b72d15074fac3ba3ca14a12d4b9ccacd7cc09d0287d2371e3b52bf6a
     environment:
       ENCRYPTION_KEY: ${INFISICAL_ENCRYPTION_KEY:?run sesh init}
       AUTH_SECRET: ${INFISICAL_AUTH_SECRET:?run sesh init}
@@ -456,7 +456,7 @@ services:
   # The approval channel (specs/004 research.md R3): the gateway may only
   # publish to the person's topic, the person may only read it.
   ntfy:
-    image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
     command: ["serve", "--config", "/etc/ntfy/server.yml"]
     # Its upstream push relay, if any, only through `ntfy-out`, which
     # opens that one host (specs/073).
@@ -587,7 +587,7 @@ services:
   # internal); it reaches search engines only through `searxng-out`
   # (settings.yml's `outgoing.proxies`, specs/073).
   searxng:
-    image: searxng/searxng:2026.12.18-f1f69fe65@sha256:992e08bf38881bbde050de6520b4f0c3bb766264e455b2629e2c202cd2fa3e44
+    image: searxng/searxng:2026.12.20-a2522c85b@sha256:28f72cb4c9b3c6d3e9cf597c76ffb73dbb29d17af5bf666a99d8dae41fe06774
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?run sesh init}
       # IPv4: sesh's networks have no IPv6, and hosts without it refuse "::".
