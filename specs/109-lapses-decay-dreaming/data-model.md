@@ -33,13 +33,28 @@ Weight: `max(decay_floor, 0.5 ^ (max(0, now − dated_at) / half_life))`.
 
 | Field | Rule |
 | --- | --- |
-| `DreamSeen.folder_at`, `DreamSeen.jobs_at` | newest change times seen by the last dream |
+| `DreamFile.path` | `memory/dreams/<year>/<month>/<date>.md` in the owner's folder; written only by sesh (place `dreams`), one commit a write |
+| `DreamFile.seen` | the folder's newest commit and the jobs' newest change the dream saw; the next night's `due` compares with it |
 | `Dream.agent` | the agent that ran the owner's latest chat, if it keeps memory; read from the core's run record when the dream is due |
 | `Suggestion.action` | `memory.remember` (page only), `job.start` or `schedule.propose` |
 | `Suggestion.why` | the agent's words, 1 to 140 characters |
-| `Suggestion.state` | listed → made, declined, expired or skipped (the core's list row) |
-| `DreamDeclined.digest` | SHA-256 of action and normalized arguments, `why` left out |
-| `DreamDeclined.until` | kept `dream_declined_days` (90) |
+| `Suggestion.state` | listed → made, declined, expired or skipped, with the day; the core's list row while the card is live, and the row's line in the dream file always |
+| `Suggestion.key` | first 12 hex digits of SHA-256 of action and normalized arguments, `why` left out; on the row's line |
+
+A dream file:
+
+```text
+# Dream, 2026-12-26
+seen: folder 4f2a9c1e0b7d, jobs 2026-12-25T18:02Z
+
+- Schedule: the rental listing scan, Fridays at 07:00. Declined 2026-12-26. key 9b1e04c7a2f3
+  why: "Asked by hand three Fridays running"
+- Entry on the plumber's page: coming Tuesday. Made 2026-12-26. key 51d8e2a90c64
+  why: "Said in Tuesday's chat, never saved"
+```
+
+Rows declined or expired in the files of the last
+`dream_declined_days` (90) are held back. No table.
 
 At most `dream_max_entries` (5) and `dream_max_tasks` (3) a dream.
 

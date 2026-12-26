@@ -117,6 +117,14 @@ draft and fitted to main. The owner accepted all of them as they stand
   yes. specs/122 left writing memory from past chats to this spec; a
   dream turns what it finds there into suggestions the person ticks,
   never into entries it writes itself.
+- Q: Where does sesh keep a dream's suggestions, the person's answers
+  and what not to suggest again? → A: In a file in the person's folder,
+  one a night, under memory's place, written only by sesh and kept in
+  the folder's history; no table. Asked "Should dreaming keep its
+  suggestions and your answers in a file in your folder?", the owner
+  answered "Move to a file" (2026-12-25), after asking "does it store up
+  its thoughts or proactive actions in the users folder?" This follows
+  specs/119, which moved memory out of the database.
 - Q: How is an entry the person ticked stamped? → A: as coming
   from a dream the person approved (`dream`), with the day it was made.
 
@@ -268,6 +276,11 @@ exactly that one through its own action.
    before the card is made.
 8. **Given** the card unanswered for 7 days, **When** the time passes,
    **Then** it expires and every row counts as declined.
+8a. **Given** a dream that listed rows, **When** its card is made and
+   each time a row is answered, made, skipped or expires, **Then** sesh
+   writes the night's dream file in the person's folder: each row with
+   its reason and where it stands; the person can read it, and the
+   folder's history keeps every version.
 9. **Given** a dream that fails or is cut short, **When** it ends,
    **Then** rows it listed whole are still shown; a dream that listed
    none posts nothing; the next night is as usual.
@@ -427,9 +440,10 @@ beside main's run.
 - **FR-024**: A dream MUST be able to suggest only: an entry on a
   person's or a subject's page, a job, or a schedule. Every such call
   MUST be listed, not made, with the agent's reason (1 to 140
-  characters). Any other call MUST be refused in the run. A dream
-  writes nothing in the folder; the gateway's own section in the day's
-  note records that it ran (specs/119 FR-041).
+  characters). Any other call MUST be refused in the run. The dream's
+  agent writes nothing in the folder; sesh writes the night's dream
+  file (FR-031), and the gateway's own section in the day's note
+  records that it ran (specs/119 FR-041).
 - **FR-025**: A dream MUST list at most `dream_max_entries` (5) entries
   and `dream_max_tasks` (3) jobs and schedules; later calls are refused
   in the run.
@@ -443,14 +457,28 @@ beside main's run.
   its own action as their own yes; an entry is stamped `dream`. Unticked
   rows are declined. A row whose page changed so that what it changes no
   longer reads as it did is skipped and shown as skipped.
-- **FR-028**: sesh MUST keep a digest of each declined or expired row
-  for `dream_declined_days` (90) and drop a later row with the same
-  digest, or with the same request as an active job or schedule, before
-  the card is made. The dream is not told what was declined.
+- **FR-028**: sesh MUST drop a later row whose fingerprint matches a row
+  declined or expired in the dream files of the last
+  `dream_declined_days` (90), or that has the same request as an active
+  job or schedule, before the card is made. The dream is not told what
+  was declined: its reads and search leave the dream files out. A row
+  the person deletes from a dream file by hand is no longer held back.
 - **FR-029**: An unanswered dream card MUST expire after
   `dream_card_days` (7); every row counts as declined.
 - **FR-030**: A dream's every call, listed or refused, MUST be in its
   run's record; nothing it read goes in the audit log.
+- **FR-031**: sesh MUST keep each night's dream as one file in the
+  person's folder under memory's place
+  (`memory/dreams/<year>/<month>/<date>.md`), written only by sesh, each
+  write one change in the folder's history. It holds the night's date,
+  what the dream saw last (the folder's newest commit and the jobs'
+  newest change), and one line per row: what it suggests in sesh's own
+  words, the agent's reason drawn as the agent's words, where it stands
+  (listed, made, declined, expired or skipped, with the day) and a
+  short fingerprint of the action and its arguments. No table keeps any
+  of it. A hand edit is taken in as a change from outside sesh. The file
+  is found by search under its own label, dream, which the dream's own
+  search never includes. A dream that listed nothing writes no file.
 
 **Measuring**
 
@@ -468,8 +496,8 @@ beside main's run.
 **Isolation and approval**
 
 - **FR-050**: Every new action, setting and card MUST pass the
-  conformance walk: another owner's entries, dreams and digests answer
-  as unknown; every change is audited without content; every card draws
+  conformance walk: another owner's entries, dreams and dream files
+  answer as unknown; every change is audited without content; every card draws
   hostile text safely.
 - **FR-051**: Nothing a dream reads or suggests MUST widen what an agent
   may do or count as an answer to an ask (constitution VI; specs/119
@@ -489,7 +517,9 @@ beside main's run.
   card.
 - **Suggestion**: one listed row: an entry, a job or a schedule, with
   its reason; made, declined, expired or skipped.
-- **Declined digest**: kept 90 days.
+- **Dream file**: one a night in the person's folder: the night's rows,
+  their reasons, where each stands, its fingerprint, and what the dream
+  saw last; read back for 90 days to hold back what was declined.
 
 ## Success Criteria *(mandatory)*
 

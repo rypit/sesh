@@ -67,6 +67,19 @@ over the folder) merged.
   dream writes nothing; the gateway's section in the day's note records
   that it ran and that a card is waiting.
 
+## R9. Where a dream's records live
+
+- **Decision**: a file a night in the person's folder,
+  `memory/dreams/<year>/<month>/<date>.md`, written by sesh; the skip
+  list and what the dream last saw are read back from those files.
+- **Why**: specs/119 moved memory out of the database; the owner asked
+  whether a dream stores its suggestions in the folder and chose "Move
+  to a file" (2026-12-25). A file can be read, edited and kept in the
+  folder's history; reading 90 small files a night is cheap.
+- **Alternative**: owner-scoped tables (`dream_seen`, `dream_declined`),
+  the first draft; rejected by the owner. One growing file; rejected, as
+  a file a night matches daily notes and keeps each commit small.
+
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,

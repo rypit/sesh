@@ -5,7 +5,7 @@
 Part of memory: the memory feature declares `Runs { source, called:
 "Your nightly suggestions", turn, sittings: Some(Sittings { lists: true,
 list_all: true, .. }), latest_only: true }`, its settings, a toggle on
-the memory card, and `dream_seen` and `dream_declined`. The dream runs
+the memory card, and the dream file (below); no table. The dream runs
 on the agent that ran the person's latest chat, if it keeps memory; no
 separate grant.
 
@@ -53,7 +53,21 @@ skipped.
 
 ## Repeats
 
-Each unticked, declined or expired row: a digest kept
-`dream_declined_days`. A later row with the same digest, or the same
-request as an active job or schedule, is dropped as the list closes. The
-dream is never shown what was declined.
+Each unticked, declined or expired row keeps its key in its dream file.
+A later row whose key is declined or expired in the files of the last
+`dream_declined_days`, or that repeats an active job or schedule, is
+dropped as the list closes. The dream is never shown what was declined:
+`memory.read` refuses `memory/dreams/` in its run and its search never
+names the `dream` label.
+
+## The dream file
+
+`memory/dreams/<year>/<month>/<date>.md`, written by sesh only (place
+`dreams`), one commit when the card is made and one each time a row's
+state moves. It holds the date, a `seen` line (the folder's newest
+commit and the jobs' newest change the dream saw) and a line per row:
+sesh's words for what it suggests, its state and day, its key, and the
+reason under it as the agent's words. A dream that listed nothing writes
+none. A hand edit is a change from outside sesh; a row deleted by hand
+is no longer held back. Found by search under the `dream` label; no
+half-life. Owner, 2026-12-25: "Move to a file".

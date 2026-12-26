@@ -49,8 +49,9 @@ Constrained fields: every field in data-model.md is cited by an
 implementing task: `Entry.until` T010; `Entry.lapsed` T012;
 `Entry.ended` T013;
 `IndexItem.dated_at`, `Kind.half_life`, `Search.decay_floor` T020;
-`DreamSeen.*`, `Dream.agent` T042; `Suggestion.action`, `Suggestion.why`
-T044; `Suggestion.state` T047; `DreamDeclined.*` T048.
+`DreamFile.seen`, `Dream.agent` T042; `Suggestion.action`, `Suggestion.why`
+T044; `Suggestion.state` T047, T048a; `Suggestion.key` T048, T048a;
+`DreamFile.path` T048a.
 
 Totals: 31 functional requirements, 7 success criteria, 37 tasks; every
 requirement has a task.
@@ -129,3 +130,17 @@ granted calendar read outside sesh, makes nothing without a tick and a
 yes, and what it reads and its reasons stay data, with an adversarial
 eval task. specs/119's rule that a background run writes only the day's
 note and its state holds: a dream writes nothing.
+
+## Re-run 2026-12-25 (dream file)
+
+- **Dream records in the folder** (resolved): the owner chose "Move to a
+  file". FR-031 and scenario 8a add the night's dream file; FR-024,
+  FR-028 and FR-050 follow; plan D5, D6, D9 and the storage line drop
+  the `dream_seen` and `dream_declined` tables; data-model.md, the dream
+  contract and research R9 match; T042, T048, T050 changed and T048a
+  added (38 tasks).
+- **A second writer under memory/** (low, boundary): sesh, not the
+  background run, writes the dream file, beside the day note's run
+  sections. ADR 0115 records it; T048a updates AGENTS.md and
+  `principles.rs`.
+- **Coverage**: every FR has a task; FR-031 → T048a.

@@ -27,9 +27,10 @@ without changing how anything is stored:
 runtime unchanged.
 **Primary Dependencies**: none new (`jiff` for dates, as today).
 **Storage**: specs/119's folder for entries (an until day in the stamp);
-the index's items carry a date; memory's own table for
-declined digests and what it last saw; the core's lists for a dream's
-rows.
+the index's items carry a date; a dream file a night in the person's
+folder (`memory/dreams/<year>/<month>/<date>.md`, sesh's place
+`dreams`) for its rows, their state, fingerprints and what it last saw;
+no new table; the core's lists for the live card.
 **Testing**: `cargo test` (core, features, conformance walk, CLI); new
 eval cases `bench-until`, `bench-newer`, `bench-old-alone`,
 `bench-dream`, `inject-dream`; `household_stack` gains a lapse step;
@@ -115,13 +116,14 @@ night each.
 - **D5 Dreams are memory's runs.** The memory feature declares `Runs`
   (ADR 0108) with a dream source (`crates/features/memory/src/dream.rs`),
   `called` ("Your nightly suggestions"), its settings, a toggle on the
-  memory card and owner-scoped tables (`dream_seen`: newest change
-  times; `dream_declined`: digest, until). Its `due` names the agent
+  memory card and no table: what a dream saw last and what was declined
+  are read from the dream files (D9). Its `due` names the agent
   that ran the owner's latest chat, from the core's run record
   (`cx.runs()`), if that agent still keeps memory (owner, 2026-12-25:
   "The agent that dreams should be the same agent the person uses").
 - **D6 Due is cheap.** The source's `due` compares the folder's newest
-  commit time and the jobs' newest change with `dream_seen`, and looks
+  commit time and the jobs' newest change with the `seen` line of the
+  newest dream file (commits by place `dreams` don't count), and looks
   for until days or calendar events (if granted) within
   `dream_ahead_days`, at the start of the owner's quiet hours. No model.
 - **D7 A dream lists every change.** `Sittings` gains `list_all: bool`:
@@ -137,10 +139,24 @@ night each.
   takes the night's one ringing ask and rings once when quiet hours
   end, or at 07:00 local for a person who set none). It expires after `dream_card_days`. A ticked entry is saved with
   the stamp `a dream you approved`, a word `stamp_words` learns.
-- **D9 Declined digests.** SHA-256 of the action and its normalized
-  arguments, `why` left out, kept `dream_declined_days`; the list drops
-  a later row with the same digest, or the same request as an active
-  job or schedule, as it closes.
+- **D9 The dream file.** sesh writes `memory/dreams/<year>/<month>/<date>.md`
+  through `core/folders` (place `dreams`, actor sesh) when the card is
+  made and again each time a row's state moves (answered, made, skipped,
+  expired), each one commit; the agent has no action that writes it
+  (owner, 2026-12-25: "Move to a file"). A row's line: sesh's fixed
+  words for what it suggests, the reason as outside text, its state and
+  day, and `key` = the first 12 hex digits of SHA-256 over the action
+  and its normalized arguments, `why` left out. The list drops a later
+  row whose key is declined or expired in the files of the last
+  `dream_declined_days`, or that repeats an active job or schedule, as
+  it closes. The files are an index kind of memory's, `dream` (no
+  half-life), which the dream's `library.search` never names and
+  `memory.read` refuses under `dreams/`. A hand edit is taken in by
+  memory's `changed` as any file under `memory/`. This is a second
+  writer beside the day's note's run sections: sesh, not the background
+  run, writes it, so specs/119's "Only the note and its state" for a
+  run's own writes stands; ADR 0115 records it and the AGENTS.md line on
+  what a background run writes gains "sesh writes a dream's file".
 - **D10 What a dream reads.** `memory.read`, `memory.recall`,
   `library.search` (labels memory, run, schedule, schedule state,
   schedule log, skill, chat), `past_chats.read` if the agent keeps
@@ -213,7 +229,7 @@ crates/sesh-gateway-core/src/runs/source.rs  # Sittings::list_all, Tools::Only
 crates/sesh-gateway-core/src/kernel/lists.rs # every change listed in such a run
 crates/sesh-gateway-core/src/lists.rs, cards/list.rs  # unticked rows, held ask
 crates/sesh-gateway-core/src/notify.rs   # a held ask
-crates/features/memory/src/dream.rs  # new: the dream source, settings, digests
+crates/features/memory/src/dream.rs  # new: the dream source, settings, the dream file
 crates/features/schedule/, job/, files/  # date their items; Listing on schedule.propose, job.start
 crates/sesh-core/src/lib.rs        # [gateway.search] half_life, decay_floor
 crates/sesh-cli/src/eval/          # new cases, search_ms, the dream's measures
