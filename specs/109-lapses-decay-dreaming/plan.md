@@ -182,6 +182,17 @@ night each.
   an ordinary read, so a chat may use it too. Owner, 2026-12-25: "Or
   even beyond that, significant dates coming up, like anniversaries,
   etc".
+- **D14 Updating memory.** The run's fixed words ask the dream to look
+  for facts about people and subjects missing from memory or changing
+  what it says. `memory.remember` is listed for any page and, with
+  `lasting`, for the long-term file; when the entry restates one already
+  there, the row carries the entry it replaces (`Suggestion.replaces`)
+  and the card shows the lines that differ, the same view the
+  long-term ask uses. A long-term row is unticked like every row; the
+  person's yes on the card is the long-term ask's yes. No forget, edit,
+  merge or move is offered. Owner, 2026-12-25: "Dreaming should also
+  scan and look for opportunities to update relevant memory or people's
+  pages", "Any subject is fine".
 - **D13 Steering.** The person's file `memory/dreaming.md` is put in the
   dream's request whole, under fixed words saying it is the person's
   wishes and can't widen what the dream may do; memory's existing edit

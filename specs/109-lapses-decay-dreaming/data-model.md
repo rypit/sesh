@@ -36,7 +36,8 @@ Weight: `max(decay_floor, 0.5 ^ (max(0, now − dated_at) / half_life))`.
 | `DreamFile.path` | `memory/dreams/<year>/<month>/<date>.md` in the owner's folder; written only by sesh (place `dreams`), one commit a write |
 | `DreamFile.seen` | the folder's newest commit and the jobs' newest change the dream saw; the next night's `due` compares with it |
 | `Dream.agent` | the agent that ran the owner's latest chat, if it keeps memory; read from the core's run record when the dream is due |
-| `Suggestion.action` | `memory.remember` (page only), `job.start` or `schedule.propose` |
+| `Suggestion.action` | `memory.remember` (a person's or any subject's page, or the long-term file), `job.start` or `schedule.propose` |
+| `Suggestion.replaces` | for an entry that restates one already in memory, the entry it replaces, shown as the lines that differ |
 | `Suggestion.why` | the agent's words, 1 to 140 characters |
 | `Suggestion.state` | listed → made, declined, expired or skipped, with the day; the core's list row while the card is live, and the row's line in the dream file always |
 | `Suggestion.key` | first 12 hex digits of SHA-256 of action and normalized arguments, `why` left out; on the row's line |

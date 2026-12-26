@@ -172,3 +172,17 @@ note and its state holds: a dream writes nothing.
   `Tools::Only` bound what a dream may do, and T048b proves a line can't
   add a tool, read or cap.
 - **Coverage**: FR-032, FR-033 → T048b.
+
+## Re-run 2026-12-25 (updating memory)
+
+- **Dreams update memory** (resolved): the owner asked that dreams look
+  for chances to update memory and people's pages, any subject.
+  Clarify adds it; FR-024 widens to any page and the long-term file;
+  FR-024a; scenario 4 no longer refuses the long-term file; plan D14;
+  research R12; `Suggestion.replaces`; T043 and T044 gain tests.
+- **The long-term file from a background run** (medium, specs/119): a
+  dream only lists; the entry is written by memory's own action on the
+  person's yes on the card, which is the long-term ask's yes. No
+  background run writes the long-term file.
+- **Open**: whether a dream may add a date missed in chat to a page
+  without asking (asked of the owner 2026-12-25 9:20 PM ET).

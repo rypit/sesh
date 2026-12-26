@@ -49,8 +49,9 @@ Out:
   change (specs/119 FR-041, FR-042). The one other writer the first
   draft planned, files, stays out of the folder (specs/119, "Uploaded
   files are a different use case").
-- A dream that tidies memory (merging, moving, trimming the long-term
-  file); topics; sharing. A dream does read recent chats, which sesh
+- A dream that tidies memory (merging duplicates, moving entries
+  between files, trimming the long-term file); topics; sharing. A dream
+  does suggest new and updated entries (FR-024a). A dream does read recent chats, which sesh
   keeps since specs/122 (below).
 
 ## Clarifications
@@ -103,7 +104,8 @@ draft and fitted to main. The owner accepted all of them as they stand
 - Q: What may a dream suggest, and how many? → A: an entry on a
   person's or a subject's page, a job, or a schedule; at most 5 entries
   and 3 tasks a night. Never the long-term file, a skill, a send or an
-  outside change.
+  outside change. (Widened on 2026-12-25 below: updates to any page and
+  to the long-term file.)
 - Q: How does the person answer? → A: one card in the morning,
   every row unticked with the agent's reason under it; the person
   ticks what they want. The card never rings in quiet hours, expires
@@ -136,6 +138,17 @@ draft and fitted to main. The owner accepted all of them as they stand
   a date without a model, a dream is also due once a week however
   little changed, so a date 30 days out is always seen at least three
   weeks ahead.
+- Q: Does a dream look for ways to update memory? → A: Yes: it scans
+  what it reads for facts that belong on a person's or any subject's
+  page or in the long-term file and aren't there, or that change what a
+  page or the file says (a new job, a move, a changed preference), and
+  suggests the entry; a restated entry replaces the old one, as
+  `memory.remember` already does. A change to the long-term file is
+  suggested like any other and, as always, is made only on the person's
+  yes, showing the lines that differ. The owner, 2026-12-25: "Dreaming
+  should also scan and look for opportunities to update relevant memory
+  or people's pages", then "Any subject is fine". Tidying (merging,
+  moving, trimming) stays out.
 - Q: How does the person shape what a dream suggests? → A: Two ways.
   A plain file of theirs, `memory/dreaming.md`, in their own words
   ("no gift ideas", "more about the garden", "remind me of school
@@ -276,8 +289,8 @@ exactly that one through its own action.
    action, **Then** nothing is made or written: the call is listed with
    the agent's one-line reason, and when the run ends the list becomes
    one card.
-4. **Given** the dream calls anything else (the long-term file, the
-   day's note, a skill, a send, a forget, a site, a payment), **When**
+4. **Given** the dream calls anything else (the day's note, a skill, a
+   send, a forget, an edit, a site, a payment), **When**
    it calls, **Then** the call is refused in the run with fixed words.
 5. **Given** the card, **When** it is made, **Then** every row is
    unticked; a suggested entry says in sesh's words that the agent
@@ -473,6 +486,13 @@ beside main's run.
   days. Nothing else. A dream is
   given the list of those chats so it can read them; it is given no
   conversation in its turn (specs/122 FR-015).
+- **FR-024a**: A dream MUST be asked to look, in everything it reads,
+  for facts about a person or any subject that aren't on their page or
+  in the long-term file, or that change what is there, and to suggest
+  each as an entry; a restated entry replaces the old one when made
+  (`memory.remember`). A suggested change to the long-term file shows
+  the lines that differ on the card, and is made only on the person's
+  yes like every row. A dream never removes, merges or moves an entry.
 - **FR-023a**: A dream MUST be asked to look for significant dates in
   the next `dream_dates_days` (30): birthdays, anniversaries and other
   dates that come back each year, wherever it reads them (pages, the
@@ -483,7 +503,8 @@ beside main's run.
   `google_contacts.dates`, which gives each contact's name and those
   dates and nothing else of the contact.
 - **FR-024**: A dream MUST be able to suggest only: an entry on a
-  person's or a subject's page, a job, or a schedule. Every such call
+  person's or any subject's page, an entry in the long-term file, a
+  job, or a schedule. Every such call
   MUST be listed, not made, with the agent's reason (1 to 140
   characters). Any other call MUST be refused in the run. The dream's
   agent writes nothing in the folder; sesh writes the night's dream

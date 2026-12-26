@@ -110,6 +110,19 @@ over the folder) merged.
   list already holds back repeats); a "fewer like this" button per row
   (a later step if the file proves too coarse).
 
+## R12. Updating memory
+
+- **Decision**: a dream suggests new and updated entries for any page
+  and the long-term file; a restated entry replaces the old one when
+  made; the card shows the lines that differ.
+- **Why**: the owner asked that dreams look for chances to update
+  memory and people's pages, any subject (2026-12-25). The chat agent
+  saves as it goes but misses things; the dream reads two weeks of notes
+  and chats at once and can see what never reached a page.
+- **Alternatives**: letting a dream remove or merge entries (tidying;
+  left out, hard to show safely on one card); new entries only (misses
+  changed facts, which go stale and mislead).
+
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,
