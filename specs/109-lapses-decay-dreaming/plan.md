@@ -182,6 +182,17 @@ night each.
   an ordinary read, so a chat may use it too. Owner, 2026-12-25: "Or
   even beyond that, significant dates coming up, like anniversaries,
   etc".
+- **D15 Pages without asking.** In a dream's run `memory.remember` to a
+  person's or subject's page is not listed: `Sittings::list_all` lists
+  every change but that one, which runs as the dream's own call, stamped
+  `a dream` (a word `stamp_words` learns), its `why` kept in the dream
+  file with what it replaced. Memory's run_ended section names the pages
+  changed. `with lasting` it is listed as before. Memory's `changed`
+  marks a dream-stamped line the person forgot or changed as `removed`
+  or `changed` in its dream file; its key is held back
+  `dream_declined_days`. specs/119 FR-018 and the AGENTS.md line on what
+  a background run writes gain this one exception; ADR 0115 records it.
+  Owner, 2026-12-26: "Update without asking".
 - **D14 Updating memory.** The run's fixed words ask the dream to look
   for facts about people and subjects missing from memory or changing
   what it says. `memory.remember` is listed for any page and, with

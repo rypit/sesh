@@ -203,3 +203,16 @@ note and its state holds: a dream writes nothing.
   FR-018: no page or long-term change). A dream updating pages without
   asking would change that choice; the question to the owner says so.
 - The branch merged main (3295bd6).
+
+## Re-run 2026-12-26 (pages without asking)
+
+- **Pages without asking** (resolved): the owner chose "Update without
+  asking". Clarify records it; the story, scenarios 3, 3a, 5, 6;
+  FR-024, FR-024a, FR-025 to FR-028; plan D15; research R13; the dream
+  contract; data-model.md; T043, T047 follow.
+- **specs/119 FR-018 gains an exception** (high, a choice the owner made
+  on 2026-12-24): a dream, a background run, writes page entries. The
+  owner made this choice knowing it. ADR 0115, AGENTS.md and
+  `principles.rs` record the exception (T001, T048a). The long-term file
+  still changes only on the person's yes.
+- **Open**: the chat labels' half-life (next question to the owner).

@@ -123,6 +123,19 @@ over the folder) merged.
   left out, hard to show safely on one card); new entries only (misses
   changed facts, which go stale and mislead).
 
+## R13. Pages without asking
+
+- **Decision**: a dream writes page entries itself, stamped `a dream`,
+  listed in the night's dream file; the long-term file, jobs and
+  schedules stay on the card.
+- **Why**: the owner chose "Update without asking" (2026-12-26), told
+  it changes his choice of 2026-12-24 that a background run writes only
+  the day's note. The chat agent saves to pages unasked already; the
+  dream file and the folder's history make each entry visible and easy
+  to undo, and an entry the person removes isn't written again.
+- **Alternative**: every page entry on the card (the thread's lean,
+  for keeping specs/119 FR-018 whole); not chosen.
+
 ## R5. What a dream reads
 
 - **Decision**: memory (long-term file, pages, the last 14 days' notes,

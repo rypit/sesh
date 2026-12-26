@@ -32,8 +32,10 @@ suggest only what would help, each with a reason; at most the caps.
 `past_chats.read` (if the agent keeps chats), `job.list`,
 `schedule.list`, `google_calendar.events` (if granted; up to 30 days
 ahead), `google_contacts.dates` (if granted); and,
-listed, `memory.remember` (a person's or any subject's page, or
-`lasting` for the long-term file, shown as the lines that differ),
+made at once, `memory.remember` to a person's or any subject's page
+(stamped `a dream`, its `why` and what it replaced in the dream file);
+listed, `memory.remember` with `lasting` for the long-term file (shown
+as the lines that differ),
 `job.start`, `schedule.propose`, each with `why`. Anything else is
 refused in the run with fixed words; so is a suggestion past a cap.
 

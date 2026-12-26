@@ -39,7 +39,7 @@ Weight: `max(decay_floor, 0.5 ^ (max(0, now − dated_at) / half_life))`.
 | `Suggestion.action` | `memory.remember` (a person's or any subject's page, or the long-term file), `job.start` or `schedule.propose` |
 | `Suggestion.replaces` | for an entry that restates one already in memory, the entry it replaces, shown as the lines that differ |
 | `Suggestion.why` | the agent's words, 1 to 140 characters |
-| `Suggestion.state` | listed → made, declined, expired or skipped, with the day; the core's list row while the card is live, and the row's line in the dream file always |
+| `Suggestion.state` | listed → made, declined, expired or skipped, with the day; the core's list row while the card is live, and the row's line in the dream file always. A page entry: made by the dream → removed or changed by the person (marked at the folder check, held back 90 days) |
 | `Suggestion.key` | first 12 hex digits of SHA-256 of action and normalized arguments, `why` left out; on the row's line |
 
 A dream file:

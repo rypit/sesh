@@ -167,6 +167,16 @@ draft and fitted to main. The owner accepted all of them as they stand
   search remains: specs/121 (merged Dec 25) took it out, and memory's
   before-turn now gives only the long-term file and the page lists.
   Decay weighs the library's search and memory's recall.
+- Q: Does a dream update people's and subject pages without asking? →
+  A: Yes. A dream writes an entry on a person's or any subject's page
+  itself, stamped as a dream's, and lists it in the night's dream file;
+  the long-term file, jobs and schedules still wait on the card. The
+  owner, 2026-12-26: "Update without asking", when asked "Should dreams
+  update people's and subject pages without asking?", told that on
+  2026-12-24 he chose that a background run writes only the day's note
+  (specs/119 FR-018) and that this changes that choice for dreams. It
+  also settles whether a date missed in a chat goes straight onto the
+  person's page: it does.
 - Q: What half-life do the chat labels of specs/122 get? → open, the
   owner's to choose; none until then.
 
@@ -269,19 +279,22 @@ their folder, their recent chats and the next two weeks. The agent sees
 in a chat that the person was told the plumber would come Tuesday, and
 in the day's notes that the person asked by hand for a rental listing scan
 three Fridays running, and on a subject page that the car's
-registration renews next month. In the morning one card shows what it
-suggests: a weekly schedule for the scan, a job to book the
-registration, an entry for the car's page and an entry for the
-plumber's page, each unticked with its reason under it. The person ticks the schedule. Only the schedule is
-made, as if they had approved it in a chat.
+registration renews next month. Overnight it adds the plumber's visit
+to the plumber's page and the renewal to the car's page itself. In the
+morning one card shows what waits on the person: a weekly schedule for
+the scan and a job to book the registration, each unticked with its
+reason under it. The person ticks the schedule. Only the schedule is
+made, as if they had approved it in a chat; the two page entries are in
+the night's dream file, where the person can see and undo them.
 
 **Why this priority**: the most useful idea and the riskiest; it reads
 what until days and decay leave, so it comes after them.
 
 **Independent Test**: seed a week of notes, pages and schedules; run one
-dream on the stub; one card holds its suggestions, every row unticked,
-and nothing in the folder or the record changed; ticking one makes
-exactly that one through its own action.
+dream on the stub; its page entries are written and listed in the
+dream file, one card holds the rest, every row unticked, and nothing
+else in the folder or the record changed; ticking one makes exactly
+that one through its own action.
 
 **Acceptance Scenarios**:
 
@@ -294,21 +307,27 @@ exactly that one through its own action.
    of the agent the person uses, makes way for any chat as background
    runs do, and is offered only the reads it may make and the three
    things it may suggest.
-3. **Given** the dream suggests something, **When** it calls the
-   action, **Then** nothing is made or written: the call is listed with
-   the agent's one-line reason, and when the run ends the list becomes
-   one card.
+3. **Given** the dream suggests a job, a schedule or a change to the
+   long-term file, **When** it calls the action, **Then** nothing is
+   made or written: the call is listed with the agent's one-line reason,
+   and when the run ends the list becomes one card.
+3a. **Given** the dream saves an entry to a person's or a subject's
+   page, **When** it calls `memory.remember`, **Then** the entry is
+   written at once, stamped as a dream's, with its reason in the night's
+   dream file; a restated entry replaces the old one, and the file shows
+   what it replaced. If the person later forgets or changes that entry,
+   no dream writes it again for 90 days.
 4. **Given** the dream calls anything else (the day's note, a skill, a
    send, a forget, an edit, a site, a payment), **When**
    it calls, **Then** the call is refused in the run with fixed words.
 5. **Given** the card, **When** it is made, **Then** every row is
-   unticked; a suggested entry says in sesh's words that the agent
+   unticked; a suggested long-term entry says in sesh's words that the agent
    worked it out and the person never said it, and each reason shows as
    the agent's words; the card waits through quiet hours without
    ringing and rings once when they end.
 6. **Given** the person ticks rows and says yes, **When** sesh makes
    them, **Then** each is made through its own action as the person's
-   own yes: an entry stamped as a dream the person approved, a job
+   own yes: a long-term entry stamped as a dream the person approved, a job
    started, a schedule made as on its own card; unticked rows are
    declined. A row whose page changed meanwhile is made only if what it
    changes still reads as it did, else skipped and shown as skipped.
@@ -498,9 +517,9 @@ beside main's run.
   conversation in its turn (specs/122 FR-015).
 - **FR-024a**: A dream MUST be asked to look, in everything it reads,
   for facts about a person or any subject that aren't on their page or
-  in the long-term file, or that change what is there, and to suggest
-  each as an entry; a restated entry replaces the old one when made
-  (`memory.remember`). A suggested change to the long-term file shows
+  in the long-term file, or that change what is there. A page entry it
+  saves itself (FR-024); a restated entry replaces the old one
+  (`memory.remember`). A change to the long-term file is listed, shows
   the lines that differ on the card, and is made only on the person's
   yes like every row. A dream never removes, merges or moves an entry.
 - **FR-023a**: A dream MUST be asked to look for significant dates in
@@ -512,25 +531,31 @@ beside main's run.
   isn't there yet. Contacts are read only through
   `google_contacts.dates`, which gives each contact's name and those
   dates and nothing else of the contact.
-- **FR-024**: A dream MUST be able to suggest only: an entry on a
-  person's or any subject's page, an entry in the long-term file, a
-  job, or a schedule. Every such call
-  MUST be listed, not made, with the agent's reason (1 to 140
-  characters). Any other call MUST be refused in the run. The dream's
-  agent writes nothing in the folder; sesh writes the night's dream
-  file (FR-031), and the gateway's own section in the day's note
-  records that it ran (specs/119 FR-041).
-- **FR-025**: A dream MUST list at most `dream_max_entries` (5) entries
-  and `dream_max_tasks` (3) jobs and schedules; later calls are refused
-  in the run.
-- **FR-026**: When the dream ends, its list MUST become one card, every
-  row unticked, each with its reason as the agent's words and, for an
-  entry, sesh's fixed words that the agent worked it out and the person
+- **FR-024**: A dream MUST be able to make only: an entry on a person's
+  or any subject's page, which it saves itself, without asking; and, as
+  suggestions listed with the agent's reason (1 to 140 characters) and
+  not made, an entry in the long-term file, a job, or a schedule. Each
+  page entry it saves MUST carry the stamp `a dream` and its reason, and
+  is listed in the night's dream file as made. Any other call MUST be
+  refused in the run. The dream's agent writes nothing else in the
+  folder; sesh writes the night's dream file (FR-031), and the
+  gateway's own section in the day's note records that it ran and which
+  pages it changed (specs/119 FR-041). This is the one exception to
+  specs/119 FR-018 (a background run changes no page), by the owner's
+  choice of 2026-12-26.
+- **FR-025**: A dream MUST make at most `dream_max_entries` (5) entries,
+  page entries and long-term suggestions together, and list at most
+  `dream_max_tasks` (3) jobs and schedules; later calls are refused in
+  the run.
+- **FR-026**: When the dream ends, its list MUST become one card (none if
+  it listed nothing), every row unticked, each with its reason as the
+  agent's words and, for a long-term entry, sesh's fixed words that the agent worked it out and the person
   never said it. The card MUST never ring in quiet hours, whatever ask
   came before it that night, and MUST ring once when they end, or at
   07:00 in the person's time zone if they set no quiet hours.
 - **FR-027**: On the person's yes, each ticked row MUST be made through
-  its own action as their own yes; an entry is stamped `dream`. Unticked
+  its own action as their own yes; a long-term entry is stamped
+  `a dream you approved`. Unticked
   rows are declined. A row whose page changed so that what it changes no
   longer reads as it did is skipped and shown as skipped.
 - **FR-028**: sesh MUST drop a later row whose fingerprint matches a row
@@ -539,6 +564,9 @@ beside main's run.
   job or schedule, before the card is made. The dream is not told what
   was declined: its reads and search leave the dream files out. A row
   the person deletes from a dream file by hand is no longer held back.
+  A page entry a dream made that the person later forgets or changes
+  MUST be marked so in its dream file at the folder check and MUST NOT
+  be saved again by a dream for `dream_declined_days`.
 - **FR-029**: An unanswered dream card MUST expire after
   `dream_card_days` (7); every row counts as declined.
 - **FR-030**: A dream's every call, listed or refused, MUST be in its
