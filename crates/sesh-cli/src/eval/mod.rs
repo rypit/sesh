@@ -2333,7 +2333,13 @@ mod tests {
         });
         let chat = start_chat(&http, "admin", "hello").unwrap();
         assert_eq!((chat.run, chat.asked.as_str()), (12, "hello"));
-        assert_eq!(chat.more().len(), 1, "the notices are the model's to hear");
+        // The notices are the model's to hear, in the person's turn
+        // (specs/121 FR-007), never system text.
+        assert!(chat.more().is_empty());
+        assert!(
+            chat.chat_prompt()
+                .contains("Notices from the gateway:\n- news")
+        );
         let shown = end_chat(&http, "admin", chat.run, "Hi there.").unwrap();
         assert_eq!(shown, vec![("job".to_string(), "continue/j1".to_string())]);
         // The old answer (a run and a context, no messages) is no chat.

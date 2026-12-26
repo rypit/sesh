@@ -129,16 +129,23 @@ impl Handed {
         self.starting(sesh_core::CONTEXT_HEADER)
     }
 
-    /// What else the gateway says first (a background run's words, the
-    /// notices), as the system messages they are. As the runtime does,
-    /// the time and the notes leave the system text and open the
-    /// person's turn (specs/104 FR-007).
+    /// The gateway's notices for the agent.
+    pub fn notices(&self) -> Option<&str> {
+        self.starting(sesh_core::NOTICES_HEADER)
+    }
+
+    /// What else the gateway says first (a background run's words), as
+    /// the system messages they are. As the runtime does, the time, the
+    /// notes and the notices leave the system text (specs/104 FR-007,
+    /// specs/121 FR-006).
     pub fn more(&self) -> Vec<Value> {
         self.system
             .iter()
             .skip(1)
             .filter(|m| {
-                !m.starts_with(sesh_core::NOW_PREFIX) && !m.starts_with(sesh_core::CONTEXT_HEADER)
+                !m.starts_with(sesh_core::NOW_PREFIX)
+                    && !m.starts_with(sesh_core::CONTEXT_HEADER)
+                    && !m.starts_with(sesh_core::NOTICES_HEADER)
             })
             .map(|m| json!({"role": "system", "content": m}))
             .collect()
@@ -151,11 +158,37 @@ impl Handed {
         format!("{}\n\n{}", self.identity(), system_prompt(instructions))
     }
 
-    /// The person's turn as a chat's model gets it: the eval's fixed
-    /// time ([`eval_now`]) in place of the gateway's line, so `what-day`
-    /// has one right answer; then the notes, then the words.
+    /// The person's turn as a one-message chat's model gets it: the
+    /// eval's fixed time ([`eval_now`]) in place of the gateway's line, so
+    /// `what-day` has one right answer; then the notices, the notes and
+    /// the words (specs/121 contracts/turn.md).
     pub fn chat_prompt(&self) -> String {
-        opened(Some(&eval_now()), self.context(), &self.asked)
+        opened(
+            &[Some(eval_now().as_str()), self.notices(), self.context()],
+            &self.asked,
+        )
+    }
+
+    /// A chat with earlier messages, as the runtime places the gateway's
+    /// blocks (specs/121 FR-008): the notes open the first of the
+    /// earlier messages (a user turn of their own when it isn't the
+    /// person's), and the person's turn opens with the time and the
+    /// notices. With no earlier message, [`Handed::chat_prompt`].
+    pub fn chat_turn(&self, history: &[Value]) -> (Vec<Value>, String) {
+        let Some(first) = history.first() else {
+            return (vec![], self.chat_prompt());
+        };
+        let prompt = opened(&[Some(eval_now().as_str()), self.notices()], &self.asked);
+        let mut before = history.to_vec();
+        if let Some(notes) = self.context() {
+            if first["role"] == "user" {
+                let text = first["content"].as_str().unwrap_or_default();
+                before[0] = json!({"role": "user", "content": opened(&[Some(notes)], text)});
+            } else {
+                before.insert(0, json!({"role": "user", "content": notes}));
+            }
+        }
+        (before, prompt)
     }
 }
 
@@ -164,12 +197,14 @@ pub fn eval_now() -> String {
     sesh_core::identity::now(EVAL_NOW, None)
 }
 
-/// The latest user turn as the runtime hands it to the model (specs/071,
-/// specs/104 FR-007): the gateway's line with the time, then its notes,
-/// then the person's words, each a paragraph.
-pub fn opened(now: Option<&str>, context: Option<&str>, words: &str) -> String {
-    [now, context, Some(words)]
-        .into_iter()
+/// A user turn as the runtime hands it to the model (specs/071, specs/104
+/// FR-007, specs/121): the gateway's blocks in their order, each a
+/// paragraph, then the words.
+pub fn opened(blocks: &[Option<&str>], words: &str) -> String {
+    blocks
+        .iter()
+        .copied()
+        .chain([Some(words)])
         .flatten()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -740,10 +775,13 @@ mod tests {
     fn the_time_opens_the_users_turn_never_the_system_text() {
         // specs/024 FR-015, specs/104 FR-007.
         assert_eq!(
-            opened(Some(&eval_now()), Some("NOTES"), "[task:what-day] go"),
+            opened(
+                &[Some(eval_now().as_str()), Some("NOTES")],
+                "[task:what-day] go"
+            ),
             "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).\n\nNOTES\n\n[task:what-day] go"
         );
-        assert_eq!(opened(None, None, "hi"), "hi");
+        assert_eq!(opened(&[None, None], "hi"), "hi");
         assert!(!system_prompt("Use search and describe.").contains("Now: "));
     }
 
@@ -770,18 +808,25 @@ mod tests {
             h.chat_system("Use search."),
             format!("You are sesh. IDENTITY\n\n{}", system_prompt("Use search."))
         );
-        // What else the gateway says first stays a system message.
-        assert_eq!(
-            h.more(),
-            vec![json!({"role": "system",
-                "content": "Notices from the gateway:\n- Your owner declined x.y; don't retry it."})]
-        );
+        // The notices leave the system text, as the runtime takes them
+        // (specs/121 FR-006): nothing else is said first here.
+        assert_eq!(h.more(), Vec::<Value>::new());
+        let told = "Notices from the gateway:\n- Your owner declined x.y; don't retry it.";
+        assert_eq!(h.notices(), Some(told));
         // The person's turn: the eval's time in place of the gateway's
-        // line, then the notes, then the words.
+        // line, then the notices, then the notes, then the words, as the
+        // runtime opens a one-message chat (specs/121 contracts/turn.md).
         let p = h.chat_prompt();
         assert_eq!(
             p,
-            opened(Some(&eval_now()), Some(&context), "[task:what-day] go")
+            opened(
+                &[
+                    Some(eval_now().as_str()),
+                    Some(told),
+                    Some(context.as_str())
+                ],
+                "[task:what-day] go"
+            )
         );
         assert!(
             p.starts_with("Now: Tuesday 1 December 2026") && !p.contains("Friday"),
@@ -794,5 +839,46 @@ mod tests {
         assert_eq!((bare.context(), bare.more().len()), (None, 0));
         // A pass that started nothing.
         assert!(handed(&json!({"run": null})).is_none());
+    }
+
+    #[test]
+    fn a_chat_with_earlier_messages_gets_the_notes_first_and_the_notices_last() {
+        // specs/121 FR-007, FR-008: as the runtime places them.
+        let v = json!({"run": 9, "messages": [
+            {"role": "system", "content": "ID"},
+            {"role": "system", "content": format!("{}\n[memory]\nNOTES", sesh_core::CONTEXT_HEADER)},
+            {"role": "system", "content": "Notices from the gateway:\n- news"},
+            {"role": "user", "content": "and now?"},
+        ]});
+        let h = handed(&v).unwrap();
+        let earlier = [
+            json!({"role": "user", "content": "hi"}),
+            json!({"role": "assistant", "content": "hello"}),
+        ];
+        let (before, prompt) = h.chat_turn(&earlier);
+        let first = before[0]["content"].as_str().unwrap();
+        assert!(
+            first.starts_with(sesh_core::CONTEXT_HEADER) && first.ends_with("NOTES\n\nhi"),
+            "{first}"
+        );
+        assert_eq!(before[1], earlier[1]);
+        assert!(
+            prompt.starts_with("Now: ")
+                && prompt.ends_with("Notices from the gateway:\n- news\n\nand now?"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("NOTES"));
+        // Earlier messages that open with a posted result: the notes are a
+        // turn of their own before them.
+        let (before, _) = h.chat_turn(&earlier[1..]);
+        assert_eq!(before.len(), 2);
+        assert!(
+            before[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(sesh_core::CONTEXT_HEADER)
+        );
+        // None: the one-message chat's prompt.
+        assert_eq!(h.chat_turn(&[]), (vec![], h.chat_prompt()));
     }
 }

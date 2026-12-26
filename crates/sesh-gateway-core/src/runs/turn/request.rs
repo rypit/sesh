@@ -8,6 +8,12 @@
 //! differs: a chat's own messages as the chat app sent them, cleaned by
 //! the relay; or a background run's stored request as the person's
 //! message, with what was done so far after it.
+//!
+//! The runtime, which plans each turn against the model's window, places
+//! the gateway's lines for the model (specs/121, ADR 0116): the context
+//! at the start of the kept history, the time and the notices opening
+//! the latest message, the rest as system text, which then reads the same
+//! on every turn of a chat.
 
 use crate::cx::{AgentId, Owner, RunId};
 use crate::declare::Words;
