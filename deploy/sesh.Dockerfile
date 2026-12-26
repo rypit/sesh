@@ -29,12 +29,12 @@ ARG BINARIES=rust
 # fixed list). The stage is rebuilt whenever a source file changes, but
 # the layer that copies from it below is keyed by what it copies, so the
 # dependencies are rebuilt only when a manifest changes.
-FROM rust:1.100-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS manifests
+FROM rust:1.100-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS manifests
 WORKDIR /src
 COPY crates ./crates
 RUN find crates -type f ! -name Cargo.toml -delete && find crates -type d -empty -delete
 
-FROM rust:1.100-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust
+FROM rust:1.100-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS rust
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Dependencies first, in their own layer: it stays cached until a manifest
@@ -67,7 +67,7 @@ COPY .ci/bin/ /out/
 FROM ${BINARIES} AS bins
 
 # The executor's script runtime: the Code Mode bundle and workerd.
-FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS bundle
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
@@ -79,7 +79,7 @@ RUN npm run build \
 
 # The agent runtime's bundle (specs/019): its tests and its bundle guard
 # run here, so a failing test or an optional SDK module fails the build.
-FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS runtime-bundle
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS runtime-bundle
 WORKDIR /src
 COPY runtime/package.json runtime/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
@@ -90,13 +90,13 @@ COPY runtime/src ./src
 COPY runtime/test ./test
 RUN npm test && npm run build
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS stub
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS stub
 COPY --from=bins /out/sesh-stub-llm /usr/local/bin/sesh-stub-llm
 USER 65534:65534
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/sesh-stub-llm"]
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS gateway
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS gateway
 # Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
 # proxy's CA, for this step only; CI passes none and nothing changes.
 RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
@@ -120,7 +120,7 @@ ENTRYPOINT ["/usr/local/bin/sesh-gateway"]
 
 # What the executor and the agent runtime share: Debian with a CA store
 # and workerd, so each runtime adds only its bundle (specs/019 R9).
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS workerd-base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS workerd-base
 # workerd refuses to start without a system CA store, even though
 # neither the executor nor a runtime has a route to the internet.
 # Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
@@ -158,7 +158,7 @@ ENTRYPOINT ["/usr/local/bin/workerd", "serve", "/opt/sesh-runtime/workerd.capnp"
 # the ZIP reader it needs for office files' properties) and libheif (with
 # its HEVC decoder, for phone photos). No network but the gateway's, no
 # secrets, a read-only root: the Compose file says so.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS converter
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS converter
 RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
     if [ -f /run/secrets/proxy_ca ]; then \
       sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
