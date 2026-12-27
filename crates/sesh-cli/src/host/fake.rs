@@ -51,10 +51,10 @@ pub struct FakeCompose {
     pub configured: RefCell<Option<Vec<(String, String)>>>,
     /// When each image was built; one not listed was built just now.
     pub created: RefCell<Vec<(String, String)>>,
-    /// Images Docker doesn't have (specs/123): no `Created`, no label.
+    /// Images Docker doesn't have (specs/125): no `Created`, no label.
     pub absent: RefCell<Vec<String>>,
     /// Each image's build stamp label, `None` for none; one not listed
-    /// carries this command's own (specs/123).
+    /// carries this command's own (specs/125).
     pub labels: RefCell<Vec<(String, Option<String>)>>,
     /// The images a test stack names in place of sesh's own, by variable.
     pub named: RefCell<Vec<(String, String)>>,

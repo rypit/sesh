@@ -2,7 +2,7 @@
 
 **Branch**: `claude/make-setup-rebuilds` | **Date**: 2026-12-27 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/123-make-setup/spec.md`, with the owner's answer of 2026-12-27 (its Clarifications)
+**Input**: Feature specification from `specs/125-make-setup/spec.md`, with the owner's answer of 2026-12-27 (its Clarifications)
 
 ## Summary
 
@@ -95,7 +95,7 @@ Result: pass. Re-checked after Phase 1: pass.
 ### Documentation (this feature)
 
 ```text
-specs/123-make-setup/
+specs/125-make-setup/
 ├── plan.md
 ├── research.md
 ├── data-model.md

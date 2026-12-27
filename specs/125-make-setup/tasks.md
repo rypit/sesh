@@ -1,11 +1,11 @@
 ---
 
-description: "Task list for specs/123-make-setup"
+description: "Task list for specs/125-make-setup"
 ---
 
 # Tasks: One command that builds sesh from the checkout, then sets it up
 
-**Input**: Design documents from `specs/123-make-setup/`
+**Input**: Design documents from `specs/125-make-setup/`
 
 **Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/
 

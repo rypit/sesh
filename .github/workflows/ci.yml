@@ -97,7 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The build stamp each of sesh's images carries (specs/123), taken
+      # The build stamp each of sesh's images carries (specs/125), taken
       # before anything writes to the checkout.
       - name: Stamp the build
         id: stamp
@@ -196,7 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The build stamp each of sesh's images carries (specs/123), taken
+      # The build stamp each of sesh's images carries (specs/125), taken
       # before anything writes to the checkout.
       - name: Stamp the build
         id: stamp

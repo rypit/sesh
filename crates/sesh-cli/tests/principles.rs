@@ -2051,7 +2051,7 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
 const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // An agent granted the browser gets its session container (the
     // browser's image, network and profile volume), whose image the build
-    // check covers (specs/123), and stub mode relaxes one of its settings.
+    // check covers (specs/125), and stub mode relaxes one of its settings.
     // The doctor's own-addresses (specs/082): the features that refuse
     // the home's own address where an agent names a public one.
     (
@@ -4067,7 +4067,7 @@ fn the_checks_read_every_file_of_the_gateway() {
     assert!(!test_code("features/memory/seed.rs") && !test_code("features/lib.rs"));
 }
 
-/// What is wrong with `make setup` (specs/123, contracts/make-setup.md):
+/// What is wrong with `make setup` (specs/125, contracts/make-setup.md):
 /// one stamp, then the images and the command built with it, then the
 /// command just installed runs its setup, in that order.
 fn make_setup_breaks(makefile: &str) -> Vec<String> {
@@ -4130,7 +4130,7 @@ fn make_setup_builds_everything_with_one_stamp_then_sets_up() {
 }
 
 /// The build steps of sesh's own images in the CI workflow that don't
-/// label the image with the job's stamp (specs/123, research R6).
+/// label the image with the job's stamp (specs/125, research R6).
 fn unlabelled_images(ci: &str) -> Vec<String> {
     let own = [
         "sesh-stub-llm:dev",

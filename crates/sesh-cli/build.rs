@@ -1,4 +1,4 @@
-//! Compiles in this command's build stamp (specs/123, research R3):
+//! Compiles in this command's build stamp (specs/125, research R3):
 //! `SESH_BUILD` when given (as `make setup` gives it), else what
 //! `scripts/build-stamp.sh` prints, else `none`. Never fails the build.
 

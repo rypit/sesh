@@ -218,7 +218,7 @@ pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<Str
             crate::setup::MINIMUM_ENGINE
         );
     }
-    // specs/123: the images this stack runs and this command, from one
+    // specs/125: the images this stack runs and this command, from one
     // build, before anything is written or started.
     // An agents file that doesn't read is preflight's to explain.
     let agents = agent::load(dir).unwrap_or_default();
@@ -1165,7 +1165,7 @@ mod tests {
 
     #[test]
     fn images_from_another_build_stop_up_before_anything_changes() {
-        // specs/123 US2, contracts/build-check.md.
+        // specs/125 US2, contracts/build-check.md.
         let dir = ready("other-build");
         let compose = fake();
         compose

@@ -1328,7 +1328,7 @@ static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// Runs the suite; returns the verdict (contracts/cli.md). Interrupted,
 /// the handler owns the exit: taking the project down makes the run
 /// itself fail meanwhile, and its error must not exit first (1, not 130).
-/// specs/123: the images the eval's stack runs and this command come
+/// specs/125: the images the eval's stack runs and this command come
 /// from one build, or the run stops before it starts anything.
 fn same_build(compose: &dyn Compose) -> Result<()> {
     crate::build::check_images(&crate::build::images_an_eval_runs(compose), compose)
@@ -2437,7 +2437,7 @@ mod build_tests {
 
     #[test]
     fn an_eval_stops_when_its_images_come_from_another_build() {
-        // specs/123 US2, contracts/build-check.md (sesh eval).
+        // specs/125 US2, contracts/build-check.md (sesh eval).
         for image in [
             "sesh-gateway:dev",
             "sesh-stub-llm:dev",

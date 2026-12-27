@@ -1,4 +1,4 @@
-# Analysis: spec 123 (spec kit's analyze step)
+# Analysis: spec 125 (spec kit's analyze step)
 
 Run on 2026-12-27 over spec.md, plan.md, tasks.md, research.md,
 data-model.md and contracts/, against the constitution.

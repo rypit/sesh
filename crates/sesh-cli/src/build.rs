@@ -1,4 +1,4 @@
-//! Which build sesh's images and this command came from (specs/123):
+//! Which build sesh's images and this command came from (specs/125):
 //! each carries a stamp (data-model.md, Build stamp), and `sesh setup`,
 //! `sesh up`, `sesh eval` and `sesh doctor` refuse a command and images
 //! from different builds, naming `make setup`, before they change

@@ -109,7 +109,7 @@ pub fn image_age_check(states: &[ServiceState], compose: &dyn Compose) -> Check 
 }
 
 /// Fails when a running service of sesh's own runs an image from another
-/// build than this command (specs/123, contracts/build-check.md).
+/// build than this command (specs/125, contracts/build-check.md).
 pub fn build_check(states: &[ServiceState], compose: &dyn Compose) -> Check {
     const ID: &str = "build";
     let command = crate::build::this_command();
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_service_of_seshs_own_from_another_build_fails() {
-        // specs/123 US2, contracts/build-check.md (sesh doctor).
+        // specs/125 US2, contracts/build-check.md (sesh doctor).
         let c = stack();
         let states = c.ps().unwrap();
         let check = build_check(&states, &c);

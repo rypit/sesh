@@ -128,7 +128,7 @@ images:
 
 # Builds every one of sesh's images and the `sesh` command from this
 # checkout with one build stamp, then runs that command's guided setup
-# (specs/123): after a pull, the way to set up or upgrade. `make setup
+# (specs/125): after a pull, the way to set up or upgrade. `make setup
 # STUB=1` sets up stub mode. A failed build stops it before the setup.
 STUB ?=
 SESH_BIN ?= $(or $(CARGO_HOME),$(HOME)/.cargo)/bin/sesh

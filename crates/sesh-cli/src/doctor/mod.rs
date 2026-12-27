@@ -463,7 +463,7 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
     // specs/073 US3, US6: the images sesh names, and fresh.
     let images = images::images_check(&states, compose);
     let age = images::image_age_check(&states, compose);
-    // specs/123: and from this command's build.
+    // specs/125: and from this command's build.
     let build = images::build_check(&states, compose);
     vec![ports, health, exec, store_port, images, age, build]
 }

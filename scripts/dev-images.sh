@@ -19,7 +19,7 @@ if [ -n "$proxy" ]; then
     if [ -n "$ca" ] && [ -f "$ca" ]; then args+=(--secret "id=proxy_ca,src=$ca"); break; fi
   done
 fi
-# Each image carries the checkout's build stamp (specs/123): `make
+# Each image carries the checkout's build stamp (specs/125): `make
 # setup` gives the one it also builds the command with; otherwise it is
 # computed once here.
 stamp="${SESH_BUILD:-$(scripts/build-stamp.sh)}"

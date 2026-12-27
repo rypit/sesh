@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The stamp of a build of sesh (specs/123, data-model.md): the checkout's
+# The stamp of a build of sesh (specs/125, data-model.md): the checkout's
 # commit, `+dirty-` and a hash of its uncommitted changes when it has any,
 # or `none` with no git or outside a repository. The `sesh` command
 # (crates/sesh-cli/build.rs), every image scripts/dev-images.sh builds

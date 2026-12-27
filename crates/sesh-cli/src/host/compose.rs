@@ -141,7 +141,7 @@ pub trait Compose {
     /// when Docker has no such image (the doctor's `image-age`).
     fn image_created(&self, image: &str) -> Result<Option<String>>;
     /// One of an image's labels, or `None` when it has no such label
-    /// (or Docker has no such image): the build stamp (specs/123).
+    /// (or Docker has no such image): the build stamp (specs/125).
     fn image_label(&self, image: &str, key: &str) -> Result<Option<String>>;
     /// The name a stack uses for one of sesh's own images: the default,
     /// unless a test stack's `var` names another (specs/073 US3).

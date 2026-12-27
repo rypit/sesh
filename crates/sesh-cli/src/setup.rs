@@ -86,7 +86,7 @@ pub fn prerequisites(
             "sesh's images aren't built yet ({e}). In the sesh checkout run `make setup`, which builds them and this command."
         ))
     })?;
-    // specs/123: the images and this command from one build, or setup
+    // specs/125: the images and this command from one build, or setup
     // would write what one of them doesn't read.
     let stack = crate::build::Stack { stub, agents: None };
     crate::build::check(&stack, compose).map_err(|e| Prerequisite(e.to_string()))?;
@@ -1134,7 +1134,7 @@ mod tests {
 
     #[test]
     fn images_from_another_build_than_this_command_are_refused_first() {
-        // specs/123 US2, contracts/build-check.md.
+        // specs/125 US2, contracts/build-check.md.
         let other = |image: &str| {
             let c = FakeCompose::default();
             c.labels.borrow_mut().push((
