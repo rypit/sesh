@@ -1,4 +1,4 @@
-//! Seam: HTTP calls to the alias router and Open WebUI.
+//! Seam: HTTP calls to the alias router, the gateway and the services sesh sets up.
 
 use anyhow::Result;
 use serde_json::Value;

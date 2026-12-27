@@ -1,0 +1,16 @@
+/*
+  sesh's default theme (specs/035, specs/123, ADR 0117). `sesh init` copies
+  it to theme.css in the data directory once; from then on that copy is the
+  operator's file, and sesh never writes it again. The gateway serves it at
+  /theme.css to sesh's chat app and to its cards, so an install-wide theme
+  set here reaches both.
+
+  Theme with these variables, on `html` (light) and `html.dark`:
+  --app-base-0 ... --app-base-1000 (a colour scale: 0, 50, 100 ... 900
+  in hundreds, 850, 950, 1000), --app-bg and --app-fg (a two-colour theme
+  the scale is mixed from), and --app-font-family.
+
+  Keep the rule below: it gives every card frame the page's light or dark
+  setting.
+*/
+html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}

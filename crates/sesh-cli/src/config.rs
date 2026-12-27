@@ -221,38 +221,50 @@ impl Searxng {
     }
 }
 
-/// Whether a URL's host is this machine (a phone can't open it).
 impl Config {
-    /// The addresses people open Open WebUI at: what `sesh.toml` says,
-    /// or else the host the approval links use, on Open WebUI's port or
-    /// with none (on this machine alone, both of its loopback names).
-    pub fn webui_origins(&self) -> Vec<String> {
-        if !self.gateway.webui_origins.is_empty() {
-            return self.gateway.webui_origins.clone();
+    /// The chat app's addresses for the gateway (specs/123 contract §1):
+    /// `[gateway] app_origins`, then this host's own loopback addresses
+    /// at the chat app's port, where plain http is allowed.
+    pub fn app_origins(&self) -> Vec<String> {
+        let mut out = self.gateway.app_origins.clone();
+        for host in ["127.0.0.1", "localhost"] {
+            let o = format!("http://{host}:{}", self.ports.app);
+            if !out.contains(&o) {
+                out.push(o);
+            }
         }
+        out
+    }
+
+    /// The address a person first opens the chat app at: the first https
+    /// origin in `[gateway] app_origins`, else this host's loopback at
+    /// the chat app's port (contracts/cli.md).
+    pub fn app_url(&self) -> String {
+        self.gateway
+            .app_origins
+            .iter()
+            .find(|o| o.starts_with("https://"))
+            .cloned()
+            .unwrap_or_else(|| self.loopback_app_url())
+    }
+
+    /// The chat app on this host's loopback address.
+    pub fn loopback_app_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.ports.app)
+    }
+
+    /// The origin the gateway's cards are served from (the approval
+    /// links' scheme, host and port), which the chat app's page may
+    /// frame (specs/123; `SESH_CARD_ORIGINS`).
+    pub fn card_origins(&self) -> String {
         let url = self.gateway.approvals_base_url.trim();
         let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = match authority.strip_prefix('[') {
-            Some(v6) => format!("[{}]", v6.split(']').next().unwrap_or_default()),
-            None => authority.split(':').next().unwrap_or_default().to_string(),
-        };
-        let port = self.ports.webui;
-        if is_loopback_url(url) {
-            vec![
-                format!("http://127.0.0.1:{port}"),
-                format!("http://localhost:{port}"),
-            ]
-        } else {
-            // Served on its own port, or as the host's default site.
-            vec![
-                format!("{scheme}://{host}:{port}"),
-                format!("{scheme}://{host}"),
-            ]
-        }
+        format!("{scheme}://{authority}")
     }
 }
 
+/// Whether a URL's host is this machine (a phone can't open it).
 pub fn is_loopback_url(url: &str) -> bool {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -277,8 +289,9 @@ pub struct Inference {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ports {
-    #[serde(default = "default_webui_port")]
-    pub webui: u16,
+    /// The chat app, on this host's loopback (specs/123).
+    #[serde(default = "default_app_port")]
+    pub app: u16,
     #[serde(default = "default_router_port")]
     pub router: u16,
     /// The gateway's admin API, on this host's loopback only (specs/017).
@@ -289,7 +302,7 @@ pub struct Ports {
 impl Default for Ports {
     fn default() -> Self {
         Ports {
-            webui: default_webui_port(),
+            app: default_app_port(),
             router: default_router_port(),
             admin: default_admin_port(),
         }
@@ -299,8 +312,8 @@ impl Default for Ports {
 fn default_timeout() -> u64 {
     120
 }
-fn default_webui_port() -> u16 {
-    3000
+fn default_app_port() -> u16 {
+    crate::layout::APP_PORT
 }
 fn default_router_port() -> u16 {
     4000
@@ -593,8 +606,9 @@ impl Config {
         }
         self.gateway.validate()?;
         self.searxng.validate()?;
-        if self.ports.webui == self.ports.router {
-            bail!("ports.webui and ports.router must differ");
+        let p = &self.ports;
+        if p.app == p.router || p.app == p.admin || p.router == p.admin {
+            bail!("ports.app, ports.router and ports.admin must differ");
         }
         Ok(())
     }
@@ -613,26 +627,38 @@ agent-main = "qwen3"
 "#;
 
     #[test]
-    fn open_webuis_addresses_follow_the_approval_links_unless_said() {
-        // specs/031 FR-003.
+    fn the_chat_apps_addresses_and_the_cards_origin() {
+        // specs/123 contracts/cli.md: the app on 31337 unless said; the
+        // link's host is the first https origin, else the loopback one.
         let mut c = Config::parse(GOOD).unwrap();
+        assert_eq!(c.ports.app, 31337);
+        assert_eq!(c.app_url(), "http://127.0.0.1:31337");
         assert_eq!(
-            c.webui_origins(),
-            ["http://127.0.0.1:3000", "http://localhost:3000"]
+            c.app_origins(),
+            ["http://127.0.0.1:31337", "http://localhost:31337"]
         );
-        c.ports.webui = 8080;
+        assert_eq!(c.card_origins(), "http://127.0.0.1:7002");
+        c.ports.app = 8443;
+        c.gateway.app_origins = vec![
+            "http://localhost:8443".into(),
+            "https://box.tail1.ts.net".into(),
+        ];
         c.gateway.approvals_base_url = "https://box.tail1.ts.net:7002/".into();
+        assert_eq!(c.app_url(), "https://box.tail1.ts.net");
         assert_eq!(
-            c.webui_origins(),
-            ["https://box.tail1.ts.net:8080", "https://box.tail1.ts.net"]
+            c.app_origins(),
+            [
+                "http://localhost:8443",
+                "https://box.tail1.ts.net",
+                "http://127.0.0.1:8443"
+            ]
         );
-        c.gateway.approvals_base_url = "http://[fd7a::1]:7002".into();
-        assert_eq!(
-            c.webui_origins(),
-            ["http://[fd7a::1]:8080", "http://[fd7a::1]"]
-        );
-        c.gateway.webui_origins = vec!["https://chat.example.net".into()];
-        assert_eq!(c.webui_origins(), ["https://chat.example.net"]);
+        assert_eq!(c.card_origins(), "https://box.tail1.ts.net:7002");
+        // Any other port is an unknown key (ADR 0043 d30).
+        let other = GOOD.to_string() + "\n[ports]\nchat = 3000\n";
+        assert!(Config::parse(&other).is_err());
+        let ok = GOOD.to_string() + "\n[ports]\napp = 31000\n";
+        assert_eq!(Config::parse(&ok).unwrap().ports.app, 31000);
     }
 
     #[test]
@@ -853,7 +879,10 @@ agent-main = "qwen3"
         c.inference.api_key_env = Some("NOT A NAME".into());
         assert!(c.validate().is_err());
         c.inference.api_key_env = None;
-        c.ports.router = c.ports.webui;
+        c.ports.router = c.ports.app;
+        assert!(c.validate().is_err());
+        c.ports.router = 4000;
+        c.ports.app = c.ports.admin;
         assert!(c.validate().is_err());
     }
 }

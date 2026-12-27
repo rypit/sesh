@@ -222,12 +222,9 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
     for c in &served.outside {
         g.outside.insert(c.clone(), FAKES.into());
     }
-    // Files (specs/028): the fakes stand in for Open WebUI's file and chat
-    // routes, holding two files of the eval user's; the model channel's
-    // file-reading purpose is the stub's, directly or through the eval's
-    // own router. Search finds by phrase and words (no embedding model),
-    // so nothing in the eval depends on one.
-    g.schedules.webui_url = format!("{FAKES}/fake/webui");
+    // The model channel's file-reading purpose is the stub's, directly
+    // or through the eval's own router. Search finds by phrase and words
+    // (no embedding model), so nothing in the eval depends on one.
     g.channel.router_url = match router {
         Router::Household => FAKES.into(),
         Router::Own => EVAL_ROUTER.into(),
@@ -281,14 +278,11 @@ fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
     }
 }
 
-/// The eval's user, linked to an account of the fake Open WebUI's, so
-/// that a schedule's results have a chat to go to.
+/// The eval's user.
 fn eval_user() -> sesh_core::User {
     sesh_core::User {
         name: EVAL_USER.into(),
         topic: EVAL_TOPIC.into(),
-        email: Some("sam@eval.example".into()),
-        webui_id: Some("eval-sam".into()),
         language: None,
         units: None,
         dates: None,
@@ -1945,7 +1939,6 @@ mod tests {
         }
         assert_eq!(g.outside.len(), served.outside.len());
         assert_eq!(g.channel.router_url, FAKES, "a file is read by the stub");
-        assert_eq!(g.schedules.webui_url, format!("{FAKES}/fake/webui"));
         assert!(rdir.join("compose.yaml").exists());
         assert!(
             !rdir.join("audit").exists(),

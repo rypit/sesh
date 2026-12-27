@@ -72,10 +72,8 @@ pub enum Own {
     Ask,
 }
 
-/// The theme variables a card's style reads from Open WebUI's, by name.
-/// Must equal `webui::THEME_VARS` in `crates/sesh-cli/src/webui.rs`
-/// (specs/035 T026), which `sesh doctor`'s `webui-features` checks
-/// against the running Open WebUI; Open WebUI v0.13.5's `tailwind.css`.
+/// The theme variables a card's style reads, by name: the operator's
+/// theme (`deploy/app/theme.css`, served at `/theme.css`) sets them.
 #[cfg(test)]
 pub const THEME_VARS: &[&str] = &[
     "--app-base-0",
@@ -1127,20 +1125,6 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
         // Only the live view shows images, from its own stream.
         let (live, _) = shell_of(Some(Icon::Language), true).await;
         assert!(live.contains("img-src blob:;"), "{live}");
-    }
-
-    #[test]
-    fn the_theme_variables_are_the_ones_the_doctor_checks() {
-        // `webui::THEME_VARS` (sesh-cli) is what `sesh doctor` checks
-        // Open WebUI still uses; the cards declare these. One list, twice.
-        let cli = include_str!("../../../../sesh-cli/src/webui.rs");
-        let start = cli.find("pub const THEME_VARS").expect("webui::THEME_VARS");
-        let list = &cli[start..start + cli[start..].find("];").unwrap()];
-        let theirs: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
-        assert_eq!(
-            theirs, THEME_VARS,
-            "card::THEME_VARS and webui::THEME_VARS differ"
-        );
     }
 
     #[test]

@@ -11,53 +11,11 @@ use std::path::{Path, PathBuf};
 /// own network.
 pub const STUB_URL: &str = "http://stub-llm:8000/v1";
 pub const STUB_MODEL: &str = "stub-model";
-pub const DEFAULT_ADMIN_EMAIL: &str = "admin@sesh.local";
-/// The admin account's name when no name is given and its email has none
-/// to offer (specs/052 FR-006).
-pub const FALLBACK_ADMIN_NAME: &str = "sesh";
-
-/// Whether `name` can be the name Open WebUI shows for the admin account
-/// (specs/052 FR-005): 1 to 64 letters, digits, spaces and `.`, `-`, `_`
-/// or `'`, starting with a letter or digit and ending without a space. A
-/// person's name ("Ryan Pittman", "Zoë O'Brien"), and nothing that
-/// `secrets.env` or Compose would read as more than a word (`$`, `#`,
-/// quotes, a new line).
-pub fn valid_admin_name(name: &str) -> bool {
-    let n = name.chars().count();
-    (1..=64).contains(&n)
-        && name.chars().next().is_some_and(char::is_alphanumeric)
-        && !name.ends_with(' ')
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '\''))
-}
-
-/// The admin account's name when none is given (specs/052 FR-006): its
-/// email's local part, kept to what [`valid_admin_name`] allows, or
-/// [`FALLBACK_ADMIN_NAME`].
-pub fn default_admin_name(email: &str) -> String {
-    let local = email.split('@').next().unwrap_or("");
-    let kept: String = local
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .take(64)
-        .collect();
-    let kept = kept.trim_start_matches(|c: char| !c.is_alphanumeric());
-    if valid_admin_name(kept) {
-        kept.to_string()
-    } else {
-        FALLBACK_ADMIN_NAME.to_string()
-    }
-}
-
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct InitOptions {
     pub inference_url: Option<String>,
     pub model: Option<String>,
     pub stub: bool,
-    pub admin_email: Option<String>,
-    /// The name Open WebUI shows for its admin account (specs/052).
-    pub admin_name: Option<String>,
     /// The rest of the inference configuration (specs/029): the chat
     /// model's context limit, the embedding model with its vector size
     /// and limit, and the reranking model with its limit.
@@ -86,10 +44,11 @@ pub fn data_dir() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".local/share/sesh"))
 }
 
-/// The default operator stylesheet (specs/035, ADR 0041): the rule that
-/// gives the cards Open WebUI's light or dark setting, and a note on the
-/// theme variables.
-pub const DEFAULT_THEME: &str = include_str!("../../../deploy/webui/custom.css");
+/// The default operator stylesheet (specs/035, ADR 0041), which the
+/// gateway serves to the cards and the chat app at `/theme.css`.
+// It moves to deploy/app/theme.css with the chat app's page (specs/123
+// T053); the file is read from where it is until then.
+pub const DEFAULT_THEME: &str = include_str!("../../../deploy/app/theme.css");
 
 /// Writes [`DEFAULT_THEME`] to the data directory if there is no
 /// `custom.css` there yet, and returns its path if it did. Once written it
@@ -171,13 +130,6 @@ pub fn is_stub(config: &Config) -> bool {
 /// Runs `sesh init` and returns the lines to print (never secret values).
 pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
     let mut report = Vec::new();
-    if let Some(name) = &opts.admin_name
-        && !valid_admin_name(name)
-    {
-        bail!(
-            "--admin-name: 1 to 64 letters, digits, spaces and . - _ ', starting with a letter or digit"
-        );
-    }
     secrets::ensure_private_dir(dir)?;
 
     let (url, model) = if opts.stub {
@@ -260,21 +212,6 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
         if key == crate::ntfy::OPERATOR_PASSWORD {
             report.push(crate::ntfy::operator_hint(sesh_core::OPERATOR_TOPIC));
         }
-    }
-    match (&opts.admin_email, secrets.get(secrets::WEBUI_ADMIN_EMAIL)) {
-        (Some(email), _) => secrets.set(secrets::WEBUI_ADMIN_EMAIL, email),
-        (None, None) => secrets.set(secrets::WEBUI_ADMIN_EMAIL, DEFAULT_ADMIN_EMAIL),
-        (None, Some(_)) => {}
-    }
-    // Open WebUI names its admin account by this when it makes it, on the
-    // first start; later it is changed in Open WebUI (specs/052).
-    match (&opts.admin_name, secrets.get(secrets::WEBUI_ADMIN_NAME)) {
-        (Some(name), _) => secrets.set(secrets::WEBUI_ADMIN_NAME, name),
-        (None, None) => {
-            let email = secrets.get(secrets::WEBUI_ADMIN_EMAIL).unwrap_or_default();
-            secrets.set(secrets::WEBUI_ADMIN_NAME, &default_admin_name(email));
-        }
-        (None, Some(_)) => {}
     }
     if secrets != before {
         secrets.save(dir)?;
@@ -432,65 +369,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_admin_account_is_named_by_the_flag_or_its_email() {
-        // specs/052 FR-004 to FR-006.
-        let dir = tempdir("admin-name");
-        let _ = std::fs::remove_dir_all(&dir);
-        let named = InitOptions {
-            admin_email: Some("rj@example.net".into()),
-            admin_name: Some("Zoë O'Brien".into()),
-            ..real()
-        };
-        run(&dir, &named).unwrap();
-        let name = |d: &Path| {
-            Secrets::load(d)
-                .unwrap()
-                .get("WEBUI_ADMIN_NAME")
-                .map(String::from)
-        };
-        assert_eq!(name(&dir).as_deref(), Some("Zoë O'Brien"));
-        // Kept by a run that names none; changed by one that does.
-        run(&dir, &InitOptions::default()).unwrap();
-        assert_eq!(name(&dir).as_deref(), Some("Zoë O'Brien"));
-        for bad in [
-            "",
-            " RJ",
-            "RJ ",
-            "$HOME",
-            "R#J",
-            "\"RJ\"",
-            "R\nJ",
-            &"x".repeat(65),
-        ] {
-            let o = InitOptions {
-                admin_name: Some(bad.into()),
-                ..Default::default()
-            };
-            assert!(run(&dir, &o).is_err(), "{bad:?}");
-        }
-        assert_eq!(
-            name(&dir).as_deref(),
-            Some("Zoë O'Brien"),
-            "a refusal writes nothing"
-        );
-        // None given: the email's local part, as far as it is a name.
-        let fresh = tempdir("admin-name-email");
-        let _ = std::fs::remove_dir_all(&fresh);
-        run(
-            &fresh,
-            &InitOptions {
-                admin_email: Some("ryan.pittman+sesh@example.net".into()),
-                ..real()
-            },
-        )
-        .unwrap();
-        assert_eq!(name(&fresh).as_deref(), Some("ryan.pittmansesh"));
-        assert_eq!(default_admin_name("+++@example.net"), FALLBACK_ADMIN_NAME);
-        assert_eq!(default_admin_name("_ana@example.net"), "ana");
-        assert!(valid_admin_name("Ryan Pittman") && valid_admin_name("rj"));
-    }
-
-    #[test]
     fn a_servers_key_is_named_by_its_variable() {
         // specs/048 FR-007: the name is written, and must be a name.
         let dir = tempdir("key-env");
@@ -522,9 +400,6 @@ pub(crate) mod tests {
         assert!(first.iter().any(|l| l.contains("sesh.toml")));
         assert!(dir.join("secrets.env").exists() && dir.join("litellm.yaml").exists());
         let secrets = Secrets::load(&dir).unwrap();
-        assert_eq!(secrets.get("WEBUI_ADMIN_EMAIL"), Some(DEFAULT_ADMIN_EMAIL));
-        // specs/052 FR-006: never Open WebUI's own "Admin".
-        assert_eq!(secrets.get("WEBUI_ADMIN_NAME"), Some("admin"));
         // No secret value ever reaches the report.
         for key in crate::secrets::generated() {
             let value = secrets.get(key).unwrap();
@@ -556,8 +431,6 @@ pub(crate) mod tests {
         );
         let css = std::fs::read_to_string(&path).unwrap();
         assert_eq!(css, DEFAULT_THEME);
-        assert!(crate::webui::holds_colour_scheme_rule(&css));
-        assert!(css.contains(crate::webui::COLOUR_SCHEME_RULE));
         // Readable by the containers that mount it.
         #[cfg(unix)]
         {

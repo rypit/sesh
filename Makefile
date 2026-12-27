@@ -66,17 +66,17 @@ diagram:
 compose-config:
 	mkdir -p target/compose-check
 	touch target/compose-check/litellm.yaml
-	printf '%s\n' POSTGRES_PASSWORD=x LITELLM_MASTER_KEY=x LITELLM_SALT_KEY=x WEBUI_SECRET_KEY=x \
-	  WEBUI_ADMIN_EMAIL=x WEBUI_ADMIN_NAME=x WEBUI_ADMIN_PASSWORD=x GATEWAY_DB_PASSWORD=x SWEEPER_DB_PASSWORD=x SEARXNG_SECRET=x \
+	printf '%s\n' POSTGRES_PASSWORD=x LITELLM_MASTER_KEY=x LITELLM_SALT_KEY=x \
+	  GATEWAY_DB_PASSWORD=x SWEEPER_DB_PASSWORD=x SEARXNG_SECRET=x \
 	  INFISICAL_ENCRYPTION_KEY=x INFISICAL_AUTH_SECRET=x INFISICAL_SETUP_TOKEN=x NTFY_GATEWAY_PASSWORD=x \
 	  SESH_GATEWAY_ADMIN_TOKEN=x MINIFLUX_ADMIN_PASSWORD=x MINIFLUX_DB_PASSWORD=x \
-	  OPENWEBUI_DB_PASSWORD=x LITELLM_DB_PASSWORD=x INFISICAL_DB_PASSWORD=x \
-	  REDIS_OPENWEBUI_PASSWORD=x REDIS_INFISICAL_PASSWORD=x > target/compose-check/secrets.env
-	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
-	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
+	  LITELLM_DB_PASSWORD=x INFISICAL_DB_PASSWORD=x \
+	  REDIS_INFISICAL_PASSWORD=x > target/compose-check/secrets.env
+	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_APP_PORT=31337 SESH_ROUTER_PORT=4000 \
+	  docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
 	# With the test-only inference stack overlay (specs/025).
-	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
-	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.inference.yaml config -q
+	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_APP_PORT=31337 SESH_ROUTER_PORT=4000 \
+	  docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.inference.yaml config -q
 	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x SESH_EVAL_SWEEPER_DB_PASSWORD=x \
 	  docker compose -f deploy/eval/compose.yaml config -q
 	# With the eval's executor (`sesh eval` unless `--no-scripts`, ADR 0097 d4).
@@ -130,7 +130,7 @@ images:
 # gateway's example writes every card fixture as a page into target/,
 # then scripts/card-gallery/shoot.mjs shoots them in Chromium inside the
 # Playwright image, pinned by digest at the version the lockfile pins
-# (scripts/npm-check.py checks they match). No stack, no Open WebUI.
+# (scripts/npm-check.py checks they match). No stack.
 # Behind an HTTPS proxy (a cloud session), npm ci reaches the registry
 # through it, trusting its CA.
 PLAYWRIGHT_IMAGE := mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579

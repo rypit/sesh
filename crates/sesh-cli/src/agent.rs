@@ -208,18 +208,13 @@ pub fn add_with(
         "\nit may not send scripts, and gets no executor"
     });
     if let Some(r) = runtime {
-        // The key Open WebUI sends to the runtime (specs/009 research.md R7).
+        // The key the gateway sends to the runtime (specs/009 research.md R7).
         let mut s = Secrets::load(dir)?;
         s.set(&secrets::agent_key(&id, secrets::API_KEY), &random_token()?);
         s.save(dir)?;
         msg.push_str(&format!(
             "\nit will run as a {r} agent after the next `sesh up`"
         ));
-        if users.get(owner).is_some_and(|u| u.email.is_none()) {
-            msg.push_str(&format!(
-                "\n{owner} isn't linked to an Open WebUI account yet, so nobody can chat with it: `sesh user link {owner} --email …`"
-            ));
-        }
     }
     Ok(msg)
 }
@@ -390,7 +385,7 @@ mod tests {
     fn add_makes_a_uuid_and_a_name_the_owner_can_repeat_elsewhere() {
         // specs/075 US1, US2; ADR 0073 d1-d3.
         let d = tempdir("uuid");
-        crate::user::add(&d, "ben", None).unwrap();
+        crate::user::add_record(&d, "ben").unwrap();
         let msg = add(&d, "sesh", &["web".into()], "ana", None).unwrap();
         let ana = id(&d, "ana/sesh");
         assert!(sesh_core::valid_agent_id(&ana), "{ana}");
@@ -609,7 +604,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sesh-agent-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         crate::secrets::ensure_private_dir(&d).unwrap();
-        crate::user::add(&d, "ana", None).unwrap();
+        crate::user::add_record(&d, "ana").unwrap();
         d
     }
 
@@ -676,7 +671,7 @@ mod tests {
         // fine; only a user owns an agent.
         let dir = tempdir("personal-rt");
         let msg = add(&dir, "anabot", &["web".into()], "ana", Some("agents-sdk")).unwrap();
-        assert!(msg.contains("sesh user link ana --email"), "{msg}");
+        assert!(msg.contains("run as a agents-sdk agent"), "{msg}");
         for owner in ["household", "ben", ""] {
             let e = add(&dir, "x", &["web".into()], owner, None).unwrap_err();
             let e = e.to_string();

@@ -103,8 +103,6 @@ fn signs_out_whom(key: &str) -> String {
         return format!("{u}'s ntfy app (they re-enter the new password: secrets.env {key})");
     }
     match key {
-        "WEBUI_SECRET_KEY" => "everyone signed in to the chat".into(),
-        "WEBUI_JWT_SECRET" => "chats in progress".into(),
         "INFISICAL_AUTH_SECRET" => {
             "the secret store's sessions (sesh and the gateway sign in again)".into()
         }
@@ -197,25 +195,6 @@ fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<S
             )?;
             Ok(format!("applied the new {key} (Postgres role sesh)"))
         }
-        Apply::ServiceAdmin(Admin::OpenWebUi) => {
-            let config = Config::load(ctx.dir)?;
-            let email = s
-                .get(secrets::WEBUI_ADMIN_EMAIL)
-                .context("WEBUI_ADMIN_EMAIL missing from secrets.env")?;
-            let old = old.with_context(|| {
-                format!("{key} is missing, and Open WebUI needs the old one to change it; restore it from a backup")
-            })?;
-            crate::webui::change_admin_password(
-                ctx.http,
-                &crate::webui::base_url(config.ports.webui),
-                email,
-                old,
-                new,
-            )?;
-            Ok(format!(
-                "applied the new {key} (Open WebUI's admin account)"
-            ))
-        }
         Apply::ServiceAdmin(Admin::Miniflux) => {
             // The install's credential of the feature whose seam reaches
             // the service, set there by the gateway (L-OPS-013).
@@ -229,9 +208,6 @@ fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<S
             ))
         }
         Apply::InfisicalClientSecret => Ok(format!("issued a new {key}")),
-        Apply::WebuiChatKey => Ok(format!(
-            "set the old {key} aside; Open WebUI issues the new one next, which ends the old"
-        )),
     }
 }
 
@@ -445,9 +421,6 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
             // A router key is made again by `sesh up`, which then
             // recreates its readers; the old one is deleted after.
             Apply::RouterKey => (None, vec![]),
-            // Open WebUI issues a chat key, in `sesh up`; sesh never
-            // makes one itself.
-            Apply::WebuiChatKey => (None, vec![]),
             _ => (Some(secrets::new_value(key)?), vec![]),
         };
         if file_hash(dir)? != before {
@@ -654,9 +627,9 @@ mod tests {
             compose: &compose,
             http: &none(),
         };
-        let m = refusal(rotate(&ctx, "WEBUI_SECRET_KEY", false, false).unwrap_err());
+        let m = refusal(rotate(&ctx, "INFISICAL_AUTH_SECRET", false, false).unwrap_err());
         assert!(
-            m.contains("signs out everyone signed in to the chat; run again with --yes"),
+            m.contains("signs out the secret store's sessions (sesh and the gateway sign in again); run again with --yes"),
             "{m}"
         );
         let m = refusal(rotate(&ctx, "GATEWAY_DB_PASSWORD", false, false).unwrap_err());
@@ -746,8 +719,7 @@ mod tests {
         let text = list_text(&rows);
         let s = Secrets::load(&dir).unwrap();
         for v in s.values() {
-            // The admin's email is shown on purpose: it says where to sign in.
-            if v.len() > 8 && Some(v.as_str()) != s.get(secrets::WEBUI_ADMIN_EMAIL) {
+            if v.len() > 8 {
                 assert!(!text.contains(&v), "a value in the listing");
             }
         }

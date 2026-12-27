@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 mod agents;
+mod app;
 mod connectors;
 mod folder;
 mod identity;
@@ -21,7 +22,6 @@ mod links;
 mod minimum;
 mod network;
 mod own_addresses;
-mod webui;
 
 use agents::*;
 use connectors::*;
@@ -29,11 +29,9 @@ pub use folder::Folder;
 use folder::time_machine_check;
 use identity::*;
 use isolation::*;
-use links::*;
 use minimum::minimum_versions_check;
 use network::*;
 use own_addresses::own_addresses_check;
-use webui::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,10 +77,9 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 17] = [
+const SERVICES: [&str; 15] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
-    "redis-openwebui",
     "redis-infisical",
     "litellm",
     "searxng",
@@ -92,11 +89,10 @@ const SERVICES: [&str; 17] = [
     "converter",
     "miniflux",
     "gateway",
-    "open-webui",
-    // Open WebUI's port (specs/054). Infisical's runs only while a `sesh`
-    // command talks to it (specs/067), and `secret-store-port` checks
-    // that it's stopped.
-    "webui-port",
+    // The chat app's server (specs/123). Infisical's port runs only while
+    // a `sesh` command talks to it (specs/067), and `secret-store-port`
+    // checks that it's stopped.
+    "chat-app",
     // The router's and ntfy's ports, and the proxies that are ntfy's,
     // SearXNG's and Miniflux's only ways out (specs/073). A household's
     // `router-out` is added when it has one.
@@ -132,7 +128,7 @@ pub fn run(
 
 /// The agents a doctor run checks: those granted scripts, those with a runtime
 /// (specs/009) and those with a browser (specs/010), by name; and, for
-/// the Open WebUI links (specs/016), the users and the runtimes' owners.
+/// how people sign in (specs/123), the users and the runtimes' owners.
 #[derive(Clone, Copy, Default)]
 pub struct Agents<'a> {
     /// Those granted scripts (specs/038): each has an executor, and no
@@ -186,27 +182,14 @@ pub fn run_with(
     checks.push(unfinished_check(compose));
     checks.push(isolation_check(compose));
     checks.push(network_check_with(config, compose, runtimes, browsers));
-    // specs/018: Open WebUI's ways out, its model entries and its policy.
-    let models: Vec<String> = std::iter::once(crate::webui::PLAIN_MODEL.to_string())
-        .chain(runtimes.iter().cloned())
-        .collect();
-    // One sign-in for the whole run: Open WebUI limits them per account.
-    let admin = crate::webui::AdminSession::default();
-    checks.push(webui_check(config, secrets, http, &admin, &models));
-    if let Some(users) = users {
-        checks.push(admin_check(config, secrets, http, &admin, users));
-    }
+    // specs/123: the chat app, its sign-in and its https address.
+    checks.push(app::app_check(config, http));
+    checks.push(app::signin_check(config, http));
+    checks.push(app::origins_check(config));
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
         if let Some(users) = users {
-            checks.push(links_check(
-                config,
-                secrets,
-                http,
-                &admin,
-                users,
-                runtime_owners,
-            ));
+            checks.push(links::signin_check(secrets, http, users, runtime_owners));
         }
     }
     if !browsers.is_empty() {
@@ -220,12 +203,15 @@ pub fn run_with(
         checks.push(time_machine_check(folder));
     }
     checks.push(phone_check(config, tailscale));
-    checks.push(match tailscale.serves_port(config.ports.webui) {
-        Ok(Some(true)) => Check::pass("tailscale-serve", "Open WebUI is served on the tailnet"),
+    checks.push(match tailscale.serves_port(config.ports.app) {
+        Ok(Some(true)) => Check::pass("tailscale-serve", "the chat app is served on the tailnet"),
         Ok(Some(false)) => Check::warn(
             "tailscale-serve",
-            "Tailscale is running but doesn't serve Open WebUI",
-            format!("run `tailscale serve --bg {}`", config.ports.webui),
+            "Tailscale is running but doesn't serve the chat app",
+            format!(
+                "run `tailscale serve --bg --https=443 http://127.0.0.1:{}`",
+                config.ports.app
+            ),
         ),
         _ => Check::warn(
             "tailscale-serve",
@@ -500,16 +486,13 @@ mod tests {
             Config::new("http://host.docker.internal:8000/v1", "m").complete()
         };
         let mut s = Secrets::default();
-        s.set("WEBUI_ROUTER_KEY", "sk-client");
-        s.set(secrets::WEBUI_ADMIN_EMAIL, "admin@sesh.test");
-        s.set("WEBUI_ADMIN_PASSWORD", "pw");
+        s.set(secrets::EVAL_ROUTER_KEY, "sk-client");
         (config, s)
     }
 
     fn healthy_stack() -> FakeCompose {
         let f = FakeCompose::healthy(&[
             ("postgres", None),
-            ("redis-openwebui", None),
             ("litellm", None),
             ("searxng", None),
             ("infisical", None),
@@ -517,9 +500,8 @@ mod tests {
             ("converter", None),
             ("miniflux", None),
             ("gateway", Some(("127.0.0.1", 7000))),
-            ("open-webui", None),
+            ("chat-app", Some(("127.0.0.1", 31337))),
             ("redis-infisical", None),
-            ("webui-port", Some(("127.0.0.1", 3000))),
             ("router-port", Some(("127.0.0.1", 4000))),
             ("ntfy-port", Some(("127.0.0.1", 8090))),
             ("ntfy-out", None),
@@ -581,17 +563,13 @@ mod tests {
         f.service_nets
             .borrow_mut()
             .iter_mut()
-            .find(|(s, _)| s == "open-webui")
+            .find(|(s, _)| s == "chat-app")
             .unwrap()
             .1
             .push("secrets".into());
         let r = network_check(&c, &f);
         assert_eq!(r.status, Status::Fail);
-        assert!(
-            r.detail.contains("open-webui is on secrets"),
-            "{}",
-            r.detail
-        );
+        assert!(r.detail.contains("chat-app is on secrets"), "{}", r.detail);
         // A login rule wider than its network.
         let f = healthy_stack();
         f.sql_by_query.borrow_mut()[0].1 =
@@ -612,11 +590,12 @@ mod tests {
 
     fn good_router(tools: bool) -> FakeHttp {
         FakeHttp::new(move |method, url, body| {
-            // specs/018: a pinned Open WebUI on its own port.
-            if url.starts_with("http://127.0.0.1:3000/")
-                && let Some(r) = webui::tests::pinned_webui(method, url)
-            {
-                return r;
+            // specs/123: the chat app's page, and its API with no sign-in.
+            if url == "http://127.0.0.1:31337/" {
+                return (200, json!("<!doctype html>"));
+            }
+            if url == "http://127.0.0.1:31337/api/me" {
+                return (403, json!({"error": "signin"}));
             }
             if url.ends_with("/admin/credentials") {
                 return (
@@ -641,9 +620,7 @@ mod tests {
         })
         .with_header(
             "content-security-policy",
-            &crate::webui::content_security_policy(
-                &sesh_core::GatewaySettings::default().approvals_base_url,
-            ),
+            "default-src 'self'; frame-src http://127.0.0.1:7002; frame-ancestors 'none'",
         )
     }
 
@@ -885,7 +862,14 @@ mod tests {
     fn open_port_fails_and_names_the_service() {
         let (c, s) = setup(false);
         let stack = healthy_stack();
-        stack.services.borrow_mut()[11].published[0].address = "0.0.0.0".into();
+        stack
+            .services
+            .borrow_mut()
+            .iter_mut()
+            .find(|s| s.service == "chat-app")
+            .unwrap()
+            .published[0]
+            .address = "0.0.0.0".into();
         let checks = run(
             &c,
             &s,
@@ -896,7 +880,7 @@ mod tests {
         );
         let p = checks.iter().find(|c| c.id == "ports-loopback").unwrap();
         assert_eq!(p.status, Status::Fail);
-        assert!(p.detail.contains("webui-port port 3000 on 0.0.0.0"));
+        assert!(p.detail.contains("chat-app port 31337 on 0.0.0.0"));
     }
 
     #[test]
@@ -1212,9 +1196,7 @@ mod tests {
 
     #[test]
     fn doctor_expects_each_service_redis() {
-        for r in ["redis-openwebui", "redis-infisical"] {
-            assert!(SERVICES.contains(&r), "{r}");
-        }
+        assert!(SERVICES.contains(&"redis-infisical"));
         assert!(!SERVICES.contains(&"redis"));
     }
 
