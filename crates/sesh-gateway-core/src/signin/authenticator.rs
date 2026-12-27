@@ -122,7 +122,7 @@ impl Passkey {
 
     /// The COSE key of its public half.
     fn cose(&self) -> Vec<u8> {
-        let p = self.key.verifying_key().to_encoded_point(false);
+        let p = self.key.verifying_key().to_sec1_point(false);
         let mut v = head(5, 5);
         v.extend(int(1));
         v.extend(int(2)); // kty: EC2

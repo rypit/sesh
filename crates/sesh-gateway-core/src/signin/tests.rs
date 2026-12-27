@@ -452,7 +452,8 @@ async fn a_first_link_makes_a_passkey_that_signs_in_with_no_user_name() {
         B64.decode(options["user"]["id"].as_str().unwrap())
             .unwrap()
             .len(),
-        64
+        16,
+        "a UUID"
     );
     let mut p = Passkey::new(APP);
     let t = k
@@ -621,7 +622,7 @@ async fn an_unknown_passkey_answers_as_a_wrong_password_and_is_slowed() {
     let k = &w.kernel;
     first_passkey(k, "ana").await;
     let mut stranger = Passkey::new(APP);
-    stranger.user = vec![7; 64];
+    stranger.user = vec![7; 16];
     for _ in 0..FREE_FAILURES {
         assert_eq!(
             passkey_sign_in(k, &mut stranger, "c9").await,
@@ -762,7 +763,7 @@ async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
     // A sign-in's challenge makes no passkey.
     let o = k.passkey_signin_begin("c").await.unwrap();
     let mut q = Passkey::new(APP);
-    let mut made = q.create(&json!({"user": {"id": B64.encode([1u8; 64])}, "rp": {"id": "chat.test"}, "challenge": o["challenge"]}));
+    let mut made = q.create(&json!({"user": {"id": B64.encode([1u8; 16])}, "rp": {"id": "chat.test"}, "challenge": o["challenge"]}));
     made["id"] = json!(B64.encode(&q.id));
     assert_eq!(
         k.add_passkey_finish(&s, &made, "x").await,

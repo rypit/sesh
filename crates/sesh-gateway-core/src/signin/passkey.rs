@@ -1,19 +1,19 @@
 //! Passkeys (specs/123 research R3): WebAuthn with user verification
 //! required and discoverable credentials, so "Sign in with a passkey"
 //! needs no user name. The gateway is the relying party through
-//! `webauthn_rp` (pure Rust; it only ever verifies, with the person's
-//! public key).
+//! `webauthn-rs` (the Kanidm project's, pure Rust from 0.6; it only ever
+//! verifies, with the person's public key).
 //!
 //! - **The relying party** is the host of the first https address in
 //!   `[gateway] app_origins`, or `localhost` when there is none (or it is
 //!   no domain); a browser's answer must come from exactly one of
-//!   `app_origins`, never from a frame of another site.
+//!   `app_origins`, port included, never from a frame of another site.
 //! - **A challenge is the gateway's**: each ceremony is kept here, in
 //!   memory, by its challenge, with what it is for (a sign-in, a passkey
 //!   added in Account, a first link's), for five minutes at most and
 //!   [`CEREMONIES_MAX`] at once. An answer is matched to it by the
-//!   challenge its signed client data carries, and takes it: a ceremony
-//!   is used once, a replay finds nothing.
+//!   challenge its client data carries, and takes it: a ceremony is used
+//!   once, a replay finds nothing.
 //! - **A passkey signs in as its owner only**: the credential is found by
 //!   its id, and the assertion's user handle must be the one kept with
 //!   it. A sign counter that didn't move on, where the authenticator
@@ -25,9 +25,9 @@
 //!   count toward the same slow-down as a wrong password (by client
 //!   address, and by the owner once the credential is known), and are
 //!   audited as `signin-failed` with no content.
-//! - **What is kept** in `signin_methods.credential`: the user handle,
-//!   the public key and its extensions, the counter and flags, the
-//!   transports, each in `webauthn_rp`'s own encoding, base64url; the
+//! - **What is kept** in `signin_methods.credential`: the user handle
+//!   (a UUID, base64url) and `webauthn-rs`'s own `Passkey` (the
+//!   credential's id, the public key, the counter and flags); the
 //!   credential's id beside it in `cred_id`. Never a challenge, and no
 //!   private key exists here.
 
@@ -42,21 +42,9 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use webauthn_rp::bin::{Decode, Encode};
-use webauthn_rp::request::auth::{
-    AuthenticationVerificationOptions, AuthenticatorAttachmentEnforcement,
-};
-use webauthn_rp::request::register::{
-    PublicKeyCredentialUserEntity, RegistrationVerificationOptions, USER_HANDLE_MAX_LEN,
-    UserHandle64, Username,
-};
-use webauthn_rp::request::{AsciiDomain, PublicKeyCredentialDescriptor, RpId};
-use webauthn_rp::response::register::{CompressedPubKey, DynamicState, StaticState};
-use webauthn_rp::response::{AuthTransports, CredentialId};
-use webauthn_rp::{
-    AuthenticatedCredential, DiscoverableAuthentication64, DiscoverableAuthenticationServerState,
-    DiscoverableCredentialRequestOptions, PublicKeyCredentialCreationOptions, Registration,
-    RegistrationServerState,
+use webauthn_rs::prelude::{
+    DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential,
+    RegisterPublicKeyCredential, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
 /// How long a ceremony waits for the browser's answer: the options' own
@@ -77,8 +65,9 @@ enum For {
 }
 
 enum State {
-    SignIn(DiscoverableAuthenticationServerState),
-    Register(RegistrationServerState<USER_HANDLE_MAX_LEN>),
+    SignIn(DiscoverableAuthentication),
+    /// A new passkey's ceremony, with the user handle its options gave.
+    Register(PasskeyRegistration, Uuid),
 }
 
 struct Waiting {
@@ -89,7 +78,7 @@ struct Waiting {
 
 /// The ceremonies waiting for the browser's answer, by challenge.
 #[derive(Default)]
-pub struct Ceremonies(Mutex<HashMap<u128, Waiting>>);
+pub struct Ceremonies(Mutex<HashMap<Vec<u8>, Waiting>>);
 
 impl Ceremonies {
     fn lifetime() -> Duration {
@@ -98,7 +87,7 @@ impl Ceremonies {
 
     /// Keeps a ceremony; [`Refused::Slowed`] while [`CEREMONIES_MAX`]
     /// wait, with the seconds until the oldest lapses.
-    fn keep(&self, challenge: u128, state: State, purpose: For) -> Result<(), Refused> {
+    fn keep(&self, challenge: Vec<u8>, state: State, purpose: For) -> Result<(), Refused> {
         let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
         if m.len() >= CEREMONIES_MAX {
             m.retain(|_, w| w.made.elapsed() < Self::lifetime());
@@ -122,9 +111,9 @@ impl Ceremonies {
     }
 
     /// Takes the ceremony `challenge` names, if it is still waiting.
-    fn take(&self, challenge: u128) -> Option<Waiting> {
+    fn take(&self, challenge: &[u8]) -> Option<Waiting> {
         let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        m.remove(&challenge)
+        m.remove(challenge)
             .filter(|w| w.made.elapsed() < Self::lifetime())
     }
 
@@ -145,10 +134,27 @@ pub fn relying_party(origins: &[String]) -> String {
         .unwrap_or_else(|| "localhost".into())
 }
 
-fn rp_id(origins: &[String]) -> Result<RpId, Refused> {
-    AsciiDomain::try_from(relying_party(origins))
-        .map(RpId::Domain)
-        .map_err(|_| Refused::Down)
+/// The relying party for `origins`, answering from exactly those
+/// origins: the first that is the relying party's own (or a host under
+/// it) starts it, the rest are added as they are.
+fn relying(origins: &[String]) -> Result<Webauthn, Refused> {
+    let rp = relying_party(origins);
+    let urls: Vec<Url> = origins.iter().filter_map(|o| Url::parse(o).ok()).collect();
+    let first = urls
+        .iter()
+        .find(|u| {
+            u.domain()
+                .is_some_and(|d| d == rp || d.ends_with(&format!(".{rp}")))
+        })
+        .ok_or(Refused::Down)?;
+    let mut b = WebauthnBuilder::new(&rp, first)
+        .map_err(|_| Refused::Down)?
+        .rp_name("sesh")
+        .timeout(Duration::from_secs(CEREMONY_SECS));
+    for u in urls.iter().filter(|u| *u != first) {
+        b = b.append_allowed_origin(u);
+    }
+    b.build().map_err(|_| Refused::Down)
 }
 
 /// A passkey as kept: its row's id, its credential's id and what
@@ -163,30 +169,30 @@ fn b64(b: &[u8]) -> String {
     B64.encode(b)
 }
 
-fn unb64(v: &Value, k: &str) -> Option<Vec<u8>> {
-    B64.decode(v.get(k)?.as_str()?).ok()
-}
-
 /// The user handle kept with a passkey.
-fn handle_of(credential: &Value) -> Option<UserHandle64> {
-    let b: [u8; USER_HANDLE_MAX_LEN] = unb64(credential, "user")?.try_into().ok()?;
-    UserHandle64::decode(b).ok()
+fn handle_of(credential: &Value) -> Option<Uuid> {
+    let b = B64.decode(credential.get("user")?.as_str()?).ok()?;
+    Uuid::from_slice(&b).ok()
 }
 
-fn dynamic_of(credential: &Value) -> Option<DynamicState> {
-    let b: [u8; 7] = unb64(credential, "state")?.try_into().ok()?;
-    DynamicState::decode(b).ok()
+fn passkey_of(credential: &Value) -> Option<Passkey> {
+    serde_json::from_value(credential.get("passkey")?.clone()).ok()
 }
 
-type Key = StaticState<CompressedPubKey<[u8; 32], [u8; 32], [u8; 48], Vec<u8>>>;
-
-fn key_of(credential: &Value) -> Option<Key> {
-    Key::decode(unb64(credential, "key")?.as_slice()).ok()
+/// The challenge a browser's answer signed: its client data's, decoded.
+fn challenge_of(client_data: &[u8]) -> Option<Vec<u8>> {
+    let c: Value = serde_json::from_slice(client_data).ok()?;
+    B64.decode(c.get("challenge")?.as_str()?.trim_end_matches('='))
+        .ok()
 }
 
-/// A passkey's answer as `webauthn_rp` reads it, by the browser's JSON.
-fn json_bytes(v: &Value) -> Option<Vec<u8>> {
-    v.is_object().then(|| serde_json::to_vec(v).ok()).flatten()
+/// The challenge of options as the browser is given them.
+fn challenge_in(options: &Value) -> Result<Vec<u8>, Refused> {
+    options
+        .get("challenge")
+        .and_then(Value::as_str)
+        .and_then(|c| B64.decode(c).ok())
+        .ok_or(Refused::Down)
 }
 
 impl Kernel {
@@ -206,14 +212,15 @@ impl Kernel {
         if wait > 0 {
             return Err(Refused::Slowed(wait));
         }
-        let rp = rp_id(self.passkey_origins()?)?;
-        let (server, client_state) = DiscoverableCredentialRequestOptions::passkey(&rp)
-            .start_ceremony()
+        let rp = relying(self.passkey_origins()?)?;
+        let (rcr, state) = rp
+            .start_discoverable_authentication()
             .map_err(|_| Refused::Down)?;
-        let challenge = client_state.options().0.challenge.as_data();
-        let options = serde_json::to_value(&client_state).map_err(|_| Refused::Down)?;
+        // The options alone: the page asks on a button, never as a
+        // field's suggestion, so no mediation goes with them.
+        let options = serde_json::to_value(&rcr.public_key).map_err(|_| Refused::Down)?;
         self.passkeys
-            .keep(challenge, State::SignIn(server), For::SignIn)?;
+            .keep(challenge_in(&options)?, State::SignIn(state), For::SignIn)?;
         Ok(options)
     }
 
@@ -297,15 +304,22 @@ impl Kernel {
         assertion: &Value,
         keys: &mut Vec<String>,
     ) -> Result<(Owner, String, Value, Value), Refused> {
-        let bytes = json_bytes(assertion).ok_or(Refused::Wrong)?;
-        let auth =
-            DiscoverableAuthentication64::from_json_relaxed(&bytes).map_err(|_| Refused::Wrong)?;
-        let challenge = auth.challenge_relaxed().map_err(|_| Refused::Wrong)?.0;
-        let waiting = self.passkeys.take(challenge).ok_or(Refused::Wrong)?;
+        if !assertion.is_object() {
+            return Err(Refused::Wrong);
+        }
+        let auth: PublicKeyCredential =
+            serde_json::from_value(assertion.clone()).map_err(|_| Refused::Wrong)?;
+        let challenge =
+            challenge_of(auth.response.client_data_json.as_ref()).ok_or(Refused::Wrong)?;
+        let waiting = self.passkeys.take(&challenge).ok_or(Refused::Wrong)?;
         let (State::SignIn(server), For::SignIn) = (waiting.state, waiting.purpose) else {
             return Err(Refused::Wrong);
         };
-        let cred_id = b64(auth.raw_id().as_ref());
+        let rp = relying(self.passkey_origins()?)?;
+        let (user, raw_id) = rp
+            .identify_discoverable_authentication(&auth)
+            .map_err(|_| Refused::Wrong)?;
+        let cred_id = b64(raw_id);
         let row = async {
             let mut conn = self.pool.sweep().await?;
             let tx = conn.begin(Scope::all_owners()).await?;
@@ -330,29 +344,23 @@ impl Kernel {
         }
         let before: Value = serde_json::from_str(&row.get::<_, String>("credential"))
             .map_err(|_| Refused::Wrong)?;
-        let user = handle_of(&before).ok_or(Refused::Wrong)?;
-        let key = key_of(&before).ok_or(Refused::Wrong)?;
-        let state = dynamic_of(&before).ok_or(Refused::Wrong)?;
-        let mut cred = AuthenticatedCredential::new(auth.raw_id(), &user, key, state)
+        // The user handle must be the kept one.
+        if handle_of(&before) != Some(user) {
+            return Err(Refused::Wrong);
+        }
+        let mut key = passkey_of(&before).ok_or(Refused::Wrong)?;
+        // The signature must be the kept key's, the counter must move on
+        // where it is kept, the user must have been verified, and the
+        // origin and relying party must be ours.
+        let done = rp
+            .finish_discoverable_authentication_v2(&auth, server, &key)
             .map_err(|_| Refused::Wrong)?;
-        let origins = self.passkey_origins()?;
-        let options = AuthenticationVerificationOptions::<'_, '_, String, String> {
-            allowed_origins: origins,
-            allowed_top_origins: None,
-            // A synced passkey may be used across devices.
-            auth_attachment_enforcement: AuthenticatorAttachmentEnforcement::Ignore(false),
-            update_uv: true,
-            ..Default::default()
-        };
-        // The user handle must be the kept one, the counter must move
-        // on where it is kept, the user must have been verified, and
-        // the origin and relying party must be ours.
-        server
-            .verify(&rp_id(origins)?, &auth, &mut cred, &options)
-            .map_err(|_| Refused::Wrong)?;
-        let now_state = cred.dynamic_state().encode().map_err(|_| Refused::Down)?;
+        if !done.user_verified() {
+            return Err(Refused::Wrong);
+        }
+        key.update_credential(&done);
         let mut after = before.clone();
-        after["state"] = json!(b64(&now_state));
+        after["passkey"] = serde_json::to_value(&key).map_err(|_| Refused::Down)?;
         Ok((owner, row.get("id"), before, after))
     }
 
@@ -360,82 +368,63 @@ impl Kernel {
     /// user handle their passkeys already have (or a new one), their
     /// passkeys excluded.
     async fn register_begin(&self, owner: &Owner, purpose: For) -> Result<Value, Refused> {
-        let origins = self.passkey_origins()?;
-        let rp = rp_id(origins)?;
+        let rp = relying(self.passkey_origins()?)?;
         let kept = self.passkeys_of(owner).await?;
         let user = kept
             .iter()
             .find_map(|k| handle_of(&k.credential))
-            .unwrap_or_else(UserHandle64::new);
-        let exclude = kept
+            .unwrap_or_else(Uuid::new_v4);
+        let exclude: Vec<_> = kept
             .iter()
-            .filter_map(|k| {
-                let id = B64.decode(&k.cred_id).ok()?;
-                Some(PublicKeyCredentialDescriptor {
-                    id: CredentialId::<Vec<u8>>::decode(id).ok()?,
-                    transports: AuthTransports::decode(
-                        k.credential
-                            .get("transports")
-                            .and_then(Value::as_u64)
-                            .and_then(|t| u8::try_from(t).ok())
-                            .unwrap_or(0),
-                    )
-                    .ok()?,
-                })
-            })
+            .filter_map(|k| passkey_of(&k.credential))
+            .map(|p| p.cred_id().clone())
             .collect();
-        let name = Username::try_from(owner.as_str()).map_err(|_| Refused::Down)?;
-        let entity = PublicKeyCredentialUserEntity {
-            name,
-            id: &user,
-            display_name: None,
-        };
-        let (server, client_state) =
-            PublicKeyCredentialCreationOptions::passkey(&rp, entity, exclude)
-                .start_ceremony()
-                .map_err(|_| Refused::Down)?;
-        let challenge = client_state.options().challenge.as_data();
-        let options = serde_json::to_value(&client_state).map_err(|_| Refused::Down)?;
-        self.passkeys
-            .keep(challenge, State::Register(server), purpose)?;
+        let (ccr, state) = rp
+            .start_passkey_registration(user, owner.as_str(), owner.as_str(), Some(exclude))
+            .map_err(|_| Refused::Down)?;
+        let mut options = serde_json::to_value(&ccr.public_key).map_err(|_| Refused::Down)?;
+        // Discoverable, so signing in names no one: the passkey is kept
+        // on the device with its user handle.
+        let sel = options
+            .get_mut("authenticatorSelection")
+            .and_then(Value::as_object_mut)
+            .ok_or(Refused::Down)?;
+        sel.insert("residentKey".into(), json!("required"));
+        sel.insert("requireResidentKey".into(), json!(true));
+        self.passkeys.keep(
+            challenge_in(&options)?,
+            State::Register(state, user),
+            purpose,
+        )?;
         Ok(options)
     }
 
     /// Checks a new passkey's attestation against the ceremony it names,
     /// which must be for `purpose`: its id and what to keep.
     fn register_check(&self, attestation: &Value, purpose: &For) -> Result<Kept, Refused> {
-        let bytes = json_bytes(attestation).ok_or(Refused::Wrong)?;
-        let reg = Registration::from_json_relaxed(&bytes).map_err(|_| Refused::Wrong)?;
-        let challenge = reg.challenge_relaxed().map_err(|_| Refused::Wrong)?.0;
-        let waiting = self.passkeys.take(challenge).ok_or(Refused::Wrong)?;
-        let State::Register(server) = waiting.state else {
+        if !attestation.is_object() {
+            return Err(Refused::Wrong);
+        }
+        let reg: RegisterPublicKeyCredential =
+            serde_json::from_value(attestation.clone()).map_err(|_| Refused::Wrong)?;
+        let challenge =
+            challenge_of(reg.response.client_data_json.as_ref()).ok_or(Refused::Wrong)?;
+        let waiting = self.passkeys.take(&challenge).ok_or(Refused::Wrong)?;
+        let State::Register(server, user) = waiting.state else {
             return Err(Refused::Wrong);
         };
         if waiting.purpose != *purpose {
             return Err(Refused::Wrong);
         }
-        let origins = self.passkey_origins()?;
-        let options = RegistrationVerificationOptions::<'_, '_, String, String> {
-            allowed_origins: origins,
-            allowed_top_origins: None,
-            ..Default::default()
-        };
-        let cred = server
-            .verify(&rp_id(origins)?, &reg, &options)
+        let key = relying(self.passkey_origins()?)?
+            .finish_passkey_registration(&reg, &server)
             .map_err(|_| Refused::Wrong)?;
-        let (id, transports, user, key, state, _) = cred.into_parts();
-        let key = key.encode().map_err(|_| Refused::Down)?;
-        let state = state.encode().map_err(|_| Refused::Down)?;
-        let user = user.encode().map_err(|_| Refused::Down)?;
-        let transports = transports.encode().map_err(|_| Refused::Down)?;
         Ok(Kept {
             id: sesh_core::util::random_hex(16).map_err(|_| Refused::Down)?,
-            cred_id: b64(id.as_ref()),
+            cred_id: b64(key.cred_id().as_ref()),
             credential: json!({
-                "user": b64(&user),
-                "key": b64(&key),
-                "state": b64(&state),
-                "transports": transports,
+                "user": b64(user.as_bytes()),
+                "passkey": serde_json::to_value(&key).map_err(|_| Refused::Down)?,
             }),
         })
     }
