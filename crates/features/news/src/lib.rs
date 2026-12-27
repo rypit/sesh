@@ -277,7 +277,7 @@ fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refu
 fn latest<'a>(cx: &'a mut Cx<'_>, args: Latest) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let since = match &args.since {
-            Some(s) => Some(client::parse_date(s).ok_or(Refusal::Invalid(BAD_SINCE))?),
+            Some(s) => Some(client::parse_since(s, cx.zone()).ok_or(Refusal::Invalid(BAD_SINCE))?),
             None => None,
         };
         let a = client::account(cx).await?;

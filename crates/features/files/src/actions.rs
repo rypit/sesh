@@ -118,13 +118,19 @@ fn unreachable(e: ShelfError) -> Refusal {
 }
 
 /// When a file was taken or made, as an agent reads it: with its zone,
-/// or marked as local time when it has none.
+/// or said to have none when the camera gave none, never as UTC
+/// (specs/124 FR-018).
 fn when(e: &Entry) -> Option<String> {
     let t = e.facts.taken.as_ref()?;
-    Some(match &e.facts.zone {
+    Some(when_said(t, e.facts.zone.as_deref()))
+}
+
+/// A taken time and its zone, as [`when`] says them.
+fn when_said(t: &str, zone: Option<&str>) -> String {
+    match zone {
         Some(z) => format!("{t}{z}"),
-        None => format!("{t} (local time, no zone)"),
-    })
+        None => format!("{t} (no zone given)"),
+    }
 }
 
 /// An entry as an agent gets it; for the operator, no name, description,

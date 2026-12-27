@@ -83,6 +83,9 @@ fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
             "temperature_2m": [t(4.0), t(3.0)], "weather_code": [3, 61],
             "precipitation_probability": [10, 64], "is_day": [1, 1]});
     }
+    // The place's zone, as Open-Meteo names it with `timezone=auto`.
+    body["timezone"] = json!("Europe/Oslo");
+    body["utc_offset_seconds"] = json!(3600);
     if lat == Some("4.0000") {
         body["current_units"]["temperature_2m"] = json!("K");
     }
@@ -802,4 +805,33 @@ async fn with_no_place_named_a_forecast_is_for_where_they_last_were() {
     // The point never reaches the audit log.
     let rows = json!(w.db.audit_rows().await).to_string();
     assert!(!rows.contains("38.84"), "{rows}");
+}
+
+#[tokio::test]
+async fn a_forecasts_days_and_hours_are_in_the_places_zone() {
+    // specs/124 FR-017, T046: Oslo's hours, whatever the person's zone.
+    let (w, _svc) = served().await;
+    w.kernel
+        .operator_zone(
+            &sesh_gateway_core::cx::Owner("ana".into()),
+            "America/New_York",
+        )
+        .await
+        .unwrap();
+    let r = forecast(&w, at(json!({}))).await.unwrap();
+    assert_eq!(r["zone"], "Europe/Oslo");
+    assert_eq!(r["utc_offset"], "+01:00");
+    assert_eq!(r["days"][0]["date"], "2026-12-04", "a day stays a date");
+    let body = json!({"timezone": "Europe/Oslo", "utc_offset_seconds": 3600,
+        "hourly": {"time": ["2026-12-04T14:00"]}});
+    let shown = super::client::shown_of(&body, super::Units::Metric);
+    assert_eq!(
+        shown.hours[0].time,
+        "2026-12-04T14:00:00+01:00[Europe/Oslo]"
+    );
+    let none = json!({"hourly": {"time": ["2026-12-04T14:00"]}});
+    assert_eq!(
+        super::client::shown_of(&none, super::Units::Metric).hours[0].time,
+        "2026-12-04T14:00"
+    );
 }

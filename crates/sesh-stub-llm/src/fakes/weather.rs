@@ -69,6 +69,9 @@ pub fn handle(r: &Req) -> Option<Reply> {
         }
     };
     let mut body = json!({
+        // `timezone=auto`: the place's zone (specs/124), the stub's town's.
+        "timezone": "Europe/Oslo",
+        "utc_offset_seconds": 3600,
         "daily_units": {"time": "iso8601", "temperature_2m_max": temperature,
             "temperature_2m_min": temperature, "precipitation_sum": depth,
             "weather_code": "wmo code", "precipitation_probability_max": "%"},

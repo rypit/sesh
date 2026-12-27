@@ -284,7 +284,12 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::proxy::run(route).await?;
         return Ok(());
     }
-    tracing_subscriber::fmt().with_target(false).init();
+    // The log is the operator's: each line's time is UTC's, ending in `Z`
+    // (specs/124 contracts/cli.md).
+    tracing_subscriber::fmt()
+        .with_timer(tracing_subscriber::fmt::time::SystemTime)
+        .with_target(false)
+        .init();
     let s = settings()?;
     let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) else {
         anyhow::bail!("SESH_AUDIT_DATABASE_URL must name the gateway's Postgres database");

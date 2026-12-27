@@ -125,11 +125,11 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 5.
 
-- [ ] T046 [P] [US5] Write failing tests and implement weather keeping Open-Meteo's `utc_offset_seconds` and `timezone` so every hour and day is an `At` in the place's zone, and the card reads the hour from the `At` (`crates/features/weather/src/client.rs`, `cards.rs`; the fake in `crates/sesh-stub-llm/src/fakes/weather.rs`)
-- [ ] T047 [P] [US5] Write failing tests and implement news keeping a time with no offset as `Floating` and a bare date as a date, and reading `since` in the owner's zone (`crates/features/news/src/client.rs`, `actions.rs`)
-- [ ] T048 [P] [US5] Write failing tests and implement a calendar time with no zone sent with the owner's zone (`crates/features/google_calendar/src/actions.rs`, its fake) (FR-019)
-- [ ] T049 [P] [US5] Write a test in `crates/features/files/src/` that a photo or document time with no zone (`files.zone` null) is told to the agent as "no zone given", never as UTC (FR-018)
-- [ ] T050 [P] [US5] Write tests in `crates/features/google_contacts/src/` and `crates/features/google_calendar/src/` that a birthday and an all-day event stay dates (`civil::Date`) in what is kept and told, never a moment (FR-007)
+- [X] T046 [P] [US5] Write failing tests and implement weather keeping Open-Meteo's `utc_offset_seconds` and `timezone` so every hour and day is an `At` in the place's zone, and the card reads the hour from the `At` (`crates/features/weather/src/client.rs`, `cards.rs`; the fake in `crates/sesh-stub-llm/src/fakes/weather.rs`)
+- [X] T047 [P] [US5] Write failing tests and implement news keeping a time with no offset as `Floating` and a bare date as a date, and reading `since` in the owner's zone (`crates/features/news/src/client.rs`, `actions.rs`)
+- [X] T048 [P] [US5] Write failing tests and implement a calendar time with no zone sent with the owner's zone (`crates/features/google_calendar/src/actions.rs`, its fake) (FR-019)
+- [X] T049 [P] [US5] Write a test in `crates/features/files/src/` that a photo or document time with no zone (`files.zone` null) is told to the agent as "no zone given", never as UTC (FR-018)
+- [X] T050 [P] [US5] Write tests in `crates/features/google_contacts/src/` and `crates/features/google_calendar/src/` that a birthday and an all-day event stay dates (`civil::Date`) in what is kept and told, never a moment (FR-007)
 
 ## Phase 9: User Story 6 - The operator's view says the zone of every time (Priority: P3)
 
@@ -137,8 +137,8 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 6.
 
-- [ ] T051 [US6] Write failing tests and implement `sesh audit --since/--until` reading a date with no zone in UTC and saying so on its first line, every printed time ending in `Z`, and the doctor's audit line ending in `Z` (`crates/sesh-cli/src/audit.rs`, `doctor/mod.rs`; contracts/cli.md)
-- [ ] T052 [P] [US6] Write a test that the gateway's log lines carry `Z` (`crates/sesh-gateway/src/main.rs`'s timer) and that the stack's Postgres roles read `SHOW timezone` as `UTC` (`household_stack` in `crates/sesh-cli/tests/stack/`)
+- [X] T051 [US6] Write failing tests and implement `sesh audit --since/--until` reading a date with no zone in UTC and saying so on its first line, every printed time ending in `Z`, and the doctor's audit line ending in `Z` (`crates/sesh-cli/src/audit.rs`, `doctor/mod.rs`; contracts/cli.md)
+- [X] T052 [P] [US6] Write a test that the gateway's log lines carry `Z` (`crates/sesh-gateway/src/main.rs`'s timer) and that the stack's Postgres roles read `SHOW timezone` as `UTC` (`household_stack` in `crates/sesh-cli/tests/stack/`)
 
 ## Phase 10: User Story 8 - Places the person names are remembered in their folder (Priority: P3)
 

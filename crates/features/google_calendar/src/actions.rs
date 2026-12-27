@@ -2,8 +2,10 @@
 //! one tool call through the seam and maps the result.
 //!
 //! A time is a local date and time with no offset (`2026-04-30T10:00`),
-//! beside an optional IANA zone, as the server takes them: with no zone
-//! the server uses the person's own.
+//! beside an optional IANA zone, as the server takes them. With none
+//! named, the person's zone in sesh is sent (specs/124 FR-019), so "noon"
+//! said in Lisbon is noon in Lisbon; with none given there either, the
+//! server uses the calendar's own.
 
 use super::client::{self, arguments};
 use futures_util::future::BoxFuture;
@@ -426,6 +428,7 @@ pub fn events<'a>(cx: &'a mut Cx<'_>, a: Events) -> BoxFuture<'a, Result<Outcome
         zone(a.zone.as_deref())?;
         calendar(a.calendar.as_deref())?;
         let limit = a.limit.unwrap_or(10);
+        let tz = zone_or_persons(a.zone.as_ref(), cx);
         let r = client::call(
             cx,
             client::LIST_EVENTS,
@@ -433,7 +436,7 @@ pub fn events<'a>(cx: &'a mut Cx<'_>, a: Events) -> BoxFuture<'a, Result<Outcome
                 ("calendarId", a.calendar.as_ref().map(|c| json!(c))),
                 ("startTime", a.from.map(|t| json!(t))),
                 ("endTime", a.to.map(|t| json!(t))),
-                ("timeZone", a.zone.map(|z| json!(z))),
+                ("timeZone", tz.map(|z| json!(z))),
                 ("fullText", a.words.map(|w| json!(w))),
                 ("pageSize", Some(json!(limit))),
                 ("orderBy", Some(json!("startTime"))),
@@ -474,13 +477,14 @@ pub fn free<'a>(cx: &'a mut Cx<'_>, a: Free) -> BoxFuture<'a, Result<Outcome, Re
         zone(a.zone.as_deref())?;
         addresses(a.people.as_deref())?;
         let people = a.people.unwrap_or_default();
+        let tz = zone_or_persons(a.zone.as_ref(), cx);
         let r = client::call(
             cx,
             client::SUGGEST_TIME,
             arguments(vec![
                 ("startTime", Some(json!(a.from))),
                 ("endTime", Some(json!(a.to))),
-                ("timeZone", a.zone.map(|z| json!(z))),
+                ("timeZone", tz.map(|z| json!(z))),
                 ("durationMinutes", a.minutes.map(|m| json!(m))),
                 ("attendeeEmails", Some(json!(people))),
             ]),
@@ -488,6 +492,14 @@ pub fn free<'a>(cx: &'a mut Cx<'_>, a: Free) -> BoxFuture<'a, Result<Outcome, Re
         .await?;
         Ok(Outcome::result(client::free(&r, &people)))
     })
+}
+
+/// The zone a time with none named is sent in: the person's in sesh,
+/// unless they gave none (UTC), when the calendar's own is left to apply.
+fn zone_or_persons(named: Option<&String>, cx: &Cx<'_>) -> Option<String> {
+    named
+        .cloned()
+        .or_else(|| (cx.zone() != "UTC").then(|| cx.zone().to_string()))
 }
 
 /// An add's arguments, checked: what `create_event` is sent.
@@ -535,6 +547,10 @@ pub fn check_add<'a>(_: &'a mut Cx<'_>, a: Add) -> BoxFuture<'a, Result<(), Refu
 
 pub fn add<'a>(cx: &'a mut Cx<'_>, a: Add) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
+        let mut a = a;
+        if a.all_day != Some(true) {
+            a.zone = zone_or_persons(a.zone.as_ref(), cx);
+        }
         let r = client::call(cx, client::CREATE_EVENT, adding(&a)?).await?;
         let event = one(&r, a.calendar.as_deref())?;
         Ok(Outcome::result(json!({ "added": event })).made_id(&event))
@@ -585,6 +601,10 @@ pub fn check_change<'a>(_: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<()
 
 pub fn change<'a>(cx: &'a mut Cx<'_>, a: Change) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
+        let mut a = a;
+        if a.all_day != Some(true) && (a.start.is_some() || a.end.is_some()) {
+            a.zone = zone_or_persons(a.zone.as_ref(), cx);
+        }
         let r = client::call(cx, client::UPDATE_EVENT, changing(&a)?).await?;
         let event = one(&r, a.calendar.as_deref())?;
         Ok(Outcome::result(json!({ "changed": event })).made_id(&event))

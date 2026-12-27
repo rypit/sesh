@@ -193,7 +193,7 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
             let seen = format!("{entry}{read}");
             let when = match &p.zone {
                 Some(z) => format!("{}{z}", p.taken),
-                None => format!("{} (local time, no zone)", p.taken),
+                None => format!("{} (no zone given)", p.taken),
             };
             d.holds(
                 &r.id,
