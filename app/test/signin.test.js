@@ -1,7 +1,7 @@
 // signin.js's pure parts: WebAuthn's bytes as base64url, devices, refusals.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromB64url, toB64url, requestOptions, creationOptions, assertionJSON, deviceName, refusal, passwordProblem } from "../js/signin.js";
+import { fromB64url, toB64url, requestOptions, creationOptions, assertionJSON, deviceName, handheld, refusal, passwordProblem } from "../js/signin.js";
 
 test("base64url both ways, at every length", () => {
   for (let n = 0; n < 40; n++) {
@@ -47,4 +47,9 @@ test("a refused sign-in never says which part was wrong", () => {
 test("a new password has at least 12 characters", () => {
   assert.equal(passwordProblem("short"), "Use at least 12 characters.");
   assert.equal(passwordProblem("twelve chars"), null);
+});
+
+test("a phone or a tablet is drawn as one, a computer as a screen", () => {
+  for (const n of ["iPhone", "iPad", "Android phone", "Android tablet"]) assert.equal(handheld(n), true, n);
+  for (const n of ["Mac", "Windows PC", "Linux computer", "Chromebook", "Browser", "", undefined]) assert.equal(handheld(n), false, String(n));
 });

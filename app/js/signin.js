@@ -94,6 +94,11 @@ export function deviceName(ua = "") {
   return "Browser";
 }
 
+/** Whether a device name from `deviceName` is a phone or a tablet. */
+export function handheld(name = "") {
+  return /^(iPhone|iPad|Android)/.test(name);
+}
+
 /** What to say when a sign-in is refused. */
 export function refusal(r) {
   if (r.status === 401) return "That user name and password don't match.";

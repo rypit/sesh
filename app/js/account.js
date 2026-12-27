@@ -4,7 +4,7 @@
 import { del, get, post, seg } from "./api.js";
 import { el } from "./markdown.js";
 import { settings, shortDate, usedWhen } from "./times.js";
-import { attestationJSON, creationOptions, deviceName, passwordProblem } from "./signin.js";
+import { attestationJSON, creationOptions, deviceName, handheld, passwordProblem } from "./signin.js";
 import { icon } from "./chat.js";
 import { ask } from "./list.js";
 
@@ -116,7 +116,7 @@ function draw() {
   $("zone").textContent = z.given ? `Times show in ${z.zone}, this browser's time zone.` : "This browser gives no time zone, so times show in UTC.";
 
   const signins = Array.isArray(me.signins) ? me.signins : [];
-  $("signins").replaceChildren(...signins.map((s) => el(d(), "div", { class: "rowi" }, el(d(), "span", { class: "tile" }, icon("device")),
+  $("signins").replaceChildren(...signins.map((s) => el(d(), "div", { class: "rowi" }, el(d(), "span", { class: "tile" }, icon(handheld(s.device) ? "phone" : "device")),
     el(d(), "div", { class: "grow", text: `${s.device || "A browser"}${s.current ? " · this device" : ""}` },
       el(d(), "small", { text: s.used_at ? `Used ${when(s.used_at, now)}` : "" })))));
   const cur = signins.find((s) => s.current);

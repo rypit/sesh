@@ -10,7 +10,7 @@
   in hundreds, 850, 950, 1000), --app-bg and --app-fg (a two-colour theme
   the scale is mixed from), and --app-font-family.
 
-  Keep the rule below: it gives every card frame the page's light or dark
-  setting.
+  Keep the rule below: it gives every card frame the chat app's light or
+  dark setting (Account's choice, `data-theme` on the page).
 */
-html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}
+:root[data-theme=dark] iframe{color-scheme:dark} :root[data-theme=light] iframe{color-scheme:light}

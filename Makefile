@@ -130,7 +130,10 @@ images:
 # gateway's example writes every card fixture as a page into target/,
 # then scripts/card-gallery/shoot.mjs shoots them in Chromium inside the
 # Playwright image, pinned by digest at the version the lockfile pins
-# (scripts/npm-check.py checks they match). No stack.
+# (scripts/npm-check.py checks they match). scripts/card-gallery/app.mjs
+# then shoots the chat app's screens (specs/123 T054) into
+# docs/screenshots/app, serving app/ as it is, answering its /api with
+# fixed JSON and showing one gallery card in its frame. No stack.
 # Behind an HTTPS proxy (a cloud session), npm ci reaches the registry
 # through it, trusting its CA.
 PLAYWRIGHT_IMAGE := mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
@@ -141,25 +144,28 @@ GALLERY_NET := $(if $(GALLERY_HTTPS_PROXY),--network host -e HTTPS_PROXY=$(GALLE
   $(if $(GALLERY_PROXY_CA),-v $(GALLERY_PROXY_CA):/tmp/proxy-ca.crt:ro -e NODE_EXTRA_CA_CERTS=/tmp/proxy-ca.crt))
 screenshots:
 	rm -rf $(GALLERY)
-	mkdir -p $(GALLERY)/pages docs/screenshots/cards
+	mkdir -p $(GALLERY)/pages docs/screenshots/cards docs/screenshots/app
 	cargo run --locked -q -p sesh-features --example card-gallery -- $(GALLERY)/pages
 	docker run --rm --init --ipc=host --user "$$(id -u):$$(id -g)" -e HOME=/tmp $(GALLERY_NET) \
 	  -v "$(CURDIR):/repo" -w /tmp $(PLAYWRIGHT_IMAGE) sh -euc '\
-	    cp /repo/scripts/card-gallery/package.json /repo/scripts/card-gallery/package-lock.json /repo/scripts/card-gallery/shoot.mjs /tmp/; \
+	    cp /repo/scripts/card-gallery/package.json /repo/scripts/card-gallery/package-lock.json /repo/scripts/card-gallery/shoot.mjs /repo/scripts/card-gallery/app.mjs /tmp/; \
 	    npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error; \
-	    node shoot.mjs /repo/$(GALLERY)/pages /repo/docs/screenshots/cards'
+	    node shoot.mjs /repo/$(GALLERY)/pages /repo/docs/screenshots/cards; \
+	    node app.mjs /repo/app /repo/deploy/app/theme.css /repo/$(GALLERY)/pages/weather/forecast.html /repo/docs/screenshots/app'
 
 # Twice, byte for byte (FR-028), then against what is committed (FR-029):
 # a changed, missing or extra screenshot fails.
 screenshots-check:
 	$(MAKE) screenshots
 	rm -rf $(GALLERY)-first
-	cp -a docs/screenshots/cards $(GALLERY)-first
+	mkdir -p $(GALLERY)-first
+	cp -a docs/screenshots/cards docs/screenshots/app $(GALLERY)-first/
 	$(MAKE) screenshots
-	diff -r $(GALLERY)-first docs/screenshots/cards
-	@if [ -n "$$(git status --porcelain --untracked-files=all -- docs/screenshots/cards)" ]; then \
-	  git status --short --untracked-files=all -- docs/screenshots/cards; \
-	  echo "docs/screenshots/cards differs from what the cards draw: run make screenshots and commit it (specs/035 FR-029)" >&2; exit 1; fi
+	diff -r $(GALLERY)-first/cards docs/screenshots/cards
+	diff -r $(GALLERY)-first/app docs/screenshots/app
+	@if [ -n "$$(git status --porcelain --untracked-files=all -- docs/screenshots/cards docs/screenshots/app)" ]; then \
+	  git status --short --untracked-files=all -- docs/screenshots/cards docs/screenshots/app; \
+	  echo "docs/screenshots differs from what the cards and the chat app draw: run make screenshots and commit it (specs/035 FR-029, specs/123 T054)" >&2; exit 1; fi
 
 # STACK_TESTS picks stack tests by name, space-separated: each is one
 # group, one stack start (crates/sesh-cli/tests/stack/main.rs), and CI
