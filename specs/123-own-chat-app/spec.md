@@ -95,6 +95,19 @@ browser's.
   an https name the operator puts in front, as `tailscale serve` already
   does for cards on port 7002 (the README shows how). Passkeys are back
   in scope beside the password, as choice 3 said (FR-008, FR-016).
+- Q: Should keeping a zone on every stored time be a spec of its own?
+  → A: "Own spec, right after" (the owner, 11:42 PM ET). This spec shows
+  every time in the browser's zone, cards included, and adds the swipe;
+  spec 124 stores a zone with every time sesh keeps, reads each
+  schedule in the zone it was set in, gives work with no page open the
+  zone the browser last gave, and drops `[gateway] time_zone` (User
+  Story 8, FR-033 to FR-036).
+- Q: How long should a sesh sign-in last on a device before it asks
+  again? → A: "30 days since last use" (the owner, 11:48 PM ET)
+  (FR-013).
+- Q: Should the person be able to edit their last message, or ask for a
+  new reply, in the first version? → A: "Leave both out for now" (the
+  owner, 11:49 PM ET) (FR-020a, Assumptions).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -348,34 +361,26 @@ Sam is in Lisbon this week. Every time in the page, cards included,
 reads in Lisbon time and in the browser's own clock style. Dragging the
 chat to the left slides it over and shows each message's time on the
 right, like iMessage; letting go slides it back. On a computer a
-sideways swipe on the trackpad does the same. Sam's 7:00 schedule still
-runs at 7:00 New York time, the zone it was set in.
+sideways swipe on the trackpad does the same. (How sesh keeps times,
+with their zones, is spec 124's.)
 
-**Why this priority**: the owner asked for both. Today every time is
-written in one zone set in `sesh.toml`.
+**Why this priority**: the owner asked for both. Today some cards'
+times are written in the one zone set in `sesh.toml`.
 
 **Independent Test**: set the browser to two different zones in turn:
 every time on the page and on its cards follows. Drag a chat left: each
-message's time shows. Make a schedule in one zone, then open the page
-in another: the schedule still runs at the hour it was set for, in its
-own zone.
+message's time shows.
 
 **Acceptance Scenarios**:
 
-1. **Given** any time sesh keeps (a message, a note, a chat's file, a
-   run, an audit row), **Then** it is kept with the zone it was made in,
-   never as a bare local time.
-2. **Given** a page in any zone, **Then** every time on it, and on every
+1. **Given** a page in any zone, **Then** every time on it, and on every
    card in it, is shown in that browser's zone and clock style.
-3. **Given** a chat, **When** the person drags it left (or swipes
+2. **Given** a chat, **When** the person drags it left (or swipes
    sideways on a trackpad), **Then** each message's time shows at its
    right; **When** they let go, **Then** the chat slides back.
-4. **Given** a schedule, **Then** its times are read in the zone it was
-   set in, so 7:00 stays 7:00 there through changes of the clocks.
-5. **Given** work with no page open (a job's step, a note written in
-   the background), **Then** it takes the zone the person's browser last
-   gave.
-6. **Given** `sesh.toml`, **Then** it holds no time zone setting.
+3. **Given** a card whose times the gateway writes today in the zone
+   set in `sesh.toml`, **Then** in the chat app those times show in the
+   browser's zone.
 
 ---
 
@@ -544,8 +549,8 @@ Open WebUI service, table, pin or seam.
 - **FR-012**: A first sign-in link MUST lead only to making a passkey or
   setting a password for that one user, and then to their chat.
 - **FR-013**: A sign-in MUST end when the person signs out, when they
-  sign out everywhere else from another device, after a set time
-  without use, and when the operator removes the user.
+  sign out everywhere else from another device, after 30 days without
+  use, and when the operator removes the user.
 - **FR-014**: Adding or removing a passkey, or setting or changing the
   password, MUST ask for a fresh sign-in when the current one is older
   than a set time, and MUST NOT remove a person's last way in; a changed
@@ -573,6 +578,8 @@ Open WebUI service, table, pin or seam.
   if the page goes away mid-reply.
 - **FR-020**: The person MUST be able to stop a reply in progress; what
   was written stays in the chat.
+- **FR-020a**: The chat app MUST offer no way to edit a sent message or
+  to ask for a new reply to one; a later spec may add them.
 - **FR-021**: While a reply has not begun, the page MUST show a typing
   bubble like iMessage's; when the model sends thinking, a closed
   thinking line counting its seconds MUST replace it, which the person
@@ -622,16 +629,17 @@ Open WebUI service, table, pin or seam.
 
 **Times**
 
-- **FR-033**: Every time sesh keeps MUST be kept with the zone it was
-  made in.
+- **FR-033**: Every time the chat app shows MUST come from the gateway
+  as a moment, not as words already written in a zone, so the page can
+  write it.
 - **FR-034**: Every time shown in the chat app and on its cards MUST be
   shown in the browser's zone and clock style.
 - **FR-035**: Dragging a chat left (or swiping sideways on a trackpad)
   MUST show each message's time at its right, and letting go MUST slide
   it back.
-- **FR-036**: A schedule's times MUST be read in the zone it was set
-  in; work with no page open MUST take the zone the person's browser
-  last gave; `sesh.toml` MUST hold no time zone setting.
+- **FR-036**: Keeping a zone with every stored time, schedules' zones,
+  the zone for work with no page open and dropping `[gateway] time_zone`
+  are out of scope here: spec 124, right after this one.
 
 **Open WebUI's removal**
 
@@ -661,8 +669,6 @@ Open WebUI service, table, pin or seam.
   chat, and its words as the files in the person's folder (spec 122).
 - **Message**: who said it (person, agent, or a background run), when,
   with its zone, its words, its cards and its files.
-- **Last browser zone**: the zone the person's browser last gave, for
-  work done with no page open.
 
 ## Success Criteria *(mandatory)*
 
