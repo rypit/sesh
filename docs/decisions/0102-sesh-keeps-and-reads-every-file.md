@@ -1,6 +1,6 @@
 # 0102. sesh keeps and reads every file itself; Paperless goes
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0117
 - **Date**: 2026-12-22
 - **Feature**: specs/106-one-upload-path
 - **Supersedes / Amends**: amends ADR 0036 (a file's bytes are kept in

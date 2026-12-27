@@ -1,6 +1,6 @@
 # 0029. The gateway owns schedules, starts their runs, and posts results into the person's chat
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by 0117
 - **Date**: 2026-12-01
 - **Feature**: specs/022-schedules
 - **Supersedes / Amends**: ADR 0025 (Open WebUI's API keys are switched on, limited to its chat routes; its automations stay off); ADR 0014 (the `chat` network now carries calls both ways)

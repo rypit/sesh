@@ -1,6 +1,6 @@
 # 0064. Open WebUI's admin can't export the database or read others' chats
 
-- **Status**: Proposed
+- **Status**: Superseded by 0117
 - **Date**: 2026-12-13
 - **Feature**: specs/066-webui-admin-export
 - **Supersedes / Amends**: amends 0025 item 3 (two more pins)

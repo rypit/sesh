@@ -1,6 +1,6 @@
 # 0052. Isolated internal networks; no way out for Open WebUI and Infisical
 
-- **Status**: Proposed
+- **Status**: Proposed; Open WebUI part superseded by 0117
 - **Date**: 2026-12-13
 - **Feature**: specs/054-network-lockdown
 - **Supersedes / Amends**: ADR 0011 (an internal network also has no address on the host's side; Open WebUI and Infisical lose their edge networks)

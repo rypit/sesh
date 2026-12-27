@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test test-db test-db-stop deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check app-test vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program stack-test images screenshots screenshots-check
 
-check: fmt clippy test deny npm-check vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program
+check: fmt clippy test deny npm-check app-test vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program
 
 fmt:
 	cargo fmt --all --check
@@ -44,6 +44,11 @@ test-db-stop:
 # like cargo-deny for the Rust side (#38).
 npm-check:
 	python3 -I scripts/npm-check.py
+
+# The chat app's page (specs/123, ADR 0117): its pure modules tested
+# with Node's own runner, no package.
+app-test:
+	node --test app/test/*.test.js
 
 # The checks scripts/vulnhunter.py makes on what the weekly scan writes
 # (ADR 0075): findings, duplicates and the size and place of a fix.

@@ -1,6 +1,6 @@
 # 0114. sesh keeps each chat's words in the person's folder
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0117
 - **Date**: 2026-12-25
 - **Feature**: specs/122-past-chats
 - **Supersedes / Amends**: amends ADR 0113 (decision 10: a day's note
