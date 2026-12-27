@@ -109,6 +109,16 @@ browser's.
   new reply, in the first version? → A: "Leave both out for now" (the
   owner, 11:49 PM ET) (FR-020a, Assumptions).
 
+The security and UX checklists' review (2026-12-27) found limits the
+requirements left as "a set time" and one gap; each is now stated from
+the plan's research (R2, R3, R4, R11) with no new choice: the slow-down
+after failed sign-ins (FR-010), the first link's 24 hours and where its
+token travels (FR-011), the 10 minutes after which a change asks for a
+fresh sign-in (FR-014), the page's proof (FR-015), a missing thing and
+another's answering alike (FR-017), a one-use answer code (FR-027),
+words drawn as text (FR-006), tokens never kept readable (FR-009), the
+768-pixel layout width (FR-002) and empty states (Edge Cases).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A person signs in and chats with their agent (Priority: P1)
@@ -474,6 +484,10 @@ Open WebUI service, table, pin or seam.
 
 ### Edge Cases
 
+- Nothing yet: a person with no chat with an agent finds its main chat
+  made, empty, when they first open it; a person with no agent sees a
+  line saying to ask whoever runs sesh for one; a chat list search with
+  no match says so.
 - A first sign-in link opened twice at once on two devices: one wins;
   the other is told the link was used.
 - A person signed in on two devices: a message sent on one shows on the
@@ -515,7 +529,7 @@ Open WebUI service, table, pin or seam.
   holds no secret, keeps no data and reaches nothing but the gateway,
   on port 31337 of the host's loopback address unless the operator sets
   another.
-- **FR-002**: The chat app MUST lay out for a phone below a set width
+- **FR-002**: The chat app MUST lay out for a phone below 768 pixels
   (chat full screen, chat list as a drawer) and for a computer above it
   (chat list beside the chat), using the browser's own media queries,
   as in the mockups the owner reviewed.
@@ -529,7 +543,8 @@ Open WebUI service, table, pin or seam.
   one stylesheet with the cards.
 - **FR-006**: The chat app MUST load scripts, styles, fonts and images
   from its own address only, and frame only the gateway's card pages; a
-  reply's or a card's words MUST never load anything from elsewhere.
+  reply's or a card's words MUST be drawn as text, never as markup, and
+  MUST never load anything from elsewhere.
 
 **Signing in**
 
@@ -538,14 +553,17 @@ Open WebUI service, table, pin or seam.
   own sign-in, kept where the page's scripts cannot read it.
 - **FR-008**: A person MUST be able to sign in with a passkey, with a
   password, or with either when they have both.
-- **FR-009**: A password MUST never be kept, logged, audited or shown
-  in a form that can be read back.
-- **FR-010**: Repeated failed sign-ins MUST slow further tries for that
-  user name and from that address, and be counted where the operator
-  can see them, with no password in any record.
+- **FR-009**: A password, a sign-in's token and a first link's token
+  MUST never be kept, logged, audited or shown in a form that can be
+  read back.
+- **FR-010**: After five failed sign-ins, further tries for that user
+  name and from that address MUST wait, the wait doubling from 1 second
+  to 60 seconds and ending at a success; each failure MUST be counted
+  where the operator can see it, with no password in any record.
 - **FR-011**: `sesh user add` MUST print a first sign-in link for the
-  new user, good once, for a fixed time; the operator MUST be able to
-  get a new link for any user, which ends every older one.
+  new user, good once, for 24 hours, its token in the part of the
+  address no server or proxy logs; the operator MUST be able to get a
+  new link for any user, which ends every older one.
 - **FR-012**: A first sign-in link MUST lead only to making a passkey or
   setting a password for that one user, and then to their chat.
 - **FR-013**: A sign-in MUST end when the person signs out, when they
@@ -553,12 +571,12 @@ Open WebUI service, table, pin or seam.
   use, and when the operator removes the user.
 - **FR-014**: Adding or removing a passkey, or setting or changing the
   password, MUST ask for a fresh sign-in when the current one is older
-  than a set time, and MUST NOT remove a person's last way in; a changed
+  than 10 minutes, and MUST NOT remove a person's last way in; a changed
   password MUST end every other sign-in of that person.
 - **FR-015**: Every request the chat app makes to the gateway MUST be
   refused before anything else happens unless it carries a current
-  sign-in, comes from the chat app's own address and, for a change,
-  carries proof that the chat app's own page sent it.
+  sign-in, comes from the chat app's own address and carries a mark that
+  a form or a page on another site can't send.
 - **FR-016**: Every sign-in and every signed-in request MUST be refused
   over plain http except on the host's loopback address; the page MUST
   say to use the install's https address. The README MUST show how to
@@ -568,7 +586,9 @@ Open WebUI service, table, pin or seam.
 
 - **FR-017**: A person MUST see and reach only their own agents, chats,
   cards and files; the gateway MUST take the owner from the sign-in,
-  never from anything the page sends.
+  never from anything the page sends, and MUST answer for another
+  person's agent, chat, card or file exactly as for one that doesn't
+  exist.
 - **FR-018**: The page MUST send only the new message, the chat it
   belongs to and its files; the gateway MUST put the turn together from
   the chat it keeps in the person's folder (spec 122), through the one
@@ -605,7 +625,7 @@ Open WebUI service, table, pin or seam.
   address may frame them.
 - **FR-027**: A press on an ask's or a confirmation's card MUST count as
   the answer, with no further step, only when the owner's own signed-in
-  page sends it; a card's address, a copied chat or a notification
+  page sends it, once; a card's address, a copied chat or a notification
   MUST decide nothing (threat model F6).
 - **FR-028**: The agent MUST NOT see how an ask was answered but
   through the ask's own result.
