@@ -1,6 +1,6 @@
 # 0040. Every frame in the chat is a card; a person's schedules and tasks are a card there
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by 0117
 - **Date**: 2026-12-03
 - **Feature**: specs/034-cards-in-place-of-links
 - **Supersedes / Amends**: ADR 0029 (the person's schedules are set on their page or its card, no longer only on the page); ADR 0037 (the note under a reply is a card; the schedules frame is a card)

@@ -1,7 +1,7 @@
 //! The core tier for runs, their record, the scheduler, posting, effects,
 //! notices and follow-up runs (specs/037 contract §6, §7; ADR 0043 d7,
 //! d19, d20), on the test feature with a real Postgres, the runtime and
-//! Open WebUI faked. Each test names the ledger lines it checks
+//! where posts go (`Chats`) faked. Each test names the ledger lines it checks
 //! (`specs/037-features-and-core/ledger/checks.md`).
 
 use super::scheduler::{FOLLOW_UP, Reply, RunRequest, RuntimeFailed, Scheduler};
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 static REG: &[&Feature] = &[&PROBE, &PROBE_WORK];
 
-/// A world with a scheduler, its runtime and Open WebUI faked; no run in
+/// A world with a scheduler, its runtime and its chats faked; no run in
 /// progress (the world's chat runs ended).
 struct S {
     w: World,
@@ -1646,7 +1646,7 @@ async fn a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat() {
 }
 
 #[tokio::test]
-async fn while_open_webui_cant_be_reached_results_wait_in_order() {
+async fn while_a_persons_chats_cant_be_written_results_wait_in_order() {
     // L-RUN-015 (the core's half), L-OPS-050 (the core's half)
     let s = s().await;
     let w = &s.w;
@@ -1654,14 +1654,12 @@ async fn while_open_webui_cant_be_reached_results_wait_in_order() {
     due(w, "ana", "s1", A1, "schedule", "One.", None, true).await;
     s.rt.reply(A1, "first");
     s.sched.pass().await.settled().await;
-    s.chats.down.store(false, Ordering::SeqCst);
-    s.chats.key_refused.store(true, Ordering::SeqCst);
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     s.rt.reply(A1, "second");
     s.sched.pass().await.settled().await;
     assert!(s.chats.posts().is_empty());
     assert!(w.channel.sent().is_empty(), "nobody is notified meanwhile");
-    s.chats.key_refused.store(false, Ordering::SeqCst);
+    s.chats.down.store(false, Ordering::SeqCst);
     assert_eq!(s.sched.post_pending().await, 2);
     let texts: Vec<String> = s
         .chats
@@ -1813,6 +1811,14 @@ async fn a_show_is_never_refused_where_it_is_made_and_rides_on_the_result() {
         "{}",
         posts[0].0.text
     );
+    // Posted, the run keeps what rode on it: the person's chat draws its
+    // cards from it whenever it is opened (specs/123).
+    let posted = &posts[0].0;
+    let kept = w
+        .kernel
+        .deliveries(&posted.owner, posted.run.unwrap())
+        .await;
+    assert_eq!(kept.len(), 3, "{kept:?}");
     // b1's run posts nothing: its card is dropped.
     assert_eq!(
         count(
@@ -3061,9 +3067,9 @@ async fn the_ledger_is_told_once_when_a_background_runs_call_settles_after_it_en
 }
 
 #[tokio::test]
-async fn a_post_is_marked_by_its_digest_and_no_text_and_kept_a_year() {
-    // specs/122 T031, FR-024: a run's post records its text's digest, the
-    // run and its source's words, never the text; a year on it goes.
+async fn a_post_is_kept_under_its_sources_words_with_its_run() {
+    // specs/123 FR-020: a run's post says what its source is called and
+    // which run it is, so the chat keeps it as sesh's.
     let s = s().await;
     let w = &s.w;
     s.chats.own("ana", "c-ana");
@@ -3082,27 +3088,85 @@ async fn a_post_is_marked_by_its_digest_and_no_text_and_kept_a_year() {
     s.sched.pass().await.settled().await;
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
-    let rows =
-        w.db.admin_rows("SELECT owner, digest, run, called, at FROM posted")
-            .await;
-    assert_eq!(rows.len(), 1);
-    let r = &rows[0];
-    assert_eq!(r.get::<_, String>("owner"), "ana");
-    assert_eq!(r.get::<_, String>("digest"), post::digest(&posts[0].0.text));
-    assert!(r.get::<_, i64>("run") >= 1000);
-    assert_eq!(r.get::<_, String>("called"), "Your probe");
-    let cols =
-        w.db.admin_rows(
-            "SELECT column_name::text FROM information_schema.columns \
-             WHERE table_name = 'posted' ORDER BY column_name",
-        )
-        .await
-        .iter()
-        .map(|r| r.get::<_, String>(0))
-        .collect::<Vec<_>>();
-    assert_eq!(cols, ["at", "called", "digest", "owner", "run"]);
-    // A year and a day on, it is gone with the old runs.
-    w.clock.set(START + 366 * 86_400);
-    w.kernel.prune_runs().await.unwrap();
-    assert_eq!(count(w, "SELECT count(*) FROM posted").await, 0);
+    assert_eq!(posts[0].0.called, "Your probe");
+    assert!(posts[0].0.run.is_some_and(|r| r.0 >= 1000));
+}
+
+#[tokio::test]
+async fn a_result_goes_into_the_main_chat_made_if_missing_with_its_run_and_marks() {
+    // T043: `InFolder` posts into the person's chats in their folder.
+    use crate::chats::parts::Who as Said;
+    use crate::declare::Mark;
+    use crate::effects::Delivery;
+    use crate::testing::probe::CHATS;
+    static WITH_CHATS: &[&Feature] = &[&PROBE, &PROBE_WORK, &CHATS];
+    let w = world(WITH_CHATS, |_| {}).await;
+    let k = w.kernel.clone();
+    let ana = Owner("ana".into());
+    let a1 = AgentId(A1.into());
+    assert!(k.chats(&ana).await.unwrap().iter().all(|c| !c.main));
+    let to = post::InFolder(k.clone());
+    let p = post::Post {
+        owner: ana.clone(),
+        agent: a1.clone(),
+        chat: None,
+        text: "The forecast is in.".into(),
+        effects: vec![Delivery {
+            kind: DeliveryKind::Show,
+            feature: "probe".into(),
+            key: "k1".into(),
+        }],
+        embeds: vec![],
+        files: vec![json!({"id": "f1", "name": "forecast.pdf"})],
+        title: "Agent".into(),
+        called: "Your schedule".into(),
+        run: Some(RunId(77)),
+    };
+    let posted = post::Chats::post(&to, &p).await.unwrap();
+    let main = k.main_chat(&ana, &a1).await.unwrap();
+    assert_eq!(posted.chat, main.id, "the main chat, made");
+    let (_, msgs) = k.open_chat(&ana, &main.id).await.unwrap().unwrap();
+    let last = msgs.last().unwrap();
+    assert_eq!(last.text, "The forecast is in.");
+    assert!(
+        matches!(&last.who, Said::Post(c) if c == "Your schedule"),
+        "{last:?}"
+    );
+    assert_eq!(
+        last.marks,
+        vec![
+            Mark::Card(Some("probe".into())),
+            Mark::File(Some("forecast.pdf".into()))
+        ]
+    );
+    assert!(
+        k.chat_runs(&ana, &main.id)
+            .await
+            .iter()
+            .any(|(_, r)| *r == RunId(77)),
+        "marked with its run"
+    );
+    // A second result finds the same main chat.
+    let again = post::Chats::post(&to, &p).await.unwrap();
+    assert_eq!(again.chat, main.id);
+    assert_eq!(
+        k.chats(&ana)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|c| c.main)
+            .count(),
+        1
+    );
+    // A chat that is gone isn't posted in: the post says so.
+    let gone = post::Post {
+        chat: Some("aaaaaaaaaaaa".into()),
+        ..p.clone()
+    };
+    assert_eq!(
+        post::Chats::post(&to, &gone).await,
+        Err(post::PostFailed::Gone)
+    );
+    // Ben's chats are untouched.
+    assert!(k.chats(&Owner("ben".into())).await.unwrap().is_empty());
 }

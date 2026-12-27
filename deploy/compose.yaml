@@ -2,11 +2,12 @@
 #
 # Run through `sesh up`, which passes:
 #   --env-file $SESH_DATA_DIR/secrets.env   values used for interpolation only
-#   SESH_DATA_DIR, SESH_WEBUI_PORT, SESH_ROUTER_PORT, SESH_INFERENCE_API_KEY,
-#   SESH_WEBUI_CSP (Open WebUI's content-security policy, specs/018)
+#   SESH_DATA_DIR, SESH_APP_PORT, SESH_ROUTER_PORT, SESH_INFERENCE_API_KEY,
+#   SESH_CARD_ORIGINS (the origins cards are served from, specs/123)
 # Each container receives only the variables listed for it.
-# Every published port is on loopback. Only the gateway has a way out of
-# its own: a forwarder holds each other service's port (specs/054, ADR
+# Every published port is on loopback. Only the gateway and the chat app's
+# server have a way out of their own: a forwarder holds each other
+# service's port (specs/054, ADR
 # 0052), and a service that fetches from the internet does so only
 # through its own proxy, which opens only what it needs (specs/073, ADR
 # 0071). A household's router reaches its inference server only through
@@ -105,7 +106,7 @@ services:
       # after `sesh up` replaces them.
       - ${SESH_DATA_DIR:?}/postgres-conf:/etc/sesh-pg:ro
     # Only the database networks, one per storing service (specs/008).
-    networks: [litellm-db, openwebui-db, gateway-db, infisical-db, feeds-db]
+    networks: [litellm-db, gateway-db, infisical-db, feeds-db]
     read_only: true
     tmpfs: [/var/run/postgresql, /tmp]
     cap_drop: [ALL]
@@ -125,14 +126,6 @@ services:
       start_period: 60s
       start_interval: 1s
     restart: unless-stopped
-
-  redis-openwebui:
-    <<: *redis
-    environment:
-      REDIS_PASSWORD: ${REDIS_OPENWEBUI_PASSWORD:?run sesh init}
-    volumes:
-      - redis-openwebui-data:/data
-    networks: [openwebui-redis]
 
   redis-infisical:
     <<: *redis
@@ -161,11 +154,11 @@ services:
       MAX_IMAGE_URL_DOWNLOAD_SIZE_MB: "0"
     volumes:
       - ${SESH_DATA_DIR:?}/litellm.yaml:/app/config.yaml:ro
-    # Its database; `models` for Open WebUI; `gateway-model` for the
-    # gateway's model channel (specs/026); `router-front` for its port.
+    # Its database; `gateway-model` for the gateway's model channel
+    # (specs/026); `router-front` for its port.
     # No way out (specs/073): a household's inference server is reached
     # through `router-out` (compose/ways-out.yaml).
-    networks: [litellm-db, models, gateway-model, router-front]
+    networks: [litellm-db, gateway-model, router-front]
     read_only: true
     tmpfs: [/tmp, /root/.cache]
     cap_drop: [ALL]
@@ -195,141 +188,40 @@ services:
       - "127.0.0.1:${SESH_ROUTER_PORT:-4000}:8080"
     networks: [router-front, router-edge]
 
-  open-webui:
-    image: ghcr.io/open-webui/open-webui:v0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076
-    environment:
-      # Environment always wins over values stored in Open WebUI's database.
-      ENABLE_PERSISTENT_CONFIG: "False"
-      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?run sesh init}
-      WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL:?run sesh init}
-      WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD:?run sesh init}
-      # The admin account's name, which Open WebUI otherwise calls "Admin";
-      # used once, when it makes the account (specs/052).
-      WEBUI_ADMIN_NAME: ${WEBUI_ADMIN_NAME:?run sesh init}
-      ENABLE_SIGNUP: "False"
-      ENABLE_MEMORIES: "False"
-      # specs/018 (ADR 0025): Open WebUI's own ways out, pinned off. One
-      # table, webui::PINS, which `sesh doctor` checks against the running
-      # Open WebUI. ENABLE_PLUGINS also turns off Tools, Functions, tool
-      # servers and machines.
-      ENABLE_PLUGINS: "False"
-      ENABLE_TOOLS: "False"
-      ENABLE_FUNCTIONS: "False"
-      ENABLE_TOOL_SERVERS: "False"
-      TOOL_SERVER_CONNECTIONS: "[]"
-      MACHINE_CONNECTIONS: "[]"
-      ENABLE_CODE_EXECUTION: "False"
-      ENABLE_CODE_INTERPRETER: "False"
-      ENABLE_CHANNELS: "False"
-      ENABLE_AUTOMATIONS: "False"
-      ENABLE_AUTOMATION_WEBHOOKS: "False"
-      ENABLE_CALENDAR_SUBSCRIPTIONS: "False"
-      ENABLE_CALENDAR_PUBLISHING: "False"
-      ENABLE_CALENDAR_CALDAV: "False"
-      ENABLE_APPS: "False"
-      ENABLE_USER_WEBHOOKS: "False"
-      ENABLE_COMMUNITY_SHARING: "False"
-      # The admin (today a person's own account) can't read others' chats
-      # or export them all (specs/066).
-      ENABLE_ADMIN_EXPORT: "False"
-      ENABLE_ADMIN_CHAT_ACCESS: "False"
-      USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS: "False"
-      USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING: "False"
-      USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING: "False"
-      # Open WebUI v0.14.1's Tether switches, runtimes and saved artifacts
-      # are routes around the gateway; canvases stay, unshared.
-      ENABLE_TETHER: "False"
-      USER_PERMISSIONS_FEATURES_TETHER: "False"
-      ENABLE_RUNTIMES: "False"
-      ENABLE_ARTIFACTS: "False"
-      USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING: "False"
-      USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING: "False"
-      USER_PERMISSIONS_CANVAS_ALLOW_SHARING: "False"
-      USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING: "False"
-      # specs/022 (ADR 0029): API keys on, limited to the chat routes and,
-      # since specs/028 (ADR 0036), the file routes. The gateway posts a
-      # schedule's results into its owner's chats, and reaches that
-      # person's files, with a key `sesh up` issues for that person;
-      # `webui::CHAT_KEY_SETTINGS`.
-      ENABLE_API_KEYS: "True"
-      USER_PERMISSIONS_FEATURES_API_KEYS: "True"
-      ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS: "True"
-      API_KEYS_ALLOWED_ENDPOINTS: /api/v1/chats,/api/v1/files
-      # A reply loads images and media only from Open WebUI, and frames
-      # only from the gateway's pages; a script reaches only Open WebUI
-      # (specs/018 R5, specs/031); `sesh up` computes it.
-      CONTENT_SECURITY_POLICY: ${SESH_WEBUI_CSP:?run sesh up}
-      # Inside every page Open WebUI previews from a reply or a file: it
-      # loads, sends and opens nothing (`webui::IFRAME_POLICY`).
-      IFRAME_CSP: "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; img-src data: blob:; media-src data: blob:; font-src data:"
-      # Model sources: the alias router (it lists only aliases) and, added
-      # by the generated overlay, each agent runtime (specs/009).
-      ENABLE_OLLAMA_API: "False"
-      OPENAI_API_BASE_URLS: http://litellm:4000/v1
-      OPENAI_API_KEYS: ${WEBUI_ROUTER_KEY:-pending}
-      # specs/016: each agent is shown only to its owner (`sesh up` sets
-      # the grants; the admin, who makes the entries, sees them all). The
-      # chat relay's owner check is the boundary.
-      BYPASS_MODEL_ACCESS_CONTROL: "False"
-      BYPASS_ADMIN_ACCESS_CONTROL: "False"
-      TASK_MODEL_EXTERNAL: agent-main
-      DATABASE_URL: postgresql://openwebui:${OPENWEBUI_DB_PASSWORD:?run sesh init}@postgres:5432/openwebui
-      REDIS_URL: redis://:${REDIS_OPENWEBUI_PASSWORD:?run sesh init}@redis-openwebui:6379/0
-      WEBSOCKET_MANAGER: redis
-      # Local-first: no telemetry, no model downloads.
-      OFFLINE_MODE: "True"
-      RAG_EMBEDDING_MODEL_AUTO_UPDATE: "False"
-      DO_NOT_TRACK: "True"
-      SCARF_NO_ANALYTICS: "True"
-      ANONYMIZED_TELEMETRY: "False"
-    volumes:
-      - open-webui-data:/app/backend/data
-      # The operator's stylesheet (specs/035, ADR 0041): Open WebUI copies
-      # it to /static/custom.css at start-up; the gateway serves the same
-      # file to the cards. `sesh init` writes the default once.
-      - ${SESH_DATA_DIR:?}/custom.css:/app/build/static/custom.css:ro
-    # No way out (specs/054): only internal networks; `webui-port`
-    # holds its port.
-    networks: [openwebui-db, models, chat, openwebui-redis, webui-front]
-    # Not read-only: it copies its branding files into its own app folder
-    # on every start (issue #30). No capabilities, no privilege escalation.
+  # The chat app's server (specs/123, ADR 0117): the gateway's binary,
+  # serving the page's files built into it and forwarding `/api/` to the
+  # gateway's chat listener, so page, sign-in and API are one origin. No
+  # setting, secret, volume or capability; its port on the host's
+  # loopback; it reaches only the gateway's chat listener.
+  chat-app:
+    image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
+    command: ["app", "8080", "gateway-chat:7003", "${SESH_CARD_ORIGINS:-http://127.0.0.1:7002}"]
+    ports:
+      - "127.0.0.1:${SESH_APP_PORT:-31337}:8080"
+    networks: [app, app-edge]
+    read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 2g
-    pids_limit: 1024
+    mem_limit: 64m
+    pids_limit: 64
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null"]
-      interval: 10s
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
       timeout: 5s
-      retries: 60
-      start_period: 120s
+      retries: 20
+      start_period: 30s
       start_interval: 1s
     depends_on:
-      postgres:
+      gateway:
         condition: service_healthy
-      redis-openwebui:
-        condition: service_healthy
-      litellm:
-        condition: service_healthy
-      # Started with it, so `compose up open-webui` brings its port.
-      webui-port:
-        condition: service_started
     restart: unless-stopped
-
-  # Open WebUI's port on the host's loopback (specs/054, ADR 0052).
-  webui-port:
-    <<: *forwarder
-    command: ["forward", "8080", "open-webui:8080"]
-    ports:
-      - "127.0.0.1:${SESH_WEBUI_PORT:-3000}:8080"
-    networks: [webui-front, webui-edge]
 
   gateway:
     image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
     environment:
       SESH_GATEWAY_CONFIG: /etc/sesh/gateway.toml
       SESH_AGENTS_FILE: /etc/sesh/agents.toml
-      SESH_THEME_FILE: /etc/sesh-theme/custom.css
+      SESH_THEME_FILE: /etc/sesh-theme/theme.css
       SESH_BAD_SITES_FILE: /etc/sesh-sites/bad-sites.txt
       SESH_AUDIT_DATABASE_URL: postgresql://sesh_gateway:${GATEWAY_DB_PASSWORD:?run sesh init}@postgres:5432/gateway
       # The core's sweeps across every owner, on their own login (specs/086).
@@ -356,12 +248,11 @@ services:
       # Its own router key, for its model channel (specs/026, ADR 0033):
       # limited to the sesh- aliases. Set by `sesh up`.
       SESH_CHANNEL_KEY: ${GATEWAY_ROUTER_KEY:-}
-      # Checks Open WebUI's signed user header (specs/010 R2).
-      SESH_WEBUI_JWT_SECRET: ${WEBUI_JWT_SECRET:-}
     volumes:
       - ${SESH_DATA_DIR:?}/gateway:/etc/sesh:ro
-      # The operator's stylesheet, served to cards at /theme.css (specs/035).
-      - ${SESH_DATA_DIR:?}/custom.css:/etc/sesh-theme/custom.css:ro
+      # The operator's stylesheet, served at /theme.css to cards and,
+      # through the chat app's server, to the page (specs/035, specs/123).
+      - ${SESH_DATA_DIR:?}/theme.css:/etc/sesh-theme/theme.css:ro
       # The operator's list of bad sites, read as the gateway starts
       # (specs/090).
       - ${SESH_DATA_DIR:?}/bad-sites.txt:/etc/sesh-sites/bad-sites.txt:ro
@@ -378,10 +269,21 @@ services:
       # The operator's admin API: this host's loopback only, never served
       # to the tailnet (specs/017, ADR 0024).
       - "127.0.0.1:${SESH_ADMIN_PORT:-7005}:7005"
-    # Its database, Infisical (`secrets`), ntfy (`notify`), the resource
-    # networks, and its edge for its ports, weather and maps.
+    # Its database, Infisical (`secrets`), ntfy (`notify`), the chat app's
+    # server (`app`, where its chat listener binds as `gateway-chat`), the
+    # resource networks, and its edge for its ports, weather and maps.
     # Executor networks come from the generated overlay (specs/008).
-    networks: [gateway-db, secrets, notify, chat, search, convert, feeds, gateway-model, gateway-edge]
+    networks:
+      gateway-db: {}
+      secrets: {}
+      notify: {}
+      app:
+        aliases: [gateway-chat]
+      search: {}
+      convert: {}
+      feeds: {}
+      gateway-model: {}
+      gateway-edge: {}
     mem_limit: 512m
     pids_limit: 512
     read_only: true
@@ -628,9 +530,7 @@ services:
 volumes:
   postgres-data:
   gateway-data:
-  redis-openwebui-data:
   redis-infisical-data:
-  open-webui-data:
   ntfy-data:
 
 # No `default`: each network is shared only by the services its purpose
@@ -640,9 +540,6 @@ networks:
   litellm-db:
     internal: true
     driver_opts: *isolated
-  openwebui-db:
-    internal: true
-    driver_opts: *isolated
   gateway-db:
     internal: true
     driver_opts: *isolated
@@ -650,9 +547,6 @@ networks:
     internal: true
     driver_opts: *isolated
   # One link each.
-  models:
-    internal: true
-    driver_opts: *isolated
   gateway-model:
     internal: true
     driver_opts: *isolated
@@ -663,9 +557,6 @@ networks:
     internal: true
     driver_opts: *isolated
   # A forwarder and the one service whose port it holds (specs/054).
-  webui-front:
-    internal: true
-    driver_opts: *isolated
   infisical-front:
     internal: true
     driver_opts: *isolated
@@ -675,14 +566,14 @@ networks:
   ntfy-front:
     internal: true
     driver_opts: *isolated
-  # Open WebUI to the gateway's chat listener, which forwards to the agent
-  # runtimes and adds the live browser window (specs/010, ADR 0014).
-  chat:
+  # The chat app's server to the gateway's chat listener (specs/123).
+  app:
     internal: true
     driver_opts: *isolated
   # One member each: its published loopback port and its outbound access.
-  # All but the gateway's are forwarders' (specs/054, specs/073).
-  webui-edge: {}
+  # All but the gateway's and the chat app's are forwarders' (specs/054,
+  # specs/073, specs/123).
+  app-edge: {}
   router-edge: {}
   gateway-edge: {}
   infisical-edge: {}
@@ -715,9 +606,6 @@ networks:
     internal: true
     driver_opts: *isolated
   # Each service's own Redis (specs/007 research.md R3).
-  openwebui-redis:
-    internal: true
-    driver_opts: *isolated
   infisical-redis:
     internal: true
     driver_opts: *isolated

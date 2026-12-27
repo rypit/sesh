@@ -127,7 +127,7 @@ fn trailing_punctuation_and_the_gateway_own_pages_pass() {
         checked("[card](https://cards.example:7002/p/core/link/ab#cd)", &[]),
         "[card](https://cards.example:7002/p/core/link/ab#cd)"
     );
-    // Relative addresses stay Open WebUI's own.
+    // Relative addresses stay the chat app's own.
     assert_eq!(checked("[home](/c/abc)", &[]), "[home](/c/abc)");
 }
 

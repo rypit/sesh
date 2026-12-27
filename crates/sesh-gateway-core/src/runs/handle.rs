@@ -39,8 +39,8 @@ pub struct Tell {
     /// Whose chat: one of the owner's agents.
     pub agent: AgentId,
     /// The stored chat to post in, if any; else the main chat with the
-    /// agent. The core posts there only if Open WebUI says it is the
-    /// owner's.
+    /// agent. The core posts there only if it is still one of the owner's
+    /// chats in their folder.
     pub chat: Option<String>,
     /// The feature's fixed words: the note's whole text.
     pub words: Words,
@@ -181,9 +181,6 @@ impl Cx<'_> {
     /// Whether the owner's results can reach them: they are linked to
     /// their chat account.
     pub fn owner_linked(&self) -> bool {
-        self.kernel()
-            .directory
-            .user(self.owner.as_str())
-            .is_some_and(|u| u.webui_id.is_some())
+        self.kernel().directory.user(self.owner.as_str()).is_some()
     }
 }

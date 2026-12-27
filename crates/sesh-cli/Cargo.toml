@@ -39,7 +39,6 @@ sesh-gateway-core.workspace = true
 sesh-gateway.workspace = true
 tiny_http.workspace = true
 tungstenite.workspace = true
-hmac.workspace = true
 
 [lints]
 workspace = true

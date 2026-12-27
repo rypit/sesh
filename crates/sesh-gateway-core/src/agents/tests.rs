@@ -925,13 +925,11 @@ async fn a_refusal_whose_audit_row_is_lost_still_refuses_and_the_loss_is_counted
     let r = http.get(&base).bearer_auth("bad").send().await.unwrap();
     assert_eq!(r.status().as_u16(), 401);
     assert_eq!(w.kernel.audit.lost(), 1);
-    // An answer in the chat with a lapsed code: still refused.
-    let words = format!("yes [sesh answer {}]", "0".repeat(32));
+    // An answer with a lapsed code: still refused.
     let e = w
         .kernel
-        .answer_in_chat(&Owner("ana".into()), &words)
+        .answer_pressed(&Owner("ana".into()), &"0".repeat(32))
         .await
-        .expect("it carries a code")
         .unwrap_err();
     assert_eq!(e.status, 410);
     assert_eq!(w.kernel.audit.lost(), 2);

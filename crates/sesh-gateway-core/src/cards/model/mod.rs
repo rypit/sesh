@@ -18,11 +18,12 @@ use axum::response::{Html, IntoResponse, Response};
 use icon::Icon;
 use words::{Clock, Host, Line, Outside, Time, Words};
 
-/// The shared style of a card (specs/035 research.md R6, R8): Open
-/// WebUI's theme variables with its own fallbacks and two-colour mixes,
-/// light and dark by `prefers-color-scheme` (which follows the frame's
-/// `color-scheme`, set by `custom.css`), its control sizes, and the
-/// blocks' classes. An operator's overrides of the variables reach it
+/// The shared style of a card (specs/035 research.md R6, R8): the chat
+/// app's theme variables (`--app-*`, [`THEME_VARS`]) with its own
+/// fallbacks and two-colour mixes, light and dark by
+/// `prefers-color-scheme` (which follows the frame's `color-scheme`, set
+/// on the frame by the chat app's page that frames the card), its control
+/// sizes, and the blocks' classes. An operator's overrides of the variables reach it
 /// unlayered; its mixes are in a layer so they lose to them.
 pub const STYLE: &str = include_str!("style.css");
 
@@ -72,10 +73,8 @@ pub enum Own {
     Ask,
 }
 
-/// The theme variables a card's style reads from Open WebUI's, by name.
-/// Must equal `webui::THEME_VARS` in `crates/sesh-cli/src/webui.rs`
-/// (specs/035 T026), which `sesh doctor`'s `webui-features` checks
-/// against the running Open WebUI; Open WebUI v0.13.5's `tailwind.css`.
+/// The theme variables a card's style reads, by name: the operator's
+/// theme (`deploy/app/theme.css`, served at `/theme.css`) sets them.
 #[cfg(test)]
 pub const THEME_VARS: &[&str] = &[
     "--app-base-0",
@@ -124,7 +123,7 @@ pub struct Card {
     pub blocks: Vec<Block>,
     /// Reload the card every so many seconds while it is open.
     pub poll: Option<u16>,
-    /// Buttons a finger can hit: 36 pixels, not Open WebUI's 28 (the
+    /// Buttons a finger can hit: 36 pixels, where a row's are 34 (the
     /// memory card, specs/031 SC-005).
     pub touch: bool,
 }
@@ -1130,20 +1129,6 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
     }
 
     #[test]
-    fn the_theme_variables_are_the_ones_the_doctor_checks() {
-        // `webui::THEME_VARS` (sesh-cli) is what `sesh doctor` checks
-        // Open WebUI still uses; the cards declare these. One list, twice.
-        let cli = include_str!("../../../../sesh-cli/src/webui.rs");
-        let start = cli.find("pub const THEME_VARS").expect("webui::THEME_VARS");
-        let list = &cli[start..start + cli[start..].find("];").unwrap()];
-        let theirs: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
-        assert_eq!(
-            theirs, THEME_VARS,
-            "card::THEME_VARS and webui::THEME_VARS differ"
-        );
-    }
-
-    #[test]
     fn the_card_script_reads_the_contracts_attributes_and_nothing_from_the_chat() {
         // L-CRD-015
         for a in [
@@ -1160,7 +1145,7 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
             "dataset.at",
             "dataset.style",
             "details[data-k]",
-            "iframe:height",
+            "sesh:height",
             "/state",
             "here === base ? location.search : \"\"",
             ".replace(/^\\/frame\\//, \"/schedules-card/\")",
@@ -1175,9 +1160,9 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
             "data-out",
             "u.protocol !== \"https:\" && u.protocol !== \"http:\"",
             "window.open(u.href, \"_blank\", \"noopener,noreferrer\")",
-            // An ask's answer goes to the chat, which sends it signed in
-            // (threat model F6).
-            "parent.postMessage({type: \"input:prompt:submit\", text: t.chat}, \"*\")",
+            // An ask's answer goes to the page that frames the card, which
+            // sends it back signed in (threat model F6).
+            "parent.postMessage({type: \"sesh:answer\", code: t.answer}, \"*\")",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }
@@ -1222,7 +1207,7 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
     }
 
     #[test]
-    fn the_style_reads_open_webuis_theme_and_stays_small() {
+    fn the_style_reads_the_chat_apps_theme_and_stays_small() {
         // L-CRD-050 (the gateway's half)
         for v in THEME_VARS {
             assert!(STYLE.contains(v), "{v} is not declared");

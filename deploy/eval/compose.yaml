@@ -6,6 +6,7 @@
 #
 #   SESH_EVAL_DIR   the run's directory ($SESH_DATA_DIR/evals/.run)
 #   SESH_EVAL_PORT  the eval gateway's loopback port (default 7100)
+#   SESH_EVAL_APP_PORT  the eval's chat app's loopback port (default 7137)
 #   SESH_EVAL_DB_PASSWORD, SESH_EVAL_GATEWAY_DB_PASSWORD,
 #   SESH_EVAL_SWEEPER_DB_PASSWORD  the eval database's superuser's, the
 #                   gateway role's and its sweeper's, new each run
@@ -70,9 +71,6 @@ services:
       SESH_NTFY_USER: sesh-gateway
       SESH_NTFY_PASSWORD: ${SESH_EVAL_NTFY_GATEWAY_PASSWORD:-}
       SESH_GATEWAY_ADMIN_TOKEN: ${SESH_EVAL_ADMIN_TOKEN:-}
-      # specs/028: the fake Open WebUI checks no key; the gateway only
-      # needs one to be set for the eval user. A dummy, not a secret.
-      SESH_CHAT_KEY_SAM: eval
       # The converter: the fakes' own (specs/106).
       SESH_CONVERTER_URL: http://fakes:8000/fake/converter
       # The news feature's credential for the fake Miniflux: a dummy.
@@ -91,6 +89,9 @@ services:
       eval-edge: {}
       eval-fakes: {}
       eval-db: {}
+      # The chat app's network, where the chat listener binds (specs/123).
+      eval-app:
+        aliases: [gateway-chat]
       browser-00000000-0000-4000-8000-00000000e7a1:
         aliases: [gateway-browser-00000000-0000-4000-8000-00000000e7a1]
     read_only: true
@@ -110,6 +111,29 @@ services:
       fakes:
         condition: service_healthy
       ntfy-eval:
+        condition: service_healthy
+
+  # The eval's chat app (specs/123, ADR 0117): the household's server,
+  # forwarding /api to the eval gateway's chat listener, published on
+  # loopback only. `sesh eval` sends the person's files through it.
+  chat-app-eval:
+    image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
+    command: ["app", "8080", "gateway-chat:7003", "http://127.0.0.1:${SESH_EVAL_APPROVALS_PORT:-7102}"]
+    ports:
+      - "127.0.0.1:${SESH_EVAL_APP_PORT:-7137}:8080"
+    networks: [eval-app, eval-app-edge]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      gateway-eval:
         condition: service_healthy
 
   # The eval's approval channel; `sesh eval` reads it and answers for the person.
@@ -165,6 +189,14 @@ networks:
     driver_opts:
       # No address on the host's side (specs/054, ADR 0052).
       com.docker.network.bridge.gateway_mode_ipv4: isolated
+  # Only the chat app and the gateway's chat listener.
+  eval-app:
+    internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  # Only the chat app: so its port can be published on loopback.
+  eval-app-edge: {}
   # Only the gateway and its database.
   eval-db:
     internal: true

@@ -1,6 +1,6 @@
 # 0036. A person's files stay in Open WebUI; the gateway reads them as their owner and tells agents what is in them
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by 0117
 - **Date**: 2026-12-02
 - **Feature**: specs/028-files (slice 1: files in)
 - **Supersedes / Amends**: ADR 0029 (the per-person Open WebUI key also reaches that person's file routes); ADR 0025 (the relay removes images from a request and adds a block about the conversation's files); ADR 0034 (files are the index's second kind)

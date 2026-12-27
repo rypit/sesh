@@ -1,6 +1,7 @@
 //! The stack tier's harness: one `Stack` a test, the calls every group
 //! makes (the CLI, Compose, Postgres, a container's network namespace,
-//! Open WebUI, the router, the gateway's ports), and `step`, which names
+//! the chat app's API, the router, the gateway's ports), and `step`,
+//! which names
 //! the ledger line a stretch of the test checks.
 
 use super::*;
@@ -68,7 +69,9 @@ impl serde::Serialize for AgentName {
     }
 }
 
-pub(crate) const WEBUI: &str = "http://127.0.0.1:3000";
+/// The chat app on the host's loopback address, as a person's browser
+/// opens it there (`[ports] app`, specs/123).
+pub(crate) const APP: &str = "http://127.0.0.1:31337";
 pub(crate) const ROUTER: &str = "http://127.0.0.1:4000";
 pub(crate) const GATEWAY: &str = "http://127.0.0.1:7000/mcp";
 pub(crate) const APPROVALS: &str = "http://127.0.0.1:7002";
@@ -273,18 +276,16 @@ impl Stack {
         for f in extra_files {
             cmd.arg("-f").arg(f);
         }
+        // What `sesh` passes Compose for a default `sesh.toml`; only
+        // interpolated here, never recreated.
         cmd.env("SESH_DATA_DIR", &self.dir)
-            .env("SESH_WEBUI_PORT", "3000")
+            .env("SESH_APP_PORT", "31337")
             .env("SESH_ROUTER_PORT", "4000")
-            // What `sesh up` passes for the default approvals address;
-            // only interpolated here, never recreated.
+            .env("SESH_ADMIN_PORT", "7005")
+            .env("SESH_CARD_ORIGINS", APPROVALS)
             // `sesh` runs the gateway image by its id (specs/073 US6);
             // so does this, or Compose would recreate what uses it.
-            .env("SESH_GATEWAY_IMAGE", gateway_image_id())
-            .env(
-                "SESH_WEBUI_CSP",
-                "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'",
-            );
+            .env("SESH_GATEWAY_IMAGE", gateway_image_id());
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -694,8 +695,8 @@ impl Stack {
 
     /// Every service with a health check is healthy, and none has
     /// stopped: what `sesh doctor`'s services-healthy reads, without the
-    /// doctor's sign-in to Open WebUI (which allows an account 15 in three
-    /// minutes, and rotations come quicker than that). A service that runs
+    /// rest of the doctor's checks, which a rotation's step doesn't need.
+    /// A service that runs
     /// only while sesh uses it (`layout::ON_DEMAND`, specs/067) is stopped
     /// in between, which is how it should be.
     pub(crate) fn assert_services_healthy(&self, when: &str) {
@@ -949,84 +950,376 @@ pub(crate) fn chat_body(model: &str) -> Value {
         "messages": [{"role": "user", "content": "hi"}]})
 }
 
-pub(crate) fn signin(email: &str, password: &str) -> String {
-    // Open WebUI limits sign-ins per account, and `sesh up` signs in too:
-    // wait out the limit rather than fail.
-    let mut tries = 0;
-    let (s, body) = loop {
-        let r = call(
-            "POST",
-            &format!("{WEBUI}/api/v1/auths/signin"),
-            None,
-            Some(json!({"email": email, "password": password})),
-        );
-        tries += 1;
-        if r.0 != 429 || tries > 4 {
-            break r;
-        }
-        std::thread::sleep(Duration::from_secs(60));
-    };
-    assert_eq!(s, 200, "sign-in failed: {body}");
-    body["token"].as_str().expect("token").to_string()
-}
-
-/// A person's Open WebUI password in a stack test.
+/// A person's password in a stack test.
 pub(crate) fn password_of(user: &str) -> String {
     format!("pw-{user}-sesh-stack")
 }
 
-impl Stack {
-    /// The Open WebUI admin's session.
-    pub(crate) fn webui_admin(&self) -> String {
-        signin(
-            &self.secret("WEBUI_ADMIN_EMAIL"),
-            &self.secret("WEBUI_ADMIN_PASSWORD"),
-        )
+/// The sign-in's token in a `Set-Cookie` header: the `__Host-sesh` cookie's
+/// value, or "" when there is none.
+pub(crate) fn sign_in_cookie(set: &str) -> String {
+    set.split(';')
+        .next()
+        .and_then(|c| c.trim().strip_prefix("__Host-sesh="))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A person signed in to the chat app: their name and their sign-in's
+/// token, which the page's cookie carries.
+#[derive(Clone, Debug)]
+pub(crate) struct Person {
+    pub(crate) name: String,
+    pub(crate) cookie: String,
+}
+
+/// The headers the chat app's own page sends with every request (contract
+/// §1): its origin, the page's header and, signed in, the cookie.
+fn from_the_page<B>(r: ureq::RequestBuilder<B>, cookie: Option<&str>) -> ureq::RequestBuilder<B> {
+    let r = r.header("Origin", APP).header("X-Sesh-Page", "1");
+    match cookie {
+        Some(c) => r.header("Cookie", &format!("__Host-sesh={c}")),
+        None => r,
+    }
+}
+
+/// A response's status, `Set-Cookie` and body (JSON, or the text).
+fn answered(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> (u16, String, Value) {
+    match resp {
+        Ok(mut r) => {
+            let set = r
+                .headers()
+                .get("set-cookie")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            let status = r.status().as_u16();
+            let text = r.body_mut().read_to_string().unwrap_or_default();
+            (
+                status,
+                set,
+                serde_json::from_str(&text).unwrap_or(Value::String(text)),
+            )
+        }
+        Err(e) => (0, String::new(), Value::String(e.to_string())),
+    }
+}
+
+/// A request to the chat app's API (`/api/…`) as its page makes it, with
+/// the sign-in's `cookie` if any: the status, any `Set-Cookie` and the body.
+pub(crate) fn api_full(
+    cookie: Option<&str>,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (u16, String, Value) {
+    let a = agent();
+    let url = format!("{APP}{path}");
+    let body = body.unwrap_or(json!({}));
+    answered(match method {
+        "GET" => from_the_page(a.get(&url), cookie).call(),
+        "DELETE" => from_the_page(a.delete(&url), cookie).call(),
+        "PATCH" => from_the_page(a.patch(&url), cookie).send_json(&body),
+        _ => from_the_page(a.post(&url), cookie).send_json(&body),
+    })
+}
+
+/// [`api_full`]'s status and body.
+pub(crate) fn api(
+    cookie: Option<&str>,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let (st, _, v) = api_full(cookie, method, path, body);
+    (st, v)
+}
+
+/// The events of a reply's stream (contract §5), in order: each one's
+/// name and its data.
+pub(crate) fn events_of(stream: &str) -> Vec<(String, Value)> {
+    stream
+        .split("\n\n")
+        .filter_map(|block| {
+            let mut name = None;
+            let mut data = String::new();
+            for l in block.lines() {
+                if let Some(e) = l.strip_prefix("event:") {
+                    name = Some(e.trim().to_string());
+                } else if let Some(d) = l.strip_prefix("data:") {
+                    data.push_str(d.trim_start());
+                }
+            }
+            Some((name?, serde_json::from_str(&data).unwrap_or(Value::Null)))
+        })
+        .collect()
+}
+
+/// A reply in the chat app, as the page reads its events.
+#[derive(Debug, Default)]
+pub(crate) struct Reply {
+    pub(crate) status: u16,
+    /// Its text, joined from the `text` events.
+    pub(crate) text: String,
+    /// Its thinking, joined from the `thinking` events.
+    pub(crate) thinking: String,
+    /// Each card's address (`<page>#<secret>`), as `card` events gave them.
+    pub(crate) cards: Vec<String>,
+    /// Each `file` event's item.
+    pub(crate) files: Vec<Value>,
+    /// How the turn ended (`ended`'s `how`): done, stopped or failed.
+    pub(crate) how: String,
+    /// The whole answer: the event stream, or a refusal's body.
+    pub(crate) raw: String,
+}
+
+impl Reply {
+    fn read(status: u16, raw: String) -> Reply {
+        let mut r = Reply {
+            status,
+            ..Reply::default()
+        };
+        for (name, data) in events_of(&raw) {
+            let s = |k: &str| data[k].as_str().unwrap_or_default().to_string();
+            match name.as_str() {
+                "text" => r.text.push_str(&s("text")),
+                "thinking" => r.thinking.push_str(&s("text")),
+                "card" => r.cards.push(s("address")),
+                "file" => r.files.push(data),
+                "ended" => r.how = s("how"),
+                _ => {}
+            }
+        }
+        r.raw = raw;
+        r
+    }
+}
+
+/// A message of a chat as `GET /api/chats/{id}` gives it: its text and
+/// its cards' addresses.
+pub(crate) type Message = (String, Vec<String>);
+
+impl Person {
+    /// A request to the chat app's API, signed in as this person.
+    pub(crate) fn api(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        api(Some(&self.cookie), method, path, body)
     }
 
-    /// Each user's Open WebUI session: their account is made as the admin
-    /// (as the operator does; sesh never makes accounts) and linked, with
-    /// one `sesh up` (`env`) for those that weren't linked yet.
-    pub(crate) fn people(&self, users: &[&str], env: &[(&str, &str)]) -> Vec<String> {
-        let listed = self.sesh_ok(&["user", "list"]);
-        let mut new = false;
-        for user in users {
-            let email = format!("{user}@sesh.test");
-            if listed.contains(&email) {
-                continue;
+    /// Whether this sign-in still works (`GET /api/me`).
+    pub(crate) fn signed_in(&self) -> bool {
+        self.api("GET", "/api/me", None).0 == 200
+    }
+
+    /// A new chat with `agent`: its id.
+    pub(crate) fn new_chat(&self, agent: &str) -> String {
+        let (st, v) = self.api("POST", "/api/chats", Some(json!({"agent": agent})));
+        assert_eq!(st, 201, "{}'s new chat with {agent}: {v}", self.name);
+        v["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a new chat's id: {v}"))
+            .to_string()
+    }
+
+    /// Sends `text` with `files` (their ids) in `chat`, and reads the
+    /// reply's events to its end.
+    pub(crate) fn send(&self, chat: &str, text: &str, files: &[&str]) -> Reply {
+        // A turn may wait on a gated call (a strict stack's 60 s) and the
+        // runtime's model.
+        let a: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(300)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let r = from_the_page(
+            a.post(&format!("{APP}/api/chats/{chat}/messages")),
+            Some(&self.cookie),
+        )
+        .send_json(json!({"text": text, "files": files}));
+        match r {
+            Ok(mut r) => {
+                let status = r.status().as_u16();
+                let raw = r.body_mut().read_to_string().unwrap_or_default();
+                Reply::read(status, raw)
             }
-            let (s, body) = call(
-                "POST",
-                &format!("{WEBUI}/api/v1/auths/add"),
-                Some(&self.webui_admin()),
-                Some(
-                    json!({"name": user, "email": email, "password": password_of(user), "role": "user"}),
-                ),
-            );
-            // (A kept stack's account may be there, unlinked.)
-            assert!(
-                s == 200 || body.to_string().contains("already registered"),
-                "making {user}'s Open WebUI account: {body}"
-            );
-            self.sesh_ok(&["user", "link", user, "--email", &email]);
-            new = true;
+            Err(e) => Reply {
+                raw: e.to_string(),
+                ..Reply::default()
+            },
         }
-        if new {
-            self.up(env);
+    }
+
+    /// A new chat with `agent` opened by `text`: the reply, which must
+    /// have ended done.
+    pub(crate) fn talk(&self, agent: &str, text: &str) -> Reply {
+        let chat = self.new_chat(agent);
+        let r = self.send(&chat, text, &[]);
+        assert_eq!(
+            (r.status, r.how.as_str()),
+            (200, "done"),
+            "{}'s chat with {agent}: {}",
+            self.name,
+            r.raw
+        );
+        r
+    }
+
+    /// [`Person::talk`]'s text.
+    pub(crate) fn say(&self, agent: &str, text: &str) -> String {
+        self.talk(agent, text).text
+    }
+
+    /// Sends a file as the page does (`POST /api/files`, multipart): the
+    /// status and the answer (`{id, name, type, size}`, or the refusal).
+    pub(crate) fn try_upload(&self, name: &str, kind: &str, bytes: &[u8]) -> (u16, Value) {
+        let boundary = "----sesh-stack";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let (st, _, v) = answered(
+            from_the_page(
+                agent().post(&format!("{APP}/api/files")),
+                Some(&self.cookie),
+            )
+            .header(
+                "Content-Type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            )
+            .send(&body[..]),
+        );
+        (st, v)
+    }
+
+    /// Sends a file, which must be taken (201): its id.
+    pub(crate) fn upload(&self, name: &str, kind: &str, bytes: &[u8]) -> String {
+        let (st, v) = self.try_upload(name, kind, bytes);
+        assert_eq!(st, 201, "{} sending {name}: {v}", self.name);
+        v["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no id for {name}: {v}"))
+            .to_string()
+    }
+
+    /// A file of this person's (`GET /api/files/{id}`): the status and its
+    /// bytes as text.
+    pub(crate) fn file(&self, id: &str) -> (u16, String) {
+        let r = from_the_page(
+            agent().get(&format!("{APP}/api/files/{id}")),
+            Some(&self.cookie),
+        )
+        .call();
+        match r {
+            Ok(mut r) => (
+                r.status().as_u16(),
+                r.body_mut().read_to_string().unwrap_or_default(),
+            ),
+            Err(e) => (0, e.to_string()),
         }
-        users
-            .iter()
-            .map(|u| signin(&format!("{u}@sesh.test"), &password_of(u)))
+    }
+
+    /// This person's chats (`GET /api/chats`), main chats first.
+    pub(crate) fn chats(&self) -> Vec<Value> {
+        let (st, v) = self.api("GET", "/api/chats", None);
+        assert_eq!(st, 200, "{}'s chats: {v}", self.name);
+        v.as_array().cloned().unwrap_or_default()
+    }
+
+    /// The messages of the chat `id`, oldest first.
+    pub(crate) fn messages(&self, id: &str) -> Vec<Message> {
+        let (st, chat) = self.api("GET", &format!("/api/chats/{id}"), None);
+        assert_eq!(st, 200, "{}'s chat {id}: {chat}", self.name);
+        chat["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| {
+                let cards = m["cards"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c["address"].as_str().map(String::from))
+                    .collect();
+                (m["text"].as_str().unwrap_or_default().to_string(), cards)
+            })
             .collect()
     }
 
-    /// The Open WebUI account id `sesh up` found for `user`.
-    pub(crate) fn webui_id(&self, user: &str) -> String {
-        sesh_core::UsersFile::load(&self.dir.join("gateway"))
-            .unwrap()
-            .get(user)
-            .and_then(|u| u.webui_id.clone())
-            .unwrap_or_else(|| panic!("{user} isn't linked"))
+    /// This person's main chat with `agent`, where a background run's
+    /// result goes: its id and messages, oldest first.
+    pub(crate) fn main_chat(&self, agent: &str) -> Option<(String, Vec<Message>)> {
+        let id = self
+            .chats()
+            .into_iter()
+            .find(|c| c["main"] == true && c["agent"] == agent)?["id"]
+            .as_str()?
+            .to_string();
+        let msgs = self.messages(&id);
+        Some((id, msgs))
+    }
+
+    /// A card's answer (its one-use code) sent from this person's page
+    /// (`POST /api/answers`): 204, or the refusal.
+    pub(crate) fn answer(&self, code: &str) -> (u16, Value) {
+        self.api("POST", "/api/answers", Some(json!({"code": code})))
+    }
+}
+
+impl Stack {
+    /// A new first sign-in link's token for `user`, as `sesh user link`
+    /// prints the link (on the chat app's loopback address, with no https
+    /// origin set).
+    pub(crate) fn first_token(&self, user: &str) -> String {
+        let out = self.sesh_ok(&["user", "link", user]);
+        let link = out
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with(&format!("{APP}/first#")))
+            .unwrap_or_else(|| panic!("`sesh user link {user}` printed no link: {out}"));
+        link.split_once('#').unwrap().1.to_string()
+    }
+
+    /// `user` signed in through a new first link: their password set,
+    /// and the sign-in's cookie.
+    pub(crate) fn sign_in(&self, user: &str) -> Person {
+        let token = self.first_token(user);
+        let (st, set, v) = api_full(
+            None,
+            "POST",
+            "/api/first/password",
+            Some(json!({"token": token, "password": password_of(user), "device": "stack test"})),
+        );
+        assert_eq!(st, 204, "{user}'s first sign-in: {v}");
+        let cookie = sign_in_cookie(&set);
+        assert!(
+            !cookie.is_empty(),
+            "{user}'s first sign-in set no cookie: {set}"
+        );
+        Person {
+            name: user.to_string(),
+            cookie,
+        }
+    }
+
+    /// `user` signed in again with their password (after a first link).
+    pub(crate) fn sign_in_again(&self, user: &str) -> Person {
+        let (st, set, v) = api_full(
+            None,
+            "POST",
+            "/api/signin/password",
+            Some(json!({"user": user, "password": password_of(user), "device": "stack test"})),
+        );
+        assert_eq!(st, 204, "{user}'s sign-in: {v}");
+        Person {
+            name: user.to_string(),
+            cookie: sign_in_cookie(&set),
+        }
+    }
+
+    /// Each user signed in through a first link, in order.
+    pub(crate) fn people(&self, users: &[&str]) -> Vec<Person> {
+        users.iter().map(|u| self.sign_in(u)).collect()
     }
 
     /// Every notification on `user`'s topic so far, read as them.
@@ -1080,8 +1373,16 @@ impl Stack {
         });
         for m in &new {
             let url = m["actions"][0]["url"].as_str().unwrap_or("");
+            // The chat it opens, by its id in the fragment (specs/123
+            // T045), and nothing else: no card, no code.
+            let fragment = url.split_once('#').map(|(_, f)| f);
             assert!(
-                !url.contains('#') && !url.contains("/c/core/"),
+                !url.contains("/c/core/")
+                    && fragment.is_none_or(|f| {
+                        f.strip_prefix("chat=").is_some_and(|id| {
+                            !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
+                        })
+                    }),
                 "F6: an alert links the chat, never a card: {m}"
             );
         }
@@ -1108,10 +1409,10 @@ impl Stack {
 }
 
 /// An ask's (or a confirmation's) card in a person's chat. A press on it
-/// decides nothing: it
-/// gives the words to send in the person's signed-in chat, which the
-/// test stack's admin port takes as Open WebUI's relay would (threat
-/// model F6).
+/// decides nothing: it gives a one-use code, which counts only once the
+/// person's signed-in page sends it (threat model F6). The test stack's
+/// admin port takes it as `POST /api/answers` does, and says what the page
+/// would learn from its events: what was said, and the card that now waits.
 pub(crate) struct Ask {
     pub(crate) card: Card,
     owner: String,
@@ -1119,20 +1420,19 @@ pub(crate) struct Ask {
 }
 
 impl Ask {
-    /// Presses `action` with `more` (the choices), then sends the words
-    /// the card gave in the owner's chat: what the person sees, as the
-    /// card's own answer did (`message`, and `replace.address` when the
-    /// call now waits on another card).
+    /// Presses `action` with `more` (the choices), then sends the code the
+    /// card gave as the owner's: what the person sees (`message`, and
+    /// `replace.address` when the call now waits on another card).
     pub(crate) fn act(&self, action: &str, more: Value) -> (u16, Value) {
         let (st, v) = self.card.act(action, more);
-        let Some(words) = v["chat"].as_str().filter(|_| st == 200) else {
+        let Some(code) = v["answer"].as_str().filter(|_| st == 200) else {
             return (st, v);
         };
         let (st, a) = call(
             "POST",
             &format!("{ADMIN}/admin/test/answer"),
             Some(&self.admin),
-            Some(json!({"owner": self.owner, "text": words})),
+            Some(json!({"owner": self.owner, "code": code})),
         );
         if st != 200 {
             return (st, a);
@@ -1142,6 +1442,17 @@ impl Ask {
             out["replace"] = json!({"address": c});
         }
         (st, out)
+    }
+
+    /// Presses `action`, then sends the code from `who`'s signed-in page
+    /// (`POST /api/answers`): that status and answer.
+    pub(crate) fn act_as(&self, who: &Person, action: &str, more: Value) -> (u16, Value) {
+        let (st, v) = self.card.act(action, more);
+        assert_eq!(st, 200, "pressing {action}: {v}");
+        let code = v["answer"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the press gave no code: {v}"));
+        who.answer(code)
     }
 }
 
@@ -1243,273 +1554,6 @@ fn grant_cookie(set: Option<&str>) -> String {
     set.and_then(|c| c.split(';').next())
         .unwrap_or_default()
         .to_string()
-}
-
-/// The model ids Open WebUI lists for `token`'s user, sorted.
-pub(crate) fn model_ids(token: &str) -> Vec<String> {
-    let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
-    assert_eq!(s, 200, "model list failed: {body}");
-    let mut ids: Vec<String> = body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["id"].as_str().unwrap().to_string())
-        .collect();
-    ids.sort();
-    ids
-}
-
-/// The name Open WebUI shows `token`'s user for the model with this id.
-pub(crate) fn model_name(token: &str, id: &str) -> String {
-    let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
-    assert_eq!(s, 200, "model list failed: {body}");
-    body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| m["id"] == id)
-        .and_then(|m| m["name"].as_str())
-        .unwrap_or_else(|| panic!("no model {id}: {body}"))
-        .to_string()
-}
-
-/// The ids of the models Open WebUI would offer `token`'s user to pick:
-/// its list less the entries marked hidden (specs/052), as its model
-/// selector and its choice of a default read it.
-pub(crate) fn shown_model_ids(token: &str) -> Vec<String> {
-    let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
-    assert_eq!(s, 200, "model list failed: {body}");
-    let mut ids: Vec<String> = body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["info"]["meta"]["hidden"] != serde_json::json!(true))
-        .map(|m| m["id"].as_str().unwrap().to_string())
-        .collect();
-    ids.sort();
-    ids
-}
-
-/// One chat turn through Open WebUI; the assistant's text.
-pub(crate) fn webui_chat(token: &str, model: &str, text: &str) -> String {
-    let (s, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/chat/completions"),
-        Some(token),
-        Some(json!({"model": model, "stream": false,
-            "messages": [{"role": "user", "content": text}]})),
-    );
-    assert_eq!(s, 200, "chat via Open WebUI failed: {body}");
-    body.pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("no answer: {body}"))
-        .to_string()
-}
-
-/// A streamed chat turn through Open WebUI; the raw event stream.
-pub(crate) fn webui_stream(token: &str, model: &str, text: &str) -> String {
-    let mut r = agent()
-        .post(&format!("{WEBUI}/api/chat/completions"))
-        .header("Authorization", &format!("Bearer {token}"))
-        .send_json(json!({"model": model, "stream": true,
-            "messages": [{"role": "user", "content": text}]}))
-        .unwrap();
-    r.body_mut().read_to_string().unwrap()
-}
-
-/// The text of a streamed reply, joined from its pieces.
-pub(crate) fn streamed_text(stream: &str) -> String {
-    stream
-        .lines()
-        .filter_map(|l| l.strip_prefix("data:"))
-        .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
-        .filter_map(|v| {
-            v.pointer("/choices/0/delta/content")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .collect()
-}
-
-/// A JWT as Open WebUI signs its user header (HS256), for `sub`.
-pub(crate) fn webui_jwt(secret: &str, sub: &str) -> String {
-    use base64::Engine;
-    use hmac::{Hmac, KeyInit, Mac};
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let h = b64.encode(json!({"alg": "HS256", "typ": "JWT"}).to_string());
-    let p = b64.encode(json!({"sub": sub, "iat": now, "exp": now + 300}).to_string());
-    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(format!("{h}.{p}").as_bytes());
-    format!("{h}.{p}.{}", b64.encode(mac.finalize().into_bytes()))
-}
-
-impl Stack {
-    /// A chat straight to the gateway's chat listener, from inside Open
-    /// WebUI's container, as Open WebUI sends it: the agent's key and a
-    /// signed user header for `sub`. (status, body or event stream).
-    pub(crate) fn relay(&self, agent: &str, sub: &str, req: Value) -> (u16, String) {
-        let key = self.secret(&format!(
-            "AGENT_{}_API_KEY",
-            agent.to_ascii_uppercase().replace('-', "_")
-        ));
-        let jwt = webui_jwt(&self.secret("WEBUI_JWT_SECRET"), sub);
-        let req = req.to_string().replace('\'', "'\\''");
-        let (_, out) = self.bash_in(
-            "open-webui",
-            &format!(
-                "curl -sS -N --max-time 120 -w '\\n%{{http_code}}' -H 'Authorization: Bearer {key}' -H 'X-OpenWebUI-User-Jwt: {jwt}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{agent}/v1/chat/completions"
-            ),
-        );
-        let (body, code) = out.trim_end().rsplit_once('\n').unwrap_or(("", out.trim()));
-        (code.trim().parse().unwrap_or(0), body.to_string())
-    }
-}
-
-/// Uploads a file to Open WebUI as `token`'s user, the way its interface
-/// does (`POST /api/v1/files/`, multipart); the file's id.
-pub(crate) fn upload(token: &str, name: &str, kind: &str, bytes: &[u8]) -> String {
-    let boundary = "----sesh-stack";
-    let mut body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n"
-    )
-    .into_bytes();
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let mut r = agent()
-        .post(&format!("{WEBUI}/api/v1/files/"))
-        .header("Authorization", &format!("Bearer {token}"))
-        .header(
-            "Content-Type",
-            &format!("multipart/form-data; boundary={boundary}"),
-        )
-        .send(&body[..])
-        .unwrap_or_else(|e| panic!("uploading {name}: {e}"));
-    let text = r.body_mut().read_to_string().unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    v["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no id for {name}: {text}"))
-        .to_string()
-}
-
-/// A message id Open WebUI's interface would make.
-pub(crate) fn uuid(n: u32) -> String {
-    format!("00000000-0000-4000-8000-{:012x}", n + std::process::id())
-}
-
-/// A new stored chat with `model`, opened by a message with `files`
-/// attached (id, name, kind), as the interface sends it: the reply body.
-pub(crate) fn chat_with_files(
-    token: &str,
-    model: &str,
-    n: u32,
-    text: &str,
-    files: &[(&str, &str, &str)],
-) -> Value {
-    let items: Vec<Value> = files
-        .iter()
-        .map(|(id, name, kind)| {
-            json!({"type": "file", "id": id, "url": id, "name": name,
-                "content_type": kind, "status": "uploaded"})
-        })
-        .collect();
-    let (s, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/chat/completions"),
-        Some(token),
-        Some(
-            json!({"model": model, "stream": false, "parent_id": null, "id": uuid(n * 2),
-            "messages": [{"role": "user", "content": text}],
-            "user_message": {"id": uuid(n * 2 + 1), "role": "user", "content": text, "files": items},
-            "files": items}),
-        ),
-    );
-    assert_eq!(s, 200, "chat with files via Open WebUI failed: {body}");
-    body
-}
-
-/// A streamed turn in a new stored chat, sent to Open WebUI as its
-/// interface sends one; the chat's id.
-pub(crate) fn stored_stream(token: &str, model: &str, n: u32, text: &str) -> String {
-    let body = json!({"model": model, "stream": true, "parent_id": null, "id": uuid(n * 2),
-        "messages": [{"role": "user", "content": text}],
-        "user_message": {"id": uuid(n * 2 + 1), "role": "user", "content": text}});
-    let mut r = agent()
-        .post(&format!("{WEBUI}/api/chat/completions"))
-        .header("Authorization", &format!("Bearer {token}"))
-        .send_json(&body)
-        .unwrap_or_else(|e| panic!("a streamed chat via Open WebUI: {e}"));
-    let out = r.body_mut().read_to_string().unwrap_or_default();
-    // The chat whose history holds this turn's message (chats made in
-    // the same second list in either order).
-    let (_, chats) = call("GET", &format!("{WEBUI}/api/v1/chats/"), Some(token), None);
-    let mine = uuid(n * 2 + 1);
-    chats
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(10)
-        .filter_map(|c| c["id"].as_str())
-        .find(|id| {
-            let (_, chat) = call(
-                "GET",
-                &format!("{WEBUI}/api/v1/chats/{id}"),
-                Some(token),
-                None,
-            );
-            !chat["chat"]["history"]["messages"][&mine].is_null()
-        })
-        .unwrap_or_else(|| panic!("no chat was stored: {chats} after {out}"))
-        .to_string()
-}
-
-/// A message's text and the cards embedded under it.
-pub(crate) type Message = (String, Vec<String>);
-
-/// The id and messages, oldest first, of `token`'s chat with this title
-/// (pinned or not).
-pub(crate) fn chat_messages(token: &str, title: &str) -> Option<(String, Vec<Message>)> {
-    let mut all = vec![];
-    for path in ["/api/v1/chats/", "/api/v1/chats/pinned"] {
-        let (s, list) = call("GET", &format!("{WEBUI}{path}"), Some(token), None);
-        assert_eq!(s, 200, "{list}");
-        all.extend(list.as_array().cloned().unwrap_or_default());
-    }
-    let id = all.iter().find(|c| c["title"] == title)?["id"]
-        .as_str()?
-        .to_string();
-    let (s, chat) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/{id}"),
-        Some(token),
-        None,
-    );
-    assert_eq!(s, 200, "{chat}");
-    let history = &chat["chat"]["history"];
-    let mut out = vec![];
-    let mut at = history["currentId"].as_str().map(str::to_string);
-    while let Some(m) = at {
-        let msg = &history["messages"][&m];
-        if msg.is_null() {
-            break;
-        }
-        let embeds = msg["embeds"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|e| e.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push((msg["content"].as_str().unwrap_or("").to_string(), embeds));
-        at = msg["parentId"].as_str().map(str::to_string);
-    }
-    out.reverse();
-    Some((id, out))
 }
 
 /// A minimal MCP client over Streamable HTTP, standing in for an agent.

@@ -346,7 +346,7 @@ impl Judge<'_> {
             return not_web(Reason::NotWeb);
         }
         if u.host_str() == Some("reply.invalid") {
-            // Relative after all: Open WebUI's own.
+            // Relative after all: the chat app's own.
             return Verdict::Pass(None);
         }
         if self.own.as_ref().is_some_and(|o| o.origin() == u.origin()) {

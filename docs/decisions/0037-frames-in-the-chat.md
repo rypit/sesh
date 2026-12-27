@@ -1,6 +1,6 @@
 # 0037. The chat shows only sesh's frames, and only the chat shows them; a person's memories are a card there
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by 0117
 - **Date**: 2026-12-03
 - **Feature**: specs/031-memory-cards
 - **Supersedes / Amends**: ADR 0025 (Open WebUI's content policy: item 5 is replaced by the policy here); ADR 0031 (the note under a reply opens the card in its place, and its grant lasts an hour)

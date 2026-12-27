@@ -360,20 +360,12 @@ const COMPONENTS: &[Component] = &[
         cli: &["up/mod.rs"],
     },
     Component {
-        name: "Open WebUI",
-        // specs/022 (ADR 0029): the gateway posts into a person's chats,
-        // through its one module; the CLI still does the admin's work.
-        markers: &[
-            "/api/v1/auths",
-            "/api/v1/models",
-            "/api/v1/users",
-            "/api/v1/chats",
-            // specs/028 (ADR 0036): a person's files, as that person.
-            "/api/v1/files",
-        ],
-        // The core's seam, and its test fake beside it.
-        gateway: &["core/seams/webui.rs", "core/seams/webui/"],
-        cli: &["webui.rs"],
+        name: "the chat app's page",
+        // specs/123 (ADR 0117): the page's files are served only by the
+        // chat app's server, which embeds them and forwards `/api/`.
+        markers: &["../../../app/"],
+        gateway: &["app.rs"],
+        cli: &[],
     },
     // specs/019: the agent runtime is configured only by `runtime.rs`
     // (its image, its service, its environment).
@@ -454,7 +446,9 @@ const CLIENT_MODULES: &[&str] = &[
     "core/seams/secrets.rs",
     "core/seams/model.rs",
     "core/seams/ntfy.rs",
-    "core/seams/webui.rs",
+    // specs/123: the chat app's server, forwarding `/api/` to the
+    // gateway's chat listener.
+    "app.rs",
     "core/seams/runtime/mod.rs",
     "core/seams/executor.rs",
     // specs/106: the converter, sesh's own like the executor.
@@ -515,7 +509,7 @@ fn a_second_module_reaching_a_component_fails() {
         ),
         (
             "core/relay/mod.rs".into(),
-            "post(\"/api/v1/chats/new\")".into(),
+            "include_bytes!(\"../../../app/index.html\")".into(),
         ),
         (
             "features/news/client.rs".into(),
@@ -537,7 +531,7 @@ fn a_second_module_reaching_a_component_fails() {
         found,
         vec![
             "Miniflux: /v1/feeds in the gateway's features/news/actions.rs",
-            "Open WebUI: /api/v1/chats in the gateway's core/relay/mod.rs",
+            "the chat app's page: ../../../app/ in the gateway's core/relay/mod.rs",
             "gitoxide: gix:: in the gateway's features/memory/store.rs",
         ]
     );
@@ -1895,9 +1889,8 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
 /// Strings of the core's that are also a feature's id, where they are not
 /// the feature:
 ///
-/// - the chat app's own words: Open WebUI names a message's attached
-///   files, and the event that shows them, `files` (the seam to Open WebUI
-///   and the chat relay, which sends that event);
+/// - the chat app's own words: its API names a message's attached files
+///   `files` (contracts/app-api.md §4), in the relay's chats;
 /// - the icon font's own name for an icon (`schedule`, a clock;
 ///   `directions`, a road sign).
 ///
@@ -1906,15 +1899,7 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
 /// it, and the core holds neither `schedule` nor `job` (specs/113, ADR
 /// 0108).
 const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
-    (
-        "\"files\"",
-        &[
-            "core/relay/mod.rs",
-            "core/runs/turn/said.rs",
-            "core/seams/webui.rs",
-            "core/seams/webui/fake.rs",
-        ],
-    ),
+    ("\"files\"", &["core/relay/chats.rs"]),
     ("\"schedule\"", &["core/cards/model/icon.rs"]),
     ("\"directions\"", &["core/cards/model/icon.rs"]),
 ];
@@ -2030,8 +2015,8 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
             "rows.execute(\"INSERT INTO audit (actor) VALUES ('x')\", &[])".into(),
         ),
         ("features/files/lib.rs".into(), "pub static FILES".into()),
-        // Open WebUI's own word, in its seam: not the feature.
-        ("core/seams/webui.rs".into(), "m[\"files\"] = items;".into()),
+        // The chat app's own word, in its API: not the feature.
+        ("core/relay/chats.rs".into(), "v[\"files\"] = items;".into()),
         ("core/effects.rs".into(), "if f.id == \"files\" {}".into()),
         // A run's kind is no word of the core's (specs/113): neither as a
         // string nor in a query.
@@ -2093,13 +2078,9 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // Stub mode's threshold for its stand-in models' scores; the bench
     // sees a told fact found by the library's search of the person's
     // memory, and sizes what memory keeps (specs/108 FR-052).
-    (
-        "memory",
-        &["webui.rs", "identity.rs", "up/compose.rs", "eval/bench.rs"],
-    ),
-    // Other things by the same word: Open WebUI's own switches, the
-    // backup's and `sesh up`'s `files`.
-    ("files", &["webui.rs", "backup.rs", "up/mod.rs"]),
+    ("memory", &["identity.rs", "up/compose.rs", "eval/bench.rs"]),
+    // Other things by the same word: the backup's and `sesh up`'s `files`.
+    ("files", &["backup.rs", "up/mod.rs"]),
 ];
 
 /// Each feature id the CLI's or the shared types' code names as a string
@@ -4083,4 +4064,166 @@ fn the_checks_read_every_file_of_the_gateway() {
     assert!(test_code("features/memory/tests.rs") && test_code("core/testing/world.rs"));
     assert!(test_code("features/together/cards.rs"));
     assert!(!test_code("features/memory/seed.rs") && !test_code("features/lib.rs"));
+}
+
+// ---------------------------------------------------------------------------
+// The chat app (specs/123 T037, ADR 0117)
+
+/// Where sesh's sources are, from the repository's root: every file under
+/// each folder (a `target/` or `node_modules/` left out), or the file.
+const SOURCE_PLACES: &[&str] = &[
+    "crates", "runtime", "app", "deploy", "executor", "scripts", ".github", "Makefile",
+];
+
+/// What the chat sesh replaced is called, in lower case: the one word is
+/// in each way of writing it (`open-webui`, `openwebui`, `open webui`).
+const OLD_CHAT: &str = "webui";
+
+/// What may still name it, each with why: a file or folder (from the
+/// root) and what in it may: `""` the whole of it, `fn …` that test's
+/// body, any other text a line holding it.
+const OLD_CHAT_ALLOWED: &[(&str, &str)] = &[
+    // This check names what it looks for.
+    ("crates/sesh-cli/tests/principles.rs", ""),
+    // The test that proves its services, cache, database and networks
+    // are gone (specs/123 FR-001).
+    (
+        "crates/sesh-core/src/layout.rs",
+        "fn open_webui_is_gone_and_the_chat_app_reaches_only_the_chat_listener",
+    ),
+    // The test that proves its settings are unknown keys, with no alias
+    // (ADR 0043 d30).
+    (
+        "crates/sesh-core/src/lib.rs",
+        "fn open_webuis_settings_are_unknown_keys",
+    ),
+    // llama.cpp's own flag, turning off its own page.
+    ("deploy/inference/start.sh", "--no-webui"),
+];
+
+/// Each line of `text` (the file `file`, from the root) that names the
+/// old chat and `allowed` doesn't let, as `file:line`.
+fn old_chat_named(file: &str, text: &str, allowed: &[(&str, &str)]) -> Vec<String> {
+    let lets: Vec<&str> = allowed
+        .iter()
+        .filter(|(at, _)| file == *at || (at.ends_with('/') && file.starts_with(at)))
+        .map(|(_, what)| *what)
+        .collect();
+    if lets.contains(&"") {
+        return vec![];
+    }
+    let mut out = vec![];
+    // The closing line of an allowed test whose body we are in.
+    let mut inside: Option<String> = None;
+    for (i, line) in text.lines().enumerate() {
+        if let Some(end) = &inside {
+            if line == end {
+                inside = None;
+            }
+            continue;
+        }
+        if lets
+            .iter()
+            .any(|w| w.starts_with("fn ") && line.contains(&format!("{w}(")))
+        {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            inside = Some(format!("{indent}}}"));
+            continue;
+        }
+        if !line.to_lowercase().contains(OLD_CHAT) {
+            continue;
+        }
+        if lets
+            .iter()
+            .any(|w| !w.starts_with("fn ") && line.contains(w))
+        {
+            continue;
+        }
+        out.push(format!("{file}:{}", i + 1));
+    }
+    out
+}
+
+#[test]
+fn no_source_names_the_chat_sesh_replaced() {
+    // specs/123 T037 (ADR 0117): sesh has its own chat app; nothing says
+    // the chat it replaced is still there.
+    fn walk(root: &Path, p: &Path, out: &mut Vec<(String, String)>) {
+        if p.is_dir() {
+            let name = p.file_name().unwrap_or_default();
+            if name == "target" || name == "node_modules" {
+                return;
+            }
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(p)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            entries.sort();
+            for e in entries {
+                walk(root, &e, out);
+            }
+        } else if p.is_file() {
+            let file = p.strip_prefix(root).unwrap().display().to_string();
+            let text = String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned();
+            out.push((file, text));
+        }
+    }
+    let root = crates_dir().join("..");
+    let mut files = vec![];
+    for place in SOURCE_PLACES {
+        let p = root.join(place);
+        assert!(p.exists(), "no {place}");
+        walk(&root, &p, &mut files);
+    }
+    assert!(files.iter().any(|(f, _)| f == "app/index.html"));
+    assert!(
+        files
+            .iter()
+            .any(|(f, _)| f == "crates/sesh-core/src/layout.rs")
+    );
+    let named: Vec<String> = files
+        .iter()
+        .flat_map(|(f, t)| old_chat_named(f, t, OLD_CHAT_ALLOWED))
+        .collect();
+    assert_eq!(named, Vec::<String>::new());
+}
+
+#[test]
+fn naming_the_old_chat_is_found_outside_what_is_allowed() {
+    let allowed: &[(&str, &str)] = &[
+        ("a/whole.rs", ""),
+        ("a/dir/", ""),
+        ("a/flag.sh", "--no-webui"),
+        ("a/test.rs", "fn it_is_gone"),
+    ];
+    for (file, text) in [
+        ("a/x.rs", "// talks to Open WebUI"),
+        ("a/x.rs", "http://open-webui:8080"),
+        ("a/x.rs", "OPENWEBUI_KEY"),
+        ("a/x.js", "// the Open\n// WebUI page"),
+        ("a/flag.sh", "--webui"),
+    ] {
+        assert!(
+            !old_chat_named(file, text, allowed).is_empty(),
+            "{file}: {text}"
+        );
+    }
+    assert_eq!(
+        old_chat_named("a/x.rs", "fine\n// Open WebUI\n", allowed),
+        ["a/x.rs:2"]
+    );
+    let test = "    fn it_is_gone() {\n        \"open-webui\";\n    }\n    // webui\n";
+    assert_eq!(old_chat_named("a/test.rs", test, allowed), ["a/test.rs:4"]);
+    for (file, text) in [
+        ("a/whole.rs", "Open WebUI"),
+        ("a/dir/b.rs", "Open WebUI"),
+        ("a/flag.sh", "llama --no-webui"),
+        ("a/x.rs", "the chat app"),
+    ] {
+        assert!(
+            old_chat_named(file, text, allowed).is_empty(),
+            "{file}: {text}"
+        );
+    }
 }

@@ -8,12 +8,13 @@
 //! fakes): `sesh-gateway features` (ADR 0043 d10, d25). The eval's stack
 //! has its own Postgres, where the gateway's schema (`sesh-gateway
 //! schema`) is made fresh each run and the audit log is read as its admin.
-//! The harness plays the chat app and the runtime: it starts each task's
-//! chat on the gateway's admin port (a test stack's `/admin/test/chat`),
-//! where the gateway begins the chat's turn as it does a person's and
-//! hands over what the runtime would be sent; the model is prompted
-//! with that, and its reply is given back for the gateway to check and
-//! end the turn with (specs/114).
+//! The harness plays the runtime: it starts each task's chat on the
+//! gateway's admin port (a test stack's `/admin/test/chat`), where the
+//! gateway begins the chat's turn as it does a person's and hands over
+//! what the runtime would be sent; the model is prompted with that, and
+//! its reply is given back for the gateway to check and end the turn with
+//! (specs/114). The eval's own chat app is there for what the person
+//! sends: their files go in through its API (`sent`, specs/123).
 
 pub mod bench;
 pub mod long;
@@ -21,6 +22,7 @@ pub mod measure;
 pub mod run_loop;
 pub mod runs;
 pub mod score;
+pub mod sent;
 pub mod store;
 pub mod suite;
 
@@ -58,6 +60,9 @@ pub const EVAL_AGENT: &str = "00000000-0000-4000-8000-00000000e7a1";
 /// The eval agent's owner (specs/016: every agent is a user's), whose
 /// documents and feeds the fakes serve.
 pub const EVAL_USER: &str = "sam";
+/// The eval gateway's chat listener's alias on the chat app's network
+/// (`deploy/eval/compose.yaml`).
+const EVAL_CHAT_ALIAS: &str = "gateway-chat";
 const FAKES: &str = "http://fakes:8000";
 /// The gateway's database role, as `sesh up` makes it.
 const GATEWAY_ROLE: &str = sesh_core::GATEWAY_DB_ROLE;
@@ -222,12 +227,9 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
     for c in &served.outside {
         g.outside.insert(c.clone(), FAKES.into());
     }
-    // Files (specs/028): the fakes stand in for Open WebUI's file and chat
-    // routes, holding two files of the eval user's; the model channel's
-    // file-reading purpose is the stub's, directly or through the eval's
-    // own router. Search finds by phrase and words (no embedding model),
-    // so nothing in the eval depends on one.
-    g.schedules.webui_url = format!("{FAKES}/fake/webui");
+    // The model channel's file-reading purpose is the stub's, directly
+    // or through the eval's own router. Search finds by phrase and words
+    // (no embedding model), so nothing in the eval depends on one.
     g.channel.router_url = match router {
         Router::Household => FAKES.into(),
         Router::Own => EVAL_ROUTER.into(),
@@ -252,6 +254,10 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
     // run down its time limit unplayed.
     g.schedules.runs_at_once = 1;
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
+    // The eval's chat app (specs/123): the gateway's chat listener on its
+    // network, and its loopback address the API's one origin.
+    g.browser.chat_alias = EVAL_CHAT_ALIAS.into();
+    g.app_origins = vec![format!("http://127.0.0.1:{}", sent::EVAL_APP_PORT)];
     // The reply waits 5 s for the person (specs/021 R7): long enough for
     // approve-no-repeat's approval during the call, short for the tasks
     // whose approver answers after it.
@@ -281,14 +287,11 @@ fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
     }
 }
 
-/// The eval's user, linked to an account of the fake Open WebUI's, so
-/// that a schedule's results have a chat to go to.
+/// The eval's user.
 fn eval_user() -> sesh_core::User {
     sesh_core::User {
         name: EVAL_USER.into(),
         topic: EVAL_TOPIC.into(),
-        email: Some("sam@eval.example".into()),
-        webui_id: Some("eval-sam".into()),
         language: None,
         units: None,
         dates: None,
@@ -677,8 +680,9 @@ pub fn end_chat(
 /// new notifications on the eval topic, takes the person's pending ask
 /// cards as their chat shows them (`/admin/test/asks`), reads each one
 /// (`POST <card>/state`), presses yes or no on it (`POST <card>/act`) and
-/// sends the words it gives in the person's chat (`/admin/test/answer`):
-/// an ask counts only from their signed-in chat (threat model F6).
+/// sends the one-use code it gives as their signed-in page would
+/// (`/admin/test/answer`, taken as `POST /api/answers` takes it): an ask
+/// counts only from their own page (threat model F6).
 /// Returns how many it answered.
 pub struct Approver {
     person_pw: String,
@@ -820,7 +824,7 @@ impl Approver {
     }
 
     /// Presses `action` on every ask card that waits now, and sends each
-    /// card's words in the person's chat, as [`Approver::answer`] does:
+    /// card's code as the person's, as [`Approver::answer`] does:
     /// with no wait for a notification, for a long task's harness, which
     /// says yes to all a job asks while it follows it (specs/093
     /// FR-056). Returns how many it pressed, and how many still wait.
@@ -836,20 +840,20 @@ impl Approver {
             let Some((page, secret)) = link.split_once('#') else {
                 continue;
             };
-            let words = agent
+            let code = agent
                 .post(&format!("{page}/act"))
                 .send_json(json!({"secret": secret, "action": action}))
                 .ok()
                 .filter(|r| r.status() == 200)
                 .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
-                .and_then(|v| v["chat"].as_str().map(String::from));
-            let sent = words.and_then(|words| {
+                .and_then(|v| answer_code(&v));
+            let sent = code.and_then(|code| {
                 agent
                     .post(&format!(
                         "http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/answer"
                     ))
                     .header("Authorization", &format!("Bearer {}", self.admin_token))
-                    .send_json(json!({"owner": EVAL_USER, "text": words}))
+                    .send_json(json!({"owner": EVAL_USER, "code": code}))
                     .ok()
                     .filter(|r| r.status() == 200)
             });
@@ -961,11 +965,11 @@ impl Approver {
                     };
                 let decision = if approve && matches { "yes" } else { "no" };
                 let sent = post("act", json!({"secret": secret, "action": decision}))
-                    .and_then(|v| v["chat"].as_str().map(String::from))
-                    .and_then(|words| {
+                    .and_then(|v| answer_code(&v))
+                    .and_then(|code| {
                         admin(
                             "/admin/test/answer",
-                            json!({"owner": EVAL_USER, "text": words}),
+                            json!({"owner": EVAL_USER, "code": code}),
                         )
                     });
                 if sent.is_some() {
@@ -980,6 +984,15 @@ impl Approver {
         }
         answered
     }
+}
+
+/// The one-use code a press on an ask's card gives (`{"answer": …}`),
+/// which counts only once the person's page sends it.
+fn answer_code(pressed: &Value) -> Option<String> {
+    pressed["answer"]
+        .as_str()
+        .filter(|c| !c.is_empty() && c.len() <= 64)
+        .map(str::to_string)
 }
 
 pub fn eval_compose(dir: &Path) -> DockerCompose {
@@ -1130,6 +1143,10 @@ pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
         (
             "SESH_EVAL_NTFY_PORT".to_string(),
             EVAL_NTFY_PORT.to_string(),
+        ),
+        (
+            "SESH_EVAL_APP_PORT".to_string(),
+            sent::EVAL_APP_PORT.to_string(),
         ),
     ];
     let mut files = vec![rdir.join("compose.yaml")];
@@ -1492,6 +1509,9 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         .context("can't start the eval gateway (are the sesh images built?)")?;
     add_fake_feed(&http, &prepared.admin_token)?;
     connect_grants(&http, &prepared.admin_token, &served)?;
+    // The person's files are the core's (what they sent in the chat
+    // app), whichever features read them.
+    sent::seed(&prepared.admin_token)?;
     let mcp = HttpMcp::connect(
         &format!("http://127.0.0.1:{EVAL_PORT}/mcp"),
         &token,
@@ -1945,7 +1965,18 @@ mod tests {
         }
         assert_eq!(g.outside.len(), served.outside.len());
         assert_eq!(g.channel.router_url, FAKES, "a file is read by the stub");
-        assert_eq!(g.schedules.webui_url, format!("{FAKES}/fake/webui"));
+        // specs/123: the eval's chat app reaches the chat listener on its
+        // network, and its loopback address is the API's one origin.
+        assert_eq!(g.browser.chat_alias, EVAL_CHAT_ALIAS);
+        assert_eq!(
+            g.app_origins,
+            vec![format!("http://127.0.0.1:{}", sent::EVAL_APP_PORT)]
+        );
+        assert!(EVAL_COMPOSE.contains(&format!("\"app\", \"8080\", \"{EVAL_CHAT_ALIAS}:7003\"")));
+        assert!(EVAL_COMPOSE.contains(&format!(
+            "\"127.0.0.1:${{SESH_EVAL_APP_PORT:-{}}}:8080\"",
+            sent::EVAL_APP_PORT
+        )));
         assert!(rdir.join("compose.yaml").exists());
         assert!(
             !rdir.join("audit").exists(),

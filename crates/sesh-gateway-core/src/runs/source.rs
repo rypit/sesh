@@ -76,7 +76,8 @@ pub struct Due {
     /// handed to the agent as untrusted content, never read by the core.
     pub request: String,
     /// The chat the result goes to, if the source keeps one; the core
-    /// posts there only if Open WebUI says it is the owner's.
+    /// posts there only if it is still one of the owner's chats in their
+    /// folder.
     pub chat: Option<String>,
     /// A run with no model: the core makes this one call as the agent's
     /// own, through the gate and the kernel, and ends the run (a job's

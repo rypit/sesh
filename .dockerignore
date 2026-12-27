@@ -5,6 +5,7 @@ executor/dist/
 # Not part of any image: editing them must not invalidate the build cache.
 crates/*/tests/
 crates/features/*/tests/
+app/test/
 specs/
 docs/
 .github/

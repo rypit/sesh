@@ -12,11 +12,12 @@ pub mod util;
 
 pub const AGENTS_FILE: &str = "agents.toml";
 
-/// The operator's stylesheet for Open WebUI and the cards (specs/035,
-/// ADR 0041): its name in the data directory, and where Compose mounts
-/// it read-only into the gateway, which serves it at `/theme.css`.
-pub const THEME_FILE: &str = "custom.css";
-pub const THEME_MOUNT: &str = "/etc/sesh-theme/custom.css";
+/// The operator's stylesheet for the chat app and the cards (specs/035,
+/// ADR 0041; specs/123): its name in the data directory, and where
+/// Compose mounts it read-only into the gateway, which serves it at
+/// `/theme.css` to cards and, through the chat app's server, the page.
+pub const THEME_FILE: &str = "theme.css";
+pub const THEME_MOUNT: &str = "/etc/sesh-theme/theme.css";
 
 /// The operator's list of bad sites (specs/090, ADR 0086): a link in a
 /// reply to one is stopped even if sesh saw it. Its name in the data
@@ -211,12 +212,6 @@ pub struct User {
     pub name: String,
     /// The user's ntfy approval topic.
     pub topic: String,
-    /// The email of the user's Open WebUI account, set by the operator.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    /// That account's id, written only by `sesh up` when it finds it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub webui_id: Option<String>,
     /// The language their agents reply in; unset means the one they write in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -224,19 +219,6 @@ pub struct User {
     pub units: Option<Units>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dates: Option<Dates>,
-}
-
-/// An email as a link stores it: trimmed and lower-cased, or `None` when
-/// it isn't one (exactly one `@`, with text on both sides, no spaces).
-pub fn normalize_email(email: &str) -> Option<String> {
-    let e = email.trim().to_ascii_lowercase();
-    let (local, domain) = e.split_once('@')?;
-    let ok = !local.is_empty()
-        && !domain.is_empty()
-        && !domain.contains('@')
-        && e.len() <= 254
-        && !e.chars().any(|c| c.is_whitespace() || c.is_control());
-    ok.then_some(e)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,25 +275,7 @@ impl UsersFile {
 
     pub fn validate(&self) -> Result<()> {
         let mut seen = std::collections::BTreeSet::new();
-        let mut emails = std::collections::BTreeMap::new();
-        let mut ids = std::collections::BTreeSet::new();
         for u in &self.users {
-            if let Some(e) = &u.email {
-                if normalize_email(e).as_deref() != Some(e.as_str()) {
-                    bail!("user {} has an invalid email", u.name);
-                }
-                if let Some(other) = emails.insert(e.clone(), &u.name) {
-                    bail!("users {other} and {} are linked to the same email", u.name);
-                }
-            }
-            if let Some(id) = &u.webui_id {
-                if u.email.is_none() || id.is_empty() {
-                    bail!("user {} has an Open WebUI account id but no email", u.name);
-                }
-                if !ids.insert(id) {
-                    bail!("two users are linked to one Open WebUI account");
-                }
-            }
             for (what, value, max) in [("language", &u.language, LANGUAGE_MAX_CHARS)] {
                 if let Some(v) = value {
                     let len = v.chars().count();
@@ -352,16 +316,6 @@ impl UsersFile {
     /// Whether `owner` names an existing user.
     pub fn knows(&self, owner: &str) -> bool {
         self.get(owner).is_some()
-    }
-
-    /// The user linked to an Open WebUI account id (specs/016).
-    pub fn by_webui_id(&self, id: &str) -> Option<&User> {
-        if id.is_empty() {
-            return None;
-        }
-        self.users
-            .iter()
-            .find(|u| u.webui_id.as_deref() == Some(id))
     }
 }
 
@@ -648,8 +602,6 @@ mod tests {
         User {
             name: name.into(),
             topic: format!("sesh-{name}-01"),
-            email: None,
-            webui_id: None,
             language: None,
             units: None,
             dates: None,
@@ -657,16 +609,19 @@ mod tests {
     }
 
     #[test]
-    fn open_webuis_addresses_are_origins_and_nothing_else() {
-        // specs/031: they go into a response header.
+    fn the_chat_apps_addresses_are_origins_and_https_off_the_host() {
+        // specs/123 FR-016 (contracts/cli.md): they go into a response
+        // header and decide where a sign-in may come from.
         let with = |o: &str| GatewaySettings {
-            webui_origins: vec![o.into()],
+            app_origins: vec![o.into()],
             ..Default::default()
         };
         for ok in [
-            "https://chat.example.net",
-            "http://127.0.0.1:3000",
-            "http://[::1]:3000",
+            "https://box.tail0123.ts.net",
+            "https://box.tail0123.ts.net:31337",
+            "http://127.0.0.1:31337",
+            "http://localhost:31337",
+            "http://[::1]:31337",
         ] {
             with(ok).validate().unwrap();
         }
@@ -678,13 +633,39 @@ mod tests {
             "https://a b",
             "*",
             "'self'",
+            "http://box.tail0123.ts.net",
+            "http://192.168.1.5:31337",
         ] {
             assert!(with(bad).validate().is_err(), "{bad}");
         }
         assert_eq!(
-            with("https://chat.example.net").frame_ancestors(),
-            "frame-ancestors https://chat.example.net"
+            with("https://box.ts.net").frame_ancestors(),
+            "frame-ancestors https://box.ts.net"
         );
+        assert_eq!(GatewaySettings::default().app_origins, Vec::<String>::new());
+        assert_eq!(
+            GatewaySettings::default().frame_ancestors(),
+            "frame-ancestors 'none'"
+        );
+    }
+
+    #[test]
+    fn open_webuis_settings_are_unknown_keys() {
+        // Built as if fresh (ADR 0043 d30): no alias for what went.
+        for bad in [
+            "webui_origins = [\"http://127.0.0.1:3000\"]",
+            "[schedules]\nwebui_url = \"http://open-webui:8080\"",
+            "[schedules]\nwebui_public_url = \"http://127.0.0.1:3000\"",
+            "[schedules]\nchat_url = \"http://127.0.0.1:3000\"",
+        ] {
+            assert!(toml::from_str::<GatewaySettings>(bad).is_err(), "{bad}");
+        }
+        for bad in [
+            "[[user]]\nname = \"ana\"\ntopic = \"t1\"\nemail = \"ana@x.org\"\n",
+            "[[user]]\nname = \"ana\"\ntopic = \"t1\"\nwebui_id = \"u1\"\n",
+        ] {
+            assert!(UsersFile::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -712,58 +693,6 @@ mod tests {
             users: vec![u.users[0].clone(), u.users[0].clone()],
         };
         assert!(dup.validate().is_err());
-    }
-
-    #[test]
-    fn links_are_one_email_and_one_account_per_user() {
-        let old = UsersFile::parse("[[user]]\nname = \"ana\"\ntopic = \"t1\"\n").unwrap();
-        assert_eq!(old.users[0].email, None, "older users.toml files load");
-        assert!(!toml::to_string(&old).unwrap().contains("email"));
-        let linked = |name: &str, email: Option<&str>, id: Option<&str>| User {
-            email: email.map(String::from),
-            webui_id: id.map(String::from),
-            ..user(name)
-        };
-        let ok = UsersFile {
-            users: vec![
-                linked("ana", Some("ana@x.org"), Some("u1")),
-                linked("ben", Some("ben@x.org"), None),
-            ],
-        };
-        ok.validate().unwrap();
-        assert_eq!(ok.by_webui_id("u1").map(|u| u.name.as_str()), Some("ana"));
-        assert!(ok.by_webui_id("u2").is_none() && ok.by_webui_id("").is_none());
-        for (bad, why) in [
-            (
-                vec![linked("ana", Some("Ana@x.org"), None)],
-                "not normalized",
-            ),
-            (vec![linked("ana", Some("ana"), None)], "no @"),
-            (
-                vec![
-                    linked("ana", Some("a@x.org"), None),
-                    linked("ben", Some("a@x.org"), None),
-                ],
-                "one email, two users",
-            ),
-            (
-                vec![
-                    linked("ana", Some("a@x.org"), Some("u1")),
-                    linked("ben", Some("b@x.org"), Some("u1")),
-                ],
-                "one account, two users",
-            ),
-            (vec![linked("ana", None, Some("u1"))], "an id with no email"),
-        ] {
-            assert!(UsersFile { users: bad }.validate().is_err(), "{why}");
-        }
-        assert_eq!(
-            normalize_email("  Ana@X.org ").as_deref(),
-            Some("ana@x.org")
-        );
-        for bad in ["", "a", "@x", "a@", "a@b@c", "a b@c"] {
-            assert!(normalize_email(bad).is_none(), "{bad}");
-        }
     }
 
     fn agent(name: &str) -> Agent {
@@ -973,8 +902,6 @@ mod tests {
                 ..GatewaySettings::default()
             },
             sched(|s| s.run_secs = 5),
-            sched(|s| s.webui_url = "open-webui:8080".into()),
-            sched(|s| s.chat_url = String::new()),
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
@@ -1085,12 +1012,14 @@ pub struct GatewaySettings {
     /// Base of the approval and form links the person opens (specs/004).
     #[serde(default = "d_approvals_base")]
     pub approvals_base_url: String,
-    /// The addresses people open Open WebUI at (scheme, host and port):
-    /// the only sites that may show the gateway's cards in a frame
-    /// (specs/031). Left empty in `sesh.toml`, `sesh up` works it out
-    /// from `approvals_base_url` and the Open WebUI port.
+    /// The addresses people open the chat app at (scheme, host and
+    /// port; specs/123): the only sites that may show the gateway's cards
+    /// in a frame and send a request to its `/api`; https off the host's
+    /// loopback. The first https one is the passkeys' relying party and
+    /// the base of a notification's link. Left empty in `sesh.toml`,
+    /// `sesh up` puts the chat app's loopback address.
     #[serde(default)]
-    pub webui_origins: Vec<String>,
+    pub app_origins: Vec<String>,
     #[serde(default = "d_approval_ttl")]
     pub approval_ttl_secs: u64,
     #[serde(default = "d_form_ttl")]
@@ -1175,12 +1104,6 @@ pub struct ScheduleSettings {
     /// different piece of work. A chat with the agent stops them all.
     /// 1 to 8 (specs/117, ADR 0111 d5).
     pub runs_at_once: u32,
-    /// Open WebUI as the gateway reaches it, to post results (specs/022
-    /// contracts/webui-chats.md).
-    pub webui_url: String,
-    /// Open WebUI as people reach it: the base of a notification's link
-    /// to a chat. `sesh up` sets it from the chat's published address.
-    pub chat_url: String,
 }
 
 impl Default for ScheduleSettings {
@@ -1188,8 +1111,6 @@ impl Default for ScheduleSettings {
         ScheduleSettings {
             run_secs: 300,
             runs_at_once: 3,
-            webui_url: "http://open-webui:8080".into(),
-            chat_url: "http://127.0.0.1:3000".into(),
         }
     }
 }
@@ -1546,15 +1467,43 @@ fn is_origin(o: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
 
+/// Whether an origin's host is this computer's own: `localhost`,
+/// `127.0.0.1` or `[::1]`, where a browser counts plain http as secure.
+pub fn is_loopback_origin(o: &str) -> bool {
+    let rest = o
+        .strip_prefix("http://")
+        .or_else(|| o.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = match rest.strip_prefix('[') {
+        Some(r) => r
+            .split(']')
+            .next()
+            .map(|h| format!("[{h}]"))
+            .unwrap_or_default(),
+        None => rest.split(':').next().unwrap_or("").to_string(),
+    };
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+}
+
 impl GatewaySettings {
     /// The `frame-ancestors` rule for a page the chat shows in a frame:
-    /// Open WebUI's addresses, or nobody when none is known.
+    /// the chat app's addresses, or nobody when none is known.
     pub fn frame_ancestors(&self) -> String {
-        if self.webui_origins.is_empty() {
+        if self.app_origins.is_empty() {
             "frame-ancestors 'none'".into()
         } else {
-            format!("frame-ancestors {}", self.webui_origins.join(" "))
+            format!("frame-ancestors {}", self.app_origins.join(" "))
         }
+    }
+
+    /// The first https address of the chat app, else its first: the
+    /// base of a link to a chat. None when none is known.
+    pub fn app_origin(&self) -> Option<&str> {
+        self.app_origins
+            .iter()
+            .find(|o| o.starts_with("https://"))
+            .or_else(|| self.app_origins.first())
+            .map(String::as_str)
     }
 }
 
@@ -1567,7 +1516,7 @@ impl Default for GatewaySettings {
             outside: BTreeMap::new(),
             features: BTreeMap::new(),
             approvals_base_url: d_approvals_base(),
-            webui_origins: vec![],
+            app_origins: vec![],
             approval_ttl_secs: d_approval_ttl(),
             approval_wait_secs: d_approval_wait(),
             form_ttl_secs: d_form_ttl(),
@@ -1611,10 +1560,15 @@ impl GatewaySettings {
         {
             bail!("gateway.approvals_base_url must be an http(s) URL");
         }
-        for o in &self.webui_origins {
+        for o in &self.app_origins {
             if !is_origin(o) {
                 bail!(
-                    "gateway.webui_origins holds \"{o}\": each must be a scheme, a host and an optional port, like https://chat.example.net"
+                    "gateway.app_origins holds \"{o}\": each must be a scheme, a host and an optional port, like https://box.tail0123.ts.net"
+                );
+            }
+            if o.starts_with("http://") && !is_loopback_origin(o) {
+                bail!(
+                    "gateway.app_origins holds \"{o}\": an address off this computer must be https (tailscale serve gives one)"
                 );
             }
         }
@@ -1671,11 +1625,6 @@ impl GatewaySettings {
         }
         if !(1..=8).contains(&d.runs_at_once) {
             bail!("gateway.schedules.runs_at_once must be 1-8");
-        }
-        for (name, url) in [("webui_url", &d.webui_url), ("chat_url", &d.chat_url)] {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                bail!("gateway.schedules.{name} must be an http(s) URL");
-            }
         }
         let i = &self.identity;
         if !(1..=2000).contains(&i.persona_max_chars) {

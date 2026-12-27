@@ -1729,8 +1729,11 @@ Approval<span class=by><bdi dir=auto>Robin</bdi> asks</span></p>"
             "{html}"
         );
         assert!(
-            html.contains("<time datetime=2026-01-16T06:30:00Z>tomorrow at 07:30</time>"),
-            "{html}"
+            html.contains(
+                "<time datetime=2026-01-16T06:30:00Z data-at=2026-01-16T06:30:00Z \
+data-style=datetime>tomorrow at 06:30 UTC</time>"
+            ),
+            "the browser says it in its own zone: {html}"
         );
         check(&html).unwrap();
         // The live view's status line sits right under its picture.

@@ -153,7 +153,9 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
     let feed = html("news/ask-add-feed");
     assert!(feed.contains("<div class=\"row decide\">"));
     assert!(feed.contains("<details data-k=rule><summary>Or decide for calls like it"));
-    assert!(feed.contains("Expires <time datetime=2026-01-15T10:00:00Z>in 1 hour</time>"));
+    assert!(feed.contains(
+        "Expires <time datetime=2026-01-15T10:00:00Z data-at=2026-01-15T10:00:00Z data-style=relative>in 1 hour</time>"
+    ));
     // Every argument of every sample is on its card.
     for f in crate::REGISTRY {
         for a in f.offers.actions {

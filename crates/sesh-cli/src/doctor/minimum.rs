@@ -136,7 +136,6 @@ mod tests {
         let f = FakeCompose::healthy(&[
             ("postgres", None),
             ("infisical", None),
-            ("open-webui", None),
             ("litellm", None),
             ("ntfy", None),
             ("browser-house", None),
@@ -172,7 +171,6 @@ mod tests {
         for want in [
             "Postgres 16",
             "Infisical v0.167.29",
-            "Open WebUI v0.14.3",
             "LiteLLM 1.114.2",
             "ntfy v2.38.4",
             "Chromium 156",
@@ -189,7 +187,6 @@ mod tests {
         let core = FakeCompose::healthy(&[
             ("postgres", None),
             ("infisical", None),
-            ("open-webui", None),
             ("litellm", None),
             ("ntfy", None),
         ]);
@@ -199,17 +196,14 @@ mod tests {
     #[test]
     fn a_version_below_fails_naming_the_component() {
         let f = at_minimum();
-        set_image(
-            &f,
-            "open-webui",
-            "ghcr.io/open-webui/open-webui:v0.12.9@sha256:00",
-        );
+        set_image(&f, "infisical", "infisical/infisical:v0.12.9@sha256:00");
         let (c, below) = minimum_versions_check(&f);
         assert_eq!(c.status, Status::Fail);
         assert!(below, "the doctor refuses to run the rest");
         assert!(
-            c.detail
-                .contains("Open WebUI v0.12.9 is below sesh's minimum 0.14.3 (it is the chat"),
+            c.detail.contains(
+                "Infisical v0.12.9 is below sesh's minimum 0.167.29 (it is the secret store"
+            ),
             "{}",
             c.detail
         );

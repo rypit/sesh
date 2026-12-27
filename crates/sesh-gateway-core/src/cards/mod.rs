@@ -147,11 +147,11 @@ pub enum Acted {
     /// A window of the gateway's own to open, by its path
     /// (`Target::Leave`); the card stays.
     Leave(String),
-    /// Words the person sends in their chat to make what they pressed
-    /// count: the card hands them to the chat app, which asks the person
-    /// to confirm and sends them signed in as that person (an ask's or a
-    /// confirmation's answer, threat model F6). The card stays.
-    Chat(String),
+    /// The one-use code of what the person pressed: the card hands it to
+    /// the chat app's page that frames it, which sends it back signed in
+    /// as that person (an ask's or a confirmation's answer, threat model
+    /// F6; specs/123 contracts/card-messages.md). The card stays.
+    Answer(String),
     /// A live view's larger window, by its own grant: the stream opens
     /// it at `<path>/control`, the secret in the fragment. The card stays.
     Control(CardLink),

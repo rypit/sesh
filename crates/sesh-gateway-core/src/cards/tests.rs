@@ -71,7 +71,7 @@ async fn shown(w: &World, card: &str) -> CardLink {
 }
 
 #[tokio::test]
-async fn only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page() {
+async fn only_the_installs_chat_app_may_frame_a_card_and_nothing_frames_a_page() {
     // L-CRD-001, L-CRD-002, L-CRD-003, L-CRD-005, L-CRD-007, L-CRD-016,
     // L-CRD-018, L-CRD-053
     let w = world(REG, |_| {}).await;
@@ -611,17 +611,16 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     )
     .await;
     assert_eq!(s, 403);
-    // Yes on the card decides nothing: it gives the words to send in the
-    // person's chat (threat model F6).
+    // Yes on the card decides nothing: it gives a code for the person's
+    // signed-in page to send back (threat model F6).
     let (s, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
     assert_eq!(s, 200, "{b}");
-    assert_eq!(b["message"], crate::cards::routes::CONFIRM_IN_CHAT);
-    let words = b["chat"].as_str().unwrap().to_string();
+    assert_eq!(b["message"], crate::cards::routes::SENDING);
+    let words = b["answer"].as_str().unwrap().to_string();
     assert!(
-        words.starts_with("My answer to the approval card: yes"),
-        "{words}"
+        words.len() == 32 && words.bytes().all(|b| b.is_ascii_hexdigit()),
+        "only a code: {words}"
     );
-    assert!(!words.contains("tins") && !words.contains("shop.example"));
     let sent = || async {
         w.db.admin_rows("SELECT count(*) FROM probe_items WHERE sent_to IS NOT NULL")
             .await[0]
@@ -632,40 +631,28 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     // spent.
     let e = w
         .kernel
-        .answer_in_chat(&Owner("ben".into()), &words)
+        .answer_pressed(&Owner("ben".into()), &words)
         .await
-        .unwrap()
         .unwrap_err();
     assert_eq!(e.status, 410);
     assert_eq!(sent().await, 0);
-    let e = w
-        .kernel
-        .answer_in_chat(&ana(), &words)
-        .await
-        .unwrap()
-        .unwrap_err();
+    let e = w.kernel.answer_pressed(&ana(), &words).await.unwrap_err();
     assert_eq!(e.status, 410, "a code is good once");
     // A newer press replaces the older words; from the owner's chat they
     // run the stored call, as the agent's ask.
     let (_, b) = post(&act, json!({"secret": link.secret, "action": "no"})).await;
-    let older = b["chat"].as_str().unwrap().to_string();
+    let older = b["answer"].as_str().unwrap().to_string();
     let (_, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
-    let words = b["chat"].as_str().unwrap().to_string();
+    let words = b["answer"].as_str().unwrap().to_string();
     assert_eq!(
         w.kernel
-            .answer_in_chat(&ana(), &older)
+            .answer_pressed(&ana(), &older)
             .await
-            .unwrap()
             .unwrap_err()
             .status,
         410
     );
-    let said = w
-        .kernel
-        .answer_in_chat(&ana(), &words)
-        .await
-        .unwrap()
-        .unwrap();
+    let said = w.kernel.answer_pressed(&ana(), &words).await.unwrap();
     assert_eq!(said.said, "Approved, and done.");
     assert_eq!(sent().await, 1);
     let (s, b) = post(&state, json!({"secret": link.secret})).await;
@@ -692,12 +679,8 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     )
     .await;
     assert_eq!(s, 200, "{b}");
-    let words = b["chat"].as_str().unwrap();
-    w.kernel
-        .answer_in_chat(&ana(), words)
-        .await
-        .unwrap()
-        .unwrap();
+    let words = b["answer"].as_str().unwrap();
+    w.kernel.answer_pressed(&ana(), words).await.unwrap();
     let rule =
         w.db.admin_rows("SELECT scope::text, agent::text, expires_at FROM standing_rules")
             .await;
@@ -1347,4 +1330,66 @@ fn a_button_opens_only_an_https_address_under_its_declared_origins() {
     }
     // An origin that isn't https opens nothing.
     assert!(out_address(&["http://waze.com/"], "http://waze.com/ul").is_err());
+}
+
+#[tokio::test]
+async fn a_lapsed_code_decides_nothing_and_a_code_typed_in_a_chat_answers_nothing() {
+    // T030: a code past its ten minutes is refused as a spent one; the
+    // same words sent as a chat message are only words.
+    static WITH_CHATS: &[&Feature] = &[&PROBE, &crate::testing::probe::CHATS];
+    let w = world(WITH_CHATS, |_| {}).await;
+    let base = serve(&w, &[], None).await;
+    let (_, link) = ask_card(&w, "one tin").await;
+    let act = format!("{base}{}/act", link.path);
+    let (s, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
+    assert_eq!(s, 200, "{b}");
+    let code = b["answer"].as_str().unwrap().to_string();
+    let sent = || async {
+        w.db.admin_rows("SELECT count(*) FROM probe_items WHERE sent_to IS NOT NULL")
+            .await[0]
+            .get::<_, i64>(0)
+    };
+    // Typed into a chat, as the old answer line was: nothing runs, and
+    // the code stays good for the page.
+    let c = w
+        .kernel
+        .new_chat(&ana(), &crate::cx::AgentId(A1.into()), false)
+        .await
+        .unwrap();
+    let m = crate::chats::parts::Message {
+        who: crate::chats::parts::Who::Person,
+        at: String::new(),
+        text: format!("[sesh answer {code}] {code}"),
+        marks: vec![],
+    };
+    w.kernel
+        .chat_add(&ana(), &c.id, vec![m], None)
+        .await
+        .unwrap();
+    assert_eq!(sent().await, 0);
+    // Past ten minutes the code has lapsed.
+    w.clock.set(START + crate::answers::OFFER_SECS + 1);
+    let e = w.kernel.answer_pressed(&ana(), &code).await.unwrap_err();
+    assert_eq!(e.status, 410);
+    assert_eq!(sent().await, 0);
+}
+
+#[tokio::test]
+async fn an_answered_card_is_drawn_again_in_the_persons_page() {
+    // Found by the demo (specs/123 contracts/app-api.md §6): the page
+    // reloads a card's frame on the person's `card` event, and nothing
+    // sent one, so an approval card kept its buttons after its answer.
+    static ONLY: &[&Feature] = &[&PROBE];
+    let w = world(ONLY, |_| {}).await;
+    let base = serve(&w, &[], None).await;
+    let (_, link) = ask_card(&w, "one tin").await;
+    let grant = link.path.rsplit('/').next().unwrap().to_string();
+    let mut heard = w.kernel.chat_events.listen(&ana());
+    let act = format!("{base}{}/act", link.path);
+    let (s, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
+    assert_eq!(s, 200, "{b}");
+    let code = b["answer"].as_str().unwrap().to_string();
+    w.kernel.answer_pressed(&ana(), &code).await.unwrap();
+    let e = heard.try_recv().expect("the card's state changed");
+    assert_eq!((e.name, e.data), ("card", json!({"id": grant})));
 }

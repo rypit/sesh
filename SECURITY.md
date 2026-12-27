@@ -42,11 +42,12 @@ one is in scope, for example:
   markup or a button on a card;
 - the browser, a feed or a fetch reaching the home network or a site it
   shouldn't, or sending data out unasked;
-- a container reaching a network or service its layout doesn't list.
+- a container reaching a network or service its layout doesn't list;
+- signing in to the chat app as someone else, or a request to its `/api`
+  acting for a person without their sign-in.
 
-Out of scope: a bug in an adopted component itself (Open WebUI, LiteLLM,
-Postgres, Infisical, Chromium, workerd and the rest), which goes to that
-project; the test-only stub and inference stacks; and an attacker who
+Out of scope: a bug in an adopted component itself (LiteLLM, Postgres,
+Infisical, Chromium, workerd and the rest), which goes to that project; the test-only stub and inference stacks; and an attacker who
 already controls the host or the operator's account.
 
 ## Automated scanning

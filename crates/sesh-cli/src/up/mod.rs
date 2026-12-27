@@ -3,9 +3,10 @@
 //! Order: missing passwords → postgres → the logins and databases (each
 //! service's login and database, then the gateway's schema from its
 //! image: specs/007, ADR 0043 d25) → each service's Redis, the alias
-//! router, search, the gateway and one executor per agent → the
-//! restricted router key for Open WebUI → Open WebUI. Open WebUI never
-//! receives the router's master key; executors receive no secrets at all.
+//! router, search, the gateway with the chat app's server, and one
+//! executor per agent → the restricted router keys → the agent runtimes.
+//! Only the router holds its master key; executors receive no secrets at
+//! all.
 
 use crate::agent;
 use crate::config::Config;
@@ -30,8 +31,7 @@ pub const OWNERS_SQL: &str = include_str!("../../../../deploy/postgres/owners.sq
 /// Each adopted service with its own Postgres login (specs/007 R1,
 /// ADR 0010): the role, which is also its database's name, and the
 /// `secrets.env` key of its password. `gateway.sql` makes each one.
-pub const SERVICE_DATABASES: [(&str, &str); 4] = [
-    ("openwebui", "OPENWEBUI_DB_PASSWORD"),
+pub const SERVICE_DATABASES: [(&str, &str); 3] = [
     ("litellm", "LITELLM_DB_PASSWORD"),
     ("infisical", "INFISICAL_DB_PASSWORD"),
     ("miniflux", "MINIFLUX_DB_PASSWORD"),
@@ -205,7 +205,7 @@ pub fn databases_sql(
 
 /// Runs `sesh up`; returns lines to print. The stages, in order:
 /// preflight, files, databases, services, router keys, agent runtimes,
-/// then Open WebUI and the clean-up of old networks.
+/// then the clean-up of old networks.
 pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<String>> {
     require_inference(&Config::load(dir)?)?;
     // An engine older than 28 would make the internal networks without the
@@ -231,7 +231,7 @@ pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<Str
     up.agent_runtimes(gateway_restarted)?;
     stages.done("agent-runtimes");
     let report = up.finish()?;
-    stages.done("open-webui");
+    stages.done("finish");
     stages.write();
     Ok(report)
 }
@@ -546,7 +546,7 @@ impl<'a> Up<'a> {
         Ok(())
     }
 
-    /// Every service but the agent runtimes and Open WebUI, then the
+    /// Every service but the agent runtimes, then the
     /// secret store's bootstrap and the restarts a changed config needs.
     /// Returns whether the gateway restarted.
     fn services(&mut self, files: &Written) -> Result<bool> {
@@ -559,7 +559,6 @@ impl<'a> Up<'a> {
             .map(|a| format!("executor-{}", a.id))
             .collect();
         let mut base: Vec<&str> = vec![
-            "redis-openwebui",
             "redis-infisical",
             "litellm",
             "searxng",
@@ -591,8 +590,9 @@ impl<'a> Up<'a> {
             .is_none()
             || self.secrets.get(secrets::GATEWAY_ROUTER_KEY).is_none())
             && !compose.ps()?.iter().any(|s| s.service == "gateway");
-        // The gateway, and what waits for it.
-        let mut with_gateway: Vec<&str> = vec!["gateway"];
+        // The gateway, and what waits for it: the chat app's server
+        // (specs/123), and each agent's browser.
+        let mut with_gateway: Vec<&str> = vec!["gateway", "chat-app"];
         // Each agent's browser (specs/010); Compose starts it once the
         // gateway, its only network peer, is healthy.
         let browsers: Vec<String> = self
@@ -634,17 +634,8 @@ impl<'a> Up<'a> {
         if has_zim_files(dir) {
             base.push("kiwix");
         }
-        // Everything is set going at once, and Open WebUI with it as soon
-        // as its router key exists: it takes half a minute to start, and
-        // used to spend it after everything else was up. It is waited
-        // for, and told who sees which agent, last (`finish`).
+        // Everything is set going at once, then waited for.
         compose.start(&base)?;
-        if self.secrets.get(secrets::WEBUI_ROUTER_KEY).is_none() {
-            // A first start: the key is made once the router answers.
-            compose.up(&["litellm"])?;
-            self.webui_router_key()?;
-        }
-        compose.start(&["open-webui"])?;
         compose.up(&base)?;
         let cdir = dir.join("compose");
         // The secret store: bootstrap once, then the gateway restarts with its
@@ -724,8 +715,8 @@ impl<'a> Up<'a> {
         )
     }
 
-    /// Open WebUI's key, and the one `sesh eval` uses (specs/003 research
-    /// R9): both limited to the aliases, never printed. And the gateway's
+    /// The key `sesh eval` uses (specs/003 research R9): limited to the
+    /// aliases, never printed. And the gateway's
     /// own, for its model channel (specs/026): limited to the `sesh-`
     /// aliases, which no other key reaches.
     fn router_keys(&mut self) -> Result<()> {
@@ -735,14 +726,6 @@ impl<'a> Up<'a> {
             // The key reaches the gateway through its environment.
             self.compose.up(&["gateway"])?;
         }
-        // Open WebUI's was made before it started, on a first start; here
-        // it is brought in step with the aliases.
-        self.client_key(
-            secrets::WEBUI_ROUTER_KEY,
-            "open-webui",
-            "Open WebUI's",
-            &aliases,
-        )?;
         self.client_key(
             secrets::EVAL_ROUTER_KEY,
             EVAL_KEY_LABEL,
@@ -770,18 +753,6 @@ impl<'a> Up<'a> {
             }
         }
         Ok(())
-    }
-
-    /// Open WebUI's router key, made before Open WebUI starts.
-    fn webui_router_key(&mut self) -> Result<()> {
-        let (aliases, _, _) = self.router();
-        let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
-        self.client_key(
-            secrets::WEBUI_ROUTER_KEY,
-            "open-webui",
-            "Open WebUI's",
-            &aliases,
-        )
     }
 
     /// The gateway's own router key, for its model channel (specs/026):
@@ -817,7 +788,7 @@ impl<'a> Up<'a> {
     }
 
     /// Agent runtimes (specs/009): each its own router key, then its
-    /// files, then the container, before Open WebUI lists it.
+    /// files, then the container.
     fn agent_runtimes(&mut self, gateway_restarted: bool) -> Result<()> {
         let (dir, compose, http) = (self.dir, self.compose, self.http);
         let (aliases, url, master) = self.router();
@@ -895,126 +866,9 @@ impl<'a> Up<'a> {
         Ok(())
     }
 
-    /// Makes sure each linked person who owns an agent with a runtime has
-    /// a chat key Open WebUI accepts (specs/022 contracts/webui-chats.md).
-    /// A key is issued only when there is none, or Open WebUI refuses the
-    /// one there is; never because Open WebUI couldn't be asked. Returns
-    /// whether any was issued. No key is ever in the report.
-    fn chat_keys(
-        &mut self,
-        users: &sesh_core::UsersFile,
-        admin: &(String, String),
-    ) -> Result<bool> {
-        let base = crate::webui::base_url(self.config.ports.webui);
-        let owners: std::collections::BTreeSet<&str> = self
-            .agents
-            .agents
-            .iter()
-            .filter(|a| a.runtime.is_some())
-            .map(|a| a.owner.as_str())
-            .collect();
-        let mut token: Option<String> = None;
-        let mut issued = false;
-        for u in &users.users {
-            let Some(id) = u
-                .webui_id
-                .as_deref()
-                .filter(|_| owners.contains(u.name.as_str()))
-            else {
-                continue;
-            };
-            let key = secrets::chat_key(&u.name);
-            if let Some(k) = self.secrets.get(&key) {
-                match crate::webui::chat_key_works(self.http, &base, k) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => {
-                        self.report.push(format!(
-                            "warning: couldn't check {}'s Open WebUI chat key ({e}); left as it is",
-                            u.name
-                        ));
-                        continue;
-                    }
-                }
-            }
-            if token.is_none() {
-                token = Some(crate::webui::sign_in(self.http, &base, &admin.0, &admin.1)?);
-            }
-            match crate::webui::issue_chat_key(self.http, &base, token.as_deref().unwrap_or(""), id) {
-                Ok(new) => {
-                    self.secrets.set(&key, &new);
-                    issued = true;
-                    self.report.push(format!(
-                        "issued an Open WebUI chat key for {} (scheduled results post to their chats)",
-                        u.name
-                    ));
-                }
-                Err(e) => self.report.push(format!(
-                    "warning: no Open WebUI chat key for {}: {e}; schedules can't post to their chats",
-                    u.name
-                )),
-            }
-        }
-        if issued {
-            self.secrets.save(self.dir)?;
-        }
-        Ok(issued)
-    }
-
-    /// Open WebUI, then the networks Compose no longer declares.
+    /// The networks Compose no longer declares, and the last line.
     fn finish(mut self) -> Result<Vec<String>> {
         let compose = self.compose;
-        compose.up(&["open-webui"])?;
-        // specs/016 R6: link users to their accounts, and show each agent to
-        // its owner only. The gateway reads the links from users.toml.
-        let mut users = crate::user::load(self.dir)?;
-        let admin = (
-            self.secrets
-                .get(secrets::WEBUI_ADMIN_EMAIL)
-                .context("WEBUI_ADMIN_EMAIL missing; run `sesh init`")?
-                .to_string(),
-            self.secrets
-                .get("WEBUI_ADMIN_PASSWORD")
-                .context("WEBUI_ADMIN_PASSWORD missing; run `sesh init`")?
-                .to_string(),
-        );
-        // Open WebUI limits sign-ins, so a burst of `sesh up` (rotations)
-        // reuses a recent sync of the same users and agents.
-        let stamp = self.dir.join(crate::webui::SYNC_STAMP);
-        let now = secrets::now_secs();
-        if !crate::webui::recently_synced(
-            &stamp,
-            &crate::webui::sync_fingerprint(&users, &self.agents),
-            now,
-        ) {
-            let (changed, lines) = crate::webui::sync(
-                self.http,
-                &crate::webui::base_url(self.config.ports.webui),
-                (&admin.0, &admin.1),
-                &mut users,
-                &self.agents,
-            )
-            .context("couldn't set up who sees which agent in Open WebUI")?;
-            if changed {
-                users.save(&agent::gateway_dir(self.dir))?;
-            }
-            crate::webui::record_sync(
-                &stamp,
-                &crate::webui::sync_fingerprint(&users, &self.agents),
-                now,
-            )?;
-            self.report.extend(lines);
-        }
-        // specs/022 (ADR 0029): a chat key for each linked person whose
-        // agent has a runtime. A new key reaches the gateway only in its
-        // environment, so the gateway is recreated, and with it the
-        // runtimes' connections to it.
-        if self.chat_keys(&users, &admin)? {
-            compose.up(&["gateway"])?;
-            for a in self.agents.agents.iter().filter(|a| a.runtime.is_some()) {
-                compose.restart(&crate::runtime::service(&a.id))?;
-            }
-        }
         // A removed agent's networks: Compose doesn't remove a network it no
         // longer declares.
         let wanted: Vec<String> = self
@@ -1029,14 +883,24 @@ impl<'a> Up<'a> {
                 compose.remove_network_if_unused(&n)?;
             }
         }
-        self.report.push(format!(
-            "stack is up: Open WebUI on http://127.0.0.1:{}, router on {}, gateway on http://127.0.0.1:7000/mcp ({} agents)",
-            self.config.ports.webui,
-            router_url(&self.config),
-            self.agents.agents.len()
-        ));
+        self.report
+            .push(up_line(&self.config, self.agents.agents.len()));
         Ok(self.report)
     }
+}
+
+/// `sesh up`'s last line (specs/123 contracts/cli.md): the chat app on
+/// this host's loopback, and at its https address when one is set.
+pub fn up_line(config: &Config, agents: usize) -> String {
+    let local = config.loopback_app_url();
+    let chat = match config.app_url() {
+        https if https != local => format!("{local} and {https}"),
+        _ => local,
+    };
+    format!(
+        "stack is up: chat on {chat}, router on {}, gateway on http://127.0.0.1:7000/mcp ({agents} agents)",
+        router_url(config)
+    )
 }
 
 pub fn down(compose: &dyn Compose) -> Result<()> {
@@ -1559,7 +1423,7 @@ mod tests {
         assert!(!m.contains("ALTER DATABASE"), "no hand-over of a database");
         // The roles exist before their databases are created.
         assert!(
-            m.find("CREATE ROLE openwebui").unwrap() < m.find("CREATE DATABASE openwebui").unwrap()
+            m.find("CREATE ROLE miniflux").unwrap() < m.find("CREATE DATABASE miniflux").unwrap()
         );
         assert!(
             !m.contains("pw-") && !m.contains("gw-pw-1"),
@@ -1614,7 +1478,7 @@ mod tests {
     fn unsafe_passwords_are_refused() {
         for bad in ["a'b", "a\\b", "a\nb", ""] {
             assert!(
-                databases_sql("ok", "ok", &[("openwebui", bad)]).is_err(),
+                databases_sql("ok", "ok", &[("miniflux", bad)]).is_err(),
                 "{bad:?}"
             );
             assert!(databases_sql(bad, "ok", &[]).is_err(), "{bad:?}");
@@ -1627,9 +1491,7 @@ mod tests {
         for (_, key) in SERVICE_DATABASES {
             assert!(secrets::generated().any(|g| g == key), "{key}");
         }
-        for key in ["REDIS_OPENWEBUI_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
-            assert!(secrets::generated().any(|g| g == key), "{key}");
-        }
+        assert!(secrets::generated().any(|g| g == "REDIS_INFISICAL_PASSWORD"));
         assert!(
             !secrets::generated().any(|g| g == "REDIS_PASSWORD"),
             "the shared Redis is gone"
@@ -1702,10 +1564,7 @@ mod tests {
     }
 
     /// Services that can't run with a read-only root, and why (#30).
-    const WRITABLE_ROOT: &[(&str, &str)] = &[(
-        "open-webui",
-        "copies its branding files into its own app folder on every start",
-    )];
+    const WRITABLE_ROOT: &[(&str, &str)] = &[];
 
     #[test]
     fn every_service_is_hardened() {
@@ -2047,10 +1906,6 @@ mod tests {
                 "postgresql://litellm:${LITELLM_DB_PASSWORD:?run sesh init}@postgres:5432/litellm",
             ),
             (
-                "open-webui",
-                "postgresql://openwebui:${OPENWEBUI_DB_PASSWORD:?run sesh init}@postgres:5432/openwebui",
-            ),
-            (
                 "infisical",
                 "postgresql://infisical:${INFISICAL_DB_PASSWORD:?run sesh init}@postgres:5432/infisical",
             ),
@@ -2068,20 +1923,14 @@ mod tests {
         assert_eq!(c.matches("${").count(), 1, "only its image: {c}");
         assert!(!y.contains("\n  redis:\n"), "the shared Redis is gone");
         assert!(!y.contains("@redis:"));
-        for (client, redis, network, key) in [
-            (
-                "open-webui",
-                "redis-openwebui",
-                "openwebui-redis",
-                "REDIS_OPENWEBUI_PASSWORD",
-            ),
-            (
+        // Infisical's own Redis (specs/007 research.md R3).
+        {
+            let (client, redis, network, key) = (
                 "infisical",
                 "redis-infisical",
                 "infisical-redis",
                 "REDIS_INFISICAL_PASSWORD",
-            ),
-        ] {
+            );
             assert!(
                 block(y, client).contains(&format!(
                     "redis://:${{{key}:?run sesh init}}@{redis}:6379/0\n"
@@ -2127,7 +1976,7 @@ mod tests {
         )
         .unwrap();
         // Every agent is a user's (specs/016).
-        crate::user::add(&dir, "ana", None).unwrap();
+        crate::user::add_record(&dir, "ana").unwrap();
         dir
     }
 
@@ -2163,10 +2012,6 @@ mod tests {
                 // Bringing a key in step sets its routes too.
                 assert!(body.unwrap()["allowed_routes"].is_array(), "{body:?}");
                 (200, json!({}))
-            } else if url.ends_with("/api/v1/auths/signin") {
-                (200, json!({"token": "webui-admin"}))
-            } else if url.contains("/api/v1/users/") {
-                (200, json!({"total": 0, "users": []}))
             } else {
                 (200, json!({}))
             }
@@ -2509,12 +2354,7 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             ":root{--app-fg:#eee}"
         );
-        let source = "${SESH_DATA_DIR:?}/custom.css:";
-        let webui = block(COMPOSE_YAML, "open-webui");
-        assert!(
-            webui.contains(&format!("- {source}/app/build/static/custom.css:ro\n")),
-            "{webui}"
-        );
+        let source = format!("${{SESH_DATA_DIR:?}}/{}:", sesh_core::THEME_FILE);
         let gw = block(COMPOSE_YAML, "gateway");
         assert!(
             gw.contains(&format!("- {source}{}:ro\n", sesh_core::THEME_MOUNT)),
@@ -2524,10 +2364,11 @@ mod tests {
             gw.contains(&format!("SESH_THEME_FILE: {}\n", sesh_core::THEME_MOUNT)),
             "{gw}"
         );
-        // Mounted nowhere else, and never writable.
-        assert_eq!(COMPOSE_YAML.matches(source).count(), 2);
+        // Mounted nowhere else (the chat app's server asks the gateway for
+        // it, specs/123), and never writable.
+        assert_eq!(COMPOSE_YAML.matches(&source).count(), 1);
         for y in [COMPOSE_STUB_YAML, COMPOSE_RELAX_YAML] {
-            assert!(!y.contains("custom.css"), "{y}");
+            assert!(!y.contains(sesh_core::THEME_FILE), "{y}");
         }
     }
 
@@ -2679,7 +2520,7 @@ mod tests {
     }
 
     #[test]
-    fn first_up_makes_the_databases_then_starts_services_and_webui_last() {
+    fn first_up_makes_the_databases_then_starts_services_and_the_chat_app_with_the_gateway() {
         let dir = ready("first");
         crate::agent::add(&dir, "alice", &["web".into()], "ana", None).unwrap();
         // Granted scripts, so it has an executor (specs/038).
@@ -2687,7 +2528,7 @@ mod tests {
         crate::agent::set(&dir, "ana/alice", &scripts).unwrap();
         let executor = format!("executor-{}", id_of(&dir, "ana/alice"));
         let compose = fake();
-        run(&dir, &compose, &router()).unwrap();
+        let report = run(&dir, &compose, &router()).unwrap();
         let calls: Vec<String> = compose
             .calls
             .borrow()
@@ -2711,31 +2552,30 @@ mod tests {
                 "sql gateway",
                 "sql gateway",
                 "reload postgres",
-                // Everything is set going without being waited for. Open
-                // WebUI joins as soon as the router answers and its key
-                // exists, and starts while the rest come up.
-                "start redis-openwebui redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
-                "up litellm",
-                "start open-webui",
-                "up redis-openwebui redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                // Everything is set going without being waited for, then
+                // waited for.
+                "start redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
+                "up redis-infisical litellm searxng infisical ntfy converter miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 // Infisical's loopback port, open only while sesh sets the
                 // store up (specs/067).
                 "up infisical-port",
                 "stop infisical-port",
                 // The gateway is held back until its login to the secret
                 // store and its router key (specs/026) exist: it starts
-                // once, and is never restarted on a first start.
-                "up gateway",
+                // once, and is never restarted on a first start. The chat
+                // app's server waits for it (specs/123).
+                "up gateway chat-app",
                 // And again for sesh's own admin login.
                 "up infisical-port",
                 "stop infisical-port",
-                // Waited for last, then told who sees which agent.
-                "up open-webui"
             ]
         );
+        // specs/123 contracts/cli.md: the last line names the chat app.
         assert_eq!(
-            Secrets::load(&dir).unwrap().get("WEBUI_ROUTER_KEY"),
-            Some("sk-client")
+            report.last().map(String::as_str),
+            Some(
+                "stack is up: chat on http://127.0.0.1:31337, router on http://127.0.0.1:4000, gateway on http://127.0.0.1:7000/mcp (1 agents)"
+            )
         );
         // The eval's own alias-only key (specs/003 R9).
         assert_eq!(
@@ -2746,6 +2586,35 @@ mod tests {
         assert!(
             g.contains("http://stub-llm:8000"),
             "stub mode points upstreams at the fakes"
+        );
+    }
+
+    #[test]
+    fn the_gateway_knows_the_chat_apps_addresses_and_binds_its_chat_listener() {
+        // specs/123: who may frame the cards and send to `/api`; the chat
+        // listener on the chat app's network, runtimes or not; the last
+        // line names both addresses.
+        let dir = ready("app-origins");
+        let mut c = Config::load(&dir).unwrap();
+        c.gateway.app_origins = vec!["https://box.tail1.ts.net".into()];
+        c.save(&dir).unwrap();
+        write_compose_files(&dir, &c).unwrap();
+        let gw: GatewaySettings = toml::from_str(
+            &std::fs::read_to_string(crate::agent::gateway_dir(&dir).join("gateway.toml")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            gw.app_origins,
+            [
+                "https://box.tail1.ts.net",
+                "http://127.0.0.1:31337",
+                "http://localhost:31337"
+            ]
+        );
+        assert_eq!(gw.browser.chat_alias, "gateway-chat");
+        assert_eq!(
+            up_line(&c, 2),
+            "stack is up: chat on http://127.0.0.1:31337 and https://box.tail1.ts.net, router on http://127.0.0.1:4000, gateway on http://127.0.0.1:7000/mcp (2 agents)"
         );
     }
 
@@ -2785,7 +2654,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{c}: {calls:?}"))
         };
         assert!(
-            at(&format!("up runtime-{house}")) < at("up open-webui"),
+            at("up gateway chat-app") < at(&format!("up runtime-{house}")),
             "{calls:?}"
         );
         assert!(
@@ -2932,7 +2801,7 @@ mod tests {
         // The browser waits for the gateway, its only peer, so on a first
         // start it is held back with it.
         assert!(
-            calls.contains(&format!("up gateway browser-{bob}")),
+            calls.contains(&format!("up gateway chat-app browser-{bob}")),
             "{calls:?}"
         );
         let base = calls.iter().find(|c| c.contains(" litellm ")).unwrap();
@@ -2964,20 +2833,20 @@ mod tests {
     fn up_generates_the_passwords_an_older_install_lacks() {
         let dir = ready("upgrade");
         let mut s = Secrets::load(&dir).unwrap();
-        for k in ["OPENWEBUI_DB_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
+        for k in ["LITELLM_DB_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
             s.remove(k);
         }
         s.save(&dir).unwrap();
         let compose = fake();
         let report = run(&dir, &compose, &router()).unwrap();
-        for k in ["OPENWEBUI_DB_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
+        for k in ["LITELLM_DB_PASSWORD", "REDIS_INFISICAL_PASSWORD"] {
             assert!(
                 report.contains(&format!("generated {k}")),
                 "specs/007 FR-007: {report:?}"
             );
         }
         let s = Secrets::load(&dir).unwrap();
-        let pw = s.get("OPENWEBUI_DB_PASSWORD").expect("saved");
+        let pw = s.get("LITELLM_DB_PASSWORD").expect("saved");
         assert!(!report.iter().any(|l| l.contains(pw)), "never printed");
         assert_eq!(compose.calls.borrow()[2], "sql sesh", "before services");
         // Nothing missing: nothing generated.
@@ -3012,38 +2881,6 @@ mod tests {
         let base = calls.iter().position(|c| c.contains(" litellm ")).unwrap();
         assert!(calls[base].contains(" gateway"), "{calls:?}");
         assert!(base < at("restart gateway") && at("restart gateway") < at("up gateway"));
-    }
-
-    #[test]
-    fn open_webui_starts_as_soon_as_its_key_exists_and_is_waited_for_last() {
-        let dir = ready("webui-early");
-        // A first start: nothing of Open WebUI's before its router key.
-        let (compose, http) = (fake(), router());
-        run(&dir, &compose, &http).unwrap();
-        let calls = compose.calls.borrow().clone();
-        let at = |c: &str| {
-            calls
-                .iter()
-                .position(|x| x == c)
-                .unwrap_or_else(|| panic!("no {c:?} in {calls:?}"))
-        };
-        assert!(at("up litellm") < at("start open-webui"));
-        assert!(at("start open-webui") < at("up gateway"));
-        assert_eq!(calls.last().map(String::as_str), Some("up open-webui"));
-        assert!(
-            Secrets::load(&dir)
-                .unwrap()
-                .get("WEBUI_ROUTER_KEY")
-                .is_some()
-        );
-        // Later: the key exists, so the router isn't waited for first.
-        let compose = fake();
-        run(&dir, &compose, &router()).unwrap();
-        let calls = compose.calls.borrow().clone();
-        assert!(!calls.contains(&"up litellm".to_string()), "{calls:?}");
-        let started = calls.iter().position(|c| c == "start open-webui").unwrap();
-        let waited = calls.iter().position(|c| c == "up open-webui").unwrap();
-        assert!(started < waited, "{calls:?}");
     }
 
     #[test]
@@ -3305,154 +3142,27 @@ mod tests {
     }
 
     #[test]
-    fn the_gateway_is_given_each_runtimes_key_and_each_owners_chat_key_by_name() {
+    fn the_gateway_is_given_each_runtimes_key_by_name() {
         // specs/022 research R1, R3: from secrets.env, never a value here.
         let y = generated_overlay(&runtime_agents(), false);
         let gw = block(&y, "gateway");
         assert!(
-            gw.contains("    environment:\n      SESH_RUNTIME_KEY_HOUSE: ${AGENT_HOUSE_API_KEY:-}\n      SESH_CHAT_KEY_ANA: ${WEBUI_CHAT_KEY_ANA:-}\n    networks:\n"),
+            gw.contains("    environment:\n      SESH_RUNTIME_KEY_HOUSE: ${AGENT_HOUSE_API_KEY:-}\n    networks:\n"),
             "{gw}"
         );
         assert!(!gw.contains("BOB"), "no runtime, no key: {gw}");
-        // Two runtimes of one owner: one chat key.
+        // specs/123: no chat key; the gateway posts to its own chats.
+        assert!(!y.contains("CHAT_KEY"), "{y}");
         let mut two = runtime_agents();
         two.agents[1].runtime = Some("agents-sdk".into());
         let gw2 = generated_overlay(&two, false);
-        assert_eq!(gw2.matches("SESH_CHAT_KEY_ANA").count(), 1);
         assert_eq!(gw2.matches("SESH_RUNTIME_KEY_").count(), 2);
         // No runtime anywhere: nothing for the gateway to hold.
         let mut none = runtime_agents();
         none.agents.retain(|a| a.runtime.is_none());
         assert!(!generated_overlay(&none, false).contains("_KEY_"));
         let row = secrets::secret("AGENT_HOUSE_API_KEY").unwrap();
-        assert!(row.readers.contains(&"gateway"), "the gateway reads it too");
-        let row = secrets::secret("WEBUI_CHAT_KEY_ANA").unwrap();
-        assert_eq!(row.readers, &["gateway"]);
-        assert_eq!(secrets::chat_key("ana-maria"), "WEBUI_CHAT_KEY_ANA_MARIA");
-    }
-
-    /// Open WebUI with ana's account, answering chat-key checks with
-    /// `check` and issuing `sk-chat-<n>`; `issued` counts the keys.
-    fn chat_key_webui(
-        check: std::rc::Rc<std::cell::Cell<u16>>,
-        issued: std::rc::Rc<std::cell::Cell<u32>>,
-    ) -> FakeHttp {
-        FakeHttp::new(move |method, url, _| {
-            if let Some(r) = crate::infisical::tests::reply(url) {
-                return r;
-            }
-            if url.ends_with("/key/generate") {
-                (200, json!({"key": "sk-client"}))
-            } else if url.ends_with("/api/v1/auths/signin") {
-                (200, json!({"token": "webui-admin"}))
-            } else if url.ends_with("/api_key/rotate") {
-                assert_eq!(method, "POST");
-                assert!(url.contains("/api/v1/users/id-ana/"), "{url}");
-                issued.set(issued.get() + 1);
-                (200, json!({"api_key": format!("sk-chat-{}", issued.get())}))
-            } else if url.ends_with("/api/v1/chats/pinned") {
-                (check.get(), json!([]))
-            } else if url.contains("/api/v1/users/?page=") {
-                (
-                    200,
-                    json!({"total": 1, "users": [{"id": "id-ana", "email": "ana@example.org"}]}),
-                )
-            } else {
-                (200, json!({}))
-            }
-        })
-    }
-
-    #[test]
-    fn a_chat_key_is_issued_when_missing_or_refused_and_never_on_a_guess() {
-        // specs/022 contracts/webui-chats.md, "Issuing keys".
-        use std::cell::Cell;
-        use std::rc::Rc;
-        let dir = ready("chat-keys");
-        crate::user::link(&dir, "ana", "ana@example.org").unwrap();
-        crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
-        let restart = format!("restart runtime-{}", id_of(&dir, "ana/house"));
-        let (check, issued) = (Rc::new(Cell::new(200)), Rc::new(Cell::new(0)));
-        let http = chat_key_webui(check.clone(), issued.clone());
-
-        // First run: ana is linked and has no key, so one is issued, and
-        // the gateway is recreated with it, then the runtime restarted.
-        let compose = fake();
-        let report = run(&dir, &compose, &http).unwrap();
-        assert_eq!(issued.get(), 1);
-        let s = Secrets::load(&dir).unwrap();
-        assert_eq!(s.get("WEBUI_CHAT_KEY_ANA"), Some("sk-chat-1"));
-        assert!(
-            report.iter().any(|l| l
-                == "issued an Open WebUI chat key for ana (scheduled results post to their chats)"),
-            "{report:?}"
-        );
-        assert!(
-            !report.iter().any(|l| l.contains("sk-chat")),
-            "no key in the report"
-        );
-        let calls = compose.calls.borrow().clone();
-        let webui = calls.iter().position(|c| c == "up open-webui").unwrap();
-        let again = (webui..calls.len())
-            .find(|i| calls[*i] == "up gateway")
-            .expect("the gateway is recreated with the key");
-        assert!(
-            (again..calls.len()).any(|i| calls[i] == restart),
-            "{calls:?}"
-        );
-
-        // Later runs: Open WebUI accepts the key, so nothing is issued and
-        // nothing more is recreated for it.
-        let compose = fake();
-        run(&dir, &compose, &http).unwrap();
-        assert_eq!(issued.get(), 1);
-        let calls = compose.calls.borrow().clone();
-        let webui = calls.iter().position(|c| c == "up open-webui").unwrap();
-        assert!(
-            !calls[webui..].iter().any(|c| c == "up gateway"),
-            "{calls:?}"
-        );
-
-        // Open WebUI can't be asked: the key is left alone, with a warning.
-        check.set(503);
-        let report = run(&dir, &fake(), &http).unwrap();
-        assert_eq!(issued.get(), 1);
-        assert!(
-            report
-                .iter()
-                .any(|l| l.starts_with("warning: couldn't check ana's Open WebUI chat key")),
-            "{report:?}"
-        );
-
-        // The person replaced their key: ours is refused, so a new one is
-        // issued.
-        check.set(401);
-        run(&dir, &fake(), &http).unwrap();
-        assert_eq!(issued.get(), 2);
-        assert_eq!(
-            Secrets::load(&dir).unwrap().get("WEBUI_CHAT_KEY_ANA"),
-            Some("sk-chat-2")
-        );
-    }
-
-    #[test]
-    fn nobody_gets_a_chat_key_without_a_linked_account_and_a_runtime() {
-        use std::cell::Cell;
-        use std::rc::Rc;
-        // Not linked: ana has no Open WebUI account to issue a key for.
-        let dir = ready("chat-keys-unlinked");
-        crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
-        let issued = Rc::new(Cell::new(0));
-        let http = chat_key_webui(Rc::new(Cell::new(200)), issued.clone());
-        run(&dir, &fake(), &http).unwrap();
-        assert_eq!(issued.get(), 0);
-        // Linked, but her agent has no runtime: nothing to post for.
-        let dir = ready("chat-keys-no-runtime");
-        crate::user::link(&dir, "ana", "ana@example.org").unwrap();
-        crate::agent::add(&dir, "bob", &["web".into()], "ana", None).unwrap();
-        run(&dir, &fake(), &http).unwrap();
-        assert_eq!(issued.get(), 0);
-        assert_eq!(Secrets::load(&dir).unwrap().get("WEBUI_CHAT_KEY_ANA"), None);
+        assert_eq!(row.readers, ["runtime-{name}", "gateway"]);
     }
 
     #[test]
@@ -3467,38 +3177,19 @@ mod tests {
             !y.contains("runtime-bob"),
             "an identity-only agent gets no runtime"
         );
-        // The gateway is on the agent's own network and on `chat`, with its
-        // aliases there (specs/009 R5, specs/010 R2).
+        // The gateway is on the agent's own network, with its alias there
+        // (specs/009 R5); its chat listener is on the chat app's network,
+        // which the Compose file gives it (specs/123).
         let gw = block(&y, "gateway");
         assert!(
             gw.contains("      agent-house:\n        aliases: [gateway-agent-house]\n"),
             "{gw}"
         );
-        assert!(
-            gw.contains("      chat:\n        aliases: [gateway-chat]\n"),
-            "{gw}"
-        );
+        assert!(!gw.contains("      chat:"), "{gw}");
         assert!(!gw.contains("agent-house-model"));
         assert!(block(&y, "litellm").contains("networks: [agent-house-model]"));
-        let ow = block(&y, "open-webui");
-        assert!(
-            !ow.contains("networks:"),
-            "Open WebUI reaches no runtime directly: {ow}"
-        );
-        assert!(
-            ow.contains("OPENAI_API_BASE_URLS: \"http://litellm:4000/v1;http://gateway-chat:7003/agent/house/v1\""),
-            "{ow}"
-        );
-        assert!(
-            ow.contains(
-                "OPENAI_API_KEYS: \"${WEBUI_ROUTER_KEY:-pending};${AGENT_HOUSE_API_KEY:-pending}\""
-            ),
-            "{ow}"
-        );
-        assert!(ow.contains("ENABLE_FORWARD_USER_INFO_HEADERS: \"true\""));
-        assert!(
-            ow.contains("FORWARD_USER_INFO_HEADER_JWT_SECRET: ${WEBUI_JWT_SECRET:?run sesh up}")
-        );
+        // Only the gateway reaches a runtime (specs/123).
+        assert!(!y.contains("7003/agent/"), "{y}");
         for n in ["agent-house", "agent-house-model"] {
             assert!(
                 y.contains(&format!("\n  {n}:\n    internal: true\n")),
@@ -3508,11 +3199,11 @@ mod tests {
         assert!(!y.contains("agent-house-chat"));
         // specs/019: a runtime keeps nothing, so it has no volume.
         assert!(!y.contains("runtime-house-data"), "{y}");
-        // Without runtimes, Open WebUI and LiteLLM aren't touched.
+        // Without runtimes, LiteLLM isn't touched.
         let mut f = runtime_agents();
         f.agents[0].runtime = None;
         let y = generated_overlay(&f, false);
-        assert!(!y.contains("open-webui:") && !y.contains("litellm:") && !y.contains("volumes:"));
+        assert!(!y.contains("litellm:") && !y.contains("volumes:"), "{y}");
     }
 
     #[test]
@@ -3570,10 +3261,6 @@ mod tests {
                 ));
                 let key = format!("sk-{}", b["key_alias"].as_str().unwrap());
                 (200, json!({"key": key}))
-            } else if url.ends_with("/api/v1/auths/signin") {
-                (200, json!({"token": "webui-admin"}))
-            } else if url.contains("/api/v1/users/") {
-                (200, json!({"total": 0, "users": []}))
             } else {
                 (200, json!({}))
             }
@@ -3597,6 +3284,10 @@ mod tests {
         {
             let seen = seen.borrow();
             let (up, eval) = seen.split_at(made);
+            // specs/123: the router has no key for a chat app.
+            let mut labels: Vec<&str> = up.iter().map(|(a, _)| a.as_str()).collect();
+            labels.sort();
+            assert_eq!(labels, ["sesh-eval", "sesh-gateway"]);
             assert_eq!(eval.len(), 2);
             for k in eval {
                 assert!(up.contains(k), "{k:?} isn't as `sesh up` made it: {up:?}");
@@ -3614,7 +3305,6 @@ mod tests {
             models("sesh-gateway"),
             json!(["sesh-embed", "sesh-rerank", "sesh-vision"])
         );
-        assert_eq!(models("open-webui"), json!(["agent-main"]));
         assert_eq!(models("sesh-eval"), json!(["agent-main"]));
         assert_eq!(
             Secrets::load(&dir).unwrap().get("GATEWAY_ROUTER_KEY"),

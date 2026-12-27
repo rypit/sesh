@@ -29,19 +29,11 @@ pub fn gateway_alias(agent: &str) -> String {
 }
 
 /// The pair networks (ADR 0011): with the gateway and with the model
-/// router. Open WebUI reaches the runtime only through the gateway's chat
-/// listener (specs/010 R2), so there is no chat network.
+/// router. Only the gateway asks the runtime (specs/123), so there is no
+/// chat network.
 pub fn networks(agent: &str) -> [String; 2] {
     [format!("agent-{agent}"), format!("agent-{agent}-model")]
 }
-
-/// The chat listener's address for an agent, as Open WebUI's connection.
-pub fn chat_url(agent: &str) -> String {
-    format!("http://{CHAT_ALIAS}:7003/agent/{agent}/v1")
-}
-
-/// The gateway's alias on the `chat` network (specs/010 R2).
-pub const CHAT_ALIAS: &str = "gateway-chat";
 
 pub fn env_path(dir: &Path, agent: &str) -> PathBuf {
     dir.join("agents").join(format!("{agent}.env"))

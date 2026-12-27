@@ -18,8 +18,9 @@
 //!   and `/card-icons.woff2` (compiled in).
 //!
 //! Who may frame a page is said in one place, [`who_may_frame`]: a card's
-//! address names exactly the install's Open WebUI origins (none set,
-//! nothing), and every other page refuses every frame. A sandboxed frame's
+//! address names exactly the install's chat app origins (`[gateway]
+//! app_origins`; none set, nothing), and every other page refuses every
+//! frame. A sandboxed frame's
 //! calls (origin `null`) get CORS for POST and `content-type` only, never
 //! with credentials ([`framed_calls`]).
 
@@ -38,15 +39,14 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// What a card says once a press waits for the chat to send it.
-pub const CONFIRM_IN_CHAT: &str =
-    "Confirm in your chat to send your answer: it counts once it is sent there.";
+/// What a card says while the page sends a press's answer.
+pub const SENDING: &str = "Sending your answer…";
 
 /// What the card routes serve from.
 pub struct Site {
     pub kernel: Arc<Kernel>,
-    /// The install's Open WebUI origins: the only ones that may frame a
-    /// card. Each must be a bare origin; anything else is dropped.
+    /// The install's chat app origins (`app_origins`): the only ones that
+    /// may frame a card. Each must be a bare origin; anything else is dropped.
     pub origins: Vec<String>,
     /// The operator's stylesheet, mounted read-only; none is empty.
     pub theme: Option<PathBuf>,
@@ -114,7 +114,7 @@ pub fn is_card_page(k: &Kernel, path: &str) -> bool {
 }
 
 /// Says, on every response, who may show it in a frame: a card's address
-/// names the install's Open WebUI and nobody else; anything else refuses
+/// names the install's chat app and nobody else; anything else refuses
 /// every frame. No page sets such a rule itself.
 async fn who_may_frame(State(site): State<Arc<Site>>, req: Request, next: Next) -> Response {
     let framed = is_card_page(&site.kernel, req.uri().path());
@@ -305,15 +305,15 @@ async fn card_act(
     };
     let verb = b["action"].as_str().unwrap_or("");
     let mut leave = None;
-    let mut chat = None;
+    let mut code = None;
     let mut out = None;
     let message = match k.act_on_card(&o, verb, &b).await {
         Ok(super::Acted::Said(m)) => m,
-        // Words for the chat to send, signed in as the person: only then
-        // does the press count (threat model F6).
-        Ok(super::Acted::Chat(words)) => {
-            chat = Some(words);
-            CONFIRM_IN_CHAT.to_string()
+        // The code for the person's own page to send back, signed in:
+        // only then does the press count (threat model F6).
+        Ok(super::Acted::Answer(c)) => {
+            code = Some(c);
+            SENDING.to_string()
         }
         // A window of the gateway's own opens; the card stays.
         Ok(super::Acted::Leave(path)) => {
@@ -354,8 +354,8 @@ async fn card_act(
     if let Some(l) = leave {
         answer["leave"] = l;
     }
-    if let Some(c) = chat {
-        answer["chat"] = json!(c);
+    if let Some(c) = code {
+        answer["answer"] = json!(c);
     }
     if let Some(a) = out {
         answer["out"] = a;

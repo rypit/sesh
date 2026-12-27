@@ -1,6 +1,6 @@
 # 0077. A service's confirmation is answered in the signed-in chat; a takeover is a grant's
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0117
 - **Date**: 2026-12-15
 - **Feature**: specs/080-approval-leftovers
 - **Supersedes / Amends**: amends ADR 0045 d9 (a service's confirmation

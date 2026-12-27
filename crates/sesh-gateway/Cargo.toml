@@ -9,6 +9,10 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
 sesh-core.workspace = true
 sesh-features.workspace = true
 sesh-gateway-core.workspace = true
@@ -19,3 +23,6 @@ tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

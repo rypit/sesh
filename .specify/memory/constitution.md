@@ -1,5 +1,18 @@
 <!--
 Sync Impact Report
+- Version: 4.1.0 → 4.2.0 (MINOR: a principle's wording follows a
+  replaced component; a constraint names one more untrusted runtime;
+  nothing is weakened).
+- Modified: IV. Per-user isolation. The chat's user comes from the
+  person's sign-in, which the gateway keeps, in place of Open WebUI's
+  signed header (specs/123, ADR 0117). The rule is unchanged.
+- Modified: Technology constraints, Languages. The chat app's page
+  scripts run in the person's browser and hold no authority.
+- Templates: no change.
+- Checks: the negative isolation tests of every `/api` route
+  (`core/relay/tests.rs`), the sign-in tests (`core/signin/tests.rs`).
+
+Previous amendment
 - Version: 4.0.2 → 4.1.0 (MINOR: a principle is added; nothing is
   weakened).
 - Added: XI. sesh knows what it did (specs/105, ADR 0101). A change that
@@ -228,8 +241,8 @@ Each agent belongs to exactly one user, and can reach only that user's
 accounts, memory, documents and skills. Nothing is shared between users:
 there is no shared agent, account or data pool. Only that user may chat
 with their agent or approve what it does. The gateway derives scope from
-the agent's token, and the chat's user from Open WebUI's signed header;
-the model never passes a user or scope.
+the agent's token, and the chat's user from the person's sign-in, which
+the gateway keeps; the model never passes a user or scope.
 
 *Rationale*: one manipulated agent must not reach another person's data.
 
@@ -330,7 +343,9 @@ worst thing it can do.
   runtime's glue on the adopted Agents SDK (JavaScript, in workerd)
   inside each agent runtime, and only the gateway-served page scripts
   inside the browser, which the gateway drives over CDP (ADR 0002, ADR
-  0004, ADR 0013, ADR 0027). Minimal dependencies;
+  0004, ADR 0013, ADR 0027), and the chat app's page scripts, which run
+  in the person's browser and hold no authority (ADR 0117). Minimal
+  dependencies;
   anything heavier needs justification in a plan.
 - **Repository boundaries**: this repository is the project monorepo:
   code, deployment templates, operator skills, specs and decisions. It
@@ -379,4 +394,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 4.1.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-21
+**Version**: 4.2.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-27

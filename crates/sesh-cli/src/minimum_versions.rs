@@ -63,13 +63,6 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
         read: Read::Tag,
     },
     Minimum {
-        component: "Open WebUI",
-        minimum: "0.14.3",
-        why: "is the chat people sign in to, its ways out pinned off",
-        image: Some(("open-webui", "")),
-        read: Read::Tag,
-    },
-    Minimum {
         component: "LiteLLM",
         minimum: "1.114.2",
         why: "routes every model call, holding the inference keys and limiting each key to its aliases",
@@ -308,15 +301,15 @@ mod tests {
             Some("16")
         );
         assert_eq!(
-            tv("ghcr.io/open-webui/open-webui:v0.13.5@sha256:e0", "").as_deref(),
-            Some("v0.13.5")
+            tv("infisical/infisical:v0.167.29@sha256:e0", "").as_deref(),
+            Some("v0.167.29")
         );
         assert_eq!(
             tv("registry:5000/ntfy:v2.38.2", "").as_deref(),
             Some("v2.38.2")
         );
-        assert_eq!(tv("ghcr.io/open-webui/open-webui:main", ""), None);
-        assert_eq!(tv("ghcr.io/open-webui/open-webui@sha256:e0", ""), None);
+        assert_eq!(tv("infisical/infisical:latest", ""), None);
+        assert_eq!(tv("infisical/infisical@sha256:e0", ""), None);
     }
 
     /// The pin each row's minimum was taken from, read from its file.
@@ -398,10 +391,10 @@ mod tests {
 
     #[test]
     fn up_refuses_a_pin_below_its_minimum_or_with_no_version() {
-        let lowered = crate::up::COMPOSE_YAML.replace("open-webui:v0.14.3@", "open-webui:v0.9.10@");
+        let lowered = crate::up::COMPOSE_YAML.replace("infisical:v0.167.29@", "infisical:v0.9.10@");
         let e = require_pins(&[&lowered]).unwrap_err().to_string();
         assert!(
-            e.contains("Open WebUI v0.9.10 is below sesh's minimum 0.14.3"),
+            e.contains("Infisical v0.9.10 is below sesh's minimum 0.167.29"),
             "{e}"
         );
         assert!(

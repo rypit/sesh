@@ -257,8 +257,8 @@ mod tests {
             },
         )
         .unwrap();
-        crate::user::add(&d, "ana", None).unwrap();
-        crate::user::add(&d, "ben", None).unwrap();
+        crate::user::add_record(&d, "ana").unwrap();
+        crate::user::add_record(&d, "ben").unwrap();
         crate::agent::add(&d, "anabot", &["web".into()], "ana", None).unwrap();
         crate::agent::add(&d, "anahelper", &["web".into()], "ana", None).unwrap();
         crate::agent::add(&d, "benbot", &["web".into()], "ben", None).unwrap();

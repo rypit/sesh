@@ -1,6 +1,7 @@
 //! Posting a background run's result into its owner's chat (contract §6;
-//! L-RUN-010, L-RUN-011, L-RUN-015): only the core posts, through the
-//! seam to Open WebUI ([`Chats`]), with the run's deliveries attached.
+//! L-RUN-010, L-RUN-011, L-RUN-015): only the core posts, into the
+//! person's chats in their folder ([`InFolder`]; specs/123), with the
+//! run's deliveries attached.
 //!
 //! A result waits in its run's row until it is posted, then its text is
 //! erased (the schema refuses a posted row that still holds one). Results
@@ -11,7 +12,7 @@
 
 use super::scheduler::Scheduler;
 use crate::cx::{AgentId, Owner, RunId};
-use crate::data::{self, AgentRef, Scope};
+use crate::data::{self, Scope};
 use crate::effects::{Delivery, Notification};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -23,23 +24,27 @@ pub struct Post {
     pub owner: Owner,
     /// Whose chat: the message is the agent's.
     pub agent: AgentId,
-    /// The chat to post in, if the run has one: used only if Open WebUI
-    /// says it is the owner's. `None` is the owner's main chat with the
-    /// agent, made and pinned if need be.
+    /// The chat to post in, if the run has one: used only if it is still
+    /// the owner's. `None` is the owner's main chat with the agent, made
+    /// if need be.
     pub chat: Option<String>,
     /// The core's status line, then the agent's reply.
     pub text: String,
     /// What rides on the message: the run's cards, files and asks.
     pub effects: Vec<Delivery>,
     /// The cards among them, as addresses with a grant issued for each
-    /// (the secret in the fragment): Open WebUI shows them in frames
-    /// under the message. Never in `text`.
+    /// (the secret in the fragment). Never in `text`.
     pub embeds: Vec<String>,
-    /// The files handed over in the run, as the chat app's own file items
+    /// The files handed over in the run, as the chat app's items
     /// (`Kernel::attachments`): shown as files under the message.
     pub files: Vec<Value>,
     /// The title a new chat gets: the agent's display name.
     pub title: String,
+    /// What the run's source is called ("Your schedule"), which the post
+    /// is kept under in the chat; "sesh" for the core's own.
+    pub called: String,
+    /// The run the post is the result of, if it is one's.
+    pub run: Option<RunId>,
 }
 
 /// Where a post went.
@@ -53,15 +58,65 @@ pub struct Posted {
 pub enum PostFailed {
     /// The chat was deleted, or is not the owner's.
     Gone,
-    /// Open WebUI refused the person's key (they replaced it).
-    KeyRefused,
-    /// Open WebUI couldn't be reached.
+    /// The person's chats couldn't be read or written (their folder, or
+    /// the core's record of it): the post waits for the next pass.
     Down,
 }
 
-/// The seam to Open WebUI's chats, posting as the owner with their key.
+/// Where a post goes: the person's chats.
 pub trait Chats: Send + Sync {
     fn post<'a>(&'a self, post: &'a Post) -> BoxFuture<'a, Result<Posted, PostFailed>>;
+}
+
+/// The person's chats in their folder (`core/chats`; specs/123): a post
+/// goes into the run's chat if it is still theirs, else into their main
+/// chat with the agent, made if there is none, as the core's post of the
+/// run, with its cards marked.
+pub struct InFolder(pub std::sync::Arc<crate::kernel::Kernel>);
+
+impl Chats for InFolder {
+    fn post<'a>(&'a self, post: &'a Post) -> BoxFuture<'a, Result<Posted, PostFailed>> {
+        Box::pin(async move {
+            let k = &self.0;
+            let id = match &post.chat {
+                Some(c) => match k.open_chat(&post.owner, c).await {
+                    Ok(Some(_)) => c.clone(),
+                    Ok(None) => return Err(PostFailed::Gone),
+                    Err(_) => return Err(PostFailed::Down),
+                },
+                None => match k.main_chat(&post.owner, &post.agent).await {
+                    Ok(c) => c.id,
+                    Err(_) => return Err(PostFailed::Down),
+                },
+            };
+            let mut marks: Vec<crate::declare::Mark> = post
+                .effects
+                .iter()
+                .filter(|d| {
+                    matches!(
+                        d.kind,
+                        crate::effects::DeliveryKind::Show | crate::effects::DeliveryKind::Note
+                    )
+                })
+                .map(|d| crate::declare::Mark::Card(Some(d.feature.clone())))
+                .collect();
+            marks.extend(
+                post.files
+                    .iter()
+                    .map(|f| crate::declare::Mark::File(f["name"].as_str().map(str::to_string))),
+            );
+            let m = crate::chats::parts::Message {
+                who: crate::chats::parts::Who::Post(post.called.clone()),
+                at: String::new(),
+                text: post.text.clone(),
+                marks,
+            };
+            k.chat_add(&post.owner, &id, vec![m], post.run)
+                .await
+                .map_err(|_| PostFailed::Down)?;
+            Ok(Posted { chat: id })
+        })
+    }
 }
 
 struct Note {
@@ -120,24 +175,21 @@ impl Scheduler {
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| "sesh".into());
             let files = k.attachments(&w.owner, w.run).await;
-            let main = self.main_chat(&w.owner, &w.agent).await;
             let mut post = Post {
                 owner: w.owner.clone(),
                 agent: w.agent.clone(),
-                chat: w.chat.clone().or(main.clone()),
+                chat: w.chat.clone(),
                 text: w.text,
                 effects: w.effects,
                 embeds,
                 files,
                 title,
+                called: self.called(w.feature.as_deref()),
+                run: Some(w.run),
             };
             let mut r = self.chats.post(&post).await;
             // A chat that is gone or not the owner's gives way to the main
-            // chat, and a main chat that is gone is made again.
-            if r == Err(PostFailed::Gone) && w.chat.is_some() && main.is_some() {
-                post.chat = main.clone();
-                r = self.chats.post(&post).await;
-            }
+            // chat, made if there is none.
             if r == Err(PostFailed::Gone) && post.chat.is_some() {
                 post.chat = None;
                 r = self.chats.post(&post).await;
@@ -146,25 +198,20 @@ impl Scheduler {
                 blocked.insert(w.owner.0.clone());
                 continue;
             };
-            if post.chat.is_none() {
-                self.set_main_chat(&w.owner, &w.agent, &to.chat).await;
-            }
             let now = self.kernel.now();
             let (run, chat) = (w.run, to.chat.clone());
-            let mark = digest(&post.text);
-            let called = self.called(w.feature.as_deref());
-            let who = w.owner.0.clone();
             let marked = self
                 .kernel
                 .in_tx(&w.owner, |rows| {
                     Box::pin(async move {
                         rows.execute(
-                            "UPDATE runs SET posted_at = $2, posted_chat = $3, result = NULL, \
-                             effects = '[]'::jsonb WHERE id = $1 AND posted_at IS NULL",
+                            // Its effects stay: the person's chat draws the
+                            // post's cards from them whenever it is opened.
+                            "UPDATE runs SET posted_at = $2, posted_chat = $3, result = NULL \
+                             WHERE id = $1 AND posted_at IS NULL",
                             &[&run.0, &now, &chat],
                         )
-                        .await?;
-                        mark_posted(&rows, &who, &mark, Some(run), &called, now).await
+                        .await
                     })
                 })
                 .await;
@@ -221,22 +268,19 @@ impl Scheduler {
                 .agent(&n.agent.0)
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| "sesh".into());
-            let main = self.main_chat(&n.owner, &n.agent).await;
             let mut post = Post {
                 owner: n.owner.clone(),
                 agent: n.agent.clone(),
-                chat: n.chat.clone().or(main.clone()),
+                chat: n.chat.clone(),
                 text: n.text,
                 effects,
                 embeds,
                 files: vec![],
                 title,
+                called: self.called(Some(&n.feature)),
+                run: None,
             };
             let mut r = self.chats.post(&post).await;
-            if r == Err(PostFailed::Gone) && n.chat.is_some() && main.is_some() {
-                post.chat = main.clone();
-                r = self.chats.post(&post).await;
-            }
             if r == Err(PostFailed::Gone) && post.chat.is_some() {
                 post.chat = None;
                 r = self.chats.post(&post).await;
@@ -245,13 +289,7 @@ impl Scheduler {
                 blocked.insert(n.owner.0.clone());
                 continue;
             };
-            if post.chat.is_none() {
-                self.set_main_chat(&n.owner, &n.agent, &to.chat).await;
-            }
             let (id, now) = (n.id, k.now());
-            let mark = digest(&post.text);
-            let called = self.called(Some(&n.feature));
-            let who = n.owner.0.clone();
             let marked = k
                 .in_tx(&n.owner, |rows| {
                     Box::pin(async move {
@@ -260,8 +298,7 @@ impl Scheduler {
                              WHERE id = $1 AND posted_at IS NULL",
                             &[&id, &now],
                         )
-                        .await?;
-                        mark_posted(&rows, &who, &mark, None, &called, now).await
+                        .await
                     })
                 })
                 .await;
@@ -292,7 +329,6 @@ impl Scheduler {
             .map(|r| r.called.text().to_string())
             .unwrap_or_else(|| "sesh".into())
     }
-
     /// Every note waiting to be posted, oldest first: the core's read
     /// across owners.
     async fn notes(&self) -> Result<Vec<Note>, data::Error> {
@@ -320,43 +356,6 @@ impl Scheduler {
                 })
             })
             .collect()
-    }
-
-    /// `owner`'s main chat with `agent`, if one was made.
-    async fn main_chat(&self, owner: &Owner, agent: &AgentId) -> Option<String> {
-        let a = agent.0.clone();
-        self.kernel
-            .in_tx(owner, |rows| {
-                Box::pin(async move {
-                    rows.query_opt(
-                        "SELECT chat FROM main_chats WHERE agent = $1",
-                        &[&AgentRef(&a)],
-                    )
-                    .await
-                })
-            })
-            .await
-            .ok()
-            .flatten()
-            .map(|r| r.get::<_, String>("chat"))
-    }
-
-    /// Remembers `chat` as `owner`'s main chat with `agent`.
-    async fn set_main_chat(&self, owner: &Owner, agent: &AgentId, chat: &str) {
-        let (o, a, c) = (owner.0.clone(), agent.0.clone(), chat.to_string());
-        let _ = self
-            .kernel
-            .in_tx(owner, |rows| {
-                Box::pin(async move {
-                    rows.execute(
-                        "INSERT INTO main_chats (owner, agent, chat) VALUES ($1, $2, $3) \
-                         ON CONFLICT (owner, agent) DO UPDATE SET chat = EXCLUDED.chat",
-                        &[&o, &AgentRef(&a), &c],
-                    )
-                    .await
-                })
-            })
-            .await;
     }
 
     /// Every result waiting to be posted, oldest first: the core's read
@@ -388,52 +387,4 @@ impl Scheduler {
             })
             .collect()
     }
-}
-
-/// The digest a post is known by in `posted` (specs/122): the SHA-256 of
-/// its text, as hex. The text itself is never kept.
-pub fn digest(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.trim().as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// Writes down that the core posted a text with `digest` for `run`.
-async fn mark_posted(
-    rows: &data::Rows<'_>,
-    owner: &str,
-    digest: &str,
-    run: Option<RunId>,
-    called: &str,
-    at: i64,
-) -> Result<u64, data::Error> {
-    let called: String = called.chars().take(80).collect();
-    rows.execute(
-        "INSERT INTO posted (owner, digest, run, called, at) VALUES ($1, $2, $3, $4, $5)",
-        &[&owner, &digest, &run.map(|r| r.0), &called, &at],
-    )
-    .await
-}
-
-/// Of the texts `digests`, those the core posted for `owner`, with the
-/// words each is kept under (specs/122 contracts/said.md).
-pub(crate) async fn posted_of(
-    rows: &data::Rows<'_>,
-    digests: &[String],
-) -> Result<std::collections::HashMap<String, String>, data::Error> {
-    if digests.is_empty() {
-        return Ok(Default::default());
-    }
-    let found = rows
-        .query(
-            "SELECT digest, called FROM posted WHERE digest = ANY($1)",
-            &[&digests],
-        )
-        .await?;
-    found
-        .iter()
-        .map(|r| Ok((data::col(r, "digest")?, data::col(r, "called")?)))
-        .collect()
 }

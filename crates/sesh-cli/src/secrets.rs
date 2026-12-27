@@ -39,7 +39,6 @@ impl Class {
 /// The adopted services whose own admin account holds a password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admin {
-    OpenWebUi,
     Miniflux,
 }
 
@@ -60,9 +59,6 @@ pub enum Apply {
     /// The gateway's Infisical client secret: issued, checked, then the
     /// old one revoked.
     InfisicalClientSecret,
-    /// A person's Open WebUI chat key (specs/022): Open WebUI issues it,
-    /// through its admin, in `sesh up`; issuing one replaces the old.
-    WebuiChatKey,
     /// Not applied by sesh (keep and setup-only values).
     Nothing,
 }
@@ -75,10 +71,8 @@ impl Apply {
             Apply::Settings => "settings",
             Apply::PostgresSuperuser => "postgres superuser",
             Apply::RouterKey => "router key",
-            Apply::ServiceAdmin(Admin::OpenWebUi) => "service admin: open-webui",
             Apply::ServiceAdmin(Admin::Miniflux) => "service admin: miniflux",
             Apply::InfisicalClientSecret => "infisical client secret",
-            Apply::WebuiChatKey => "webui chat key",
             Apply::Nothing => "nothing",
         }
     }
@@ -167,11 +161,6 @@ pub const SECRETS: &[Secret] = &[
         "the gateway's login for sweeps across every owner",
     ),
     rotate(
-        "OPENWEBUI_DB_PASSWORD",
-        &["open-webui"],
-        "Open WebUI's database login",
-    ),
-    rotate(
         "LITELLM_DB_PASSWORD",
         &["litellm"],
         "the router's database login",
@@ -185,11 +174,6 @@ pub const SECRETS: &[Secret] = &[
         "MINIFLUX_DB_PASSWORD",
         &["miniflux"],
         "Miniflux's database login",
-    ),
-    rotate(
-        "REDIS_OPENWEBUI_PASSWORD",
-        &["redis-openwebui", "open-webui"],
-        "Open WebUI's Redis",
     ),
     rotate(
         "REDIS_INFISICAL_PASSWORD",
@@ -209,15 +193,6 @@ pub const SECRETS: &[Secret] = &[
             "LITELLM_SALT_KEY",
             &["litellm"],
             "encrypts the credentials the router stores",
-        )
-    },
-    Secret {
-        apply: Apply::RouterKey,
-        generated: false,
-        ..rotate(
-            "WEBUI_ROUTER_KEY",
-            &["open-webui"],
-            "Open WebUI's router key",
         )
     },
     Secret {
@@ -248,51 +223,8 @@ pub const SECRETS: &[Secret] = &[
         ..rotate(
             "AGENT_*_API_KEY",
             // The gateway starts scheduled runs with it (specs/022 R3).
-            &["runtime-{name}", "open-webui", "gateway"],
-            "the key Open WebUI and the gateway send to an agent runtime",
-        )
-    },
-    Secret {
-        apply: Apply::WebuiChatKey,
-        generated: false,
-        ..rotate(
-            "WEBUI_CHAT_KEY_*",
-            &["gateway"],
-            "the key the gateway posts into a person's Open WebUI chats with",
-        )
-    },
-    signs_out(
-        "WEBUI_SECRET_KEY",
-        &["open-webui"],
-        "Open WebUI's session signing",
-    ),
-    signs_out(
-        "WEBUI_JWT_SECRET",
-        &["open-webui", "gateway"],
-        "signs the chat's user header for the gateway",
-    ),
-    Secret {
-        apply: Apply::ServiceAdmin(Admin::OpenWebUi),
-        ..rotate(
-            "WEBUI_ADMIN_PASSWORD",
-            &["open-webui"],
-            "Open WebUI's admin account",
-        )
-    },
-    Secret {
-        readers: &["open-webui"],
-        ..setup_only(
-            "WEBUI_ADMIN_EMAIL",
-            "Open WebUI's admin account's email",
-            "Open WebUI's settings, as the admin",
-        )
-    },
-    Secret {
-        readers: &["open-webui"],
-        ..setup_only(
-            "WEBUI_ADMIN_NAME",
-            "the name Open WebUI shows for its admin account",
-            "Open WebUI's settings, as the admin",
+            &["runtime-{name}", "gateway"],
+            "the key the gateway sends to an agent runtime",
         )
     },
     Secret {
@@ -488,19 +420,11 @@ fn generate(key: &str) -> Result<String> {
     })
 }
 
-/// The restricted router key for Open WebUI, created by `sesh up`.
-pub const WEBUI_ROUTER_KEY: &str = "WEBUI_ROUTER_KEY";
-/// The secret Open WebUI signs its user header with, shared with the
-/// gateway's chat listener (specs/010 R2).
-pub const WEBUI_JWT_SECRET: &str = "WEBUI_JWT_SECRET";
 /// The gateway's own router key, for its model channel (specs/026):
 /// limited to the `sesh-` aliases, which no other key reaches.
 pub const GATEWAY_ROUTER_KEY: &str = "GATEWAY_ROUTER_KEY";
 /// The router key `sesh eval` uses; limited to the aliases (specs/003 R9).
 pub const EVAL_ROUTER_KEY: &str = "EVAL_ROUTER_KEY";
-pub const WEBUI_ADMIN_EMAIL: &str = "WEBUI_ADMIN_EMAIL";
-/// The name Open WebUI gives its admin account when it makes it (specs/052).
-pub const WEBUI_ADMIN_NAME: &str = "WEBUI_ADMIN_NAME";
 
 /// An agent runtime's key in `secrets.env` (specs/009 data-model.md):
 /// `AGENT_<NAME>_<what>`, the name upper-cased with `-` as `_`.
@@ -510,14 +434,7 @@ pub fn agent_key(agent: &str, what: &str) -> String {
         agent.to_ascii_uppercase().replace('-', "_")
     )
 }
-/// A person's Open WebUI chat key in `secrets.env` (specs/022, ADR 0029):
-/// `WEBUI_CHAT_KEY_<NAME>`, issued by Open WebUI for that person and
-/// limited to its chat routes.
-pub fn chat_key(user: &str) -> String {
-    format!("WEBUI_CHAT_KEY_{}", sesh_core::util::env_part(user))
-}
-
-/// The key Open WebUI sends to an agent's runtime, which requires it.
+/// The key the gateway sends to an agent's runtime, which requires it.
 pub const API_KEY: &str = "API_KEY";
 /// The agent runtime's own router key, limited to the aliases.
 pub const ROUTER_KEY: &str = "ROUTER_KEY";
@@ -679,10 +596,7 @@ pub fn refuse(msg: impl Into<String>) -> anyhow::Error {
 /// Keys `sesh up` makes again itself, consistently, when missing: a new
 /// router key, a new runtime key. Losing one loses nothing.
 fn self_healing(row: &Secret) -> bool {
-    // A chat key too (specs/022): Open WebUI issues another.
-    row.apply == Apply::RouterKey
-        || row.apply == Apply::WebuiChatKey
-        || row.name == "AGENT_*_API_KEY"
+    row.apply == Apply::RouterKey || row.name == "AGENT_*_API_KEY"
 }
 
 pub fn backup_hint(dir: &Path, key: &str) -> String {
@@ -1055,10 +969,10 @@ mod tests {
         "SESH_INFISICAL_PORT",
         "SESH_NTFY_PORT",
         "SESH_ROUTER_PORT",
-        "SESH_WEBUI_PORT",
+        "SESH_APP_PORT",
         "SESH_ADMIN_PORT",
         "SESH_BROWSER_IMAGE",
-        "SESH_WEBUI_CSP",
+        "SESH_CARD_ORIGINS",
     ];
 
     /// Each `${VAR}` in a Compose file, with the services that use it.
@@ -1126,12 +1040,8 @@ mod tests {
         let mut keys: Vec<String> = generated().map(str::to_string).collect();
         keys.extend(
             [
-                WEBUI_ROUTER_KEY,
                 EVAL_ROUTER_KEY,
                 GATEWAY_ROUTER_KEY,
-                WEBUI_ADMIN_EMAIL,
-                WEBUI_ADMIN_NAME,
-                WEBUI_JWT_SECRET,
                 INFISICAL_ADMIN_TOKEN,
                 INFISICAL_PROJECT_ID,
                 INFISICAL_GATEWAY_CLIENT_ID,
@@ -1274,9 +1184,9 @@ mod tests {
     fn a_lost_router_key_is_made_again_and_nothing_is_derived() {
         let dir = tempdir("guard-derived");
         let mut s = full(&dir);
-        s.set(WEBUI_ROUTER_KEY, "sk-1");
+        s.set(EVAL_ROUTER_KEY, "sk-1");
         s.save(&dir).unwrap();
-        s.values.remove(WEBUI_ROUTER_KEY);
+        s.values.remove(EVAL_ROUTER_KEY);
         assert!(
             guard(&dir, &mut s, true).unwrap().is_empty(),
             "a router key heals"

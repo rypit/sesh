@@ -45,8 +45,6 @@
 //!   `sesh up` gives (a service's admin password), read as the store's
 //!   `<FEATURE>__<NAME>` (`core::seams::secrets::Given`)
 //! - `SESH_GATEWAY_ADMIN_TOKEN`: the operator's token
-//! - `SESH_WEBUI_JWT_SECRET`: what Open WebUI signs its user header with
-//!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
 //! - `SESH_GATEWAY_TEST_FEATURES=1`: a test stack's gateway, which
 //!   serves the test-only features too (`sesh_features::TESTS`) and, on its
@@ -59,8 +57,8 @@
 //!   (the egress port listens on the gateway's alias on each one's
 //!   network), how long an agent waits while its owner is in control,
 //!   the live view's grant, and a test stack's egress allowance
-//! - `SESH_RUNTIME_KEY_<AGENT>`, `SESH_CHAT_KEY_<OWNER>`: each runtime's
-//!   key and each person's chat key (`core::seams::keys`)
+//! - `SESH_RUNTIME_KEY_<AGENT>`: each runtime's key
+//!   (`core::seams::keys`)
 
 #![forbid(unsafe_code)]
 
@@ -87,7 +85,6 @@ use sesh_gateway_core::seams::runtime::Runtimes;
 use sesh_gateway_core::seams::secrets::{
     Given, InMemory, Infisical, NoStore, SecretStore, SecretValue,
 };
-use sesh_gateway_core::seams::webui::Webui;
 use sesh_gateway_core::tables;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -136,6 +133,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         ref_ttl_secs: s.ref_ttl_secs as i64,
         login_card_secs: s.form_ttl_secs as i64,
         cards_base: s.approvals_base_url.clone(),
+        app_origins: app_origins(s),
         features: s.features.clone(),
         outside: s.outside.clone(),
         // A session's container (`[browser]`'s settings name the agents
@@ -152,6 +150,21 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         )),
         ..Settings::default()
     }
+}
+
+/// The chat app's addresses (contract §1): the operator's, and the
+/// host's own loopback address at the chat app's port, which may be
+/// plain http.
+fn app_origins(s: &GatewaySettings) -> Vec<String> {
+    let port = env("SESH_APP_PORT").unwrap_or_else(|| sesh_core::layout::APP_PORT.to_string());
+    let mut out = s.app_origins.clone();
+    for host in ["127.0.0.1", "localhost"] {
+        let o = format!("http://{host}:{port}");
+        if !out.contains(&o) {
+            out.push(o);
+        }
+    }
+    out
 }
 
 /// The secret store: Infisical when all four are set. Without it, none;
@@ -256,6 +269,14 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::forward::run(route).await?;
         return Ok(());
     }
+    // The chat app's server (specs/123, ADR 0117): the page's files and
+    // a way to the gateway's chat listener; no setting, secret or data.
+    if std::env::args().nth(1).as_deref() == Some("app") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let route = sesh_gateway::app::parse(&args).map_err(anyhow::Error::msg)?;
+        sesh_gateway::app::run(route).await?;
+        return Ok(());
+    }
     // The way out of a service that fetches from the internet (specs/073,
     // ADR 0071): no setting, secret or database, only what it opens.
     if std::env::args().nth(1).as_deref() == Some("proxy") {
@@ -296,13 +317,10 @@ async fn main() -> anyhow::Result<()> {
         clock.clone(),
         s.time_zone.clone(),
         Links {
-            chats_base: s.schedules.chat_url.clone(),
+            chats_base: s.app_origin().unwrap_or_default().to_string(),
         },
     ));
     let keys = Arc::new(Keys::Env);
-    // Open WebUI as each person: their chats, where results are posted,
-    // and their own files.
-    let webui = Arc::new(Webui::new(&s.schedules.webui_url, keys.clone()));
     // The operator's refusal alert, on their own topic.
     let alerts = Arc::new(Alerts::new(
         s.audit.alert_refusals,
@@ -324,7 +342,6 @@ async fn main() -> anyhow::Result<()> {
         .with_seams(Seams {
             secrets: Arc::new(Given::from_env(secret_store())),
             model: Arc::new(Channel::new(&s.channel, env("SESH_CHANNEL_KEY"))),
-            shelf: webui.clone(),
             converter: Arc::new(sesh_gateway_core::seams::converter::Http::new(
                 &env("SESH_CONVERTER_URL").unwrap_or_else(|| "http://converter:8000".into()),
             )),
@@ -360,23 +377,24 @@ async fn main() -> anyhow::Result<()> {
         Some(h) => h.clone(),
         None => runtimes.clone(),
     };
+    let theme: Option<std::path::PathBuf> = Some(
+        env("SESH_THEME_FILE")
+            .unwrap_or_else(|| sesh_core::THEME_MOUNT.into())
+            .into(),
+    );
     let gateway = Gateway {
         kernel: kernel.clone(),
         surface: Arc::new(surface),
-        relay: Arc::new(Relay::new(
+        relay: Arc::new(Relay::new(kernel.clone(), runtimes.clone()).with_theme(theme.clone())),
+        scheduler: Arc::new(Scheduler::new(
             kernel.clone(),
-            runtimes.clone(),
-            env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
+            background,
+            Arc::new(sesh_gateway_core::runs::post::InFolder(kernel)),
         )),
-        scheduler: Arc::new(Scheduler::new(kernel, background, webui)),
         handed,
         notifier: Some(notifier),
-        origins: s.webui_origins.clone(),
-        theme: Some(
-            env("SESH_THEME_FILE")
-                .unwrap_or_else(|| sesh_core::THEME_MOUNT.into())
-                .into(),
-        ),
+        origins: s.app_origins.clone(),
+        theme,
         mcp_hosts: env("SESH_ALLOWED_HOSTS")
             .map(|h| h.split(',').map(|s| s.trim().to_string()).collect())
             .unwrap_or_default(),

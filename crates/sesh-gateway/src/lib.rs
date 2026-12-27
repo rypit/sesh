@@ -5,9 +5,10 @@
 //! registers the features (`sesh-features`, one crate each under
 //! `crates/features/`) and serves the ports (`core/ports`). What is left
 //! in this crate's library is what the binary runs as its other commands:
-//! the forwarder and the proxy.
+//! the chat app's server, the forwarder and the proxy.
 
 #![forbid(unsafe_code)]
 
+pub mod app;
 pub mod forward;
 pub mod proxy;

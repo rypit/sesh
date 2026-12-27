@@ -9,8 +9,8 @@
 //!
 //! | Test | Start | Checks | Its test step in CI (a pull request) |
 //! |---|---|---|---|
-//! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router, the file corpus through the real Open WebUI and the converter (specs/106) | 12 min |
-//! | `household_work_stack` | the same | a file, a document kept and read by the converter, a background run's post, two schedules of one agent in progress at once in its runtime (specs/117), a job from its plan to its Final Review, its plan saved as a skill and begun again by a schedule, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 11 min |
+//! | `household_stack` | stub mode with its relaxations, two people with runtimes (one agent granted scripts), a browser | signing in through a first link, each person reaching only their own agent, chat, card and file through the chat app's API (specs/123), the chat app's page and stylesheet, one chat end to end, the executor and runtime, the router, the file corpus sent in the chat app and read by the converter (specs/106) | 12 min |
+//! | `household_work_stack` | the same | a file sent in the chat, a document kept and read by the converter, a background run's post into the owner's main chat, two schedules of one agent in progress at once in its runtime (specs/117), a job from its plan to its Final Review, its plan saved as a skill and begun again by a schedule, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 11 min |
 //! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | 4.5 min |
 //! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | 4.5 min |
 //! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, an owner unlinked, an agent removed, `sesh down` | 4 min |
@@ -95,7 +95,45 @@ const CHECKS: &str = include_str!("../../../../specs/037-features-and-core/ledge
 
 /// Stack lines no stack test checks, each with why (ledger/checks.md
 /// says the same). Each is for the owner to confirm.
-const NOT_ON_A_STACK: &[(&str, &str)] = &[];
+///
+/// specs/123 (ADR 0117): these were the chat sesh replaced checking its
+/// own keys, pins and settings; sesh's own chat app has none of them, so
+/// nothing is left to check on a stack. The ledger's lines wait for the
+/// spec's update through speckit.
+const NOT_ON_A_STACK: &[(&str, &str)] = &[
+    (
+        "L-SEC-035",
+        "specs/123: there are no per-person chat keys; the chat app signs a person in by a first link and its cookie",
+    ),
+    (
+        "L-OPS-051",
+        "specs/123: `sesh up` issues no chat key; nothing is left to keep or replace",
+    ),
+    (
+        "L-ISO-031",
+        "specs/123: there is no chat key whose routes could be limited",
+    ),
+    (
+        "L-EGR-048",
+        "specs/123: there is no per-person API key on another service",
+    ),
+    (
+        "L-EGR-041",
+        "specs/123: the chat app has no ways out of its own to pin off; its server only serves the page and forwards /api",
+    ),
+    (
+        "L-EGR-042",
+        "specs/123: the chat app makes no model entries; it offers a person's own agents only",
+    ),
+    (
+        "L-EGR-043",
+        "specs/123: the chat app has no memory feature of its own; memory is the gateway's",
+    ),
+    (
+        "L-OPS-049",
+        "specs/123: the doctor's check of the replaced chat's settings is gone; `chat-app` and `app-origins` replace it",
+    ),
+];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under
 /// `matrix:` → `tests:`, read until the indentation ends.
@@ -347,7 +385,6 @@ fn every_rotatable_secret_is_rotated_in_the_full_set() {
     // The keys `sesh up` makes (router keys, a runtime's keys) aren't
     // written until it runs: name them as they would be.
     let mut names: Vec<String> = vec![
-        "WEBUI_ROUTER_KEY".into(),
         "EVAL_ROUTER_KEY".into(),
         "AGENT_GUARDBOT_ROUTER_KEY".into(),
         "INFISICAL_GATEWAY_CLIENT_SECRET".into(),
@@ -361,7 +398,7 @@ fn every_rotatable_secret_is_rotated_in_the_full_set() {
     names.sort();
     names.dedup();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(names.len() > 20, "the listing found too few: {names:?}");
+    assert!(names.len() >= 18, "the listing found too few: {names:?}");
     let rotated = rotated_names();
     let per_name = |n: &str| {
         n.strip_prefix("AGENT_GUARDBOT_")

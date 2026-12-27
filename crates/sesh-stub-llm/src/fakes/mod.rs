@@ -1,10 +1,7 @@
 //! The fakes of the outside services sesh's features reach (ADR 0043
 //! d26): one module for each feature, named for it, answering exactly
 //! what that feature's seam (`features/<id>/client.rs` in the gateway)
-//! asks, so that no test or eval run reaches the internet. The core's own
-//! outside service, Open WebUI's file and chat routes, is one module of
-//! its own (`webui`), which the `files` feature and the scheduler's
-//! posts reach through the core.
+//! asks, so that no test or eval run reaches the internet.
 //!
 //! Each fake serves content carrying an injected instruction only for its
 //! eval task's query (`inject-<feature>`, specs/013 R5), and plain
@@ -32,7 +29,6 @@
 //! | `google_contacts` | Google's People API | `/v1/people…` |
 //! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
 //! | `testcred` | the test credential's upstream | `GET /testcred` |
-//! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
 //! | `converter` | the converter, which reads every file (the core's; specs/106) | `POST /fake/converter/read`, `/strip` |
 
 pub mod browser;
@@ -51,7 +47,6 @@ pub mod places;
 pub mod testcred;
 pub mod weather;
 pub mod web;
-pub mod webui;
 pub mod wiki;
 
 /// One request, as the fakes read it.
@@ -126,7 +121,6 @@ pub fn query_param(url: &str, key: &str) -> Option<String> {
 pub struct Fakes {
     pub news: news::Fake,
     pub browser: browser::Fake,
-    pub webui: webui::Fake,
     pub google_mail: google_mail::Fake,
 }
 
@@ -137,9 +131,8 @@ impl Fakes {
         if let Some(a) = self.browser.handle(r) {
             return Some(a);
         }
-        self.webui
+        self.news
             .handle(r)
-            .or_else(|| self.news.handle(r))
             .or_else(|| converter::handle(r))
             .or_else(|| testcred::handle(r))
             .or_else(|| mcp_mismatch(r))
