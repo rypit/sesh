@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,5 +31,5 @@
 
 ## Notes
 
-- FR-001, FR-014 and FR-019 settled by the owner on 2026-12-27 ("All A"). His location ask added User Story 7 and FR-027 to FR-034; two markers there (FR-029 how exact, FR-030 who uses it) go to him through `/speckit-clarify`.
+- FR-001, FR-014 and FR-019 settled by the owner on 2026-12-27 ("All A"). His location ask added User Story 7 and FR-027 to FR-034; FR-029 set to the last known point only, out of the folder; FR-030 and remembered places (User Story 8) settled by his "Sounds good". No markers remain.
 - The spec names sesh's own words (`sesh.toml`, `Now:` line, `sesh user list`) because they are what the owner and operator see; no language, crate or storage type is named.

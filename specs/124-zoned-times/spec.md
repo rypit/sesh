@@ -89,6 +89,15 @@ with none; and `[gateway] time_zone` is gone.
   should be set and remembered by default". Folded into this spec, as
   the other half of where the person is now (User Story 7, FR-027 to
   FR-034).
+- Q: Should the agent be told the person's town each turn, beside the
+  time? → A: "Sounds good" (the owner, 2:13 PM ET, to the pick): yes;
+  the `Now:` line names the town, and weather, places and directions
+  use the exact point when no place is named (FR-030).
+- Q: The owner, 2:12 PM ET: "Maybe we should have a remembered places
+  section in the folder structure". Asked whether it goes in this spec
+  as `memory/places/<name>.md` beside people and subjects → A: "Sounds
+  good" (the same message): yes, in this spec (User Story 8, FR-035 to
+  FR-040).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -313,6 +322,38 @@ in Account clears it and the next question asks for a place.
 
 ---
 
+### User Story 8 - Places the person names are remembered in their folder (Priority: P3)
+
+Sam tells her agent "my office is 1 Main Street". It saves a page for
+the place in her folder, under remembered places, with its name, the
+other names she uses for it ("work"), its address, its point and its
+zone. Later "how long to get to work?" needs nothing more; she can
+read and edit the page as she does a person's page.
+
+**Why this priority**: the owner asked for it ("a remembered places
+section in the folder structure"); it builds on location and zones.
+
+**Independent Test**: save a place in a chat; the page is in the
+folder with its fields; a directions question naming its other name
+uses it; editing the page changes the answer; another person's agent
+can't read it.
+
+**Acceptance Scenarios**:
+
+1. **Given** the person names a place and what they call it, **When**
+   the agent saves it, **Then** a page for it is in their folder's
+   remembered places with its name, other names, address, point and
+   zone.
+2. **Given** a remembered place, **When** a question names it or one of
+   its other names, **Then** weather, places, directions and the
+   calendar use its point and zone.
+3. **Given** a remembered place's page, **When** the person edits it,
+   **Then** the next answer uses the edit.
+4. **Given** a place page, **Then** it holds no history of visits and
+   is never written from the person's location alone.
+
+---
+
 ### Edge Cases
 
 - A browser gives a zone name sesh doesn't know, or none: the person's
@@ -451,10 +492,10 @@ in Account clears it and the next question asks for a place.
   exact as the browser gives it, and no history of past locations: it
   lives in the gateway's store, not the person's folder, whose history
   would otherwise become a trail of where they went.
-- **FR-030**: [NEEDS CLARIFICATION: who uses the location: is the agent
-  told the person's town each turn beside the time, or does it reach
-  the location only through the features that need a place?] Weather,
-  places and directions MUST use it when the person names no place.
+- **FR-030**: The agent's `Now:` line MUST name the town of the
+  person's last known location beside the time (and its age, by
+  FR-031), never the point itself; weather, places and directions MUST
+  use the exact point when the person names no place.
 - **FR-031**: Whenever sesh uses a location not taken in the last
   hour, what it says MUST give the location's age.
 - **FR-032**: The person MUST be able to see their kept location and its
@@ -468,6 +509,25 @@ in Account clears it and the next question asks for a place.
   change a person's location; only their signed-in page may, and
   clearing it from Account always works.
 
+**Remembered places**
+
+- **FR-035**: Each person's folder MUST have a remembered places
+  section beside people and subjects, one page per place.
+- **FR-036**: A place's page MUST hold its name, the other names the
+  person uses for it, its address where known, its point and its zone,
+  in the folder's plain header form.
+- **FR-037**: A place page MUST be saved or changed by the same rule as
+  a person's page; nothing the agent read from outside may make one by
+  itself.
+- **FR-038**: A question that names a remembered place, by name or one
+  of its other names, MUST use its point and zone in weather, places,
+  directions and calendar events.
+- **FR-039**: No page or line in the folder MUST record where the person
+  was or when: a place page is about the place, and sesh MUST NOT make
+  or change one from the person's location alone.
+- **FR-040**: Remembered places MUST be found by the library's search
+  like people and subjects.
+
 ### Key Entities *(include if feature involves data)*
 
 - **Zoned time**: a moment together with the zone it was made in: its
@@ -479,6 +539,8 @@ in Account clears it and the next question asks for a place.
 - **Wall-clock time with no zone**: a time from outside that came with
   none; kept as given and marked as such.
 - **Calendar date**: a day with no time (a birthday, an all-day event).
+- **Remembered place**: a page in the person's folder for a place they
+  named: name, other names, address, point and zone.
 - **Last known location**: the person's latest location from their
   browser, its accuracy and the zoned time it was taken; one per
   person, cleared when they turn location off.
