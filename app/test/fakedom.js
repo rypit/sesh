@@ -9,6 +9,13 @@ class Node {
     c.parentNode = this; this.childNodes.push(c); return c;
   }
   append(...cs) { for (const c of cs) this.appendChild(typeof c === "string" ? this.ownerDocument.createTextNode(c) : c); }
+  replaceWith(n) {
+    const p = this.parentNode;
+    if (!p) return;
+    if (n.parentNode) n.parentNode.removeChild(n);
+    p.childNodes[p.childNodes.indexOf(this)] = n;
+    n.parentNode = p; this.parentNode = null;
+  }
   removeChild(c) { this.childNodes = this.childNodes.filter((k) => k !== c); c.parentNode = null; return c; }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { this.childNodes = []; if (v !== "") this.appendChild(this.ownerDocument.createTextNode(String(v))); }
@@ -19,7 +26,7 @@ class Text extends Node {
   set textContent(v) { this.data = String(v); }
 }
 class Element extends Node {
-  constructor(doc, tag) { super(doc); this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attributes = new Map(); this.className = ""; this.style = { props: new Map(), setProperty(k, v) { this.props.set(k, v); }, removeProperty(k) { this.props.delete(k); } }; }
+  constructor(doc, tag) { super(doc); this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attributes = new Map(); this.className = ""; this.style = { props: new Map(), setProperty(k, v) { this.props.set(k, v); }, getPropertyValue(k) { return this.props.get(k) ?? ""; }, removeProperty(k) { this.props.delete(k); } }; }
   setAttribute(k, v) { this.attributes.set(k, String(v)); }
   getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
   set innerHTML(_v) { throw new Error("innerHTML is never used"); }

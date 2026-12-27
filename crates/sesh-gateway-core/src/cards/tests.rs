@@ -1373,3 +1373,23 @@ async fn a_lapsed_code_decides_nothing_and_a_code_typed_in_a_chat_answers_nothin
     assert_eq!(e.status, 410);
     assert_eq!(sent().await, 0);
 }
+
+#[tokio::test]
+async fn an_answered_card_is_drawn_again_in_the_persons_page() {
+    // Found by the demo (specs/123 contracts/app-api.md §6): the page
+    // reloads a card's frame on the person's `card` event, and nothing
+    // sent one, so an approval card kept its buttons after its answer.
+    static ONLY: &[&Feature] = &[&PROBE];
+    let w = world(ONLY, |_| {}).await;
+    let base = serve(&w, &[], None).await;
+    let (_, link) = ask_card(&w, "one tin").await;
+    let grant = link.path.rsplit('/').next().unwrap().to_string();
+    let mut heard = w.kernel.chat_events.listen(&ana());
+    let act = format!("{base}{}/act", link.path);
+    let (s, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
+    assert_eq!(s, 200, "{b}");
+    let code = b["answer"].as_str().unwrap().to_string();
+    w.kernel.answer_pressed(&ana(), &code).await.unwrap();
+    let e = heard.try_recv().expect("the card's state changed");
+    assert_eq!((e.name, e.data), ("card", json!({"id": grant})));
+}

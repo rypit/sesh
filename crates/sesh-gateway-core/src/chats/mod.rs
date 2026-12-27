@@ -174,6 +174,31 @@ impl Kernel {
         Ok(made)
     }
 
+    /// The owner's chat `id` with `agent`, made with that id if there is
+    /// none: a test stack's past chat, which the eval names (specs/122).
+    pub(crate) async fn named_chat(
+        &self,
+        owner: &Owner,
+        agent: &AgentId,
+        id: &str,
+    ) -> Result<ChatInfo, Refusal> {
+        self.owners_agent(owner, agent)?;
+        if let Some((info, _)) = self.open_chat(owner, id).await? {
+            return Ok(info);
+        }
+        let args = Args {
+            id: id.into(),
+            agent: agent.0.clone(),
+            ..Args::default()
+        };
+        let made = self
+            .in_chats(owner, true, |cx, a| Box::pin(make(cx, a)), args)
+            .await?;
+        self.chat_events
+            .send(owner, events::Event::chat(&made.id, "made"));
+        Ok(made)
+    }
+
     /// The owner's main chat with `agent`, made if there is none.
     pub async fn main_chat(&self, owner: &Owner, agent: &AgentId) -> Result<ChatInfo, Refusal> {
         let found = self

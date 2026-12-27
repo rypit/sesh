@@ -999,10 +999,36 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
         });
     }
     let id = AgentId(agent.to_string());
+    // A named chat is kept as the relay keeps one (specs/123): made if it
+    // is new, the person's message in it before the turn, the reply
+    // after.
+    if let Some(c) = chat
+        && let Err(e) = a.kernel.named_chat(&owner, &id, c).await
+    {
+        return refused(Refused {
+            status: 503,
+            message: format!("the chat couldn't be kept: {e:?}"),
+        });
+    }
     let started = match a.kernel.start_chat(&id, chat).await {
         Ok(s) => s,
         Err(r) => return refused(r),
     };
+    if let Some(c) = chat {
+        let said = crate::chats::parts::Message {
+            who: crate::chats::parts::Who::Person,
+            at: String::new(),
+            text: b["message"].as_str().unwrap_or("").to_string(),
+            marks: vec![],
+        };
+        if let Err(e) = a.kernel.chat_add(&owner, c, vec![said], None).await {
+            let _ = a.kernel.end_chat(&owner, started.run, true).await;
+            return refused(Refused {
+                status: 503,
+                message: format!("the chat couldn't be kept: {e:?}"),
+            });
+        }
+    }
     let mut e = Entry::new(Who::Operator, Logged::Allowed);
     e.agent = Some(agent.to_string());
     e.owner = Some(owner.0.clone());
@@ -1020,8 +1046,7 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
     let asked = Asked::Chat {
         body: json!({"model": agent, "stream": true,
             "messages": [{"role": "user", "content": b["message"].as_str().unwrap_or("")}]}),
-        // The eval's chat names its run, never a chat the core keeps.
-        chat: None,
+        chat: chat.map(str::to_string),
         attached: false,
     };
     let turn = match hand.turns.begin(&started.row, asked).await {
@@ -1336,7 +1361,7 @@ mod tests {
     use crate::testing::world::{ADMIN, World, world};
     use std::time::Duration;
 
-    static REG: &[&Feature] = &[&PROBE];
+    static REG: &[&Feature] = &[&PROBE, &crate::testing::probe::CHATS];
 
     async fn serve(w: &World, sup: Option<Arc<Supervisor>>) -> String {
         let app = router(Admin {
@@ -1385,6 +1410,26 @@ mod tests {
         let now = w.kernel.run_in_progress(&a1).await.unwrap();
         assert_eq!(now.id.0, v["run"].as_i64().unwrap());
         assert_eq!(now.chat.as_deref(), Some("eval-plumber"));
+        // The core keeps it as the relay keeps a chat (specs/123): the
+        // person's message and the reply, where a past chat is read.
+        let end = format!("{base}/admin/test/chat/end");
+        let run = v["run"].as_i64().unwrap();
+        let (s, v) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": run, "reply": "Noted."}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        let ana = Owner("ana".into());
+        let (_, kept) = w
+            .kernel
+            .open_chat(&ana, "eval-plumber")
+            .await
+            .unwrap()
+            .unwrap();
+        let texts: Vec<&str> = kept.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["hi", "Noted."]);
     }
 
     #[tokio::test]

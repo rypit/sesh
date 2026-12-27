@@ -94,9 +94,28 @@ test("a frame's colour scheme follows the page's theme; a card's change reloads 
   assert.equal(h.style.props.get("color-scheme"), "dark");
   frames.scheme("light");
   assert.equal(f.style.props.get("color-scheme"), "light");
-  f.setAttribute("src", "about:blank");
+});
+
+test("a card's change draws it again in a new frame, its height kept", () => {
+  // A card's address carries its secret after `#`: set again on the same
+  // frame it only moves to the fragment, and the card isn't drawn again.
+  const doc = fakeDocument();
+  const frames = new Frames({ doc, win: { innerHeight: 800 }, answer: async () => ({ status: 204 }) });
+  const address = "https://cards.example:7002/c/abc#k=secret";
+  const f = frames.make({ id: "c1", address });
+  const box = doc.createElement("div");
+  box.appendChild(f);
+  frames.scheme("dark");
+  f.style.setProperty("height", "412px");
+  f.isConnected = true;
   frames.reload("c1");
-  assert.equal(f.getAttribute("src"), "https://cards.example:7002/c/abc");
+  const g = box.childNodes[0];
+  assert.notEqual(g, f);
+  assert.equal(g.getAttribute("src"), address);
+  assert.equal(g.getAttribute("sandbox"), "allow-scripts allow-forms allow-popups");
+  assert.equal(g.style.props.get("height"), "412px");
+  assert.equal(g.style.props.get("color-scheme"), "dark");
+  assert.deepEqual(frames.list(), [g]);
 });
 
 test("a frame no longer on the page is forgotten", () => {

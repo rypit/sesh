@@ -1373,8 +1373,16 @@ impl Stack {
         });
         for m in &new {
             let url = m["actions"][0]["url"].as_str().unwrap_or("");
+            // The chat it opens, by its id in the fragment (specs/123
+            // T045), and nothing else: no card, no code.
+            let fragment = url.split_once('#').map(|(_, f)| f);
             assert!(
-                !url.contains('#') && !url.contains("/c/core/"),
+                !url.contains("/c/core/")
+                    && fragment.is_none_or(|f| {
+                        f.strip_prefix("chat=").is_some_and(|id| {
+                            !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
+                        })
+                    }),
                 "F6: an alert links the chat, never a card: {m}"
             );
         }

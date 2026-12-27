@@ -41,11 +41,12 @@ fn household(name: &str) -> H {
     let stack = Stack::new(name);
     stack.step(
         "setup",
-        "a stub-mode household: sam and ben, each with an agent runtime, each signed in to the chat app",
+        "a stub-mode household: sam and ben, each with an agent runtime, each signed in to the chat app; dee, with no agent, for the first link's own steps",
     );
     let mut printed = vec![stack.init(&["--stub"])];
     stack.user("sam");
     stack.user("ben");
+    stack.user("dee");
     stack.agent(
         SAM,
         "sam",
@@ -127,30 +128,55 @@ fn signing_in_and_one_chat(h: &H) {
     let s = &h.stack;
     s.step(
         "specs/123 US2",
-        "a first link works once: used again, or replaced by a newer one, it signs nobody in",
+        "a first link works once: used again, or replaced by a newer one, it signs nobody in; it ends the sign-ins made before it, and a sign-out ends only its own",
     );
-    let token = s.first_token("sam");
+    // dee, who no other step signs in, so the link's ending of every
+    // earlier sign-in leaves sam's and ben's alone.
+    let token = s.first_token("dee");
     let first = |token: &str| {
         api_full(
             None,
             "POST",
             "/api/first/password",
-            Some(json!({"token": token, "password": password_of("sam"), "device": "again"})),
+            Some(json!({"token": token, "password": password_of("dee"), "device": "again"})),
         )
     };
+    let earlier = s.sign_in("dee");
+    assert!(earlier.signed_in(), "US2: dee's first sign-in works");
+    let (st, _, v) = first(&token);
+    assert_eq!(
+        st, 410,
+        "US2: a link replaced by a newer one still works: {v}"
+    );
+    let token = s.first_token("dee");
     let (st, set, v) = first(&token);
-    assert_eq!(st, 204, "US2: the link signs sam in: {v}");
+    assert_eq!(st, 204, "US2: the link signs dee in: {v}");
     let again = Person {
-        name: "sam".into(),
+        name: "dee".into(),
         cookie: sign_in_cookie(&set),
     };
     assert!(again.signed_in(), "US2: the link's sign-in works");
+    assert!(
+        !earlier.signed_in(),
+        "a new link ends the sign-ins made before it"
+    );
     let (st, _, v) = first(&token);
-    assert_eq!(st, 410, "US2: a spent link signed sam in again: {v}");
-    let older = s.first_token("sam");
-    let _newer = s.first_token("sam");
+    assert_eq!(st, 410, "US2: a spent link signed dee in again: {v}");
+    let older = s.first_token("dee");
+    let _newer = s.first_token("dee");
     let (st, _, v) = first(&older);
     assert_eq!(st, 410, "US2: a replaced link still works: {v}");
+    let (st, set, v) = api_full(
+        None,
+        "POST",
+        "/api/signin/password",
+        Some(json!({"user": "dee", "password": password_of("dee"), "device": "other"})),
+    );
+    assert_eq!(st, 204, "dee signs in with the password the link set: {v}");
+    let other = Person {
+        name: "dee".into(),
+        cookie: sign_in_cookie(&set),
+    };
     let listed = s.sesh_ok(&["user", "list"]);
     assert!(
         listed
@@ -163,7 +189,8 @@ fn signing_in_and_one_chat(h: &H) {
     let (st, v) = api(Some(&again.cookie), "POST", "/api/signout", Some(json!({})));
     assert_eq!(st, 204, "signing out: {v}");
     assert!(!again.signed_in(), "a sign-out ended the sign-in");
-    assert!(h.sam.signed_in(), "sam's other sign-in stays");
+    assert!(other.signed_in(), "dee's other sign-in stays");
+    assert!(h.sam.signed_in(), "sam's sign-in stays");
 
     s.step(
         "L-OTH-007",
@@ -955,11 +982,22 @@ fn a_file_sent_in_the_chat(h: &H) {
         .sam
         .send(&chat, "[agent:files] what does the note say?", &[&note]);
     assert_eq!((r.status, r.how.as_str()), (200, "done"), "{}", r.raw);
-    assert!(
-        r.text.contains("serviced by Hallvard on 14 March"),
-        "L-FIL-021: {}",
-        r.raw
-    );
+    if !r.text.contains("serviced by Hallvard on 14 March") {
+        // Where the file stopped on its way in: its entry, the deferred
+        // work for it and the audit of the files feature.
+        let files = s.sql("SELECT string_agg(name || ' ' || state || ' ' || why, '; ') FROM files");
+        let work = s.sql(
+            "SELECT string_agg(feature || '/' || kind || ' ' || state || ' tries=' || tries, '; ') FROM deferred",
+        );
+        let audit = s.sql(
+            "SELECT string_agg(coalesce(action, '') || ' ' || outcome || ' ' || coalesce(reason, ''), '; ') \
+             FROM audit WHERE feature = 'files'",
+        );
+        panic!(
+            "L-FIL-021: {}\nfiles: {files}\ndeferred: {work}\nfiles audit: {audit}",
+            r.raw
+        );
+    }
     let turn = s
         .stub_requests()
         .into_iter()

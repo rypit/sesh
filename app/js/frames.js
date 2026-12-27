@@ -92,10 +92,22 @@ export class Frames {
     return a;
   }
 
-  /** Reloads every frame of a card whose state changed. */
+  /**
+   * Draws a card whose state changed again, in a new frame in each old
+   * one's place: its address carries its secret after `#`, so set again
+   * on the same frame it would only move to the fragment.
+   */
   reload(id) {
     this.prune();
-    for (const [f, c] of this.frames) if (c.id === id) f.setAttribute("src", c.address);
+    for (const [f, c] of [...this.frames]) {
+      if (c.id !== id) continue;
+      const g = this.make(c);
+      if (!g) continue;
+      const height = f.style.getPropertyValue("height");
+      if (height) g.style.setProperty("height", height);
+      f.replaceWith(g);
+      this.frames.delete(f);
+    }
   }
 
   /** "light" or "dark": the scheme every frame shows its card in. */

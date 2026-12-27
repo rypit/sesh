@@ -36,6 +36,9 @@ pub struct Offered(Mutex<HashMap<String, Offer>>);
 
 struct Offer {
     owner: Owner,
+    /// The grant of the card it was pressed on: the page's frame of that
+    /// card is drawn again once it is answered.
+    card: String,
     what: Pressed,
     expires: i64,
 }
@@ -84,6 +87,7 @@ impl Kernel {
     pub(crate) fn offer_answer(
         &self,
         owner: &Owner,
+        card: &str,
         id: &str,
         expires_at: i64,
         answer: Answer,
@@ -94,7 +98,7 @@ impl Kernel {
             answer,
             sent: sent.clone(),
         };
-        self.offer(owner, expires_at, what, "Approvals are unavailable.")
+        self.offer(owner, card, expires_at, what, "Approvals are unavailable.")
     }
 
     /// The person pressed allow (or don't) on confirmation `id`'s card:
@@ -102,6 +106,7 @@ impl Kernel {
     pub(crate) fn offer_confirm(
         &self,
         owner: &Owner,
+        card: &str,
         id: &str,
         expires_at: i64,
         allow: bool,
@@ -110,12 +115,19 @@ impl Kernel {
             id: id.to_string(),
             allow,
         };
-        self.offer(owner, expires_at, what, "Confirmations are unavailable.")
+        self.offer(
+            owner,
+            card,
+            expires_at,
+            what,
+            "Confirmations are unavailable.",
+        )
     }
 
     fn offer(
         &self,
         owner: &Owner,
+        card: &str,
         expires_at: i64,
         what: Pressed,
         down: &str,
@@ -137,6 +149,7 @@ impl Kernel {
             super::asks::sha256_hex(&code),
             Offer {
                 owner: owner.clone(),
+                card: card.to_string(),
                 what,
                 expires: expires_at.min(now + OFFER_SECS),
             },
@@ -163,7 +176,17 @@ impl Kernel {
                 message: LAPSED.into(),
             });
         };
-        let (ask, answer, sent) = match o.what {
+        let card = o.card.clone();
+        let r = self.decide(by, o.what).await;
+        // Whatever came of it, the card's state changed or stands: the
+        // person's page draws it again (specs/123 contracts/app-api.md §6).
+        self.chat_events
+            .send(by, super::chats::events::Event::card(&card));
+        r
+    }
+
+    async fn decide(&self, by: &Owner, what: Pressed) -> Result<InChat, Refused> {
+        let (ask, answer, sent) = match what {
             Pressed::Ask { ask, answer, sent } => (ask, answer, sent),
             Pressed::Confirm { id, allow } => {
                 return self
