@@ -224,6 +224,13 @@ impl Kernel {
         let mut conn = self.pool.sweep().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         let rows = tx.rows();
+        // One claim of a kind at a time: two that counted the running at
+        // once would each fill the room, and run more than `at_most`.
+        rows.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('sesh.deferred'), hashtext($1 || '/' || $2))",
+            &[&f.id, &k.kind],
+        )
+        .await?;
         // An item running past its lease was cut off (its handler died,
         // or the write after it failed): it is due again (FR-005).
         rows.execute(
@@ -841,10 +848,13 @@ mod tests {
                 "kind",
                 "item",
                 "added_at",
+                "added_at_zone",
                 "tries",
                 "next_at",
+                "next_at_zone",
                 "state",
-                "claimed_at"
+                "claimed_at",
+                "claimed_at_zone"
             ],
             "a kind and an id, never content"
         );

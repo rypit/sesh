@@ -17,7 +17,8 @@ CREATE TABLE directions_shown (
     to_lat    double precision NOT NULL,
     to_lon    double precision NOT NULL,
     shown     jsonb NOT NULL,
-    made_at   bigint NOT NULL
+    made_at   bigint NOT NULL,
+    made_at_zone text
 );
 CREATE UNIQUE INDEX directions_shown_once_a_run
     ON directions_shown (owner, run, walk, imperial, from_lat, from_lon, to_lat, to_lon)

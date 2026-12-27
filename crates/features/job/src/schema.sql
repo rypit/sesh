@@ -19,6 +19,7 @@ CREATE TABLE job_skill_counts (
     proven      int NOT NULL DEFAULT 0,
     fails       int NOT NULL DEFAULT 0,
     made_at     bigint NOT NULL,
+    made_at_zone text,
     PRIMARY KEY (owner, path_digest)
 );
 
@@ -47,8 +48,11 @@ CREATE TABLE jobs (
     ended_why text NOT NULL DEFAULT ''
               CHECK (ended_why IN ('', 'person', 'operator', 'sittings', 'agent_gone', 'no_result')),
     made_at   bigint NOT NULL,
+    made_at_zone text,
     moved_at  bigint NOT NULL,
-    ended_at  bigint
+    moved_at_zone text,
+    ended_at  bigint,
+    ended_at_zone text
 );
 CREATE INDEX jobs_by_owner ON jobs (owner, made_at);
 
@@ -81,7 +85,9 @@ CREATE TABLE job_steps (
     wait_run bigint,
     -- When a wait ends, or looks next; when an ask or a wait began.
     wake_at  bigint,
+    wake_at_zone text,
     began_at bigint,
+    began_at_zone text,
     PRIMARY KEY (job, n)
 );
 
@@ -107,6 +113,7 @@ CREATE TABLE job_rests (
     run     bigint NOT NULL,
     results int NOT NULL,
     state   text NOT NULL DEFAULT 'offered' CHECK (state IN ('offered', 'due', 'done')),
-    made_at bigint NOT NULL
+    made_at bigint NOT NULL,
+    made_at_zone text
 );
 CREATE INDEX job_rests_by_owner ON job_rests (owner, made_at);

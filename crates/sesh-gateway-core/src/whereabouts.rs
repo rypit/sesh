@@ -1,0 +1,355 @@
+//! Where each person is (specs/124, ADR 0118): their zone, the one their
+//! browser last sent or the operator set, and their last known location,
+//! kept in `whereabouts`, one row each under the owner policy. This
+//! module is the only reader and writer of that table.
+//!
+//! - The zone is a name both jiff and this database know; with none the
+//!   person is in UTC, and says so. `Conn::begin` reads it (through
+//!   `sesh_enter`) so every time a transaction writes takes it.
+//! - The location is one point, on by default, with no history: turning
+//!   it off, or clearing it, removes it. It is never written to the audit
+//!   log, the gateway's log, an effect or the person's folder.
+
+use super::audit::{Entry, Outcome, Who};
+use super::cx::Owner;
+use super::data::{Error, Rows, Scope, col};
+use super::kernel::Kernel;
+use sesh_core::time::{At, known_zone};
+
+/// Who set a person's zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    /// The person's own signed-in page (`X-Sesh-Zone`).
+    Page,
+    /// The operator (`sesh user set --zone`).
+    Operator,
+}
+
+impl From {
+    fn as_str(self) -> &'static str {
+        match self {
+            From::Page => "page",
+            From::Operator => "operator",
+        }
+    }
+}
+
+/// A person's last known location.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Location {
+    pub lat: f64,
+    pub lon: f64,
+    pub accuracy_m: Option<i32>,
+    /// The town the map service names for it, when it named one.
+    pub town: Option<String>,
+    /// When it was taken.
+    pub taken: At,
+}
+
+/// What `whereabouts` holds for a person.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Whereabouts {
+    /// Their zone; UTC when none was given.
+    pub zone: String,
+    /// Who gave it; `None` when none was given.
+    pub zone_from: Option<From>,
+    /// Whether location is on (it is by default).
+    pub location_on: bool,
+    pub location: Option<Location>,
+}
+
+impl Whereabouts {
+    fn none() -> Whereabouts {
+        Whereabouts {
+            zone: sesh_core::time::UTC.into(),
+            zone_from: None,
+            location_on: true,
+            location: None,
+        }
+    }
+}
+
+/// How far a point may move before the town is looked up again.
+pub const TOWN_KM: f64 = 1.0;
+
+/// `owner`'s zone, read in a transaction of its own; UTC when it can't be.
+pub(crate) async fn zone_of(k: &Kernel, owner: &Owner) -> String {
+    let Ok(scope) = Scope::owner(owner.as_str()) else {
+        return sesh_core::time::UTC.into();
+    };
+    let Ok(mut c) = k.pool.conn().await else {
+        return sesh_core::time::UTC.into();
+    };
+    match c.begin(scope).await {
+        Ok(tx) => {
+            let z = tx.rows().zone().to_string();
+            let _ = tx.rollback().await;
+            z
+        }
+        Err(_) => sesh_core::time::UTC.into(),
+    }
+}
+
+/// What the `Now:` line needs for `owner`: their zone when they gave one,
+/// and the town of their last known location with when it was taken.
+pub(crate) async fn for_now_line(
+    k: &Kernel,
+    owner: &Owner,
+) -> (Option<String>, Option<(String, i64)>) {
+    let Ok(scope) = Scope::owner(owner.as_str()) else {
+        return (None, None);
+    };
+    let Ok(mut c) = k.pool.conn().await else {
+        return (None, None);
+    };
+    let Ok(tx) = c.begin(scope).await else {
+        return (None, None);
+    };
+    let w = read(&tx.rows()).await;
+    let _ = tx.rollback().await;
+    match w {
+        Ok(w) => (
+            w.zone_from.map(|_| w.zone.clone()),
+            w.location.and_then(|l| l.town.map(|t| (t, l.taken.secs()))),
+        ),
+        Err(_) => (None, None),
+    }
+}
+
+/// What `rows`' owner has in `whereabouts`.
+pub async fn read(rows: &Rows<'_>) -> Result<Whereabouts, Error> {
+    let Some(owner) = rows.owner() else {
+        return Ok(Whereabouts::none());
+    };
+    let found = rows
+        .query_opt(
+            "SELECT zone, zone_from, location_on, lat, lon, accuracy_m, town, taken, taken_zone \
+             FROM whereabouts WHERE owner = $1",
+            &[&owner],
+        )
+        .await?;
+    let Some(r) = found else {
+        return Ok(Whereabouts::none());
+    };
+    let zone: Option<String> = col(&r, "zone")?;
+    let from: Option<String> = col(&r, "zone_from")?;
+    let lat: Option<f64> = col(&r, "lat")?;
+    let lon: Option<f64> = col(&r, "lon")?;
+    let taken: Option<i64> = col(&r, "taken")?;
+    let taken_zone: Option<String> = col(&r, "taken_zone")?;
+    let location = match (lat, lon, taken) {
+        (Some(lat), Some(lon), Some(t)) => Some(Location {
+            lat,
+            lon,
+            accuracy_m: col(&r, "accuracy_m")?,
+            town: col(&r, "town")?,
+            taken: taken_zone
+                .as_deref()
+                .and_then(|z| At::of(t, z))
+                .unwrap_or_else(|| At::utc(t)),
+        }),
+        _ => None,
+    };
+    Ok(Whereabouts {
+        zone: zone.unwrap_or_else(|| sesh_core::time::UTC.into()),
+        zone_from: match from.as_deref() {
+            Some("page") => Some(From::Page),
+            Some("operator") => Some(From::Operator),
+            _ => None,
+        },
+        location_on: col(&r, "location_on")?,
+        location,
+    })
+}
+
+/// Whether `name` is a zone both jiff and this database know.
+async fn known_here(rows: &Rows<'_>, name: &str) -> Result<bool, Error> {
+    if !known_zone(name) || name.len() > 64 {
+        return Ok(false);
+    }
+    let r = rows
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS known",
+            &[&name],
+        )
+        .await?;
+    col(&r, "known")
+}
+
+/// Makes `zone` the owner's, when it is a zone both jiff and this
+/// database know and differs from theirs; whether it changed. Only the
+/// person's page and the operator call it: no action of any feature
+/// reaches it (FR-012).
+pub async fn set_zone(rows: &Rows<'_>, zone: &str, from: From, now: i64) -> Result<bool, Error> {
+    let Some(owner) = rows.owner() else {
+        return Ok(false);
+    };
+    let had = read(rows).await?;
+    if had.zone == zone && had.zone_from == Some(from) {
+        return Ok(false);
+    }
+    if !known_here(rows, zone).await? {
+        return Ok(false);
+    }
+    let set_zone = At::in_zone(now, zone).zone_col();
+    rows.execute(
+        "INSERT INTO whereabouts (owner, zone, zone_from, zone_set, zone_set_zone) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (owner) DO UPDATE SET zone = $2, zone_from = $3, zone_set = $4, zone_set_zone = $5",
+        &[&owner, &zone, &from.as_str(), &now, &set_zone],
+    )
+    .await?;
+    Ok(true)
+}
+
+/// Whether a point is one on the globe with a sane accuracy.
+pub fn sane(lat: f64, lon: f64, accuracy: f64) -> bool {
+    lat.is_finite()
+        && lon.is_finite()
+        && accuracy.is_finite()
+        && (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lon)
+        && (0.0..=20_000_000.0).contains(&accuracy)
+}
+
+/// What keeping a point came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kept {
+    /// Kept; the town needs looking up again (`true`) or not.
+    Kept { needs_town: bool },
+    /// Location is off: nothing was kept.
+    Off,
+    /// Not a point on the globe.
+    Bad,
+}
+
+/// Keeps `(lat, lon)` as the owner's last known location, taken `now`,
+/// in place of any before it.
+pub async fn keep(
+    rows: &Rows<'_>,
+    lat: f64,
+    lon: f64,
+    accuracy: f64,
+    now: i64,
+) -> Result<Kept, Error> {
+    let Some(owner) = rows.owner() else {
+        return Ok(Kept::Bad);
+    };
+    if !sane(lat, lon, accuracy) {
+        return Ok(Kept::Bad);
+    }
+    let had = read(rows).await?;
+    if !had.location_on {
+        return Ok(Kept::Off);
+    }
+    let town_at: Option<(Option<f64>, Option<f64>)> = rows
+        .query_opt(
+            "SELECT town_lat, town_lon FROM whereabouts WHERE owner = $1",
+            &[&owner],
+        )
+        .await?
+        .map(|r| (r.get(0), r.get(1)));
+    let needs_town = match town_at {
+        Some((Some(tl), Some(tn))) => km(lat, lon, tl, tn) > TOWN_KM,
+        _ => true,
+    };
+    let acc = accuracy.round() as i32;
+    rows.execute(
+        "INSERT INTO whereabouts (owner, lat, lon, accuracy_m, taken) VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (owner) DO UPDATE SET lat = $2, lon = $3, accuracy_m = $4, taken = $5",
+        &[&owner, &lat, &lon, &acc, &now],
+    )
+    .await?;
+    Ok(Kept::Kept { needs_town })
+}
+
+/// Sets the town named for `(lat, lon)`; none when the map service named
+/// none.
+pub async fn set_town(
+    rows: &Rows<'_>,
+    town: Option<&str>,
+    lat: f64,
+    lon: f64,
+) -> Result<(), Error> {
+    let Some(owner) = rows.owner() else {
+        return Ok(());
+    };
+    let town = town.map(|t| t.chars().take(200).collect::<String>());
+    rows.execute(
+        "UPDATE whereabouts SET town = $2, town_lat = $3, town_lon = $4 \
+         WHERE owner = $1 AND location_on",
+        &[&owner, &town, &lat, &lon],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Clears the owner's location; with `off`, also turns location off. On
+/// (`off` false and `on` true) turns it back on.
+pub async fn clear(rows: &Rows<'_>, on: bool) -> Result<(), Error> {
+    let Some(owner) = rows.owner() else {
+        return Ok(());
+    };
+    rows.execute(
+        "INSERT INTO whereabouts (owner, location_on) VALUES ($1, $2) \
+         ON CONFLICT (owner) DO UPDATE SET location_on = $2, lat = NULL, lon = NULL, \
+         accuracy_m = NULL, town = NULL, town_lat = NULL, town_lon = NULL, taken = NULL",
+        &[&owner, &on],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Turns location on, keeping nothing until the page sends a point.
+pub async fn turn_on(rows: &Rows<'_>) -> Result<(), Error> {
+    let Some(owner) = rows.owner() else {
+        return Ok(());
+    };
+    rows.execute(
+        "INSERT INTO whereabouts (owner, location_on) VALUES ($1, true) \
+         ON CONFLICT (owner) DO UPDATE SET location_on = true",
+        &[&owner],
+    )
+    .await?;
+    Ok(())
+}
+
+/// The distance between two points in kilometres (haversine).
+pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let r = 6371.0_f64;
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = (lat2 - lat1).to_radians();
+    let dl = (lon2 - lon1).to_radians();
+    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * r * a.sqrt().asin()
+}
+
+/// The audit row for a change to where someone is: the step's name only,
+/// never a zone, a point or a town.
+pub fn entry(who: Who, owner: &Owner, step: &'static str) -> Entry {
+    let mut e = Entry::new(who, Outcome::Allowed);
+    e.owner = Some(owner.as_str().to_string());
+    e.feature = Some("whereabouts".into());
+    e.action = Some(step.into());
+    e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_must_be_on_the_globe() {
+        assert!(sane(38.85, -77.3, 20.0));
+        assert!(!sane(91.0, 0.0, 1.0));
+        assert!(!sane(0.0, 181.0, 1.0));
+        assert!(!sane(f64::NAN, 0.0, 1.0));
+        assert!(!sane(0.0, 0.0, -1.0));
+    }
+
+    #[test]
+    fn a_kilometre_is_a_kilometre() {
+        let d = km(38.7223, -9.1393, 38.7313, -9.1393);
+        assert!((d - 1.0).abs() < 0.01, "{d}");
+    }
+}

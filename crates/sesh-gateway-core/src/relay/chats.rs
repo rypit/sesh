@@ -91,7 +91,7 @@ async fn message_json(
     m: &Message,
     run: Option<RunId>,
 ) -> Value {
-    let tz = k.zone();
+    let tz = jiff::tz::TimeZone::get(&k.zone_of(owner).await).unwrap_or(jiff::tz::TimeZone::UTC);
     let (cards, files) = match run {
         Some(run) => (
             cards_of(k, owner, agent, run).await,

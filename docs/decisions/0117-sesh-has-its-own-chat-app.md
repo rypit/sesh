@@ -1,6 +1,6 @@
 # 0117. sesh has its own chat app, and Open WebUI goes
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0118
 - **Date**: 2026-12-27
 - **Feature**: specs/123-own-chat-app
 - **Supersedes / Amends**: supersedes ADR 0025 (Open WebUI's hardening),

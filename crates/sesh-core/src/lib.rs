@@ -8,6 +8,7 @@ use std::path::Path;
 
 pub mod identity;
 pub mod layout;
+pub mod time;
 pub mod util;
 
 pub const AGENTS_FILE: &str = "agents.toml";

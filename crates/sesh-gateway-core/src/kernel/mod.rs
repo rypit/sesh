@@ -715,13 +715,15 @@ impl Kernel {
         self.clock.now()
     }
 
-    /// The household's time zone (`[gateway] time_zone`), UTC if none.
-    pub fn zone(&self) -> jiff::tz::TimeZone {
-        self.settings
-            .zone
-            .as_deref()
-            .and_then(|z| jiff::tz::TimeZone::get(z).ok())
-            .unwrap_or(jiff::tz::TimeZone::UTC)
+    /// `owner`'s zone (specs/124): the one their browser last gave, or the
+    /// operator set; UTC with none, or when it can't be read.
+    pub async fn zone_of(&self, owner: &crate::cx::Owner) -> String {
+        super::whereabouts::zone_of(self, owner).await
+    }
+
+    /// `secs` as a time in `owner`'s zone.
+    pub async fn at(&self, owner: &crate::cx::Owner, secs: i64) -> sesh_core::time::At {
+        sesh_core::time::At::in_zone(secs, &self.zone_of(owner).await)
     }
 
     /// The agents of `owner`, from the agents file.

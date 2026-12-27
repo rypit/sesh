@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS schema_steps (
   n           int NOT NULL CHECK (n > 0),
   sesh        text NOT NULL,
   applied_at  timestamptz NOT NULL DEFAULT now(),
+  applied_at_zone text,
   PRIMARY KEY (part, n)
 );
 REVOKE ALL ON schema_steps FROM PUBLIC;

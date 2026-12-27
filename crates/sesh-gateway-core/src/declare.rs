@@ -1615,7 +1615,8 @@ mod tests {
                 "first_links",
                 "chat_runs",
                 "sent_files",
-                "chat_files"
+                "chat_files",
+                "whereabouts"
             ])
         );
     }

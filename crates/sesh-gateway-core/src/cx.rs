@@ -687,15 +687,22 @@ impl<'a> Cx<'a> {
         self
     }
 
-    /// The household's time zone (`[gateway] time_zone`), UTC if unset or
-    /// unknown: where a time of day is read.
+    /// The owner's zone (specs/124): the one their browser last gave, or
+    /// the operator set; UTC with none. Every time this context writes to
+    /// the database takes it.
+    pub fn zone(&self) -> &str {
+        self.rows.zone()
+    }
+
+    /// The owner's zone, where a time of day is read.
     pub fn time_zone(&self) -> jiff::tz::TimeZone {
-        self.k
-            .settings
-            .zone
-            .as_deref()
-            .and_then(|z| jiff::tz::TimeZone::get(z).ok())
-            .unwrap_or(jiff::tz::TimeZone::UTC)
+        jiff::tz::TimeZone::get(self.zone()).unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
+    /// `secs` as a time in the owner's zone, for writing it where someone
+    /// reads it (a file, a card, a line to the agent).
+    pub fn at(&self, secs: i64) -> sesh_core::time::At {
+        sesh_core::time::At::in_zone(secs, self.zone())
     }
 
     /// The name the person knows their agent `id` by; `None` if it is not
