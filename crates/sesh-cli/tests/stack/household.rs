@@ -1413,14 +1413,32 @@ fn a_job_ends_proven(h: &H, what: &str, known: &[String], searches: u64, forecas
 }
 
 /// The newest job's card in sam's chat, under a message with words.
+/// The newest job card in sam's chats with sam's agent: a job's result
+/// is posted in the chat its plan was handed over in, while it is still
+/// sam's (`runs/post.rs`), and in the main chat otherwise.
 fn job_card(h: &H) -> Option<String> {
-    let msgs = h.sam.main_chat(SAM)?.1;
-    msgs.iter()
-        .rev()
-        .filter(|(text, _)| !text.trim().is_empty())
-        .flat_map(|(_, cards)| cards.iter())
-        .find(|c| c.contains("/c/job/"))
-        .cloned()
+    let mut found: Vec<(String, String)> = vec![];
+    for c in h.sam.chats().iter().filter(|c| c["agent"] == SAM.id()) {
+        let Some(id) = c["id"].as_str() else { continue };
+        let (_, chat) = h.sam.api("GET", &format!("/api/chats/{id}"), None);
+        for m in chat["messages"].as_array().into_iter().flatten() {
+            if m["text"].as_str().unwrap_or_default().trim().is_empty() {
+                continue;
+            }
+            let at = m["at"].as_str().unwrap_or_default().to_string();
+            for card in m["cards"].as_array().into_iter().flatten() {
+                if let Some(a) = card["address"].as_str().filter(|a| a.contains("/c/job/")) {
+                    found.push((at.clone(), a.to_string()));
+                }
+            }
+        }
+    }
+    // The newest: by the message's time, then its place in its chat.
+    found
+        .into_iter()
+        .enumerate()
+        .max_by(|(i, a), (j, b)| (&a.0, i).cmp(&(&b.0, j)))
+        .map(|(_, (_, a))| a)
 }
 
 /// specs/093 FR-058: one job on the real stack, with the real runtime
