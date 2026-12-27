@@ -1614,7 +1614,8 @@ mod tests {
                 "signins",
                 "first_links",
                 "chat_runs",
-                "sent_files"
+                "sent_files",
+                "chat_files"
             ])
         );
     }

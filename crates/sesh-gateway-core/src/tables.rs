@@ -62,6 +62,8 @@
 //! - `sent_files` (specs/123) lists the files a person sent in the chat
 //!   app or a run handed them: each one's id, name, type and size, its
 //!   bytes on the gateway's volume beside the features' own (`core/sent.rs`).
+//! - `chat_files` (specs/123) says which sent files came with a person's
+//!   message, by the chat's id and the message's number.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -98,6 +100,7 @@ pub static SCHEMA: Schema = Schema {
         "first_links",
         "chat_runs",
         "sent_files",
+        "chat_files",
     ],
     grants: &[
         Rights {
@@ -150,6 +153,7 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE first_links"),
         Rights::all("TABLE chat_runs"),
         Rights::all("TABLE sent_files"),
+        Rights::all("TABLE chat_files"),
     ],
 };
 
@@ -643,4 +647,13 @@ CREATE TABLE sent_files (
   PRIMARY KEY (owner, id)
 );
 REVOKE ALL ON sent_files FROM PUBLIC;
+
+CREATE TABLE chat_files (
+  owner text NOT NULL,
+  chat  text NOT NULL CHECK (chat ~ '^[A-Za-z0-9-]{1,64}$'),
+  n     integer NOT NULL CHECK (n >= 1),
+  file  text NOT NULL CHECK (file ~ '^[0-9a-f-]{36}$'),
+  PRIMARY KEY (owner, chat, n, file)
+);
+REVOKE ALL ON chat_files FROM PUBLIC;
 "#;

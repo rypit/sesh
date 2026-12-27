@@ -613,3 +613,110 @@ async fn a_main_chat_cant_be_deleted_and_a_name_is_kept_short() {
     assert_eq!(r.status(), 204);
     assert_eq!(t.get(&format!("/api/chats/{id}"), &c).await.0, 404);
 }
+
+#[tokio::test]
+async fn a_file_is_kept_once_as_the_owners_and_fetched_by_them_alone() {
+    // T047: §7.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let ben = t.signed_in("ben").await;
+    let send = |cookie: &str, name: &str, mime: &str, bytes: Vec<u8>| {
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name.to_string())
+            .mime_str(mime)
+            .unwrap();
+        t.req(reqwest::Method::POST, "/api/files", Some(cookie))
+            .multipart(reqwest::multipart::Form::new().part("file", part))
+            .send()
+    };
+    let r = send(
+        &c,
+        "../lease.pdf",
+        "application/pdf",
+        b"%PDF-1.4 lease".to_vec(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 201);
+    let f: Value = r.json().await.unwrap();
+    assert_eq!(
+        (f["name"].as_str(), f["type"].as_str(), f["size"].as_i64()),
+        (Some("lease.pdf"), Some("application/pdf"), Some(14))
+    );
+    let id = f["id"].as_str().unwrap().to_string();
+    let got = t
+        .req(reqwest::Method::GET, &format!("/api/files/{id}"), Some(&c))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(got.status(), 200);
+    assert!(
+        got.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline")
+    );
+    assert_eq!(got.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(&got.bytes().await.unwrap()[..], b"%PDF-1.4 lease");
+    // Another person's id is not found.
+    assert_eq!(t.get(&format!("/api/files/{id}"), &ben).await.0, 404);
+    // A kind sesh doesn't take, and one too large, are refused.
+    let r = send(&c, "run.exe", "application/x-msdownload", b"MZ".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 415);
+    let r = send(
+        &c,
+        "big.txt",
+        "text/plain",
+        vec![b'a'; crate::sent::MAX_BYTES + 1],
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 413);
+    assert_eq!(t.w.kernel.sent_list(&ana()).await.unwrap().len(), 1);
+    // Text is never shown in the page: a download.
+    let r = send(&c, "note.txt", "text/plain", b"hello".to_vec())
+        .await
+        .unwrap();
+    let id: String = r.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .into();
+    let got = t
+        .req(reqwest::Method::GET, &format!("/api/files/{id}"), Some(&c))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        got.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    assert_eq!(got.headers()["content-type"], "application/octet-stream");
+    // Sent with a message, it is that message's.
+    let chat = t.chat("ana", A1).await;
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            Ok(Heard::of(
+                true,
+                vec![text("Got it."), finish(), Ok(Event::Done)],
+            ))
+        })
+    });
+    let r = t
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/chats/{chat}/messages"),
+            Some(&c),
+        )
+        .json(&json!({"text": "read this", "files": [id]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let _ = r.text().await;
+    let (_, v) = t.get(&format!("/api/chats/{chat}"), &c).await;
+    assert_eq!(v["messages"][0]["files"][0]["name"], "note.txt");
+}

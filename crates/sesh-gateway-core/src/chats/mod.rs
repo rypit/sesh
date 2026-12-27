@@ -276,6 +276,57 @@ impl Kernel {
             .unwrap_or_default()
     }
 
+    /// Records that sent files `files` came with message `n` of a chat.
+    pub async fn chat_attach(&self, owner: &Owner, id: &str, n: usize, files: &[String]) {
+        if files.is_empty() {
+            return;
+        }
+        let n = n as i32;
+        let done = async {
+            let mut conn = self.pool.conn().await?;
+            let tx = conn
+                .begin(crate::data::Scope::owner(owner.as_str())?)
+                .await?;
+            for f in files {
+                tx.rows()
+                    .execute(
+                        "INSERT INTO chat_files (owner, chat, n, file) VALUES ($1, $2, $3, $4) \
+                         ON CONFLICT DO NOTHING",
+                        &[&owner.0, &id, &n, f],
+                    )
+                    .await?;
+            }
+            tx.commit().await
+        };
+        if done.await.is_err() {
+            tracing::warn!("a message's files could not be recorded");
+        }
+    }
+
+    /// The sent files of a chat, oldest first, each with the number of
+    /// the message it came with.
+    pub async fn chat_files(&self, owner: &Owner, id: &str) -> Vec<(usize, String)> {
+        let got = async {
+            let mut conn = self.pool.conn().await?;
+            let tx = conn
+                .begin(crate::data::Scope::owner(owner.as_str())?)
+                .await?;
+            tx.rows()
+                .query(
+                    "SELECT n, file FROM chat_files WHERE chat = $1 ORDER BY n, file",
+                    &[&id],
+                )
+                .await
+        };
+        got.await
+            .map(|rows| {
+                rows.iter()
+                    .map(|r| (r.get::<_, i32>("n") as usize, r.get::<_, String>("file")))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     async fn chat_run(&self, owner: &Owner, id: &str, n: usize, run: RunId) {
         let n = n as i32;
         let done = async {

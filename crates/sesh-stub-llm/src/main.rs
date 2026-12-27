@@ -2631,8 +2631,6 @@ mod tests {
         let ana = sesh_core::User {
             name: "ana".into(),
             topic: "t".into(),
-            email: None,
-            webui_id: None,
             language: None,
             units: None,
             dates: None,

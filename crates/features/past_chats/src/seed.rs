@@ -2,7 +2,7 @@
 //! its own tests and, behind the crate's `testing` feature, for the tests
 //! of the crate that lists the features. Never part of a gateway.
 
-use super::keep::{local, sync_index};
+use super::changed::sync_index;
 use super::parts::{self, Chat, Message, Who};
 use sesh_gateway_core::folders::{Edit, Kind};
 
@@ -22,13 +22,16 @@ impl sesh_gateway_core::declare::Seed for ChatsSeed {
         Result<sesh_gateway_core::declare::Ids, sesh_gateway_core::cx::Refusal>,
     > {
         Box::pin(async move {
-            let (day, time) = local(cx.now, &cx.time_zone());
+            let tz = cx.time_zone();
+            let at = sesh_gateway_core::chats::local(cx.now, &tz);
+            let day = at[..10].to_string();
             let id = format!("seed-{}", cx.owner.as_str());
-            let at = format!("{day} {time}");
             let chat = Chat {
                 agents: vec!["seed".into()],
                 started: at.clone(),
                 changed: at.clone(),
+                name: format!("Seeded {mark}"),
+                main: false,
                 messages: vec![Message {
                     who: Who::Person,
                     at,

@@ -158,11 +158,20 @@ pub(super) async fn open(
         Err(e) => return chat_refused(e),
     };
     let runs = k.chat_runs(&s.owner, &id).await;
+    let sent = k.chat_files(&s.owner, &id).await;
     let agent = AgentId(info.agent.clone());
     let mut messages = Vec::with_capacity(msgs.len());
     for (i, m) in msgs.iter().enumerate() {
         let run = runs.iter().find(|(n, _)| *n == i + 1).map(|(_, r)| *r);
-        messages.push(message_json(k, &s.owner, &agent, i + 1, m, run).await);
+        let mut v = message_json(k, &s.owner, &agent, i + 1, m, run).await;
+        for (_, f) in sent.iter().filter(|(n, _)| *n == i + 1) {
+            if let Ok(Some(f)) = k.sent_find(&s.owner, f).await {
+                v["files"]
+                    .as_array_mut()
+                    .map(|a| a.push(crate::refs::file_item(&f)));
+            }
+        }
+        messages.push(v);
     }
     axum::Json(json!({
         "id": info.id,
@@ -305,9 +314,13 @@ pub(super) async fn send(
         return refused(StatusCode::BAD_REQUEST, "files");
     }
     let mut marks = vec![];
+    let mut sent = vec![];
     for f in &ids {
         match k.sent_find(&owner, f).await {
-            Ok(Some(s)) => marks.push(crate::declare::Mark::File(Some(s.name))),
+            Ok(Some(s)) => {
+                marks.push(crate::declare::Mark::File(Some(s.name)));
+                sent.push(s.id);
+            }
             Ok(None) => return refused(StatusCode::NOT_FOUND, "not_found"),
             Err(_) => return refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         }
@@ -348,6 +361,7 @@ pub(super) async fn send(
             return chat_refused(e);
         }
     };
+    k.chat_attach(&owner, &id, mine, &sent).await;
     let msgs = match k.open_chat(&owner, &id).await {
         Ok(Some((_, m))) => m,
         _ => {

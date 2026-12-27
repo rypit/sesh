@@ -333,6 +333,32 @@ impl World {
         self.kernel.seams.folders.cut_next(Some(at));
     }
 
+    /// A file `owner` sends in the chat app, kept by the core as theirs
+    /// (`core/sent.rs`; specs/123): its id.
+    pub async fn upload(&self, owner: &str, name: &str, mime: &str, bytes: &[u8]) -> String {
+        self.kernel
+            .sent_put(&crate::cx::Owner(owner.into()), name, mime, bytes.to_vec())
+            .await
+            .expect("a sent file is kept")
+            .id
+    }
+
+    /// `owner`'s sent files, oldest first.
+    pub async fn sent(&self, owner: &str) -> Vec<crate::refs::Stored> {
+        self.kernel
+            .sent_list(&crate::cx::Owner(owner.into()))
+            .await
+            .expect("the sent files are listed")
+    }
+
+    /// A sent file of `owner`'s deleted, as the person deletes it.
+    pub async fn unsend(&self, owner: &str, id: &str) {
+        self.kernel
+            .sent_delete(&crate::cx::Owner(owner.into()), id)
+            .await
+            .expect("a sent file is deleted");
+    }
+
     /// The bytes kept on the volume for file `id`, read from its owner's
     /// folder as the admin sees the entry's owner (specs/106).
     pub async fn kept_bytes(&self, id: &str) -> Option<Vec<u8>> {

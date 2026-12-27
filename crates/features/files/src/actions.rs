@@ -92,9 +92,6 @@ pub struct Remove {
     pub all: bool,
 }
 
-const NO_KEY: Words = Words::new(
-    "This person's files can't be reached: no chat key is set for them, or it was refused.",
-);
 const DOWN: Words = Words::new("The person's files can't be reached just now; nothing was done.");
 const GONE: &str = "deleted by the person: it is no longer one of their files";
 const FULL: Words =
@@ -116,7 +113,6 @@ const NOT_YET: Words =
 fn unreachable(e: ShelfError) -> Refusal {
     match e {
         ShelfError::Gone => Refusal::NotFound,
-        ShelfError::NoKey => Refusal::Unavailable(NO_KEY),
         ShelfError::TooLarge | ShelfError::Down => Refusal::Unavailable(DOWN),
     }
 }

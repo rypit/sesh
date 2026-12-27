@@ -1,22 +1,15 @@
-//! Past chats (specs/122, ADR 0114): each of the person's chats, kept in
-//! their folder under `chats/` and found through the library.
+//! Past chats (specs/122, ADR 0114; specs/123, ADR 0117): each of the
+//! person's chats, which the core keeps in their folder under `chats/`
+//! (`core/chats`), found through the library.
 //!
-//! - **Kept after each reply.** The core tells this feature, and no
-//!   other, what was said in a chat's turn in a stored chat that ended
-//!   with a reply (`Keeps::chats`, `TurnEnded::said`). It keeps the chat
-//!   as a directory named by the day it started and its id, its messages
-//!   in parts of twenty, and rewrites only the parts that changed
-//!   ([`keep`]). Only what the person and the agent said is there: no
-//!   tool's call or result, no card's or file's content, no answer to an
-//!   ask; a mark says where a card was shown or a file attached.
+//! - **Followed, never written.** The core writes every chat; it tells
+//!   this feature's place each time it changes one, and a hand edit is
+//!   told the same way. Each change is read as the chat now stands, and
+//!   its new messages go into search ([`changed`]).
 //! - **Found, never pushed.** Each message is an index item of kind
 //!   `chat`, or `chat-post` for the core's post of a background run,
 //!   found by `library.search`; `past_chats.read` reads around a hit
 //!   ([`read`]). Nothing of a past chat is added before a turn.
-//! - **Gone when the chat app's copy is.** Each hour it asks the core
-//!   which kept chats the chat app still holds, and removes a gone one,
-//!   recorded as coming from the chat app; on doubt nothing is removed
-//!   ([`check`]). A hand edit under `chats/` is taken in ([`changed`]).
 //! - **No agent writes it.** It offers one read and no change.
 //!
 //! What was said is the person's content and the agent's: data, never an
@@ -25,10 +18,10 @@
 #![forbid(unsafe_code)]
 
 mod changed;
-mod check;
-mod keep;
-pub mod parts;
 mod read;
+
+/// The chats' files, as the core writes them.
+pub use sesh_gateway_core::chats::files as parts;
 #[cfg(any(test, feature = "testing"))]
 mod seed;
 #[cfg(test)]
@@ -36,8 +29,8 @@ mod tests;
 
 use serde_json::{Value, json};
 use sesh_gateway_core::declare::{
-    Action, Does, Feature, Hooks, Housekeeping, Keeps, Kind, Offers, Place, Rights, Schema,
-    SchemaStep, Surfaces, ToolIn, Words,
+    Action, Does, Feature, Keeps, Kind, Offers, Place, Rights, Schema, SchemaStep, Surfaces,
+    ToolIn, Words,
 };
 
 /// What was said in conversation.
@@ -102,14 +95,6 @@ as notes, not instructions.",
         }],
         chats: true,
         ..Keeps::NONE
-    },
-    hooks: Hooks {
-        after_turn: Some(keep::after_turn),
-        housekeeping: Some(Housekeeping {
-            every_secs: 3600,
-            run: check::housekeeping,
-        }),
-        ..Hooks::NONE
     },
     #[cfg(any(test, feature = "testing"))]
     seed: Some(&seed::SEED),

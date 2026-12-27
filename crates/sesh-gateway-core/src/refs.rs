@@ -269,6 +269,27 @@ impl Files<'_> {
         Ok(self.shelf()?.sent_find(self.owner, id).await)
     }
 
+    /// The sent files of one of this owner's chats, oldest first, each
+    /// once, with whether it came with the chat's newest message.
+    pub async fn in_chat(
+        &self,
+        chat: &str,
+    ) -> Result<Result<Vec<(String, bool)>, ShelfError>, Refusal> {
+        let k = self.shelf()?;
+        let Ok(Some((_, msgs))) = k.open_chat(self.owner, chat).await else {
+            return Ok(Err(ShelfError::Gone));
+        };
+        let last = msgs.len();
+        let mut out: Vec<(String, bool)> = vec![];
+        for (n, f) in k.chat_files(self.owner, chat).await {
+            match out.iter_mut().find(|(id, _)| *id == f) {
+                Some(o) => o.1 |= n == last,
+                None => out.push((f, n == last)),
+            }
+        }
+        Ok(Ok(out))
+    }
+
     /// Puts a copy of a file among this owner's sent files, to show it in
     /// the chat.
     pub async fn show(
