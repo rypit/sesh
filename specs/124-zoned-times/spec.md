@@ -377,9 +377,9 @@ can't read it.
   uses the new zone; nothing already written changes.
 - The browser gives a location only while a page is open and allowed;
   sesh never wakes a device for one.
-- A location the browser marks as rough (a wide accuracy circle) is
-  kept with its accuracy, and a place-based answer says it is
-  approximate.
+- A location the browser marks as rough (an accuracy circle wider than
+  a kilometre) is kept with its accuracy, and a place-based answer says
+  it is approximate.
 - A location far older than a day is still the last known, and is used
   only with its age said.
 - A contact's birthday or an all-day event is a calendar date, not a
@@ -401,13 +401,16 @@ can't read it.
   setting. This holds for times only sesh itself reads too (a card's
   expiry, a run's lease, a sign-in's last use).
 - **FR-002**: A time MUST be made in the zone of the person it belongs
-  to at that moment; a time that belongs to no person (the operator's
-  or the core's own) MUST be made in UTC and say so.
+  to at that moment; a time that belongs to no person (a row with no
+  owner, or one an operator's command makes) MUST be made in UTC and
+  say so.
 - **FR-003**: Reading a kept time back MUST use the zone and offset
   stored with it, never the person's current zone or any setting.
 - **FR-004**: A time written in the person's folder MUST be readable by
   a person and a small model: a file that holds times MUST name the zone
-  they were made in, and each time in it MUST carry its offset.
+  they were made in, once, in its header, and each time in it MUST
+  carry its offset beside the wall-clock time, adding the zone's name
+  only where it differs from the file's.
 - **FR-005**: The day a time belongs to (a chat's folder, a daily note,
   an ended schedule's folder, a memory entry's date, a day's limit or
   count) MUST be its day in the zone it was made in.
@@ -431,7 +434,9 @@ can't read it.
   sesh knows and differs from the one kept.
 - **FR-010**: A person who has never given a zone MUST have UTC, and
   the agent's `Now:` line, the Account view and `sesh user list` MUST
-  say no zone has been given yet.
+  say no zone has been given yet; once one is given, the Account view
+  and `sesh user list` MUST say whether it came from the browser or
+  the operator.
 - **FR-011**: Work with no page open (a background run, a schedule's
   run, deferred work, a job's step) MUST use the person's zone at the
   moment the work makes a time.
@@ -441,7 +446,9 @@ can't read it.
 - **FR-013**: The agent's `Now:` line MUST give the day and time in the
   person's zone, with the zone's name and its offset.
 - **FR-014**: A person's quiet hours MUST be read in the person's zone
-  at the time, so they follow the person when they travel.
+  at the time, so they follow the person when they travel (quiet hours
+  are about where the person sleeps; a schedule, FR-015, is a rule they
+  set for a place, so it keeps its zone).
 
 **Schedules**
 
@@ -490,23 +497,34 @@ can't read it.
 
 - **FR-027**: The chat app MUST ask the browser for the person's
   location when it opens, unless the person has turned location off in
-  Account or refused it in the browser; location is on by default.
+  Account or refused it in the browser; location is on by default. A
+  person who refused in the browser and later turns location on in
+  Account MUST be asked again, and told how to allow it in the browser
+  where the browser keeps refusing.
 - **FR-028**: While a page of the person's is open and location is
   allowed, the gateway MUST keep the latest location the browser gives,
-  with its accuracy and the zoned time it was taken.
+  with its accuracy and the zoned time it was taken, sending a new one
+  at most when it has moved more than 100 metres or ten minutes have
+  passed.
 - **FR-029**: sesh MUST keep only the person's last known location, as
   exact as the browser gives it, and no history of past locations: it
   lives in the gateway's store, not the person's folder, whose history
-  would otherwise become a trail of where they went.
+  would otherwise become a trail of where they went. Like the rest of
+  the gateway's store, it is in sesh's encrypted backup, and a restore
+  brings back only that one point.
 - **FR-030**: The agent's `Now:` line MUST name the town of the
   person's last known location beside the time (and its age, by
-  FR-031), never the point itself; weather, places and directions MUST
-  use the exact point when the person names no place.
+  FR-031), never the point itself; the town is the place name the map
+  service gives at town, city or village level, else its county or
+  region, else none, looked up at most once for each kilometre moved;
+  weather, places and directions MUST use the exact point when the
+  person names no place.
 - **FR-031**: Whenever sesh uses a location not taken in the last
   hour, what it says MUST give the location's age.
 - **FR-032**: The person MUST be able to see their kept location and its
   time in Account, clear it, and turn location off; off clears it and
-  stops the page asking.
+  stops the page asking. Account MUST say which of these holds: on with
+  a location, on with none taken yet, off, or refused by the browser.
 - **FR-033**: A person's location MUST be theirs alone: no other person,
   agent or the operator's commands may read it, it MUST NOT be written
   to the audit log or the gateway's log, and it MUST leave sesh only in
@@ -557,7 +575,8 @@ can't read it.
 ### Measurable Outcomes
 
 - **SC-001**: After a person's zone changes, 100% of the times sesh
-  kept for them read back as the same moments as before.
+  kept for them, of every kind in the inventory above, read back as
+  the same moments as before.
 - **SC-002**: Every time in a person's folder can be read as one moment
   by someone who knows nothing of sesh's settings.
 - **SC-003**: Two people in one install in two zones each see their own
@@ -569,7 +588,8 @@ can't read it.
   and run sesh.
 - **SC-006**: With location allowed, a question that needs a place and
   names none is answered for where the person is, or last was, with
-  no question back.
+  no question back, in the feature tests and in the eval's scripted
+  turns.
 - **SC-007**: After a person turns location off, sesh holds no location
   for them.
 
@@ -586,6 +606,9 @@ can't read it.
 - A person's zone comes from the zone their browser reports, never from
   their location: the two are kept apart, and turning location off
   leaves the zone as it is.
+- The town's name comes from the map service sesh already reaches for
+  places, weather and directions (its reverse lookup); with it down, the
+  `Now:` line names no town and nothing else changes.
 - A schedule changing its own zone is an ordinary change to the
   schedule, asked as any other is.
 - Showing times to the person stays spec 123's: in the browser's zone
