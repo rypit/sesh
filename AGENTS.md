@@ -286,7 +286,11 @@ which the chat app forwards to; every request needs an origin in
 `[gateway] app_origins`, the page's header and, but for signing in, a
 live sign-in, and its owner is the sign-in's; a reply streams as
 server-sent events, a person's events at `/api/events`, files at
-`/api/files`, a card's answer at `/api/answers`; ADR 0117), who is
+`/api/files`, a card's answer at `/api/answers`; ADR 0117), where each person is (`core/whereabouts.rs`: their zone, from their
+page or the operator, and their last known location, one point with no
+history, set only by their page and read only by a feature that
+declares `Reaches::location`; every stored time keeps its zone beside
+it; specs/124, ADR 0118), who is
 signed in (`core/signin/`: passwords as Argon2id hashes, passkeys
 through webauthn-rs, a first sign-in link from `sesh user add` or `sesh
 user link`, good once for 24 hours; a sign-in lasts 30 days from its
