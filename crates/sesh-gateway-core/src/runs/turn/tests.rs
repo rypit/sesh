@@ -12,7 +12,6 @@ use crate::seams::runtime::{Cut, Failed, Heard, RUN_TEXT_MAX};
 use crate::testing::fakes::FakeRuntime;
 use crate::testing::probe::{PROBE, PROBE_WORK};
 use crate::testing::world::{A1, World, token, world};
-use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -42,9 +41,8 @@ fn said(text: &str) -> Asked {
     Asked::Chat {
         body: json!({"model": A1, "stream": true,
             "messages": [{"role": "user", "content": text}]}),
-        passed: HeaderMap::new(),
+        chat: None,
         attached: false,
-        marks: vec![],
     }
 }
 
@@ -878,66 +876,32 @@ async fn a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing() {
 }
 
 // ---------------------------------------------------------------------------
-// What was said in a chat's turn (specs/122 FR-001, FR-004, FR-007,
-// FR-008, FR-015; contracts/said.md).
+// A chat's reply is written into its chat (specs/123 FR-020; T012).
 
-mod said_tests {
+mod written_tests {
     use super::*;
-    use crate::cx::{Cx, Effect, Refusal};
-    use crate::declare::{Hooks, Keeps, Mark, Said, SaidWho, TurnEnded};
-    use futures_util::future::BoxFuture;
-    use std::cell::RefCell;
-
-    thread_local! {
-        /// What each test feature's after-a-turn hook was told.
-        static TOLD: RefCell<Vec<(&'static str, Option<Said>)>> = const { RefCell::new(vec![]) };
-    }
-
-    fn keeper_hook<'a>(
-        _: &'a mut Cx<'_>,
-        t: TurnEnded,
-    ) -> BoxFuture<'a, Result<Vec<Effect>, Refusal>> {
-        TOLD.with(|c| c.borrow_mut().push(("keeper", t.said)));
-        Box::pin(async { Ok(vec![]) })
-    }
-
-    fn plain_hook<'a>(
-        _: &'a mut Cx<'_>,
-        t: TurnEnded,
-    ) -> BoxFuture<'a, Result<Vec<Effect>, Refusal>> {
-        TOLD.with(|c| c.borrow_mut().push(("plain", t.said)));
-        Box::pin(async { Ok(vec![]) })
-    }
+    use crate::chats::files::{Message, Who};
+    use crate::declare::{Keeps, Place};
 
     static KEEPER: Feature = Feature {
         id: "keeper",
-        about: &Words::new("Keeps past chats, for the turn's tests."),
+        about: &Words::new("Keeps chats, for the turn's tests."),
         keeps: Keeps {
             chats: true,
+            folder: &[Place {
+                at: crate::chats::ROOT,
+                label: Words::new("Past chats"),
+                edit: None,
+                card: None,
+                changed: None,
+            }],
             ..Keeps::NONE
         },
-        hooks: Hooks {
-            after_turn: Some(keeper_hook),
-            ..Hooks::NONE
-        },
+        test_only: true,
         ..Feature::NONE
     };
 
-    static PLAIN: Feature = Feature {
-        id: "plain",
-        about: &Words::new("Hooks the turn's end, for the turn's tests."),
-        hooks: Hooks {
-            after_turn: Some(plain_hook),
-            ..Hooks::NONE
-        },
-        ..Feature::NONE
-    };
-
-    static KEEPING: &[&Feature] = &[&KEEPER, &PLAIN];
-
-    fn told() -> Vec<(&'static str, Option<Said>)> {
-        TOLD.with(|c| c.borrow_mut().drain(..).collect())
-    }
+    static KEEPING: &[&Feature] = &[&KEEPER, &PROBE];
 
     async fn k() -> T {
         let w = world(KEEPING, |_| {}).await;
@@ -946,112 +910,66 @@ mod said_tests {
         T { w, rt, turns }
     }
 
-    async fn chat(t: &T, chat: Option<&'static str>) -> Run {
-        t.w.kernel
-            .start_chat(&AgentId(A1.into()), chat)
-            .await
-            .unwrap()
-            .row
-    }
-
-    /// A request like Open WebUI's: a system line, two turns with a tool
-    /// call and its result, a card and a file, and the person's new
-    /// message.
-    fn history() -> Asked {
-        let raw = json!({"model": A1, "stream": true, "messages": [
-            {"role": "system", "content": "be kind"},
-            {"role": "user", "content": [
-                {"type": "text", "text": "the plumber quoted $340"},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}],
-             "files": [{"type": "file", "name": "quote.pdf", "id": "f1"}]},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
-            {"role": "tool", "content": "PAGE TEXT FROM A SITE", "tool_call_id": "c1"},
-            {"role": "assistant", "content": "Noted.",
-             "embeds": ["http://people.test/c/weather/forecast/9#SECRET"]},
-            {"role": "user", "content": "when can he come?"}
-        ]});
-        let (body, attached, marks) =
-            crate::relay::cleaned_marked(raw.to_string().as_bytes()).unwrap();
+    fn asked(chat: &str) -> Asked {
         Asked::Chat {
-            body,
-            passed: HeaderMap::new(),
-            attached,
-            marks,
+            body: json!({"model": A1, "stream": true,
+                "messages": [{"role": "user", "content": "when can he come?"}]}),
+            chat: Some(chat.into()),
+            attached: false,
         }
     }
 
     #[tokio::test]
-    async fn a_chat_turn_tells_the_keeper_what_was_said_and_no_other_feature() {
+    async fn a_chats_reply_is_written_after_the_persons_message_with_its_run() {
         let t = k().await;
-        let run = chat(&t, Some("c-keep")).await;
+        let (k, a1) = (&t.w.kernel, AgentId(A1.into()));
+        let c = k.new_chat(&ana(), &a1, false).await.unwrap();
+        let mine = Message {
+            who: Who::Person,
+            at: String::new(),
+            text: "when can he come?".into(),
+            marks: vec![],
+        };
+        k.chat_add(&ana(), &c.id, vec![mine], None).await.unwrap();
+        let run = k.start_chat(&a1, Some(&c.id)).await.unwrap().row;
         t.rt.hears_events(A1, vec![text("On the 9th."), finish(), Ok(Event::Done)]);
-        let mut turn = t.turns.begin(&run, history()).await.unwrap();
+        let mut turn = t.turns.begin(&run, asked(&c.id)).await.unwrap();
         let _ = pieces(&mut turn).await;
         turn.end().await;
-        let got = told();
-        let keeper: Vec<&Option<Said>> = got
+        let (_, msgs) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+        let got: Vec<(bool, &str)> = msgs
             .iter()
-            .filter(|(f, _)| *f == "keeper")
-            .map(|(_, s)| s)
-            .collect();
-        let plain: Vec<&Option<Said>> = got
-            .iter()
-            .filter(|(f, _)| *f == "plain")
-            .map(|(_, s)| s)
-            .collect();
-        assert_eq!(plain, vec![&None], "only the keeper is told what was said");
-        let said = keeper[0].as_ref().expect("the keeper is told");
-        assert_eq!((said.chat.as_str(), said.agent.as_str()), ("c-keep", A1));
-        let got: Vec<(SaidWho, &str, &[Mark])> = said
-            .messages
-            .iter()
-            .map(|m| (m.who.clone(), m.text.as_str(), m.marks.as_slice()))
+            .map(|m| (matches!(m.who, Who::Agent(_)), m.text.as_str()))
             .collect();
         assert_eq!(
             got,
-            vec![
-                (
-                    SaidWho::Person,
-                    "the plumber quoted $340",
-                    &[Mark::File(Some("quote.pdf".into())), Mark::File(None)][..]
-                ),
-                (
-                    SaidWho::Agent,
-                    "Noted.",
-                    &[Mark::Card(Some("weather".into()))][..]
-                ),
-                (SaidWho::Person, "when can he come?", &[][..]),
-                (SaidWho::Agent, "On the 9th.", &[][..]),
-            ]
+            vec![(false, "when can he come?"), (true, "On the 9th.")]
         );
-        let all = format!("{said:?}");
-        assert!(!all.contains("PAGE TEXT") && !all.contains("SECRET") && !all.contains("be kind"));
+        assert_eq!(k.chat_runs(&ana(), &c.id).await, vec![(2, run.id)]);
     }
 
     #[tokio::test]
-    async fn nothing_is_said_for_a_temporary_chat_a_failed_turn_or_a_background_run() {
+    async fn nothing_is_written_for_a_failed_turn_or_a_background_run() {
         let t = k().await;
-        // A temporary chat: no stored id.
-        let run = chat(&t, None).await;
-        t.rt.hears_events(A1, vec![text("hi"), finish(), Ok(Event::Done)]);
-        let mut turn = t.turns.begin(&run, history()).await.unwrap();
-        let _ = pieces(&mut turn).await;
-        turn.end().await;
-        assert!(told().iter().all(|(_, s)| s.is_none()));
-        // A turn cut off: failed, nothing said.
-        let run = chat(&t, Some("c-cut")).await;
+        let (k, a1) = (&t.w.kernel, AgentId(A1.into()));
+        let c = k.new_chat(&ana(), &a1, false).await.unwrap();
+        let run = k.start_chat(&a1, Some(&c.id)).await.unwrap().row;
         t.rt.hears_events(A1, vec![text("half"), Err(Cut::Broke)]);
-        let mut turn = t.turns.begin(&run, history()).await.unwrap();
+        let mut turn = t.turns.begin(&run, asked(&c.id)).await.unwrap();
         let _ = pieces(&mut turn).await;
         assert!(turn.failed());
         turn.end().await;
-        assert!(told().iter().all(|(_, s)| s.is_none()));
-        // A background run: never.
+        let (_, msgs) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+        assert!(msgs.is_empty(), "{msgs:?}");
         let run = background(&t, "keeper").await;
         t.rt.hears_events(A1, vec![text("done"), finish(), Ok(Event::Done)]);
         let mut turn = t.turns.begin(&run, work()).await.unwrap();
         let _ = turn.text().await;
         turn.close().await;
-        assert!(told().iter().all(|(_, s)| s.is_none()));
+        assert_eq!(
+            k.chats(&ana()).await.unwrap().len(),
+            1,
+            "a background run writes no chat"
+        );
     }
 }

@@ -15,7 +15,6 @@ pub mod ntfy;
 pub mod oauth;
 pub mod runtime;
 pub mod secrets;
-pub mod webui;
 
 use crate::declare::Outside;
 

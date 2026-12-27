@@ -256,6 +256,14 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::forward::run(route).await?;
         return Ok(());
     }
+    // The chat app's server (specs/123, ADR 0117): the page's files and
+    // a way to the gateway's chat listener; no setting, secret or data.
+    if std::env::args().nth(1).as_deref() == Some("app") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let route = sesh_gateway::app::parse(&args).map_err(anyhow::Error::msg)?;
+        sesh_gateway::app::run(route).await?;
+        return Ok(());
+    }
     // The way out of a service that fetches from the internet (specs/073,
     // ADR 0071): no setting, secret or database, only what it opens.
     if std::env::args().nth(1).as_deref() == Some("proxy") {

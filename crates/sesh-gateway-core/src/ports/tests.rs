@@ -1,40 +1,26 @@
-//! The whole gateway on loopback ports (T008, T012): one chat from Open
-//! WebUI's request to the follow-up run's post, every port with only its
-//! routes. Open WebUI, the runtime and the executor are small fakes at
+//! The whole gateway on loopback ports (T008, T012; specs/123): one chat
+//! from the chat app's request to the follow-up run's post, every port
+//! with only its routes. The runtime and the executor are small fakes at
 //! their seams; the gateway is the real one, served by `serve`.
 
 use super::*;
 use crate::agents::Settings as AgentSettings;
-use crate::relay::USER_HEADER;
+use crate::cx::Owner;
 use crate::seams::executor::{Executor, Ran, Script};
 use crate::seams::keys::Keys;
 use crate::seams::runtime::Runtimes;
-use crate::seams::webui::{Webui, fake};
-use crate::testing::probe::PROBE;
+use crate::testing::probe::{CHATS, PROBE};
 use crate::testing::world::{A1, B1};
 use crate::testing::world::{ADMIN, world};
 use axum::Json;
 use axum::extract::Path as P;
 use axum::http::HeaderMap;
-use base64::Engine;
 use futures_util::future::BoxFuture;
-use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
-use sha2::Sha256;
 use std::sync::Mutex;
 
-static REG: &[&crate::declare::Feature] = &[&PROBE];
-const SECRET: &str = "jwt-test-secret";
-
-fn jwt(sub: &str) -> String {
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let h = b64.encode(json!({"alg": "HS256"}).to_string());
-    let at = crate::testing::world::START;
-    let p = b64.encode(json!({"sub": sub, "iat": at, "exp": at + 300}).to_string());
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(SECRET.as_bytes()).unwrap();
-    mac.update(format!("{h}.{p}").as_bytes());
-    format!("{h}.{p}.{}", b64.encode(mac.finalize().into_bytes()))
-}
+static REG: &[&crate::declare::Feature] = &[&CHATS, &PROBE];
+const APP: &str = "https://chat.test";
 
 async fn loopback() -> TcpListener {
     TcpListener::bind("127.0.0.1:0").await.unwrap()
@@ -209,7 +195,8 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     // L-ISO-017, L-ISO-018, L-EGR-009, L-EGR-011, L-ISO-055 (an agent's
     // token on the people's port), L-RUN-001 (the runtime's own key),
     // L-RUN-032, L-CRD-024 (an approval card on the chat's reply),
-    // L-APR-038 (the card answers), L-CNT-017, L-OTH-013
+    // L-APR-038 (the card answers), L-CNT-017, L-OTH-013; specs/123:
+    // the chat app's API on the chat port, signed in.
     let l = Listeners {
         agent: vec![loopback().await],
         executor: vec![loopback().await],
@@ -230,8 +217,12 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     let w = world(REG, move |s| {
         s.cards_base = cards;
         s.hold = Duration::from_millis(100);
+        s.app_origins = vec![APP.into()];
     })
     .await;
+    // The world's chats in progress stand for no turn here.
+    w.db.admin("DELETE FROM runs WHERE started_by = 'chat'")
+        .await;
     // a1 may send scripts (ADR 0044 d3): the executor port is its.
     w.dir.change(|a, _| {
         for x in a.agents.iter_mut().filter(|x| x.id == A1) {
@@ -247,14 +238,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         )
         .await
         .unwrap();
-    let st = fake::St::default();
-    {
-        let mut s = st.lock().unwrap();
-        s.keys.insert("ck-ana".into(), "ana".into());
-        s.new_chat("ana", "ana-chat");
-    }
-    let webui_base = fake::serve(st.clone()).await;
-    let keys = Arc::new(Keys::fixed(&[(A1, "rk-a1")], &[("ana", "ck-ana")]));
+    let keys = Arc::new(Keys::fixed(&[(A1, "rk-a1")]));
     let (rt, seen) = fake_runtime(agent_base.clone()).await;
     let runtimes = Arc::new(Runtimes::new(&format!("{rt}/{{agent}}"), keys.clone()));
     let k = w.kernel.clone();
@@ -270,15 +254,15 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
                 ..AgentSettings::default()
             },
         )),
-        relay: Arc::new(Relay::new(k.clone(), runtimes.clone(), SECRET.into())),
+        relay: Arc::new(Relay::new(k.clone(), runtimes.clone())),
         scheduler: Arc::new(Scheduler::new(
             k.clone(),
             runtimes,
-            Arc::new(Webui::new(&webui_base, keys)),
+            Arc::new(crate::runs::post::InFolder(k.clone())),
         )),
         handed: None,
         notifier: None,
-        origins: vec!["http://chat.test".into()],
+        origins: vec![APP.into()],
         theme: None,
         mcp_hosts: vec![],
     };
@@ -292,20 +276,53 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     )
     .await;
     let c = http();
+    let api = |m: reqwest::Method, path: &str, cookie: &str| {
+        c.request(m, format!("{chat_base}{path}"))
+            .header("origin", APP)
+            .header("x-sesh-page", "1")
+            .header("cookie", format!("__Host-sesh={cookie}"))
+    };
 
-    // A message in: the owner's chat, through the chat port.
-    let sse = c
-        .post(format!("{chat_base}/agent/{A1}/v1/chat/completions"))
-        .bearer_auth("runtime-key")
-        .header(USER_HEADER, jwt("webui-ana"))
-        .header("x-openwebui-chat-id", "ana-chat")
-        .json(&json!({"model": A1, "stream": true, "messages": [{"role": "user", "content": "tidy up"}]}))
+    // Ana signs in through her first link, on the chat port.
+    let link = k.first_link(&Owner("ana".into())).await.unwrap();
+    let r = api(reqwest::Method::POST, "/api/first/password", "")
+        .json(&json!({"token": link, "password": "a long enough passphrase"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let set = r.headers()["set-cookie"].to_str().unwrap().to_string();
+    let cookie = set
+        .split(';')
+        .next()
+        .unwrap()
+        .split_once('=')
+        .unwrap()
+        .1
+        .to_string();
+
+    // A message in: a chat of hers, through the chat port.
+    let made: Value = api(reqwest::Method::POST, "/api/chats", &cookie)
+        .json(&json!({"agent": A1}))
         .send()
         .await
         .unwrap()
-        .text()
+        .json()
         .await
         .unwrap();
+    let chat = made["id"].as_str().unwrap().to_string();
+    let sse = api(
+        reqwest::Method::POST,
+        &format!("/api/chats/{chat}/messages"),
+        &cookie,
+    )
+    .json(&json!({"text": "tidy up"}))
+    .send()
+    .await
+    .unwrap()
+    .text()
+    .await
+    .unwrap();
     // The direct call and the script's (through the executor port) ran
     // in the chat's run; the agent was told in the core's words.
     let told = seen.lock().unwrap().tool_text[0].clone();
@@ -314,44 +331,39 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         "{told}"
     );
     assert!(!told.contains("/c/"), "no card address for the agent");
-    // The reply carries both cards, the ask's last, and the reply's text.
-    let lists: Vec<Vec<String>> = sse
+    let events: Vec<(String, Value)> = sse
         .split("\n\n")
-        .filter_map(|e| e.trim().strip_prefix("data: "))
-        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
-        .filter(|v| v["event"]["type"] == "embeds")
-        .map(|v| {
-            v["event"]["data"]["embeds"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| e.as_str().unwrap().to_string())
-                .collect()
+        .filter_map(|e| {
+            let name = e.lines().find_map(|l| l.strip_prefix("event: "))?;
+            let data = e.lines().find_map(|l| l.strip_prefix("data: "))?;
+            Some((name.to_string(), serde_json::from_str(data).ok()?))
         })
         .collect();
-    let all = lists.last().expect("cards on the reply").clone();
-    assert!(all.iter().any(|c| c.contains("/c/probe/items/")), "{all:?}");
-    let ask_card = all
+    // The reply carries both cards, each once, and the reply's text.
+    let cards: Vec<String> = events
+        .iter()
+        .filter(|(n, _)| n == "card")
+        .map(|(_, v)| v["address"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        cards.iter().any(|c| c.contains("/c/probe/items/")),
+        "{cards:?}"
+    );
+    let ask_card = cards
         .iter()
         .find(|c| c.contains("/c/core/ask/"))
         .expect("the ask's card")
         .clone();
-    // The reply's text, joined: the relay may hold a word back to the
-    // next event while it checks for links (specs/090 FR-007).
-    let text: String = sse
-        .split("\n\n")
-        .filter_map(|e| e.trim().strip_prefix("data: "))
-        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
-        .filter_map(|v| {
-            v["choices"][0]["delta"]["content"]
-                .as_str()
-                .map(String::from)
-        })
+    let text: String = events
+        .iter()
+        .filter(|(n, _)| n == "text")
+        .filter_map(|(_, v)| v["text"].as_str())
         .collect();
     assert!(text.contains("I asked you."), "{text}");
-    assert!(
-        st.lock().unwrap().thread("ana-chat").len() == 1,
-        "nothing posted yet"
+    let owner = Owner("ana".into());
+    assert_eq!(
+        k.open_chat(&owner, &chat).await.unwrap().unwrap().1.len(),
+        2
     );
 
     // The ask answered on its card, on the people's port.
@@ -372,33 +384,33 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         .json()
         .await
         .unwrap();
-    // The press decides nothing: the card gets the words to send in the
-    // chat, where only the owner's signed-in session answers (F6).
-    assert_eq!(r["message"], crate::cards::routes::CONFIRM_IN_CHAT);
-    let words = r["chat"].as_str().unwrap().to_string();
+    // The press decides nothing: the card gets a code for the page that
+    // frames it, which only the owner's signed-in page sends back (F6).
+    assert_eq!(r["message"], crate::cards::routes::SENDING);
+    let code = r["answer"].as_str().unwrap().to_string();
     let milk = || async {
         w.db.admin_rows("SELECT 1 FROM probe_items WHERE text = 'milk'")
             .await
             .len()
     };
     assert_eq!(milk().await, 1);
-    let send = |as_who: &'static str| {
-        c.post(format!("{chat_base}/agent/{A1}/v1/chat/completions"))
-            .bearer_auth("runtime-key")
-            .header(USER_HEADER, jwt(as_who))
-            .header("x-openwebui-chat-id", "ana-chat")
-            .json(&json!({"model": A1, "stream": true, "messages": [
-                {"role": "user", "content": "tidy up"},
-                {"role": "assistant", "content": "I asked you."},
-                {"role": "user", "content": words},
-            ]}))
-            .send()
-    };
-    let said = send("webui-ana").await.unwrap().text().await.unwrap();
-    assert!(said.contains("Approved, and done."), "{said}");
+    // Without the sign-in the code is refused before anything else.
+    let r = api(reqwest::Method::POST, "/api/answers", "not-a-sign-in")
+        .json(&json!({"code": code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(milk().await, 1);
+    let r = api(reqwest::Method::POST, "/api/answers", &cookie)
+        .json(&json!({"code": code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
     assert_eq!(milk().await, 0);
     assert!(
-        !format!("{:?}", seen.lock().unwrap().asked).contains("[sesh answer "),
+        !format!("{:?}", seen.lock().unwrap().asked).contains(&code),
         "an answer never reaches the agent"
     );
 
@@ -406,20 +418,19 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     // key and the notice, and its reply posted into that chat.
     let mut posted = false;
     for _ in 0..100 {
-        if st.lock().unwrap().thread("ana-chat").len() == 2 {
+        if k.open_chat(&owner, &chat).await.unwrap().unwrap().1.len() == 3 {
             posted = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(posted, "the follow-up run's result was posted");
-    let last = st.lock().unwrap().last("ana-chat");
+    let msgs = k.open_chat(&owner, &chat).await.unwrap().unwrap().1;
+    let last = msgs.last().unwrap();
+    assert!(last.text.ends_with("Done after the yes."), "{last:?}");
     assert!(
-        last["content"]
-            .as_str()
-            .unwrap()
-            .ends_with("Done after the yes."),
-        "{last}"
+        matches!(last.who, crate::chats::files::Who::Post(_)),
+        "{last:?}"
     );
     let (auth, messages) = seen.lock().unwrap().asked.last().cloned().unwrap();
     assert_eq!(auth, "Bearer rk-a1");
@@ -432,7 +443,9 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     // The person is notified once the result is posted and its row marked:
     // after the post lands, so it is waited for as the post was.
     let notified = || {
-        w.channel.sent().iter().any(|n| matches!(n, crate::effects::Notification::Posted { chat, .. } if chat == "ana-chat"))
+        w.channel.sent().iter().any(
+            |n| matches!(n, crate::effects::Notification::Posted { chat: c, .. } if c == &chat),
+        )
     };
     for _ in 0..100 {
         if notified() {

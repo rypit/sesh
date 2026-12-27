@@ -167,6 +167,6 @@ impl Kernel {
             }
         }
         let words = self.offer_confirm(&o.owner, &c.id, c.expires_at, allow)?;
-        Ok(super::Acted::Chat(words))
+        Ok(super::Acted::Answer(words))
     }
 }

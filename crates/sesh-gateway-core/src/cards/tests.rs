@@ -611,17 +611,16 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     )
     .await;
     assert_eq!(s, 403);
-    // Yes on the card decides nothing: it gives the words to send in the
-    // person's chat (threat model F6).
+    // Yes on the card decides nothing: it gives a code for the person's
+    // signed-in page to send back (threat model F6).
     let (s, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
     assert_eq!(s, 200, "{b}");
-    assert_eq!(b["message"], crate::cards::routes::CONFIRM_IN_CHAT);
-    let words = b["chat"].as_str().unwrap().to_string();
+    assert_eq!(b["message"], crate::cards::routes::SENDING);
+    let words = b["answer"].as_str().unwrap().to_string();
     assert!(
-        words.starts_with("My answer to the approval card: yes"),
-        "{words}"
+        words.len() == 32 && words.bytes().all(|b| b.is_ascii_hexdigit()),
+        "only a code: {words}"
     );
-    assert!(!words.contains("tins") && !words.contains("shop.example"));
     let sent = || async {
         w.db.admin_rows("SELECT count(*) FROM probe_items WHERE sent_to IS NOT NULL")
             .await[0]
@@ -632,40 +631,28 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     // spent.
     let e = w
         .kernel
-        .answer_in_chat(&Owner("ben".into()), &words)
+        .answer_pressed(&Owner("ben".into()), &words)
         .await
-        .unwrap()
         .unwrap_err();
     assert_eq!(e.status, 410);
     assert_eq!(sent().await, 0);
-    let e = w
-        .kernel
-        .answer_in_chat(&ana(), &words)
-        .await
-        .unwrap()
-        .unwrap_err();
+    let e = w.kernel.answer_pressed(&ana(), &words).await.unwrap_err();
     assert_eq!(e.status, 410, "a code is good once");
     // A newer press replaces the older words; from the owner's chat they
     // run the stored call, as the agent's ask.
     let (_, b) = post(&act, json!({"secret": link.secret, "action": "no"})).await;
-    let older = b["chat"].as_str().unwrap().to_string();
+    let older = b["answer"].as_str().unwrap().to_string();
     let (_, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
-    let words = b["chat"].as_str().unwrap().to_string();
+    let words = b["answer"].as_str().unwrap().to_string();
     assert_eq!(
         w.kernel
-            .answer_in_chat(&ana(), &older)
+            .answer_pressed(&ana(), &older)
             .await
-            .unwrap()
             .unwrap_err()
             .status,
         410
     );
-    let said = w
-        .kernel
-        .answer_in_chat(&ana(), &words)
-        .await
-        .unwrap()
-        .unwrap();
+    let said = w.kernel.answer_pressed(&ana(), &words).await.unwrap();
     assert_eq!(said.said, "Approved, and done.");
     assert_eq!(sent().await, 1);
     let (s, b) = post(&state, json!({"secret": link.secret})).await;
@@ -692,12 +679,8 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     )
     .await;
     assert_eq!(s, 200, "{b}");
-    let words = b["chat"].as_str().unwrap();
-    w.kernel
-        .answer_in_chat(&ana(), words)
-        .await
-        .unwrap()
-        .unwrap();
+    let words = b["answer"].as_str().unwrap();
+    w.kernel.answer_pressed(&ana(), words).await.unwrap();
     let rule =
         w.db.admin_rows("SELECT scope::text, agent::text, expires_at FROM standing_rules")
             .await;

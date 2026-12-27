@@ -586,14 +586,13 @@ async fn a_press_decides_nothing_and_only_the_owners_signed_in_chat_answers() {
         async move { k.act_on_card(&o, verb, &json!({})).await }
     };
     let words = match press("allow").await.unwrap() {
-        crate::cards::Acted::Chat(w) => w,
+        crate::cards::Acted::Answer(w) => w,
         other => panic!("a press gives the chat's words: {other:?}"),
     };
     assert!(
-        words.starts_with("My answer to the confirmation card: allow it."),
-        "{words}"
+        words.len() == 32 && words.bytes().all(|b| b.is_ascii_hexdigit()),
+        "only a code: {words}"
     );
-    assert!(!words.contains("Poke") && !words.contains("state-of"));
     // The press alone sends nothing and decides nothing.
     assert_eq!(l.calls("poke_tool").len(), 1);
     assert_eq!(
@@ -604,43 +603,38 @@ async fn a_press_decides_nothing_and_only_the_owners_signed_in_chat_answers() {
     // spent.
     let e =
         l.w.kernel
-            .answer_in_chat(&Owner("ben".into()), &words)
+            .answer_pressed(&Owner("ben".into()), &words)
             .await
-            .expect("an answer's words")
             .unwrap_err();
     assert_eq!(e.status, 410);
     let e =
         l.w.kernel
-            .answer_in_chat(&Owner("ana".into()), &words)
+            .answer_pressed(&Owner("ana".into()), &words)
             .await
-            .unwrap()
             .unwrap_err();
     assert_eq!(e.status, 410, "a code is good once");
     assert_eq!(row(&l, &id).await.0, "pending");
     // A newer press replaces the older words; the owner's chat answers.
     let older = match press("deny").await.unwrap() {
-        crate::cards::Acted::Chat(w) => w,
+        crate::cards::Acted::Answer(w) => w,
         other => panic!("{other:?}"),
     };
-    assert!(older.starts_with("My answer to the confirmation card: don't allow it."));
     let words = match press("allow").await.unwrap() {
-        crate::cards::Acted::Chat(w) => w,
+        crate::cards::Acted::Answer(w) => w,
         other => panic!("{other:?}"),
     };
     assert_eq!(
         l.w.kernel
-            .answer_in_chat(&Owner("ana".into()), &older)
+            .answer_pressed(&Owner("ana".into()), &older)
             .await
-            .unwrap()
             .unwrap_err()
             .status,
         410
     );
     let said =
         l.w.kernel
-            .answer_in_chat(&Owner("ana".into()), &words)
+            .answer_pressed(&Owner("ana".into()), &words)
             .await
-            .unwrap()
             .unwrap();
     assert_eq!(said.said, "Allowed, and done.");
     assert!(said.card.is_none());

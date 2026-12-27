@@ -215,15 +215,9 @@ impl Runtime for Runtimes {
                 .http
                 .post(self.url(&req.agent.0, "/v1/chat/completions"))
                 .header(reqwest::header::CONTENT_TYPE, "application/json");
-            // A chat is asked with what the chat app's request passes on
-            // (its key for the runtime); a background run with the
-            // runtime's own key.
-            ask = match &req.chat {
-                Some(chat) => ask.headers(chat.passed.clone()),
-                None => {
-                    ask.bearer_auth(self.keys.runtime(&req.agent.0).ok_or(Failed::Unreachable)?)
-                }
-            };
+            // Every turn, a chat's or a background run's, with the
+            // runtime's own key (specs/123: no page holds one).
+            ask = ask.bearer_auth(self.keys.runtime(&req.agent.0).ok_or(Failed::Unreachable)?);
             ask = ask.header(RUN_HEADER, req.run.0.to_string());
             if let Some(tools) = &req.tools {
                 ask = ask.header(TOOLS_HEADER, json!(tools).to_string());
@@ -322,7 +316,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await });
         let rt = Runtimes::new(
             &format!("{base}/{{agent}}"),
-            Arc::new(Keys::fixed(&[("a1", "rk-a1")], &[])),
+            Arc::new(Keys::fixed(&[("a1", "rk-a1")])),
         );
         (rt, seen)
     }
@@ -424,16 +418,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chats_turn_passes_its_headers_and_its_body_and_a_whole_reply_is_one_chunk() {
+    async fn a_chats_turn_passes_its_body_with_the_runtimes_key_and_a_whole_reply_is_one_chunk() {
         let whole = json!({"id": "r", "object": "chat.completion", "model": "a1",
             "choices": [{"index": 0, "finish_reason": "stop", "message": {
                 "role": "assistant", "content": "Hi",
                 "tool_calls": [{"id": "t"}]}}]});
         let (rt, seen) =
             runtime_answering(200, "application/json", whole.to_string().into_bytes()).await;
-        let mut passed = HeaderMap::new();
-        passed.insert("authorization", "Bearer from-the-chat-app".parse().unwrap());
-        passed.insert("content-type", "application/json".parse().unwrap());
         let req = RunRequest {
             words: Words::new(""),
             request: String::new(),
@@ -441,7 +432,6 @@ mod tests {
             chat: Some(Chat {
                 body: json!({"model": "a1", "stream": false, "temperature": 0.2,
                     "messages": [{"role": "user", "content": "hello"}]}),
-                passed,
             }),
             ..background()
         };
@@ -461,8 +451,8 @@ mod tests {
         );
         assert_eq!(got.len(), 2);
         let (h, sent) = seen.lock().unwrap()[0].clone();
-        // The chat app's key, never the runtime's own; the chat's run.
-        assert_eq!(h["authorization"], "Bearer from-the-chat-app");
+        // The runtime's own key, which the gateway holds; the chat's run.
+        assert_eq!(h["authorization"], "Bearer rk-a1");
         assert_eq!(h[RUN_HEADER], "1000");
         assert_eq!(sent, serde_json::to_vec(&req.body()).unwrap());
     }
@@ -491,7 +481,7 @@ mod tests {
         // Nothing listens: unreachable.
         let rt = Runtimes::new(
             "http://127.0.0.1:1/{agent}",
-            Arc::new(Keys::fixed(&[("a1", "rk-a1")], &[])),
+            Arc::new(Keys::fixed(&[("a1", "rk-a1")])),
         );
         assert_eq!(
             rt.turn(&background()).await.err(),
@@ -530,7 +520,6 @@ mod tests {
         let chat = RunRequest {
             chat: Some(Chat {
                 body: json!({"messages": []}),
-                passed: HeaderMap::new(),
             }),
             ..background()
         };

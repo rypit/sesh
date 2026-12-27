@@ -3061,9 +3061,9 @@ async fn the_ledger_is_told_once_when_a_background_runs_call_settles_after_it_en
 }
 
 #[tokio::test]
-async fn a_post_is_marked_by_its_digest_and_no_text_and_kept_a_year() {
-    // specs/122 T031, FR-024: a run's post records its text's digest, the
-    // run and its source's words, never the text; a year on it goes.
+async fn a_post_is_kept_under_its_sources_words_with_its_run() {
+    // specs/123 FR-020: a run's post says what its source is called and
+    // which run it is, so the chat keeps it as sesh's.
     let s = s().await;
     let w = &s.w;
     s.chats.own("ana", "c-ana");
@@ -3082,27 +3082,6 @@ async fn a_post_is_marked_by_its_digest_and_no_text_and_kept_a_year() {
     s.sched.pass().await.settled().await;
     let posts = s.chats.posts();
     assert_eq!(posts.len(), 1);
-    let rows =
-        w.db.admin_rows("SELECT owner, digest, run, called, at FROM posted")
-            .await;
-    assert_eq!(rows.len(), 1);
-    let r = &rows[0];
-    assert_eq!(r.get::<_, String>("owner"), "ana");
-    assert_eq!(r.get::<_, String>("digest"), post::digest(&posts[0].0.text));
-    assert!(r.get::<_, i64>("run") >= 1000);
-    assert_eq!(r.get::<_, String>("called"), "Your probe");
-    let cols =
-        w.db.admin_rows(
-            "SELECT column_name::text FROM information_schema.columns \
-             WHERE table_name = 'posted' ORDER BY column_name",
-        )
-        .await
-        .iter()
-        .map(|r| r.get::<_, String>(0))
-        .collect::<Vec<_>>();
-    assert_eq!(cols, ["at", "called", "digest", "owner", "run"]);
-    // A year and a day on, it is gone with the old runs.
-    w.clock.set(START + 366 * 86_400);
-    w.kernel.prune_runs().await.unwrap();
-    assert_eq!(count(w, "SELECT count(*) FROM posted").await, 0);
+    assert_eq!(posts[0].0.called, "Your probe");
+    assert!(posts[0].0.run.is_some_and(|r| r.0 >= 1000));
 }

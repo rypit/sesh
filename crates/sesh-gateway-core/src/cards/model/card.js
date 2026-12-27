@@ -26,7 +26,7 @@ paint();
 scheme.addEventListener("change", paint);
 
 const tell = () => {
-  if (parent !== window) parent.postMessage({type: "iframe:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*");
+  if (parent !== window) parent.postMessage({type: "sesh:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*");
 };
 new ResizeObserver(tell).observe(document.body);
 const say = (m) => {
@@ -225,11 +225,12 @@ async function run(b, at) {
     leave(b.dataset.leave, t.leave.address);
   if (b.hasAttribute("data-out") && s === 200 && t.out && typeof t.out.address === "string")
     out(t.out.address, b.dataset.out === "beside");
-  // An answer counts only once the chat sends it, signed in as the
-  // person: Open WebUI asks them to confirm it first.
-  if (s === 200 && typeof t.chat === "string") {
+  // An answer counts only once the person's signed-in page sends its
+  // code back (specs/123 contracts/card-messages.md). Only the chat app
+  // may frame a card, so only it hears this.
+  if (s === 200 && typeof t.answer === "string") {
     if (parent === window) t.message = "Open this card in your chat to answer it.";
-    else parent.postMessage({type: "input:prompt:submit", text: t.chat}, "*");
+    else parent.postMessage({type: "sesh:answer", code: t.answer}, "*");
   }
   if (s === 200 && typeof t.html === "string") draw(s, t, t.message);
   else await load(t.message || (s ? "Error " + s : "The gateway can't be reached."));

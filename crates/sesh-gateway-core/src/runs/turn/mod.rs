@@ -22,7 +22,6 @@
 
 mod linked;
 pub mod request;
-pub mod said;
 
 pub use request::{Chat, RunRequest};
 
@@ -51,16 +50,13 @@ pub struct Turns {
 
 /// What a turn carries beyond the gateway's opening lines.
 pub enum Asked {
-    /// A chat's: the chat app's request, cleaned by its caller (no tool
-    /// fields, no files, no cards or their answers), the headers passed
-    /// on to the runtime, and whether files or images were taken out.
+    /// A chat's: the request built from the chat's files and the new
+    /// message (`core/chats`; specs/123), whether files came with it,
+    /// and the chat it is in, where the reply is written.
     Chat {
         body: Value,
-        passed: reqwest::header::HeaderMap,
+        chat: Option<String>,
         attached: bool,
-        /// What was taken out of each message (a card's feature, a file's
-        /// name), in the order of `body`'s messages (`said::marks`).
-        marks: Vec<Vec<crate::declare::Mark>>,
     },
     /// A background run's: its fixed words, the stored request, what
     /// was done so far, and the tools named for it, if any.
@@ -152,16 +148,11 @@ impl Turns {
             tools: None,
             chat: None,
         };
-        let mut marks = vec![];
+        let mut chat_id = None;
         let chat = match asked {
-            Asked::Chat {
-                body,
-                passed,
-                marks: m,
-                ..
-            } => {
-                marks = m;
-                request.chat = Some(Chat { body, passed });
+            Asked::Chat { body, chat, .. } => {
+                chat_id = chat;
+                request.chat = Some(Chat { body });
                 true
             }
             Asked::Background {
@@ -197,8 +188,10 @@ impl Turns {
             over: false,
             closed: false,
             ended: false,
-            marks,
             reply: String::new(),
+            chat_id,
+            written: None,
+            stopped: false,
         })
     }
 }
@@ -232,11 +225,15 @@ pub struct Turn {
     over: bool,
     closed: bool,
     ended: bool,
-    /// What was taken out of each of a chat's messages (`said::marks`).
-    marks: Vec<Vec<crate::declare::Mark>>,
-    /// The reply as the person saw it, after the link check: what was
-    /// said in a chat's turn ends with it (`said::messages`).
+    /// The reply as the person saw it, after the link check: what is
+    /// written into its chat.
     reply: String,
+    /// The chat a chat's turn is in, where its reply is written.
+    chat_id: Option<String>,
+    /// The number of the reply's message in the chat, once written.
+    written: Option<usize>,
+    /// The person stopped the reply: what came of it stays.
+    stopped: bool,
 }
 
 impl Turn {
@@ -397,24 +394,75 @@ impl Turn {
         Ok(answer)
     }
 
+    /// The person stopped the reply (specs/123 FR-022): the runtime is
+    /// read no further, and what it said so far is written as the reply.
+    pub fn stop(&mut self) {
+        self.stopped = true;
+        self.heard = None;
+    }
+
+    /// Whether the person stopped the reply.
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// The number of the reply's message in the chat, once the turn has
+    /// written it; none for a reply with no words.
+    pub fn written(&self) -> Option<usize> {
+        self.written
+    }
+
+    /// Writes a chat's reply, as the person saw it, into the chat after
+    /// the turn (`core/chats`), marked with the cards the run showed.
+    async fn write_reply(&mut self) {
+        let Some(id) = self.chat_id.clone() else {
+            return;
+        };
+        if self.failed || self.reply.trim().is_empty() {
+            return;
+        }
+        let k = self.kernel.clone();
+        let (owner, run, agent) = (
+            self.request.owner.clone(),
+            self.request.run,
+            self.request.agent.clone(),
+        );
+        let name = k
+            .directory
+            .agent(&agent.0)
+            .map(|a| a.name)
+            .unwrap_or_else(|| "agent".into());
+        let marks = k
+            .deliveries(&owner, run)
+            .await
+            .into_iter()
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    crate::effects::DeliveryKind::Show | crate::effects::DeliveryKind::Note
+                )
+            })
+            .map(|d| crate::declare::Mark::Card(Some(d.feature)))
+            .collect();
+        let m = crate::chats::files::Message {
+            who: crate::chats::files::Who::Agent(name),
+            at: String::new(),
+            text: self.reply.clone(),
+            marks,
+        };
+        match k.chat_add(&owner, &id, vec![m], Some(run)).await {
+            Ok(n) => self.written = Some(n),
+            Err(_) => tracing::warn!("a chat's reply could not be written to its chat"),
+        }
+    }
+
     /// Keeps a checked piece's text of a chat's reply, within what is
     /// kept of a message.
     fn heard_said(&mut self, piece: &Value) {
-        if !self.chat || self.reply.len() > said::TEXT_MAX {
+        if !self.chat || self.reply.len() > crate::chats::files::TEXT_MAX {
             return;
         }
         self.reply.push_str(reply::answer(piece).unwrap_or(""));
-    }
-
-    /// What was said in a chat's turn that ended with a reply: the chat's
-    /// messages and the reply, as the person saw them; none for a
-    /// background run or a turn that failed or said nothing.
-    fn said(&self) -> Option<Vec<crate::declare::SaidMessage>> {
-        if !self.chat || self.failed || self.reply.trim().is_empty() {
-            return None;
-        }
-        let body = &self.request.chat.as_ref()?.body;
-        Some(said::messages(body, &self.marks, &self.reply))
     }
 
     /// Closes the turn, once: the runtime is read no further (its
@@ -428,9 +476,11 @@ impl Turn {
         self.over = true;
         self.heard = None;
         let (owner, run) = (self.request.owner.clone(), self.request.run);
-        let said = self.said();
+        // The reply is written into its chat first, so what follows reads
+        // the chat as the person saw it.
+        self.write_reply().await;
         // After the turn, before its run ends: the features' hooks.
-        self.kernel.after_turn(&owner, run, said).await;
+        self.kernel.after_turn(&owner, run).await;
         let mut rows: Vec<Entry> = std::mem::take(&mut self.dropped)
             .into_iter()
             .map(|(kind, n)| self.row(DROPPED, json!({"kind": kind, "count": n})))

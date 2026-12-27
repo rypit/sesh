@@ -181,9 +181,6 @@ impl Cx<'_> {
     /// Whether the owner's results can reach them: they are linked to
     /// their chat account.
     pub fn owner_linked(&self) -> bool {
-        self.kernel()
-            .directory
-            .user(self.owner.as_str())
-            .is_some_and(|u| u.webui_id.is_some())
+        self.kernel().directory.user(self.owner.as_str()).is_some()
     }
 }

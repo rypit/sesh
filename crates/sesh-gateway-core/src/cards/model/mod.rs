@@ -1160,7 +1160,7 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
             "dataset.at",
             "dataset.style",
             "details[data-k]",
-            "iframe:height",
+            "sesh:height",
             "/state",
             "here === base ? location.search : \"\"",
             ".replace(/^\\/frame\\//, \"/schedules-card/\")",
@@ -1175,9 +1175,9 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
             "data-out",
             "u.protocol !== \"https:\" && u.protocol !== \"http:\"",
             "window.open(u.href, \"_blank\", \"noopener,noreferrer\")",
-            // An ask's answer goes to the chat, which sends it signed in
-            // (threat model F6).
-            "parent.postMessage({type: \"input:prompt:submit\", text: t.chat}, \"*\")",
+            // An ask's answer goes to the page that frames the card, which
+            // sends it back signed in (threat model F6).
+            "parent.postMessage({type: \"sesh:answer\", code: t.answer}, \"*\")",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }

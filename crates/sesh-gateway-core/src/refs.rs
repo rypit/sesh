@@ -8,16 +8,15 @@
 //! `cx.files`, which checks the agent and the owner and asks the feature
 //! that issued it. Nothing here matches on a source.
 //!
-//! A person's files come in through their chat app (Open WebUI), reached
-//! only as that person, with their own key, through the core's seam
-//! ([`Shelf`]); a feature that declares `shelf` keeps their bytes itself
-//! (specs/106) and reaches the chat app through `cx.files` only to copy a
-//! new file in, to learn that one was deleted, and to show one it hands
-//! over, and the converter ([`Converter`]) to read one. A reference to a
-//! file shown in the chat app carries its stored id, and an attachment
-//! (`Effect::Attach`) is shown only for such a reference: the core turns
-//! a run's attachments into the chat app's file items, on a chat's reply
-//! or on a background run's posted result.
+//! A person's files come in through the chat app, kept by the core as
+//! that person's (`core/sent.rs`; specs/123); a feature that declares
+//! `shelf` keeps their bytes itself (specs/106) and reaches the sent files
+//! through `cx.files` only to copy a new file in, to learn that one was
+//! deleted, and to show one it hands over, and the converter
+//! ([`Converter`]) to read one. A reference to a file shown in the chat
+//! carries its sent id, and an attachment (`Effect::Attach`) is shown only
+//! for such a reference: the core turns a run's attachments into the
+//! chat's files, on a chat's reply or on a background run's posted result.
 
 use super::cx::{Actor, AgentId, Cx, FileRef, Owner, Refusal};
 use super::data::{self, AgentRef, Rows};
@@ -27,8 +26,8 @@ use super::seams::converter::{Ask as ConvertAsk, Converter, Down, Reading};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-/// One of a person's own stored files, as the chat app keeps it: its id
-/// there (a UUID), its name, type and size. The name is the person's:
+/// One of a person's own sent files, as the core keeps it (`core/sent.rs`):
+/// its id (a UUID), its name, type and size. The name is the person's:
 /// untrusted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stored {
@@ -43,16 +42,14 @@ pub struct Stored {
 pub enum ShelfError {
     /// Not there, or not this person's: the same answer.
     Gone,
-    /// This person has no key for the chat app, or it refused theirs.
-    NoKey,
     /// Larger than the limit asked for: refused, never cut.
     TooLarge,
-    /// The chat app couldn't be reached, or answered with an error.
+    /// The store couldn't be reached.
     Down,
 }
 
-/// Whether `s` has the shape of a stored file's id (a UUID): nothing else
-/// ever goes into the chat app's path (L-EGR-053).
+/// Whether `s` has the shape of a sent file's id (a UUID): nothing else
+/// ever names one (L-EGR-053).
 pub fn is_stored_id(s: &str) -> bool {
     s.len() == 36
         && s.chars().enumerate().all(|(i, c)| match i {
@@ -61,106 +58,10 @@ pub fn is_stored_id(s: &str) -> bool {
         })
 }
 
-/// The seam to a person's own files (`seams/webui.rs`): always as `owner`,
-/// with that person's key, so the chat app itself refuses another's.
-pub trait Shelf: Send + Sync {
-    /// All of `owner`'s files.
-    fn list<'a>(&'a self, owner: &'a str) -> BoxFuture<'a, Result<Vec<Stored>, ShelfError>>;
-    /// One of `owner`'s files, by its own record; none if gone or not
-    /// theirs.
-    fn find<'a>(
-        &'a self,
-        owner: &'a str,
-        id: &'a str,
-    ) -> BoxFuture<'a, Result<Option<Stored>, ShelfError>>;
-    /// The files attached in one of `owner`'s stored chats, oldest first,
-    /// each once, with whether it came with the person's newest message.
-    /// Only ids are taken from the chat: what a message says of a file is
-    /// the sender's to write (L-UNT-025).
-    fn in_chat<'a>(
-        &'a self,
-        owner: &'a str,
-        chat: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<(String, bool)>, ShelfError>>;
-    /// Adds a file to `owner`'s files in the chat app, to show it there.
-    fn put<'a>(
-        &'a self,
-        owner: &'a str,
-        name: &'a str,
-        mime: &'a str,
-        bytes: Vec<u8>,
-    ) -> BoxFuture<'a, Result<Stored, ShelfError>>;
-    /// Deletes one of `owner`'s files; one already gone is no error.
-    fn delete<'a>(&'a self, owner: &'a str, id: &'a str) -> BoxFuture<'a, Result<(), ShelfError>>;
-    /// A file's bytes, at most `limit`.
-    fn bytes<'a>(
-        &'a self,
-        owner: &'a str,
-        id: &'a str,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>>;
-    /// Whether one of `owner`'s stored chats is still in the chat app
-    /// (specs/122 FR-016, FR-017): `Ok(false)` only when the app says it
-    /// is gone, or not theirs, while it accepts the person's key; any
-    /// other answer is an error, never "gone".
-    fn chat_held<'a>(
-        &'a self,
-        owner: &'a str,
-        chat: &'a str,
-    ) -> BoxFuture<'a, Result<bool, ShelfError>>;
-}
-
-/// No chat app: nothing can be reached.
-pub struct NoShelf;
-
-impl Shelf for NoShelf {
-    fn list<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Vec<Stored>, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn find<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a str,
-    ) -> BoxFuture<'a, Result<Option<Stored>, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn in_chat<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<(String, bool)>, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn put<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a str,
-        _: &'a str,
-        _: Vec<u8>,
-    ) -> BoxFuture<'a, Result<Stored, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn delete<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<(), ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn bytes<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a str,
-        _: usize,
-    ) -> BoxFuture<'a, Result<Vec<u8>, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-    fn chat_held<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<bool, ShelfError>> {
-        Box::pin(async { Err(ShelfError::Down) })
-    }
-}
-
-/// The chat app's file item for a stored file: what shows it as a file
-/// under a message.
+/// The chat app's item for a sent file (contract §5's `file` event): what
+/// shows it under a message, fetched by its id.
 pub fn file_item(f: &Stored) -> Value {
-    json!({"type": "file", "id": f.id, "url": f.id, "name": f.name, "size": f.size,
-        "content_type": f.mime, "meta": {"content_type": f.mime}})
+    json!({"id": f.id, "name": f.name, "type": f.mime, "size": f.size})
 }
 
 /// The files a feature can provide (contract §9): their bytes by the
@@ -341,19 +242,20 @@ impl<'a> Files<'a> {
 }
 
 impl Files<'_> {
-    /// The shelf, for a feature that declares it, and no outside call
-    /// while the handler holds rows it changed (contract §4).
-    fn shelf(&self) -> Result<&dyn Shelf, Refusal> {
+    /// The sent files, for a feature that declares `shelf`, and no other
+    /// transaction's work while the handler holds rows it changed
+    /// (contract §4).
+    fn shelf(&self) -> Result<&Kernel, Refusal> {
         if !self.f.keeps.shelf {
             return Err(Refusal::Invalid(NO_SHELF));
         }
         super::cx::not_holding(&self.rows, "a call to the person's files");
-        Ok(self.k.seams.shelf.as_ref())
+        Ok(self.k)
     }
 
     /// All of this owner's stored files.
     pub async fn stored(&self) -> Result<Result<Vec<Stored>, ShelfError>, Refusal> {
-        Ok(self.shelf()?.list(self.owner.as_str()).await)
+        Ok(self.shelf()?.sent_list(self.owner).await)
     }
 
     /// One of this owner's stored files; none if gone or not theirs.
@@ -364,30 +266,18 @@ impl Files<'_> {
         if !is_stored_id(id) {
             return Ok(Ok(None));
         }
-        Ok(self.shelf()?.find(self.owner.as_str(), id).await)
+        Ok(self.shelf()?.sent_find(self.owner, id).await)
     }
 
-    /// The ids of the files in one of this owner's stored chats, with
-    /// whether each came with their newest message.
-    pub async fn in_chat(
-        &self,
-        chat: &str,
-    ) -> Result<Result<Vec<(String, bool)>, ShelfError>, Refusal> {
-        Ok(self.shelf()?.in_chat(self.owner.as_str(), chat).await)
-    }
-
-    /// Puts a copy of a file among this owner's files in the chat app,
-    /// to show it there.
+    /// Puts a copy of a file among this owner's sent files, to show it in
+    /// the chat.
     pub async fn show(
         &self,
         name: &str,
         mime: &str,
         bytes: Vec<u8>,
     ) -> Result<Result<Stored, ShelfError>, Refusal> {
-        Ok(self
-            .shelf()?
-            .put(self.owner.as_str(), name, mime, bytes)
-            .await)
+        Ok(self.shelf()?.sent_put(self.owner, name, mime, bytes).await)
     }
 
     /// Deletes one of this owner's stored files.
@@ -395,7 +285,7 @@ impl Files<'_> {
         if !is_stored_id(id) {
             return Ok(Ok(()));
         }
-        Ok(self.shelf()?.delete(self.owner.as_str(), id).await)
+        Ok(self.shelf()?.sent_delete(self.owner, id).await)
     }
 
     /// A stored file's bytes, at most `limit`.
@@ -407,7 +297,7 @@ impl Files<'_> {
         if !is_stored_id(id) {
             return Ok(Err(ShelfError::Gone));
         }
-        Ok(self.shelf()?.bytes(self.owner.as_str(), id, limit).await)
+        Ok(self.shelf()?.sent_bytes(self.owner, id, limit).await)
     }
 
     /// The converter, for a feature that keeps the person's files, and

@@ -38,9 +38,8 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// What a card says once a press waits for the chat to send it.
-pub const CONFIRM_IN_CHAT: &str =
-    "Confirm in your chat to send your answer: it counts once it is sent there.";
+/// What a card says while the page sends a press's answer.
+pub const SENDING: &str = "Sending your answer…";
 
 /// What the card routes serve from.
 pub struct Site {
@@ -305,15 +304,15 @@ async fn card_act(
     };
     let verb = b["action"].as_str().unwrap_or("");
     let mut leave = None;
-    let mut chat = None;
+    let mut code = None;
     let mut out = None;
     let message = match k.act_on_card(&o, verb, &b).await {
         Ok(super::Acted::Said(m)) => m,
-        // Words for the chat to send, signed in as the person: only then
-        // does the press count (threat model F6).
-        Ok(super::Acted::Chat(words)) => {
-            chat = Some(words);
-            CONFIRM_IN_CHAT.to_string()
+        // The code for the person's own page to send back, signed in:
+        // only then does the press count (threat model F6).
+        Ok(super::Acted::Answer(c)) => {
+            code = Some(c);
+            SENDING.to_string()
         }
         // A window of the gateway's own opens; the card stays.
         Ok(super::Acted::Leave(path)) => {
@@ -354,8 +353,8 @@ async fn card_act(
     if let Some(l) = leave {
         answer["leave"] = l;
     }
-    if let Some(c) = chat {
-        answer["chat"] = json!(c);
+    if let Some(c) = code {
+        answer["answer"] = json!(c);
     }
     if let Some(a) = out {
         answer["out"] = a;

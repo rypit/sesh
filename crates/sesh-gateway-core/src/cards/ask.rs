@@ -999,7 +999,7 @@ impl Kernel {
             }
         }
         let words = self.offer_answer(&o.owner, &id, ask.expires_at, answer, sent)?;
-        Ok(super::Acted::Chat(words))
+        Ok(super::Acted::Answer(words))
     }
 
     /// The card for what ask `id`'s approved call waits on: the connect

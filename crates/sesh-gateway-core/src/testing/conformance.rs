@@ -1545,7 +1545,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
             .session_started(&r, f.id, SessionRef("conformance".into()))
             .await;
     }
-    w.kernel.after_turn(&ana, run, None).await;
+    w.kernel.after_turn(&ana, run).await;
     for d in w.kernel.deliveries(&ana, RunId(run.0)).await {
         let card = d.key.split('/').next().unwrap_or_default();
         let declared = registry

@@ -30,8 +30,7 @@ pub const OWNERS_SQL: &str = include_str!("../../../../deploy/postgres/owners.sq
 /// Each adopted service with its own Postgres login (specs/007 R1,
 /// ADR 0010): the role, which is also its database's name, and the
 /// `secrets.env` key of its password. `gateway.sql` makes each one.
-pub const SERVICE_DATABASES: [(&str, &str); 4] = [
-    ("openwebui", "OPENWEBUI_DB_PASSWORD"),
+pub const SERVICE_DATABASES: [(&str, &str); 3] = [
     ("litellm", "LITELLM_DB_PASSWORD"),
     ("infisical", "INFISICAL_DB_PASSWORD"),
     ("miniflux", "MINIFLUX_DB_PASSWORD"),

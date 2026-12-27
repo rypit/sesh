@@ -7,8 +7,7 @@
 //! - `a2` is ana's, granted nothing.
 //! - `b1` is ben's, granted every feature.
 //!
-//! Each agent has a runtime; each person's Open WebUI account is
-//! `webui-<name>`.
+//! Each agent has a runtime.
 //!
 //! Each agent has chat runs in progress numbered 1 to 9 ([`World::agent`]
 //! names one): `a1`'s are runs 1 to 9, `a2`'s 101 to 109, `b1`'s 201 to
@@ -110,9 +109,6 @@ pub struct World {
     /// The model router, faked: it serves the aliases the world was
     /// given, with the gateway's key.
     pub router: Arc<FakeRouter>,
-    /// Open WebUI, faked: each person's chats and files, reached through
-    /// the core's real seam with their own key (`ck-ana`, `ck-ben`).
-    pub webui: crate::seams::webui::fake::St,
     /// The converter, faked (specs/106).
     pub converter: Arc<super::fakes::FakeConverter>,
     /// The folder standing for the gateway's volume (ADR 0102).
@@ -202,8 +198,6 @@ fn user(name: &str) -> User {
     User {
         name: name.into(),
         topic: format!("topic-{name}"),
-        email: None,
-        webui_id: Some(format!("webui-{name}")),
         language: None,
         units: None,
         dates: None,
@@ -262,13 +256,6 @@ pub async fn world_serving(
     tune(&mut settings);
     let store = Arc::new(FakeStore::default());
     let (url, router) = FakeRouter::start().await;
-    let webui = crate::seams::webui::fake::St::default();
-    {
-        let mut s = webui.lock().unwrap();
-        s.keys.insert("ck-ana".into(), "ana".into());
-        s.keys.insert("ck-ben".into(), "ben".into());
-    }
-    let webui_base = crate::seams::webui::fake::serve(webui.clone()).await;
     let converter = Arc::new(super::fakes::FakeConverter::default());
     let files_dir = std::env::temp_dir().join(format!(
         "sesh-files-{}",
@@ -300,13 +287,6 @@ pub async fn world_serving(
         .with_seams(Seams {
             secrets: store.clone(),
             model: Arc::new(model),
-            shelf: Arc::new(crate::seams::webui::Webui::new(
-                &webui_base,
-                Arc::new(crate::seams::keys::Keys::fixed(
-                    &[],
-                    &[("ana", "ck-ana"), ("ben", "ck-ben")],
-                )),
-            )),
             converter: converter.clone(),
             blobs: Arc::new(crate::blobs::Blobs::at(&files_dir)),
             folders: Arc::new(crate::folders::Folders::at(folders_dir.path())),
@@ -332,7 +312,6 @@ pub async fn world_serving(
         clock,
         store,
         router,
-        webui,
         converter,
         files_dir,
         folders_dir,
@@ -582,14 +561,10 @@ impl World {
             crate::cards::Acted::Out(address) => Pressed::Left(address),
             // A live view's larger window, by its own grant.
             crate::cards::Acted::Control(link) => Pressed::Left(format!("{}/control", link.path)),
-            // An ask's answer: the person confirms the words in Open WebUI,
-            // which sends them in their signed-in chat (threat model F6).
-            crate::cards::Acted::Chat(words) => {
-                let said = self
-                    .kernel
-                    .answer_in_chat(&o.owner, &words)
-                    .await
-                    .expect("an answer's words")?;
+            // An ask's answer: the card hands its code to the person's
+            // signed-in page, which sends it back (threat model F6).
+            crate::cards::Acted::Answer(code) => {
+                let said = self.kernel.answer_pressed(&o.owner, &code).await?;
                 match said.card {
                     Some(link) => Pressed::Opened(TestCard::of(&link).expect("a card's address")),
                     None => Pressed::Said(said.said.to_string()),

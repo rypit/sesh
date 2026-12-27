@@ -18,6 +18,8 @@ pub trait Directory: Send + Sync {
     fn user(&self, name: &str) -> Option<User>;
     /// Every person's name: whom the core's work for each owner is for.
     fn owners(&self) -> Vec<String>;
+    /// The agents of the person named `owner`, in the file's order.
+    fn agents_of(&self, owner: &str) -> Vec<Agent>;
 }
 
 /// A directory held in memory, which a test may change between calls.
@@ -116,6 +118,10 @@ impl Directory for Files {
     fn owners(&self) -> Vec<String> {
         self.fresh().owners()
     }
+
+    fn agents_of(&self, owner: &str) -> Vec<Agent> {
+        self.fresh().agents_of(owner)
+    }
 }
 
 impl Directory for Fixed {
@@ -138,6 +144,19 @@ impl Directory for Fixed {
     fn owners(&self) -> Vec<String> {
         self.read(|_, u| u.users.iter().map(|u| u.name.clone()).collect())
     }
+
+    fn agents_of(&self, owner: &str) -> Vec<Agent> {
+        if owner.is_empty() {
+            return vec![];
+        }
+        self.read(|a, _| {
+            a.agents
+                .iter()
+                .filter(|x| x.owner == owner)
+                .cloned()
+                .collect()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -152,8 +171,6 @@ mod tests {
         let user = |name: &str| User {
             name: name.into(),
             topic: format!("t-{name}"),
-            email: None,
-            webui_id: None,
             language: None,
             units: None,
             dates: None,

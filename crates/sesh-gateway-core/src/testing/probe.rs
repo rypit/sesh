@@ -73,6 +73,26 @@ const SITE: ScopeField = ScopeField {
     source: Source::UrlHost("url"),
 };
 
+/// A feature that keeps chats in the person's folder (specs/123): what
+/// `past_chats` declares, for the core's tests of the chats it writes.
+pub static CHATS: Feature = Feature {
+    id: "chats",
+    about: &Words::new("Keeps chats, for the core's tests."),
+    keeps: crate::declare::Keeps {
+        chats: true,
+        folder: &[crate::declare::Place {
+            at: crate::chats::ROOT,
+            label: Words::new("Past chats"),
+            edit: None,
+            card: None,
+            changed: None,
+        }],
+        ..crate::declare::Keeps::NONE
+    },
+    test_only: true,
+    ..Feature::NONE
+};
+
 pub static PROBE: Feature = Feature {
     id: "probe",
     about: &Words::new("Items the kernel's tests keep."),

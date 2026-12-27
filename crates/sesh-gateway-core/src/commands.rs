@@ -35,8 +35,8 @@
 //!   feature and key); `POST /admin/test/asks` with
 //!   `{owner}` gives the cards of the person's pending asks, as their chat
 //!   shows them, oldest first; `POST /admin/test/answer` with `{owner,
-//!   text}` is a message the person sent in their signed-in chat, taken
-//!   as the relay takes an ask's answer (threat model F6); `POST
+//!   code}` is a card's answer the person's signed-in page sent back,
+//!   taken as the chat app's API takes it (threat model F6); `POST
 //!   /admin/test/run` with `{agent}` asks the scheduler for one pass and
 //!   hands over the background run it started for the agent, with the
 //!   messages its runtime would be sent, and `POST /admin/test/run/end`
@@ -969,9 +969,9 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
     let asked = Asked::Chat {
         body: json!({"model": agent, "stream": true,
             "messages": [{"role": "user", "content": b["message"].as_str().unwrap_or("")}]}),
-        passed: reqwest::header::HeaderMap::new(),
+        // The eval's chat names its run, never a chat the core keeps.
+        chat: None,
         attached: false,
-        marks: vec![],
     };
     let turn = match hand.turns.begin(&started.row, asked).await {
         Ok(t) => t,
@@ -1239,25 +1239,29 @@ async fn test_asks(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
     Json(json!({"cards": cards})).into_response()
 }
 
-/// `POST /admin/test/answer` with `{owner, text}`: a message the person
-/// sent in their signed-in chat, taken as the relay takes an answer to an
-/// ask's card. `{said}`, or the refusal.
+/// `POST /admin/test/answer` with `{owner, code}`: a card's answer the
+/// person's signed-in page sent back, taken as the chat app's API takes
+/// it. `{said}`, or the refusal.
 async fn test_answer(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
     let owner = match test_person(&a, &h, b["owner"].as_str().unwrap_or("")).await {
         Ok(o) => o,
         Err(r) => return refused(r),
     };
-    let text = b["text"].as_str().unwrap_or("");
-    match a.kernel.answer_in_chat(&owner, text).await {
-        Some(Ok(done)) => {
+    let Some(code) = b["code"]
+        .as_str()
+        .filter(|c| !c.is_empty() && c.len() <= 64)
+    else {
+        return refused(Refused {
+            status: 400,
+            message: "not an answer".into(),
+        });
+    };
+    match a.kernel.answer_pressed(&owner, code).await {
+        Ok(done) => {
             let card = done.card.map(|c| c.address(&a.kernel.settings.cards_base));
             Json(json!({"said": done.said, "card": card})).into_response()
         }
-        Some(Err(r)) => refused(r),
-        None => refused(Refused {
-            status: 400,
-            message: "not an answer".into(),
-        }),
+        Err(r) => refused(r),
     }
 }
 
@@ -1484,9 +1488,8 @@ mod tests {
         let asked = Asked::Chat {
             body: json!({"model": A1, "stream": true,
                 "messages": [{"role": "user", "content": "hello"}]}),
-            passed: axum::http::HeaderMap::new(),
+            chat: None,
             attached: false,
-            marks: vec![],
         };
         let turn = relays.begin(&started.row, asked).await.unwrap();
         assert_eq!(&turn.request().messages(), &json!(m2));
@@ -1824,11 +1827,11 @@ mod tests {
         assert_eq!((s, v["cards"].as_array().map(Vec::len)), (200, Some(0)));
         let answer = format!("{base}/admin/test/answer");
         let (s, _) = post(&answer, ADMIN, json!({"owner": "ana", "text": "yes"})).await;
-        assert_eq!(s, 400, "words with no answer's code");
+        assert_eq!(s, 400, "no answer's code");
         let (s, v) = post(
             &answer,
             ADMIN,
-            json!({"owner": "ana", "text": "[sesh answer 0123456789abcdef0123456789abcdef]"}),
+            json!({"owner": "ana", "code": "0123456789abcdef0123456789abcdef"}),
         )
         .await;
         assert_eq!(s, 410, "{v}");

@@ -1,0 +1,215 @@
+//! specs/123 T012: the core keeps the chats in the person's folder.
+
+use super::files::{Message, Who};
+use super::*;
+use crate::declare::{Keeps, Place};
+use crate::testing::probe::PROBE;
+use crate::testing::world::{A1, B1, World, world};
+
+/// What the keeper's place was told, by owner, in order.
+static TOLD: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(vec![]);
+
+fn told<'a>(
+    cx: &'a mut crate::cx::Cx<'_>,
+    paths: Vec<String>,
+) -> futures_util::future::BoxFuture<'a, Result<(), Refusal>> {
+    let owner = cx.owner.0.clone();
+    Box::pin(async move {
+        TOLD.lock().unwrap().push((owner, paths));
+        Ok(())
+    })
+}
+
+static KEEP: Feature = Feature {
+    id: "keep",
+    about: &Words::new("Keeps chats, for the core's chat tests."),
+    keeps: Keeps {
+        chats: true,
+        folder: &[Place {
+            at: ROOT,
+            label: Words::new("Past chats"),
+            edit: None,
+            card: None,
+            changed: Some(told),
+        }],
+        ..Keeps::NONE
+    },
+    test_only: true,
+    ..Feature::NONE
+};
+
+static REG: &[&Feature] = &[&KEEP, &PROBE];
+
+async fn w() -> World {
+    world(REG, |_| {}).await
+}
+
+fn ana() -> Owner {
+    Owner("ana".into())
+}
+
+fn said(who: Who, text: &str) -> Message {
+    Message {
+        who,
+        at: String::new(),
+        text: text.into(),
+        marks: vec![],
+    }
+}
+
+#[test]
+fn a_chats_id_is_twelve_lowercase_base32() {
+    let a = new_id();
+    assert_eq!(a.len(), 12);
+    assert!(
+        a.bytes()
+            .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)),
+        "{a}"
+    );
+    assert_ne!(a, new_id());
+}
+
+#[test]
+fn a_headings_time_is_a_moment_in_utc() {
+    let oslo = jiff::tz::TimeZone::get("Europe/Oslo").unwrap();
+    assert_eq!(moment("2026-12-25 09:14", &oslo), "2026-12-25T08:14:00Z");
+    assert_eq!(
+        local(1_800_000_000, &jiff::tz::TimeZone::UTC),
+        "2027-01-15 08:00"
+    );
+    assert_eq!(moment("not a time", &oslo), "");
+}
+
+#[tokio::test]
+async fn a_chat_is_made_written_and_read_back_in_spec_122s_form() {
+    let w = w().await;
+    let k = &w.kernel;
+    let a1 = AgentId(A1.into());
+    let c = k.new_chat(&ana(), &a1, false).await.unwrap();
+    assert_eq!(c.id.len(), 12);
+    assert!(c.dir.starts_with("chats/2027/01/2027-01-15-"), "{}", c.dir);
+    k.chat_add(
+        &ana(),
+        &c.id,
+        vec![said(Who::Person, "What should I pack for Lisbon?")],
+        None,
+    )
+    .await
+    .unwrap();
+    let n = k
+        .chat_add(
+            &ana(),
+            &c.id,
+            vec![said(Who::Agent("Robin".into()), "A rain jacket.")],
+            Some(RunId(7)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(n, 2);
+    let (info, msgs) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+    assert_eq!(
+        info.name, "What should I pack for Lisbon?",
+        "named from its first words"
+    );
+    assert_eq!(info.agent, A1);
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1].text, "A rain jacket.");
+    assert_eq!(msgs[1].at, "2027-01-15 08:00");
+    assert_eq!(k.chat_runs(&ana(), &c.id).await, vec![(2, RunId(7))]);
+    // On disk, as spec 122 writes it, in the person's own folder.
+    let file =
+        std::fs::read_to_string(w.folder_of("ana").join(format!("{}001.md", c.dir))).unwrap();
+    assert!(
+        file.contains("name: What should I pack for Lisbon?"),
+        "{file}"
+    );
+    assert!(
+        file.contains("## You · 2027-01-15 08:00\nWhat should I pack for Lisbon?"),
+        "{file}"
+    );
+    // The keeper's place was told of each change, so search follows.
+    assert!(
+        TOLD.lock()
+            .unwrap()
+            .iter()
+            .any(|(o, p)| o == "ana" && p.iter().any(|p| p.starts_with(&c.dir)))
+    );
+}
+
+#[tokio::test]
+async fn chats_list_main_first_then_newest_and_only_the_owners() {
+    let w = w().await;
+    let k = &w.kernel;
+    let a1 = AgentId(A1.into());
+    let first = k.new_chat(&ana(), &a1, false).await.unwrap();
+    w.clock.set(crate::testing::world::START + 3600);
+    let second = k.new_chat(&ana(), &a1, false).await.unwrap();
+    k.chat_add(&ana(), &second.id, vec![said(Who::Person, "hi")], None)
+        .await
+        .unwrap();
+    let main = k.main_chat(&ana(), &a1).await.unwrap();
+    assert!(main.main);
+    assert_eq!(
+        k.main_chat(&ana(), &a1).await.unwrap().id,
+        main.id,
+        "one main chat an agent"
+    );
+    let ids: Vec<String> = k
+        .chats(&ana())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![main.id.clone(), second.id.clone(), first.id.clone()]
+    );
+    // Ben has none, and can't open, name, add to or delete ana's.
+    let ben = Owner("ben".into());
+    assert!(k.chats(&ben).await.unwrap().is_empty());
+    assert!(k.open_chat(&ben, &first.id).await.unwrap().is_none());
+    assert!(k.rename_chat(&ben, &first.id, "mine").await.is_err());
+    assert!(k.delete_chat(&ben, &first.id).await.is_err());
+    assert!(
+        k.chat_add(&ben, &first.id, vec![said(Who::Person, "x")], None)
+            .await
+            .is_err()
+    );
+    // Nor make one with ana's agent.
+    assert!(matches!(
+        k.new_chat(&ben, &a1, false).await,
+        Err(Refusal::NotFound)
+    ));
+    assert!(k.new_chat(&ben, &AgentId(B1.into()), false).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_rename_changes_only_the_name_and_a_delete_is_one_change_as_the_persons() {
+    let w = w().await;
+    let k = &w.kernel;
+    let a1 = AgentId(A1.into());
+    let c = k.new_chat(&ana(), &a1, false).await.unwrap();
+    k.chat_add(&ana(), &c.id, vec![said(Who::Person, "first words")], None)
+        .await
+        .unwrap();
+    k.rename_chat(&ana(), &c.id, "Tap repair\nquote")
+        .await
+        .unwrap();
+    let (info, msgs) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+    assert_eq!(info.name, "Tap repair quote");
+    assert_eq!(msgs.len(), 1);
+    k.delete_chat(&ana(), &c.id).await.unwrap();
+    assert!(k.open_chat(&ana(), &c.id).await.unwrap().is_none());
+    assert!(!w.folder_of("ana").join(&c.dir).join("001.md").exists());
+    let origins =
+        w.db.admin_rows("SELECT origin FROM folder_changes ORDER BY id DESC LIMIT 1")
+            .await;
+    assert_eq!(origins[0].get::<_, String>("origin"), "person");
+    // A main chat stays.
+    let main = k.main_chat(&ana(), &a1).await.unwrap();
+    assert!(matches!(
+        k.delete_chat(&ana(), &main.id).await,
+        Err(Refusal::Conflict(_))
+    ));
+}

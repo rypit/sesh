@@ -31,29 +31,29 @@ const fn net(name: &'static str, internal: bool, members: &'static [&'static str
 pub const NETWORKS: &[Net] = &[
     // A database network per storing service: only it and Postgres.
     net("litellm-db", true, &["postgres", "litellm"]),
-    net("openwebui-db", true, &["postgres", "open-webui"]),
     net("gateway-db", true, &["postgres", "gateway"]),
     net("infisical-db", true, &["postgres", "infisical"]),
     net("feeds-db", true, &["postgres", "miniflux"]),
     // Pair networks: one named link each.
-    net("models", true, &["open-webui", "litellm"]),
     net("secrets", true, &["gateway", "infisical"]),
     net("notify", true, &["gateway", "ntfy"]),
-    // Open WebUI to the gateway's chat listener (specs/010, ADR 0014).
-    net("chat", true, &["open-webui", "gateway"]),
+    // The chat app's server to the gateway's chat listener (specs/123,
+    // ADR 0117).
+    net("app", true, &["chat-app", "gateway"]),
     // The gateway's model channel (specs/026, ADR 0033).
     net("gateway-model", true, &["gateway", "litellm"]),
     // Edge networks: one member each, for its published port and its
-    // outbound access. Only the gateway is on one itself: every other
-    // service's port is held by a forwarder (specs/054, ADR 0052; the
-    // router's and ntfy's since specs/073, ADR 0071).
-    net("webui-edge", false, &["webui-port"]),
+    // outbound access. Only the gateway and the chat app's server are
+    // on one themselves: every other service's port is held by a
+    // forwarder (specs/054, ADR 0052; the router's and ntfy's since
+    // specs/073, ADR 0071). The chat app's server keeps no data and
+    // reaches only the gateway's chat listener (specs/123, ADR 0117).
+    net("app-edge", false, &["chat-app"]),
     net("router-edge", false, &["router-port"]),
     net("gateway-edge", false, &["gateway"]),
     net("infisical-edge", false, &["infisical-port"]),
     net("ntfy-edge", false, &["ntfy-port"]),
     // A forwarder and the one service whose port it holds.
-    net("webui-front", true, &["webui-port", "open-webui"]),
     net("infisical-front", true, &["infisical-port", "infisical"]),
     net("router-front", true, &["router-port", "litellm"]),
     net("ntfy-front", true, &["ntfy-port", "ntfy"]),
@@ -73,7 +73,6 @@ pub const NETWORKS: &[Net] = &[
     net("feeds-proxy", true, &["miniflux", "feeds-out"]),
     net("feeds-egress", false, &["feeds-out"]),
     // Each service's own Redis (feature 007), unchanged.
-    net("openwebui-redis", true, &["redis-openwebui", "open-webui"]),
     net("infisical-redis", true, &["redis-infisical", "infisical"]),
     // Stub mode: the stub and the services that use its fakes.
     Net {
@@ -91,7 +90,7 @@ pub const STUB_EXTRA: &[(&str, &str)] = &[("feeds-egress", "stub-llm")];
 pub const LISTENS: &[(&str, u16)] = &[
     ("postgres", 5432),
     ("litellm", 4000),
-    ("open-webui", 8080),
+    ("chat-app", 8080),
     ("gateway", 7000),
     ("gateway", 7001),
     ("gateway", 7002),
@@ -99,7 +98,6 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("gateway", 7004),
     ("gateway", ADMIN_PORT),
     ("infisical", 8080),
-    ("webui-port", 8080),
     ("infisical-port", 8080),
     ("router-port", 8080),
     ("ntfy-port", 8080),
@@ -110,7 +108,6 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("converter", 8000),
     ("miniflux", 8080),
     ("searxng", 8080),
-    ("redis-openwebui", 6379),
     ("redis-infisical", 6379),
     ("stub-llm", 8000),
 ];
@@ -139,9 +136,6 @@ pub const ADMIN_PORT: u16 = 7005;
 /// carries traffic both ways, but unused.
 pub const USED: &[(&str, &str, u16)] = &[
     ("litellm", "postgres", 5432),
-    ("open-webui", "postgres", 5432),
-    ("open-webui", "litellm", 4000),
-    ("open-webui", "redis-openwebui", 6379),
     ("gateway", "postgres", 5432),
     ("gateway", "infisical", 8080),
     ("gateway", "ntfy", 80),
@@ -149,13 +143,11 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("gateway", "converter", 8000),
     ("gateway", "miniflux", 8080),
     ("gateway", "litellm", 4000),
-    // specs/022 (ADR 0029): the gateway posts results into people's chats,
-    // over the `chat` network Open WebUI already uses to reach the relay.
-    ("gateway", "open-webui", 8080),
+    // The chat app's server to the gateway's chat listener (specs/123).
+    ("chat-app", "gateway", CHAT_PORT),
     ("infisical", "postgres", 5432),
     ("infisical", "redis-infisical", 6379),
     // The forwarders (specs/054): each to the one service it fronts.
-    ("webui-port", "open-webui", 8080),
     ("infisical-port", "infisical", 8080),
     ("router-port", "litellm", 4000),
     ("ntfy-port", "ntfy", 80),
@@ -178,7 +170,6 @@ pub const USED_STUB: &[(&str, &str, u16)] = &[
 /// (specs/054, ADR 0052; specs/073, ADR 0071): each forwarder, the
 /// service it fronts and that service's port. Each listens on 8080.
 pub const FORWARDERS: &[(&str, &str, u16)] = &[
-    ("webui-port", "open-webui", 8080),
     ("infisical-port", "infisical", 8080),
     ("router-port", "litellm", 4000),
     ("ntfy-port", "ntfy", 80),
@@ -217,14 +208,7 @@ pub const ON_DEMAND_PROFILE: &str = "secret-setup";
 /// the host or the household's network (specs/054; the router, ntfy,
 /// SearXNG and Miniflux since specs/073, each through its forwarder or
 /// proxy only).
-pub const NO_WAY_OUT: &[&str] = &[
-    "open-webui",
-    "infisical",
-    "litellm",
-    "ntfy",
-    "searxng",
-    "miniflux",
-];
+pub const NO_WAY_OUT: &[&str] = &["infisical", "litellm", "ntfy", "searxng", "miniflux"];
 
 /// Every service, in a stable order.
 pub fn services(stub: bool) -> Vec<&'static str> {
@@ -446,8 +430,8 @@ pub fn listens_with(i: &Install) -> Vec<(String, u16)> {
 /// Whether `to` accepts `port` on `net`:
 /// - the gateway's agent listener only on each runtime's `agent-<name>`
 ///   network (ADR 0012);
-/// - its chat listener only on `chat`, when there are runtimes, and its
-///   egress proxy only on each `browser-<name>` network (ADR 0013, 0014);
+/// - its chat listener only on `app`, the chat app's server's (specs/123),
+///   and its egress proxy only on each `browser-<name>` network (ADR 0013);
 /// - its executor listener only on each `exec-<name>` network (#25);
 /// - its approvals listener on no container network (ADR 0011).
 fn bound_on(to: &str, port: u16, net: &str, i: &Install) -> bool {
@@ -455,7 +439,7 @@ fn bound_on(to: &str, port: u16, net: &str, i: &Install) -> bool {
         ("gateway", 7000) => i.runtimes.iter().any(|a| net == format!("agent-{a}")),
         // The executor listener binds only on `exec-<agent>` (#25).
         ("gateway", 7001) => net.starts_with("exec-"),
-        ("gateway", CHAT_PORT) => net == "chat" && !i.runtimes.is_empty(),
+        ("gateway", CHAT_PORT) => net == "app",
         ("gateway", EGRESS_PORT) => i.browsers.iter().any(|b| net == browser_service(b)),
         _ => !EDGE_ONLY.contains(&(to, port)),
     }
@@ -482,7 +466,6 @@ pub fn used_by_agent(agent: &str) -> Vec<(String, String, u16)> {
     vec![
         (rt.clone(), "gateway".into(), 7000),
         (rt, "litellm".into(), 4000),
-        ("open-webui".into(), "gateway".into(), CHAT_PORT),
         ("gateway".into(), runtime_service(agent), RUNTIME_PORT),
     ]
 }
@@ -529,7 +512,6 @@ pub fn matrix(stub: bool) -> Vec<(&'static str, &'static str, u16, bool)> {
 /// one network: its own and its sweeper's (specs/086).
 pub const DB_LOGINS: &[(&str, &str, &str)] = &[
     ("litellm", "litellm", "litellm-db"),
-    ("openwebui", "openwebui", "openwebui-db"),
     ("sesh_gateway", "gateway", "gateway-db"),
     ("sesh_sweeper", "gateway", "gateway-db"),
     ("infisical", "infisical", "infisical-db"),
@@ -549,6 +531,42 @@ mod tests {
         }
         assert!(NETWORKS.iter().all(|n| n.name != "embed"));
         assert!(reachable("gateway", "litellm", 4000, false));
+    }
+
+    #[test]
+    fn open_webui_is_gone_and_the_chat_app_reaches_only_the_chat_listener() {
+        // specs/123 (ADR 0117): no Open WebUI service, cache, database or
+        // network; the chat app's server is on `app` (internal, with the
+        // gateway) and `app-edge` (its port) and nothing else.
+        for stub in [false, true] {
+            for gone in ["open-webui", "webui-port", "redis-openwebui"] {
+                assert!(!services(stub).contains(&gone), "{gone}");
+            }
+            assert_eq!(networks_of("chat-app", stub), ["app", "app-edge"]);
+        }
+        for gone in [
+            "openwebui-db",
+            "openwebui-redis",
+            "models",
+            "webui-front",
+            "webui-edge",
+            "chat",
+        ] {
+            assert!(NETWORKS.iter().all(|n| n.name != gone), "{gone}");
+        }
+        assert!(DB_LOGINS.iter().all(|(r, _, _)| *r != "openwebui"));
+        let app = NETWORKS.iter().find(|n| n.name == "app").unwrap();
+        assert!(app.internal);
+        let edge = NETWORKS.iter().find(|n| n.name == "app-edge").unwrap();
+        assert!(!edge.internal);
+        assert_eq!(edge.members, ["chat-app"]);
+        for (to, port) in LISTENS {
+            assert_eq!(
+                reachable("chat-app", to, *port, false),
+                (*to, *port) == ("gateway", CHAT_PORT),
+                "chat-app -> {to}:{port}"
+            );
+        }
     }
 
     #[test]
@@ -653,12 +671,14 @@ mod tests {
             }
         }
         // The services that have a way out of their own: the gateway, the
-        // forwarders and the proxies (and, per install, the router's).
+        // chat app's server (its port, specs/123), the forwarders and the
+        // proxies (and, per install, the router's).
         for s in services(false) {
             let out = networks_of(s, false)
                 .into_iter()
                 .any(|n| !NETWORKS.iter().find(|x| x.name == n).unwrap().internal);
             let expected = s == "gateway"
+                || s == "chat-app"
                 || FORWARDERS.iter().any(|(f, _, _)| *f == s)
                 || PROXIES.iter().any(|(p, _)| *p == s);
             assert_eq!(out, expected, "{s}'s way out");
@@ -730,9 +750,12 @@ mod tests {
     #[test]
     fn the_lateral_paths_that_motivated_this_are_closed() {
         for (f, t, p) in [
-            ("open-webui", "infisical", 8080),
-            ("open-webui", "gateway", 7002),
-            ("open-webui", "ntfy", 80),
+            ("chat-app", "infisical", 8080),
+            ("chat-app", "gateway", 7002),
+            ("chat-app", "gateway", 7000),
+            ("chat-app", "litellm", 4000),
+            ("chat-app", "postgres", 5432),
+            ("chat-app", "ntfy", 80),
             ("litellm", "gateway", 7000),
             ("litellm", "gateway", 7001),
             ("ntfy", "postgres", 5432),
@@ -740,9 +763,9 @@ mod tests {
             ("converter", "infisical", 8080),
             ("converter", "postgres", 5432),
             ("converter", "gateway", 7000),
-            ("converter", "open-webui", 8080),
+            ("converter", "chat-app", 8080),
             ("miniflux", "gateway", 7002),
-            ("open-webui", "redis-infisical", 6379),
+            ("chat-app", "redis-infisical", 6379),
         ] {
             assert!(!reachable(f, t, p, false), "{f} -> {t}:{p} must be closed");
         }
@@ -761,9 +784,9 @@ mod tests {
     fn reverse_paths_are_the_shared_network_ones() {
         // A two-way network makes these reachable though unused; listing
         // them keeps a change visible.
-        assert!(reachable("litellm", "open-webui", 8080, false));
+        assert!(reachable("litellm", "router-port", 8080, false));
         assert!(!reachable("infisical", "gateway", 7001, false), "#25");
-        assert!(!USED.contains(&("litellm", "open-webui", 8080)));
+        assert!(!USED.contains(&("litellm", "router-port", 8080)));
     }
 
     const AGENTS: &[&str] = &["sam-agent", "ana-agent"];
@@ -815,12 +838,11 @@ mod tests {
             ("searxng", 8080),
             ("converter", 8000),
             ("miniflux", 8080),
-            ("redis-openwebui", 6379),
             ("stub-llm", 8000),
             ("gateway", 7002),
             ("gateway", CHAT_PORT),
             ("gateway", EGRESS_PORT),
-            ("open-webui", 8080),
+            ("chat-app", 8080),
         ] {
             assert!(
                 !reachable_with(&rt, to, port, true, &I),
@@ -834,8 +856,8 @@ mod tests {
             "only the gateway drives the browser"
         );
         assert!(
-            !reachable_with("open-webui", &rt, RUNTIME_PORT, true, &I),
-            "Open WebUI goes through the gateway"
+            !reachable_with("chat-app", &rt, RUNTIME_PORT, true, &I),
+            "the chat app goes through the gateway"
         );
         // Reverse paths on the pairs: keyed, or refused by the peer check.
         // Not the executor port, which binds only on executor networks (#25).
@@ -898,7 +920,7 @@ mod tests {
             );
             assert_eq!(
                 reachable_with(&s, "gateway", CHAT_PORT, true, &I),
-                s == "open-webui",
+                s == "chat-app",
                 "{s} -> :7003"
             );
             assert_eq!(
@@ -912,8 +934,8 @@ mod tests {
             );
         }
         assert!(
-            !reachable("open-webui", "gateway", CHAT_PORT, false),
-            "no runtimes: no chat listener"
+            reachable("chat-app", "gateway", CHAT_PORT, false),
+            "the chat app signs in with no runtime yet"
         );
         assert_eq!(
             matrix_with(true, &Install::default()).len(),
@@ -967,7 +989,7 @@ mod tests {
             true,
             &with
         ));
-        for from in ["gateway", "open-webui", "stub-llm", "postgres"] {
+        for from in ["gateway", "chat-app", "stub-llm", "postgres"] {
             assert!(
                 !reachable_with(from, INFERENCE_SERVICE, 8001, true, &with),
                 "{from}"
