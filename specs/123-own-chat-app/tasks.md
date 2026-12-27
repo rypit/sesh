@@ -55,7 +55,7 @@ found, not only a rerun.
 
 **Independent Test**: as spec.md User Story 1.
 
-- [ ] T015 [US1] Write failing tests in `crates/sesh-gateway-core/src/signin/tests.rs`: password sign-in with Argon2id (research R3), 401 alike for a wrong user name or password, the slow-down per user name and per `X-Sesh-Client` (five failures, then doubling 1 s to 60 s, reset on success), each failure audited as `signin-failed` with no password; a sign-in token is 256 bits, kept as its SHA-256, in a `__Host-sesh` cookie `HttpOnly; Secure; SameSite=Strict; Path=/`
+- [ ] T015 [US1] Write failing tests in `crates/sesh-gateway-core/src/signin/tests.rs`: password sign-in with Argon2id (research R3), 401 alike for a wrong user name or password, the slow-down per user name and per `X-Sesh-Client` (five failures, then doubling 1 s to 60 s, reset on success), each failure audited as `signin-failed` with no password; a sign-in token is 256 bits, kept as its SHA-256, in a `__Host-sesh` cookie `HttpOnly; Secure; SameSite=Strict; Path=/`; every sign-in of a user removed from the users file ends at its next request (FR-013)
 - [ ] T016 [US1] Implement `crates/sesh-gateway-core/src/signin/password.rs` and `signin/mod.rs` (sign-ins: begin, touch at most once a minute, end, end others, end after 30 days since last use) and §2's password and sign-out routes, until T015 passes
 - [ ] T017 [US1] Write failing tests for passkey sign-in (discoverable credential, user verification required, relying party from the first https `app_origins` or `localhost`), a passkey of another person refused, a replayed assertion refused
 - [ ] T018 [US1] Check `cargo deny` and the image build with `webauthn-rs`; if either refuses it, use `webauthn-rp` (research R3); implement `crates/sesh-gateway-core/src/signin/passkey.rs` and §2's passkey routes until T017 passes
@@ -64,7 +64,7 @@ found, not only a rerun.
 - [ ] T021 [US1] Implement `crates/sesh-gateway-core/src/relay/stream.rs` and the chat routes until T019 and T020 pass
 - [ ] T022 [P] [US1] Write failing `node --test` tests in `app/test/markdown.test.js` for `app/js/markdown.js` (research R10): paragraphs, emphasis, code, lists, links; `<script>`, `<img onerror>`, `javascript:` and `data:` addresses and unclosed marks come out as text; no image is drawn; then implement it
 - [ ] T023 [P] [US1] Write failing `node --test` tests in `app/test/stream.test.js` for `app/js/stream.js` reading §5's events from a byte stream split at every place; then implement it
-- [ ] T024 [US1] Build the sign-in screen and the chat screen (`app/index.html`, `app/js/main.js`, `app/js/api.js`, `app/js/signin.js`, `app/js/chat.js`, `app/style.css`) as the mockups (`/mnt/project-files/frontend-mockups/index.html`, the owner reviewed 2026-12-26): agent picker, messages, composer, card frames at their phone or computer size
+- [ ] T024 [US1] Build the sign-in screen and the chat screen (`app/index.html`, `app/js/main.js`, `app/js/api.js`, `app/js/signin.js`, `app/js/chat.js`, `app/style.css`) as the mockups (`/mnt/project-files/frontend-mockups/index.html`, the owner reviewed 2026-12-26): agent picker, messages, composer, card frames at their phone or computer size; with no sign-in every screen but sign-in and first sign-in shows the sign-in page; on a dropped stream the page reloads the chat when it reconnects
 - [ ] T025 [US1] Add a stack test in `crates/sesh-cli/tests/stack/household.rs` that signs in as two people over `/api`, chats with each one's stub agent, and proves neither reaches the other's agent, chat, card or file through any route (rewriting the group's Open WebUI steps)
 
 **Checkpoint**: a person signs in and chats (MVP with US2, US3, US4, US11).
@@ -134,7 +134,7 @@ found, not only a rerun.
 ## Phase 11: User Story 8 - Times in the browser's zone, and the swipe (Priority: P2)
 
 - [ ] T051 [US8] Write failing tests in `crates/sesh-gateway-core/src/cards/model/` that every time a card shows is a `<time datetime>` slot written by `card.js`, and none is written by the gateway in `[gateway] time_zone` (research R12); then change the cards' words
-- [ ] T052 [P] [US8] Write failing `node --test` tests in `app/test/times.test.js` for `app/js/times.js`: a moment written in two zones and two clock styles; then implement it and the swipe (drag left up to 64 px, spring back; trackpad `deltaX`), as the mockups
+- [ ] T052 [P] [US8] Write failing `node --test` tests in `app/test/times.test.js` for `app/js/times.js`: a moment written in two zones and two clock styles; with no zone from the browser, UTC, and Account says so; then implement it and the swipe (drag left up to 64 px, spring back; trackpad `deltaX`), as the mockups
 
 ## Phase 12: User Story 9 - Phone and computer, light or dark, installable (Priority: P2)
 
