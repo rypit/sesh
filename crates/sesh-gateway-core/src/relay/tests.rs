@@ -1023,3 +1023,46 @@ async fn a_reply_with_no_thinking_sends_none_and_a_page_gone_away_leaves_it_whol
     }
     assert!(whole, "the reply was written whole");
 }
+
+#[tokio::test]
+async fn a_same_origin_read_with_no_origin_header_is_the_pages() {
+    // T058 (review): a browser sends no `Origin` on a same-origin GET;
+    // its own `Sec-Fetch-Site` says where it came from instead.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let get = |site: Option<&'static str>, page: bool| {
+        let mut r = http()
+            .get(format!("{}/api/me", t.base))
+            .header(CLIENT_HEADER, "203.0.113.9")
+            .header("cookie", format!("{COOKIE}={c}"));
+        if let Some(s) = site {
+            r = r.header("sec-fetch-site", s);
+        }
+        if page {
+            r = r.header(PAGE_HEADER, "1");
+        }
+        r
+    };
+    let status =
+        |r: reqwest::RequestBuilder| async move { r.send().await.unwrap().status().as_u16() };
+    assert_eq!(status(get(Some("same-origin"), true)).await, 200);
+    for (site, page) in [
+        (None, true),
+        (Some("cross-site"), true),
+        (Some("same-site"), true),
+        (Some("none"), true),
+        (Some("same-origin"), false),
+    ] {
+        assert_eq!(status(get(site, page)).await, 403, "{site:?} {page}");
+    }
+    // A write still needs its Origin.
+    let r = http()
+        .post(format!("{}/api/signout", t.base))
+        .header("sec-fetch-site", "same-origin")
+        .header(PAGE_HEADER, "1")
+        .header("cookie", format!("{COOKIE}={c}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+}

@@ -439,6 +439,10 @@ pub struct Kernel {
     pub(crate) signins: super::signin::Slowed,
     /// The passkey ceremonies waiting for the browser (specs/123).
     pub(crate) passkeys: super::signin::passkey::Ceremonies,
+    /// Password hashes running now: each holds 19 MiB, so only
+    /// [`ARGON_AT_ONCE`](super::signin::password::ARGON_AT_ONCE) run at
+    /// once and a sign-in past them is slowed.
+    pub(crate) argon: tokio::sync::Semaphore,
     /// Each person's chat events, for their signed-in pages
     /// (`core/chats/events.rs`).
     pub chat_events: super::chats::events::Hub,
@@ -696,6 +700,7 @@ impl Kernel {
             reads: Default::default(),
             signins: Default::default(),
             passkeys: Default::default(),
+            argon: tokio::sync::Semaphore::new(super::signin::password::ARGON_AT_ONCE),
             chat_events: Default::default(),
         }
     }

@@ -50,7 +50,15 @@ impl Who {
     fn heading(&self) -> String {
         match self {
             Who::Person => YOU.into(),
-            Who::Agent(name) => one_line(name, 80),
+            // An agent named as the person or as a post stays an agent.
+            Who::Agent(name) => {
+                let n = one_line(name, 80);
+                if n == YOU || n.starts_with(POST) {
+                    format!("Agent {n}")
+                } else {
+                    n
+                }
+            }
             Who::Post(called) if called.is_empty() => POST.into(),
             Who::Post(called) => format!("{POST}: {}", one_line(called, 60)),
         }
@@ -386,6 +394,28 @@ mod tests {
             at: "2026-12-25 09:14".into(),
             text: text.into(),
             marks,
+        }
+    }
+
+    #[test]
+    fn an_agent_named_as_the_person_or_a_post_is_still_the_agent() {
+        // T058 (review): a name can't turn an agent's words into the
+        // person's, which the next turn would send as theirs.
+        for name in [YOU, POST, &format!("{POST}: Your schedule")] {
+            let chat = Chat {
+                agents: vec!["a1".into()],
+                started: "2026-12-25 09:14".into(),
+                changed: "2026-12-25 09:14".into(),
+                name: String::new(),
+                main: false,
+                messages: vec![msg(Who::Agent(name.to_string()), "hello", vec![])],
+            };
+            let back = read_chat(write("c1", &chat).iter().map(String::as_str));
+            assert!(
+                matches!(&back.messages[0].who, Who::Agent(_)),
+                "{name}: {:?}",
+                back.messages[0].who
+            );
         }
     }
 

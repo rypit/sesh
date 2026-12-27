@@ -834,3 +834,109 @@ async fn removing_a_method_needs_a_fresh_check_and_never_takes_the_last() {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0]["kind"], "passkey");
 }
+
+#[tokio::test]
+async fn only_a_few_password_hashes_run_at_once_and_the_rest_are_slowed() {
+    // T058 (review): each Argon2 check holds 19 MiB, so a burst of
+    // sign-ins must not run them all at once.
+    let w = pw().await;
+    with_password(&w, "ana", PW).await;
+    let k = &w.kernel;
+    let held = k
+        .argon
+        .try_acquire_many(password::ARGON_AT_ONCE as u32)
+        .unwrap();
+    assert_eq!(
+        k.sign_in_password("ana", PW, "c1", "Mac").await,
+        Err(Refused::Slowed(1))
+    );
+    assert_eq!(
+        k.sign_in_password("nobody", PW, "c2", "Mac").await,
+        Err(Refused::Slowed(1))
+    );
+    drop(held);
+    assert!(k.sign_in_password("ana", PW, "c1", "Mac").await.is_ok());
+}
+
+#[tokio::test]
+async fn guessing_the_current_password_on_a_change_is_slowed() {
+    // T058 (review): a stolen sign-in can't try passwords freely.
+    let w = pw().await;
+    with_password(&w, "ana", PW).await;
+    let k = &w.kernel;
+    let t = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let s = k.signed_in(&t).await.unwrap();
+    for _ in 0..FREE_FAILURES {
+        assert_eq!(
+            k.set_password(&s, Some("not the password"), "a brand new passphrase")
+                .await,
+            Err(Refused::Wrong)
+        );
+    }
+    assert_eq!(
+        k.set_password(&s, Some(PW), "a brand new passphrase").await,
+        Err(Refused::Slowed(1)),
+        "slowed even with the right one"
+    );
+    let failed =
+        w.db.admin_rows(
+            "SELECT count(*) FROM audit WHERE action = 'set-password' AND reason = 'signin-failed'",
+        )
+        .await[0]
+            .get::<_, i64>(0);
+    assert_eq!(failed, FREE_FAILURES as i64);
+}
+
+#[tokio::test]
+async fn a_first_link_ends_every_sign_in_the_person_had() {
+    // T058 (review): the operator's new link is how a person gets back
+    // in; a stolen sign-in doesn't outlive it.
+    let w = pw().await;
+    with_password(&w, "ana", PW).await;
+    let k = &w.kernel;
+    let old = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let link = k.first_link(&ana()).await.unwrap();
+    let new = k
+        .first_password(&link, "another long passphrase", "iPhone")
+        .await
+        .unwrap();
+    assert!(k.signed_in(&old).await.is_none(), "the old sign-in ended");
+    assert!(k.signed_in(&new).await.is_some());
+    // The same through a first link's passkey.
+    let link = k.first_link(&ana()).await.unwrap();
+    let options = k.first_passkey_begin(&link).await.unwrap();
+    let mut p = Passkey::new(APP);
+    let third = k
+        .first_passkey_finish(&link, &p.create(&options), "iPad")
+        .await
+        .unwrap();
+    assert!(k.signed_in(&new).await.is_none());
+    assert!(k.signed_in(&third).await.is_some());
+}
+
+#[tokio::test]
+async fn a_flood_of_passkey_sign_ins_doesnt_shut_out_a_new_one() {
+    // T058 (review): a signed-out client filling the waiting sign-in
+    // ceremonies pushes out the oldest; a first link's and Account's
+    // ceremonies are kept apart.
+    let w = pw().await;
+    let k = &w.kernel;
+    let link = k.first_link(&ana()).await.unwrap();
+    let made = k.first_passkey_begin(&link).await.unwrap();
+    for i in 0..passkey::CEREMONIES_MAX {
+        k.passkey_signin_begin(&format!("c{}", i % 7))
+            .await
+            .unwrap();
+    }
+    let options = k.passkey_signin_begin("c-late").await.unwrap();
+    // The first link's ceremony still waits, and the newest sign-in's.
+    let mut p = Passkey::new(APP);
+    k.first_passkey_finish(&link, &p.create(&made), "iPhone")
+        .await
+        .unwrap();
+    assert!(
+        k.passkey_signin_finish(&p.get(&options), "c-late", "Mac")
+            .await
+            .is_ok()
+    );
+}

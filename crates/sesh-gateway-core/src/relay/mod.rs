@@ -35,7 +35,7 @@ use super::seams::runtime::Runtimes;
 use super::signin::{Refused as SigninRefused, SignedIn};
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -178,9 +178,17 @@ impl Kernel {
 }
 
 /// The request's `Origin`, if it is one of the chat app's.
-fn origin_ok(k: &Kernel, h: &HeaderMap) -> Result<(), &'static str> {
+fn origin_ok(k: &Kernel, method: &Method, h: &HeaderMap) -> Result<(), &'static str> {
     let Some(o) = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
-        return Err("no origin");
+        // A browser sends no `Origin` on a same-origin GET; its own
+        // `Sec-Fetch-Site`, which no page can set, says where the read
+        // came from. Every other method needs its `Origin`.
+        let same = h.get("sec-fetch-site").is_some_and(|v| v == "same-origin");
+        return if (method == Method::GET || method == Method::HEAD) && same {
+            Ok(())
+        } else {
+            Err("no origin")
+        };
     };
     if o.starts_with("http://") && !sesh_core::is_loopback_origin(o) {
         return Err("https");
@@ -196,7 +204,7 @@ fn origin_ok(k: &Kernel, h: &HeaderMap) -> Result<(), &'static str> {
 async fn from_the_page(State(r): State<Arc<Relay>>, req: Request, next: Next) -> Response {
     let h = req.headers();
     let page = h.get(PAGE_HEADER).is_some_and(|v| v == "1");
-    match (origin_ok(&r.kernel, h), page) {
+    match (origin_ok(&r.kernel, req.method(), h), page) {
         (Ok(()), true) => next.run(req).await,
         (Err("https"), _) => {
             r.kernel.audit_relay(None, "request", "plain http").await;

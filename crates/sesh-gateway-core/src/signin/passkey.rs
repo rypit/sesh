@@ -50,8 +50,8 @@ use webauthn_rs::prelude::{
 /// How long a ceremony waits for the browser's answer: the options' own
 /// timeout.
 pub const CEREMONY_SECS: u64 = 300;
-/// The most ceremonies waiting at once; past it a new one waits for the
-/// oldest to lapse.
+/// The most sign-in ceremonies, and apart from them the most new
+/// passkeys' ceremonies, waiting at once (see `Ceremonies::keep`).
 pub const CEREMONIES_MAX: usize = 1024;
 
 /// What a ceremony is for.
@@ -85,19 +85,35 @@ impl Ceremonies {
         Duration::from_secs(CEREMONY_SECS)
     }
 
-    /// Keeps a ceremony; [`Refused::Slowed`] while [`CEREMONIES_MAX`]
-    /// wait, with the seconds until the oldest lapses.
+    /// Keeps a ceremony. Sign-ins and new passkeys are counted apart,
+    /// [`CEREMONIES_MAX`] each: past it a new sign-in pushes out the
+    /// oldest waiting one (anyone may start one, so a flood of them
+    /// mustn't shut out the next), and a new passkey, which only a
+    /// first link or a signed-in person starts, waits for the oldest to
+    /// lapse ([`Refused::Slowed`]).
     fn keep(&self, challenge: Vec<u8>, state: State, purpose: For) -> Result<(), Refused> {
         let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if m.len() >= CEREMONIES_MAX {
+        let signin = purpose == For::SignIn;
+        let alike = |w: &Waiting| (w.purpose == For::SignIn) == signin;
+        if m.values().filter(|w| alike(w)).count() >= CEREMONIES_MAX {
             m.retain(|_, w| w.made.elapsed() < Self::lifetime());
         }
-        if m.len() >= CEREMONIES_MAX {
-            let oldest = m.values().map(|w| w.made).min();
-            let left = oldest
-                .map(|o| Self::lifetime().saturating_sub(o.elapsed()).as_secs())
-                .unwrap_or(1);
-            return Err(Refused::Slowed(i64::try_from(left.max(1)).unwrap_or(1)));
+        if m.values().filter(|w| alike(w)).count() >= CEREMONIES_MAX {
+            let oldest = m
+                .iter()
+                .filter(|(_, w)| alike(w))
+                .min_by_key(|(_, w)| w.made)
+                .map(|(c, w)| (c.clone(), w.made));
+            match oldest {
+                Some((c, _)) if signin => {
+                    m.remove(&c);
+                }
+                Some((_, made)) => {
+                    let left = Self::lifetime().saturating_sub(made.elapsed()).as_secs();
+                    return Err(Refused::Slowed(i64::try_from(left.max(1)).unwrap_or(1)));
+                }
+                None => return Err(Refused::Slowed(1)),
+            }
         }
         m.insert(
             challenge,
@@ -525,6 +541,7 @@ impl Kernel {
             {
                 return Ok(Err(Refused::Wrong));
             }
+            super::links::end_all(&rows, now).await?;
             let t = self.begin_signin(&rows, &owner, device).await?;
             tx.commit().await?;
             Ok::<_, Error>(Ok(t))

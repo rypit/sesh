@@ -109,7 +109,7 @@ impl Kernel {
         if !super::password::acceptable(password) {
             return Err(Refused::Weak);
         }
-        let hash = super::password::hash(password)?;
+        let hash = self.hashed(password).await?;
         let id = sesh_core::util::random_hex(16).map_err(|_| Refused::Down)?;
         let now = self.now();
         let e = self.signin_row(Who::Person, Some(&owner), "first-password");
@@ -135,6 +135,9 @@ impl Kernel {
                 )
                 .await?;
             }
+            // A new link is how a person gets back in: no sign-in made
+            // before it outlives it.
+            end_all(&rows, now).await?;
             let t = self.begin_signin(&rows, &owner, device).await?;
             tx.commit().await?;
             Ok::<_, Error>(Some(t))
@@ -150,4 +153,13 @@ impl Kernel {
             .map_err(|_| Refused::Down)??;
         done.ok_or(Refused::Link)
     }
+}
+
+/// Ends every sign-in of the transaction's owner, at `now`.
+pub(crate) async fn end_all(rows: &crate::data::Rows<'_>, now: i64) -> Result<u64, Error> {
+    rows.execute(
+        "UPDATE signins SET ended_at = $1 WHERE ended_at IS NULL",
+        &[&now],
+    )
+    .await
 }

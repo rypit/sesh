@@ -150,7 +150,9 @@ pub async fn serve(listener: tokio::net::TcpListener, route: Route) -> std::io::
 
 /// The headers every answer carries, the page's and the API's alike.
 fn page_headers(site: &Site, h: &mut HeaderMap) {
-    h.insert(header::CONTENT_SECURITY_POLICY, site.csp.clone());
+    // A policy the gateway set (a sent file's sandbox) is kept.
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert_with(|| site.csp.clone());
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -459,6 +461,38 @@ mod tests {
         }
         let r = c.post(format!("{base}/js/main.js")).send().await.unwrap();
         assert!(r.status() == 405 || r.status() == 404, "{}", r.status());
+    }
+
+    #[tokio::test]
+    async fn a_policy_the_gateway_set_on_an_answer_is_kept() {
+        // T058 (review): a sent file comes back sandboxed by the
+        // gateway; the page's policy doesn't replace it.
+        let gw = axum::Router::new().fallback(any(|| async {
+            (
+                [(
+                    header::CONTENT_SECURITY_POLICY,
+                    "default-src 'none'; sandbox",
+                )],
+                "file",
+            )
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, gw).await.unwrap() });
+        let base = start(at.to_string()).await;
+        let r = client()
+            .get(format!("{base}/api/files/x"))
+            .send()
+            .await
+            .unwrap();
+        let csp: Vec<&str> = r
+            .headers()
+            .get_all("content-security-policy")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(csp, vec!["default-src 'none'; sandbox"]);
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff");
     }
 
     #[tokio::test]

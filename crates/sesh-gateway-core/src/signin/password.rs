@@ -42,13 +42,30 @@ pub fn matches(p: &str, hash: &str) -> bool {
     p.len() <= PASSWORD_MAX * 4 && argon().verify_password(p.as_bytes(), hash).is_ok()
 }
 
-/// [`matches`] off the async threads: a hash takes tens of
-/// milliseconds of work.
-async fn checked(p: &str, hash: String) -> bool {
-    let p = p.to_string();
-    tokio::task::spawn_blocking(move || matches(&p, &hash))
-        .await
-        .unwrap_or(false)
+/// The most password hashes, made or checked, at once: each holds
+/// 19 MiB, so a burst of sign-ins can't take the gateway's memory.
+pub const ARGON_AT_ONCE: usize = 4;
+
+impl Kernel {
+    /// [`matches`] off the async threads (a hash takes tens of
+    /// milliseconds of work), one of [`ARGON_AT_ONCE`];
+    /// [`Refused::Slowed`] while they all run.
+    async fn checked(&self, p: &str, hash: String) -> Result<bool, Refused> {
+        let _turn = self.argon.try_acquire().map_err(|_| Refused::Slowed(1))?;
+        let p = p.to_string();
+        Ok(tokio::task::spawn_blocking(move || matches(&p, &hash))
+            .await
+            .unwrap_or(false))
+    }
+
+    /// [`hash`] off the async threads, as [`Kernel::checked`] is.
+    pub(crate) async fn hashed(&self, p: &str) -> Result<String, Refused> {
+        let _turn = self.argon.try_acquire().map_err(|_| Refused::Slowed(1))?;
+        let p = p.to_string();
+        tokio::task::spawn_blocking(move || hash(&p))
+            .await
+            .map_err(|_| Refused::Down)?
+    }
 }
 
 impl Kernel {
@@ -84,7 +101,10 @@ impl Kernel {
             None
         };
         let have = kept.is_some();
-        let ok = checked(password, kept.unwrap_or_else(|| NOBODY.into())).await && have;
+        let ok = self
+            .checked(password, kept.unwrap_or_else(|| NOBODY.into()))
+            .await?
+            && have;
         if !ok {
             self.signins.failed(&keys, now);
             self.signin_refused(None, "password", "signin-failed").await;
@@ -140,12 +160,26 @@ impl Kernel {
                 .await?
                 .map(|r| r.get::<_, String>("hash"))
         };
+        // The current password is guessed no faster than at sign-in.
+        let keys = vec![format!("u:{}", s.owner.as_str())];
+        let wait = self.signins.wait(&keys, now);
+        if wait > 0 && current.is_some() {
+            self.signin_refused(Some(&s.owner), "set-password", "slowed")
+                .await;
+            return Err(Refused::Slowed(wait));
+        }
         let proven = match (&kept, current) {
-            (Some(h), Some(c)) => checked(c, h.clone()).await,
+            (Some(h), Some(c)) => self.checked(c, h.clone()).await?,
             _ => s.fresh(now),
         };
         if !proven {
-            self.signin_refused(Some(&s.owner), "set-password", "not checked")
+            let why = if current.is_some() {
+                self.signins.failed(&keys, now);
+                "signin-failed"
+            } else {
+                "not checked"
+            };
+            self.signin_refused(Some(&s.owner), "set-password", why)
                 .await;
             return Err(if current.is_some() {
                 Refused::Wrong
@@ -153,7 +187,10 @@ impl Kernel {
                 Refused::Fresh
             });
         }
-        let new_hash = hash(new)?;
+        if current.is_some() {
+            self.signins.cleared(&keys);
+        }
+        let new_hash = self.hashed(new).await?;
         let id = sesh_core::util::random_hex(16).map_err(|_| Refused::Down)?;
         let e = self.signin_row(Who::Person, Some(&s.owner), "set-password");
         let set = async {
