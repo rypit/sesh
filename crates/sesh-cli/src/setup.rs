@@ -58,7 +58,10 @@ pub fn too_old(version: &str) -> bool {
 
 /// What must be there before the first question (FR-002): Docker, new
 /// enough, and the gateway image, which says what features it serves.
-pub fn prerequisites(compose: &dyn Compose) -> std::result::Result<Served, Prerequisite> {
+pub fn prerequisites(
+    compose: &dyn Compose,
+    stub: bool,
+) -> std::result::Result<Served, Prerequisite> {
     match compose.engine() {
         Engine::Missing => {
             return Err(Prerequisite(format!(
@@ -78,11 +81,16 @@ pub fn prerequisites(compose: &dyn Compose) -> std::result::Result<Served, Prere
             }
         }
     }
-    gateway_image::features(compose).map_err(|e| {
+    let served = gateway_image::features(compose).map_err(|e| {
         Prerequisite(format!(
-            "sesh's images aren't built yet ({e}). In the sesh checkout run `make images`, then `sesh setup` again."
+            "sesh's images aren't built yet ({e}). In the sesh checkout run `make setup`, which builds them and this command."
         ))
-    })
+    })?;
+    // specs/123: the images and this command from one build, or setup
+    // would write what one of them doesn't read.
+    let stack = crate::build::Stack { stub, agents: None };
+    crate::build::check(&stack, compose).map_err(|e| Prerequisite(e.to_string()))?;
+    Ok(served)
 }
 
 /// The terminal, as lines in and text out.
@@ -1113,7 +1121,9 @@ mod tests {
         let with = |engine: Engine| {
             let c = FakeCompose::default();
             *c.engine.borrow_mut() = Some(engine);
-            prerequisites(&c).map(|_| ()).map_err(|e| e.to_string())
+            prerequisites(&c, false)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         };
         let e = with(Engine::Missing).unwrap_err();
         assert!(
@@ -1136,8 +1146,48 @@ mod tests {
         assert_eq!(with(Engine::Version("dev".into())), Ok(()));
         let c = FakeCompose::default();
         c.no_image.set(true);
-        let e = prerequisites(&c).unwrap_err().to_string();
-        assert!(e.contains("make images"), "{e}");
-        assert_eq!(prerequisites(&FakeCompose::default()).unwrap(), served());
+        let e = prerequisites(&c, false).unwrap_err().to_string();
+        assert!(e.contains("make setup"), "{e}");
+        assert_eq!(
+            prerequisites(&FakeCompose::default(), false).unwrap(),
+            served()
+        );
+    }
+
+    #[test]
+    fn images_from_another_build_than_this_command_are_refused_first() {
+        // specs/123 US2, contracts/build-check.md.
+        let other = |image: &str| {
+            let c = FakeCompose::default();
+            c.labels.borrow_mut().push((
+                image.into(),
+                Some("0123456789abcdef0123456789abcdef01234567".into()),
+            ));
+            c
+        };
+        let e = prerequisites(&other("sesh-gateway:dev"), false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.starts_with("sesh's images and this sesh command come from different builds:\n  sesh-gateway:dev was built from 0123456789ab\n"),
+            "{e}"
+        );
+        assert!(
+            e.ends_with("run `make setup`, which builds both from the checkout."),
+            "{e}"
+        );
+        // The stub's image counts only in stub mode.
+        assert!(prerequisites(&other("sesh-stub-llm:dev"), false).is_ok());
+        let e = prerequisites(&other("sesh-stub-llm:dev"), true)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("sesh-stub-llm:dev was built from"), "{e}");
+        // An image with no recorded build is from another build.
+        let c = FakeCompose::default();
+        c.labels
+            .borrow_mut()
+            .push(("sesh-gateway:dev".into(), None));
+        let e = prerequisites(&c, false).unwrap_err().to_string();
+        assert!(e.contains("was built from no recorded build"), "{e}");
     }
 }

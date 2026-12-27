@@ -140,6 +140,15 @@ pub trait Compose {
     /// When an image was built (Docker's `Created`, RFC 3339), or `None`
     /// when Docker has no such image (the doctor's `image-age`).
     fn image_created(&self, image: &str) -> Result<Option<String>>;
+    /// One of an image's labels, or `None` when it has no such label
+    /// (or Docker has no such image): the build stamp (specs/123).
+    fn image_label(&self, image: &str, key: &str) -> Result<Option<String>>;
+    /// The name a stack uses for one of sesh's own images: the default,
+    /// unless a test stack's `var` names another (specs/073 US3).
+    fn image_named(&self, var: &str, default: &str) -> String {
+        let _ = var;
+        default.to_string()
+    }
     /// Each running container of the project's memory and CPU now, from
     /// Docker's own counters: nothing is read inside a container (specs/108
     /// FR-054). None where Docker isn't asked.
@@ -403,6 +412,21 @@ impl Compose for DockerCompose {
         let out = self.docker(&["image", "inspect", "--format", "{{.Created}}", image])?;
         let created = String::from_utf8_lossy(&out.stdout).trim().to_string();
         Ok((out.status.success() && !created.is_empty()).then_some(created))
+    }
+
+    fn image_label(&self, image: &str, key: &str) -> Result<Option<String>> {
+        let format = format!("{{{{index .Config.Labels {key:?}}}}}");
+        let out = self.docker(&["image", "inspect", "--format", &format, image])?;
+        let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((out.status.success() && !value.is_empty() && value != "<no value>").then_some(value))
+    }
+
+    fn image_named(&self, var: &str, default: &str) -> String {
+        self.vars
+            .iter()
+            .find(|(k, _)| k == var)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| default.to_string())
     }
 
     fn exec_to_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()> {

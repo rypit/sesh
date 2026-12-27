@@ -4,7 +4,8 @@
 
 After the Docker checks and before the first question: when the
 gateway image (and in stub mode the stub's) has a stamp other than the
-command's, setup stops with exit 1 and prints:
+command's, setup stops with exit 3, as for its other prerequisites,
+and prints:
 
 ```text
 sesh's images and this sesh command come from different builds:

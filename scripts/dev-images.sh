@@ -19,6 +19,10 @@ if [ -n "$proxy" ]; then
     if [ -n "$ca" ] && [ -f "$ca" ]; then args+=(--secret "id=proxy_ca,src=$ca"); break; fi
   done
 fi
+# Each image carries the checkout's build stamp (specs/123): `make
+# setup` gives the one it also builds the command with; otherwise it is
+# computed once here.
+stamp="${SESH_BUILD:-$(scripts/build-stamp.sh)}"
 for n in "${names[@]}"; do
   tag="sesh-$n:dev"; [ "$n" = stub ] && tag=sesh-stub-llm:dev
   # sesh's own images are targets of one Dockerfile, sharing one Rust
@@ -32,5 +36,5 @@ for n in "${names[@]}"; do
   fresh=(); [ "$n" = browser ] && fresh=(--pull --no-cache)
   echo "== $tag"
   # macOS's bash 3.2 calls an empty array unbound under `set -u`.
-  docker build ${args[@]+"${args[@]}"} ${fresh[@]+"${fresh[@]}"} "${file[@]}" -t "$tag" .
+  docker build ${args[@]+"${args[@]}"} ${fresh[@]+"${fresh[@]}"} --label "org.sesh.build=$stamp" "${file[@]}" -t "$tag" .
 done

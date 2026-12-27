@@ -2065,8 +2065,8 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
 /// list here.
 const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     // An agent granted the browser gets its session container (the
-    // browser's image, network and profile volume), and stub mode relaxes
-    // one of its settings.
+    // browser's image, network and profile volume), whose image the build
+    // check covers (specs/123), and stub mode relaxes one of its settings.
     // The doctor's own-addresses (specs/082): the features that refuse
     // the home's own address where an agent names a public one.
     (
@@ -2076,6 +2076,7 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
             "up/mod.rs",
             "main.rs",
             "agent.rs",
+            "build.rs",
             "doctor/own_addresses.rs",
         ],
     ),
@@ -4083,4 +4084,137 @@ fn the_checks_read_every_file_of_the_gateway() {
     assert!(test_code("features/memory/tests.rs") && test_code("core/testing/world.rs"));
     assert!(test_code("features/together/cards.rs"));
     assert!(!test_code("features/memory/seed.rs") && !test_code("features/lib.rs"));
+}
+
+/// What is wrong with `make setup` (specs/123, contracts/make-setup.md):
+/// one stamp, then the images and the command built with it, then the
+/// command just installed runs its setup, in that order.
+fn make_setup_breaks(makefile: &str) -> Vec<String> {
+    let mut found = vec![];
+    if !makefile
+        .lines()
+        .any(|l| l.starts_with(".PHONY:") && l.split_whitespace().any(|w| w == "setup"))
+    {
+        found.push("setup isn't phony".to_string());
+    }
+    if !makefile.contains("setup: STAMP := $(shell scripts/build-stamp.sh)\n") {
+        found.push("the stamp isn't computed once".into());
+    }
+    let recipe: Vec<&str> = makefile
+        .split("\nsetup:\n")
+        .nth(1)
+        .unwrap_or("")
+        .lines()
+        .take_while(|l| l.starts_with('\t'))
+        .map(str::trim)
+        .collect();
+    let want = [
+        "SESH_BUILD=\"$(STAMP)\" scripts/dev-images.sh",
+        "SESH_BUILD=\"$(STAMP)\" cargo install --locked --force --path crates/sesh-cli",
+        "\"$(SESH_BIN)\" setup$(if $(STUB), --stub)",
+    ];
+    if recipe != want {
+        found.push(format!("setup's steps are {recipe:?}"));
+    }
+    if !makefile.contains("SESH_BIN ?= $(or $(CARGO_HOME),$(HOME)/.cargo)/bin/sesh\n") {
+        found.push("setup doesn't run the command it installed".into());
+    }
+    found
+}
+
+#[test]
+fn make_setup_builds_everything_with_one_stamp_then_sets_up() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Makefile");
+    let makefile = std::fs::read_to_string(&file).expect("the Makefile");
+    assert!(
+        make_setup_breaks(&makefile).is_empty(),
+        "{:#?}",
+        make_setup_breaks(&makefile)
+    );
+    // It fails on each planted.
+    let planted = makefile.replacen(" setup ", " ", 1);
+    assert_eq!(make_setup_breaks(&planted), ["setup isn't phony"]);
+    let planted = makefile.replace("setup: STAMP :=", "setup: STAMP =");
+    assert_eq!(
+        make_setup_breaks(&planted),
+        ["the stamp isn't computed once"]
+    );
+    let planted = makefile.replace(
+        "\tSESH_BUILD=\"$(STAMP)\" scripts/dev-images.sh\n",
+        "\tscripts/dev-images.sh\n",
+    );
+    assert_eq!(make_setup_breaks(&planted).len(), 1);
+    let planted = makefile.replace("\t\"$(SESH_BIN)\" setup", "\tsesh setup");
+    assert_eq!(make_setup_breaks(&planted).len(), 1);
+}
+
+/// The build steps of sesh's own images in the CI workflow that don't
+/// label the image with the job's stamp (specs/123, research R6).
+fn unlabelled_images(ci: &str) -> Vec<String> {
+    let own = [
+        "sesh-stub-llm:dev",
+        "sesh-gateway:dev",
+        "sesh-executor:dev",
+        "sesh-runtime:dev",
+        "sesh-converter:dev",
+        "sesh-browser:dev",
+    ];
+    let mut found = vec![];
+    for step in ci.split("      - name: ").skip(1) {
+        let Some(tag) = step
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("tags: "))
+            .filter(|t| own.contains(t))
+        else {
+            continue;
+        };
+        if !step.contains("docker/build-push-action@")
+            || !step
+                .contains("\n          labels: org.sesh.build=${{ steps.stamp.outputs.stamp }}\n")
+        {
+            found.push(tag.to_string());
+        }
+    }
+    for job in ["\n  images:\n", "\n  images-extra:\n"] {
+        let body = ci.split(job).nth(1).unwrap_or("");
+        let body = body.split("\n\n  ").next().unwrap_or(body);
+        let stamp =
+            body.find("run: echo \"stamp=$(scripts/build-stamp.sh)\" >> \"$GITHUB_OUTPUT\"");
+        let first_write = ["Compile the binaries", "docker/build-push-action@"]
+            .iter()
+            .filter_map(|w| body.find(w))
+            .min();
+        if stamp.is_none() || stamp > first_write {
+            found.push(format!("{} has no stamp before its builds", job.trim()));
+        }
+    }
+    found
+}
+
+#[test]
+fn ci_labels_each_of_seshs_images_with_its_build() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+    let ci = std::fs::read_to_string(&file).expect("the ci workflow");
+    assert!(
+        unlabelled_images(&ci).is_empty(),
+        "{:#?}",
+        unlabelled_images(&ci)
+    );
+    let label = "          labels: org.sesh.build=${{ steps.stamp.outputs.stamp }}\n";
+    let planted = ci.replacen(label, "", 1);
+    assert_eq!(unlabelled_images(&planted), ["sesh-stub-llm:dev"]);
+    let planted = ci.replace(
+        "          tags: sesh-browser:dev\n          labels: org.sesh.build=${{ steps.stamp.outputs.stamp }}\n",
+        "          tags: sesh-browser:dev\n",
+    );
+    assert_eq!(unlabelled_images(&planted), ["sesh-browser:dev"]);
+    let planted = ci.replacen(
+        "run: echo \"stamp=$(scripts/build-stamp.sh)\"",
+        "run: echo \"stamp=x\"",
+        1,
+    );
+    assert_eq!(
+        unlabelled_images(&planted),
+        ["images: has no stamp before its builds"]
+    );
 }

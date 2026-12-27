@@ -108,6 +108,48 @@ pub fn image_age_check(states: &[ServiceState], compose: &dyn Compose) -> Check 
     }
 }
 
+/// Fails when a running service of sesh's own runs an image from another
+/// build than this command (specs/123, contracts/build-check.md).
+pub fn build_check(states: &[ServiceState], compose: &dyn Compose) -> Check {
+    const ID: &str = "build";
+    let command = crate::build::this_command();
+    let mut other = vec![];
+    for s in states
+        .iter()
+        .filter(|s| own(&s.service) || ["converter", "stub-llm"].contains(&s.service.as_str()))
+    {
+        match compose.image_label(&s.image, crate::build::LABEL) {
+            Ok(l) if crate::build::same(l.as_deref().unwrap_or("none"), command) => {}
+            Ok(l) => other.push(format!(
+                "{} runs {}, built from {}",
+                s.service,
+                s.image,
+                crate::build::short(l.as_deref())
+            )),
+            Err(e) => other.push(format!("{}: can't read its image's build ({e})", s.service)),
+        }
+    }
+    if other.is_empty() {
+        Check::pass(
+            ID,
+            format!(
+                "sesh's images and this command come from the same build, {}",
+                crate::build::short(Some(command))
+            ),
+        )
+    } else {
+        other.push(format!(
+            "this command was built from {}",
+            crate::build::short(Some(command))
+        ));
+        Check::fail(
+            ID,
+            other.join("; "),
+            "run `make setup` in the sesh checkout",
+        )
+    }
+}
+
 /// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
 fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -229,5 +271,37 @@ mod tests {
         // An adopted service's age is Dependabot's, not this check's.
         *c.created.borrow_mut() = vec![(states[0].image.clone(), ago(400))];
         assert_eq!(image_age_check(&states, &c).status, Status::Pass);
+    }
+
+    #[test]
+    fn a_service_of_seshs_own_from_another_build_fails() {
+        // specs/123 US2, contracts/build-check.md (sesh doctor).
+        let c = stack();
+        let states = c.ps().unwrap();
+        let check = build_check(&states, &c);
+        if crate::build::this_command() != "none" {
+            assert_eq!(check.status, Status::Pass, "{}", check.detail);
+            assert!(
+                check
+                    .detail
+                    .starts_with("sesh's images and this command come from the same build, ")
+            );
+        }
+        c.labels
+            .borrow_mut()
+            .push(("sesh-browser:dev".into(), Some("another".into())));
+        // An adopted service's image carries no stamp and isn't asked.
+        c.labels.borrow_mut().push((states[0].image.clone(), None));
+        let check = build_check(&states, &c);
+        assert_eq!(check.status, Status::Fail);
+        assert!(
+            check.detail.starts_with("browser-sam runs sesh-browser:dev, built from another; this command was built from "),
+            "{}",
+            check.detail
+        );
+        assert_eq!(
+            check.fix.as_deref(),
+            Some("run `make setup` in the sesh checkout")
+        );
     }
 }
