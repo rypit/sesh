@@ -437,6 +437,9 @@ pub struct Kernel {
     pub(crate) places: Arc<super::runs::slot::Places>,
     /// Failed sign-ins to the chat app, slowed (`core/signin`).
     pub(crate) signins: super::signin::Slowed,
+    /// The zone each person's page last sent, so a request that sends the
+    /// same writes nothing (`core/whereabouts.rs`).
+    pub(crate) zones_seen: std::sync::Mutex<std::collections::HashMap<String, String>>,
     /// The passkey ceremonies waiting for the browser (specs/123).
     pub(crate) passkeys: super::signin::passkey::Ceremonies,
     /// Password hashes running now: each holds 19 MiB, so only
@@ -699,6 +702,7 @@ impl Kernel {
             slots: Slots::default(),
             reads: Default::default(),
             signins: Default::default(),
+            zones_seen: Default::default(),
             passkeys: Default::default(),
             argon: tokio::sync::Semaphore::new(super::signin::password::ARGON_AT_ONCE),
             chat_events: Default::default(),

@@ -327,11 +327,190 @@ pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 /// The audit row for a change to where someone is: the step's name only,
 /// never a zone, a point or a town.
 pub fn entry(who: Who, owner: &Owner, step: &'static str) -> Entry {
-    let mut e = Entry::new(who, Outcome::Allowed);
+    let mut e = Entry::new(who, Outcome::Attempted);
     e.owner = Some(owner.as_str().to_string());
     e.feature = Some("whereabouts".into());
     e.action = Some(step.into());
     e
+}
+
+/// Why a change to where someone is wasn't made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// The audit log can't be written, or the database answered no.
+    Down,
+    /// Location is off.
+    Off,
+    /// Not a point on the globe, or not a zone.
+    Bad,
+}
+
+impl Kernel {
+    /// An audited change to `owner`'s row: its attempt, the change in a
+    /// transaction of its own, its outcome (ADR 0107 d4).
+    async fn whereabouts_step<T: Send>(
+        &self,
+        who: Who,
+        owner: &Owner,
+        step: &'static str,
+        f: impl for<'r> FnOnce(Rows<'r>) -> futures_util::future::BoxFuture<'r, Result<T, Error>> + Send,
+    ) -> Result<T, Refused> {
+        let done = self
+            .audit
+            .step(entry(who, owner, step), self.in_tx(owner, f), |r| match r {
+                Ok(_) => (Outcome::Allowed, None),
+                Err(_) => (Outcome::Failed, None),
+            })
+            .await
+            .map_err(|_| Refused::Down)?;
+        done.map_err(|_| Refused::Down)
+    }
+
+    /// The zone `owner`'s page sent (`X-Sesh-Zone`): theirs from now on
+    /// when it is a zone this gateway and its database know and isn't
+    /// theirs already. Nothing is written for a zone already seen.
+    pub async fn page_zone(&self, owner: &Owner, zone: &str) {
+        if zone.is_empty() || zone.len() > 64 || !known_zone(zone) {
+            return;
+        }
+        {
+            let seen = self.zones_seen.lock().unwrap_or_else(|p| p.into_inner());
+            if seen.get(owner.as_str()).is_some_and(|z| z == zone) {
+                return;
+            }
+        }
+        let now = self.now();
+        let z = zone.to_string();
+        let changed = self
+            .whereabouts_step(Who::Person, owner, "zone_set", move |rows| {
+                Box::pin(async move { set_zone(&rows, &z, From::Page, now).await })
+            })
+            .await;
+        if changed.is_ok() {
+            self.zones_seen
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(owner.as_str().to_string(), zone.to_string());
+        }
+    }
+
+    /// The operator's `sesh user set --zone`; whether it was taken.
+    pub async fn operator_zone(&self, owner: &Owner, zone: &str) -> Result<bool, Refused> {
+        if !known_zone(zone) {
+            return Err(Refused::Bad);
+        }
+        let now = self.now();
+        let z = zone.to_string();
+        let taken = self
+            .whereabouts_step(Who::Operator, owner, "zone_set", move |rows| {
+                Box::pin(async move { set_zone(&rows, &z, From::Operator, now).await })
+            })
+            .await?;
+        if taken {
+            self.zones_seen
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(owner.as_str());
+            Ok(true)
+        } else {
+            // Unknown to the database, or theirs already.
+            let w = self.whereabouts_of(owner).await?;
+            if w.zone == zone {
+                Ok(false)
+            } else {
+                Err(Refused::Bad)
+            }
+        }
+    }
+
+    /// What `whereabouts` holds for `owner`.
+    pub async fn whereabouts_of(&self, owner: &Owner) -> Result<Whereabouts, Refused> {
+        self.in_tx(owner, |rows| Box::pin(async move { read(&rows).await }))
+            .await
+            .map_err(|_| Refused::Down)
+    }
+
+    /// Keeps the point `owner`'s page sent as their last known location,
+    /// then names its town when it moved more than [`TOWN_KM`].
+    pub async fn keep_location(
+        &self,
+        owner: &Owner,
+        lat: f64,
+        lon: f64,
+        accuracy: f64,
+    ) -> Result<(), Refused> {
+        if !sane(lat, lon, accuracy) {
+            return Err(Refused::Bad);
+        }
+        let now = self.now();
+        let kept = self
+            .whereabouts_step(Who::Person, owner, "location_kept", move |rows| {
+                Box::pin(async move { keep(&rows, lat, lon, accuracy, now).await })
+            })
+            .await?;
+        match kept {
+            Kept::Off => Err(Refused::Off),
+            Kept::Bad => Err(Refused::Bad),
+            Kept::Kept { needs_town } => {
+                if needs_town {
+                    self.name_town(owner, lat, lon).await;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Looks up the town of `(lat, lon)` at the map service and keeps it,
+    /// through a feature that declares both the location and the map
+    /// service (the core names none); with none, or a failed lookup, no
+    /// town is kept.
+    async fn name_town(&self, owner: &Owner, lat: f64, lon: f64) {
+        let Some(f) = self.registry.iter().copied().find(|f| {
+            f.reaches.location
+                && f.reaches
+                    .outside
+                    .iter()
+                    .any(|o| o.component == super::seams::geocode::NOMINATIM.component)
+        }) else {
+            return;
+        };
+        let actor = super::cx::Actor::Core {
+            owner: owner.clone(),
+        };
+        let town = self
+            .with_cx(super::cx::Open::read(f, owner, &actor), move |cx| {
+                Box::pin(async move { super::seams::geocode::town(cx, lat, lon).await })
+            })
+            .await
+            .ok()
+            .flatten();
+        let _ = self
+            .whereabouts_step(Who::Core, owner, "town_named", move |rows| {
+                Box::pin(async move { set_town(&rows, town.as_deref(), lat, lon).await })
+            })
+            .await;
+    }
+
+    /// Clears `owner`'s location; `on` false also turns location off.
+    pub async fn clear_location(&self, owner: &Owner, on: bool) -> Result<(), Refused> {
+        let step = if on {
+            "location_cleared"
+        } else {
+            "location_off"
+        };
+        self.whereabouts_step(Who::Person, owner, step, move |rows| {
+            Box::pin(async move { clear(&rows, on).await })
+        })
+        .await
+    }
+
+    /// Turns `owner`'s location back on.
+    pub async fn location_on(&self, owner: &Owner) -> Result<(), Refused> {
+        self.whereabouts_step(Who::Person, owner, "location_on", |rows| {
+            Box::pin(async move { turn_on(&rows).await })
+        })
+        .await
+    }
 }
 
 #[cfg(test)]

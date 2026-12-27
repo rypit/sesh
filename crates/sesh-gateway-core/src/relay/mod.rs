@@ -27,6 +27,7 @@ mod account;
 mod chats;
 mod events;
 mod sent;
+mod whereabouts;
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::kernel::Kernel;
@@ -38,7 +39,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -48,6 +49,9 @@ use std::time::Duration;
 pub const COOKIE: &str = "__Host-sesh";
 /// The header only the chat app's own page sends.
 pub const PAGE_HEADER: &str = "x-sesh-page";
+/// The browser's zone, which the page sends with every signed-in request
+/// (specs/124 contracts/app-api.md §1).
+pub const ZONE_HEADER: &str = "x-sesh-zone";
 /// The most bytes of a JSON body.
 pub const BODY_MAX: usize = 64 * 1024;
 
@@ -132,6 +136,12 @@ pub fn router(relay: Arc<Relay>) -> Router {
             )),
         )
         .route("/api/files/{id}", get(sent::get))
+        .route(
+            "/api/whereabouts",
+            get(whereabouts::read).post(whereabouts::keep),
+        )
+        .route("/api/whereabouts/location", delete(whereabouts::clear))
+        .route("/api/whereabouts/location_on", put(whereabouts::switch))
         .layer(middleware::from_fn_with_state(relay.clone(), signed_in));
     let open = Router::new()
         .route("/api/signin/password", post(account::sign_in_password))
@@ -255,6 +265,11 @@ async fn signed_in(State(r): State<Arc<Relay>>, mut req: Request, next: Next) ->
         r.kernel.audit_relay(None, "request", "not signed in").await;
         return refused(StatusCode::FORBIDDEN, "signin");
     };
+    // The browser's zone becomes the person's (specs/124 FR-009); an
+    // unknown or missing one changes nothing.
+    if let Some(z) = req.headers().get(ZONE_HEADER).and_then(|v| v.to_str().ok()) {
+        r.kernel.page_zone(&s.owner, z.trim()).await;
+    }
     req.extensions_mut().insert(s);
     next.run(req).await
 }

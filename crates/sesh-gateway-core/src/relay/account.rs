@@ -177,6 +177,7 @@ pub(super) async fn me(State(r): State<Arc<Relay>>, req: Request) -> Response {
         Ok(l) => l,
         Err(e) => return signin_refused(e),
     };
+    let w = k.whereabouts_of(&s.owner).await.ok();
     let https = k
         .settings
         .app_origins
@@ -192,6 +193,14 @@ pub(super) async fn me(State(r): State<Arc<Relay>>, req: Request) -> Response {
             .map(|l| json!({"current": l.current, "device": l.device, "used_at": crate::chats::moment_of(l.used_at)}))
             .collect::<Vec<_>>(),
         "https_origin": https,
+        // The zone sesh uses for them, and whether one was given
+        // (specs/124 FR-010).
+        "zone": w.as_ref().map(|w| w.zone.clone()).unwrap_or_else(|| "UTC".into()),
+        "zone_given": w.as_ref().is_some_and(|w| w.zone_from.is_some()),
+        "zone_from": w.as_ref().and_then(|w| w.zone_from).map(|f| match f {
+            crate::whereabouts::From::Page => "browser",
+            crate::whereabouts::From::Operator => "operator",
+        }),
     }))
     .into_response()
 }

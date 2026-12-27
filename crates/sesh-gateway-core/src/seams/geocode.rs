@@ -77,6 +77,46 @@ async fn ask(cx: &Cx<'_>, query: &[(&str, String)], max: usize) -> Result<Vec<Pl
     Ok(places(&body, max))
 }
 
+/// The town at `(lat, lon)` (specs/124 FR-030): the name Nominatim's
+/// reverse lookup gives at town, city or village level, else its county
+/// or region, else none. It reaches Nominatim through the calling
+/// feature's handle, as every other lookup here.
+pub async fn town(cx: &Cx<'_>, lat: f64, lon: f64) -> Result<Option<String>, Refusal> {
+    let pairs = reverse_request(lat, lon);
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let r = cx
+        .outside
+        .call(NOMINATIM.component, "/reverse", &pairs, Req::default())
+        .await?;
+    if !r.success() {
+        return Err(Refusal::Outside(FAILED));
+    }
+    let body = r.json().ok_or(Refusal::Outside(UNREADABLE))?;
+    Ok(town_of(&body))
+}
+
+/// The query for a point's town.
+pub fn reverse_request(lat: f64, lon: f64) -> Vec<(&'static str, String)> {
+    vec![
+        ("lat", format!("{lat:.5}")),
+        ("lon", format!("{lon:.5}")),
+        ("format", "jsonv2".into()),
+        ("zoom", "10".into()),
+        ("addressdetails", "1".into()),
+    ]
+}
+
+/// A reverse lookup's town: the first of town, city, village, county or
+/// state its address names.
+pub fn town_of(body: &Value) -> Option<String> {
+    let a = &body["address"];
+    ["town", "city", "village", "municipality", "county", "state"]
+        .iter()
+        .find_map(|k| a[k].as_str())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// The query for a name's matches.
 pub fn find_request(query: &str, max: usize) -> Vec<(&'static str, String)> {
     vec![
@@ -143,6 +183,22 @@ pub fn places(body: &Value, max: usize) -> Vec<Place> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_points_town_is_its_nearest_named_level() {
+        assert_eq!(
+            town_of(&json!({"address": {"city": "Lisbon", "county": "Lisboa"}})).as_deref(),
+            Some("Lisbon")
+        );
+        assert_eq!(
+            town_of(&json!({"address": {"county": "Fairfax County"}})).as_deref(),
+            Some("Fairfax County")
+        );
+        assert_eq!(town_of(&json!({"error": "Unable to geocode"})), None);
+        let q = reverse_request(38.72231, -9.13934);
+        assert!(q.contains(&("lat", "38.72231".to_string())));
+        assert!(q.contains(&("zoom", "10".to_string())));
+    }
 
     #[test]
     fn places_and_boxes_are_made_as_they_should_be() {
