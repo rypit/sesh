@@ -205,8 +205,10 @@ impl Scheduler {
                 .in_tx(&w.owner, |rows| {
                     Box::pin(async move {
                         rows.execute(
-                            "UPDATE runs SET posted_at = $2, posted_chat = $3, result = NULL, \
-                             effects = '[]'::jsonb WHERE id = $1 AND posted_at IS NULL",
+                            // Its effects stay: the person's chat draws the
+                            // post's cards from them whenever it is opened.
+                            "UPDATE runs SET posted_at = $2, posted_chat = $3, result = NULL \
+                             WHERE id = $1 AND posted_at IS NULL",
                             &[&run.0, &now, &chat],
                         )
                         .await

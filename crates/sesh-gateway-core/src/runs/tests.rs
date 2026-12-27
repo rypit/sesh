@@ -1811,6 +1811,14 @@ async fn a_show_is_never_refused_where_it_is_made_and_rides_on_the_result() {
         "{}",
         posts[0].0.text
     );
+    // Posted, the run keeps what rode on it: the person's chat draws its
+    // cards from it whenever it is opened (specs/123).
+    let posted = &posts[0].0;
+    let kept = w
+        .kernel
+        .deliveries(&posted.owner, posted.run.unwrap())
+        .await;
+    assert_eq!(kept.len(), 3, "{kept:?}");
     // b1's run posts nothing: its card is dropped.
     assert_eq!(
         count(

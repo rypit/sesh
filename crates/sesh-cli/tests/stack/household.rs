@@ -574,23 +574,36 @@ fn a_chat_end_to_end(h: &H) {
         "L-ISO-036",
         "the real runtime offers its model exactly the gateway's tools, and a built-in tool runs nothing",
     );
-    let mut want: Vec<String> = s
-        .mcp(SAM)
-        .tools()
-        .iter()
-        .map(|t| format!("tool_sesh_{t}"))
-        .collect();
-    want.sort();
-    assert!(want.len() >= 3, "{want:?}");
+    // Each agent's runtime offers its own agent's tools: ben has chatted
+    // too by now, with his own (scripts, no browser).
+    let tools_of = |agent: &str| {
+        let mut want: Vec<String> = s
+            .mcp(agent)
+            .tools()
+            .iter()
+            .map(|t| format!("tool_sesh_{t}"))
+            .collect();
+        want.sort();
+        want
+    };
+    let (sams, bens) = (tools_of(SAM), tools_of(BEN));
+    assert!(sams.len() >= 3 && sams != bens, "{sams:?}");
     let offers = runtime_offers(s);
     assert!(
-        !offers.is_empty(),
-        "L-ISO-036: the runtime offered the gateway's tools"
+        offers.iter().any(|t| {
+            let mut got = t.clone();
+            got.sort();
+            got == sams
+        }),
+        "L-ISO-036: sam's runtime offered the gateway's tools"
     );
     for tools in &offers {
         let mut got = tools.clone();
         got.sort();
-        assert_eq!(got, want, "L-ISO-036: exactly the gateway's tools");
+        assert!(
+            got == sams || got == bens,
+            "L-ISO-036: exactly the gateway's tools: {got:?}"
+        );
     }
     // The agent's own calls: the core's rows (a run's, a login count's)
     // are written on their own schedule.
