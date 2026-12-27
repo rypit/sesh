@@ -62,8 +62,8 @@ found, not only a rerun.
 - [ ] T019 [US1] Write failing tests for §3 `GET /api/me` and §4 `GET /api/chats`, `POST /api/chats`, `GET /api/chats/{id}`: only the owner's agents and chats; another person's agent id or chat id answers 404 exactly as an unknown one (negative isolation test for every route, SC-006)
 - [ ] T020 [US1] Write failing tests for §4 `POST /api/chats/{id}/messages` and §5: events `started`, `text`, `card`, `file`, `ended` in order from the stub runtime; a second message while the agent's turn runs answers 409 `busy`; the page going away mid-reply leaves the reply whole in the chat's files
 - [ ] T021 [US1] Implement `crates/sesh-gateway-core/src/relay/stream.rs` and the chat routes until T019 and T020 pass
-- [ ] T022 [P] [US1] Write failing `node --test` tests in `app/test/markdown.test.js` for `app/js/markdown.js` (research R10): paragraphs, emphasis, code, lists, links; `<script>`, `<img onerror>`, `javascript:` and `data:` addresses and unclosed marks come out as text; no image is drawn; then implement it
-- [ ] T023 [P] [US1] Write failing `node --test` tests in `app/test/stream.test.js` for `app/js/stream.js` reading §5's events from a byte stream split at every place; then implement it
+- [X] T022 [P] [US1] Write failing `node --test` tests in `app/test/markdown.test.js` for `app/js/markdown.js` (research R10): paragraphs, emphasis, code, lists, links; `<script>`, `<img onerror>`, `javascript:` and `data:` addresses and unclosed marks come out as text; no image is drawn; then implement it
+- [X] T023 [P] [US1] Write failing `node --test` tests in `app/test/stream.test.js` for `app/js/stream.js` reading §5's events from a byte stream split at every place; then implement it
 - [ ] T024 [US1] Build the sign-in screen and the chat screen (`app/index.html`, `app/js/main.js`, `app/js/api.js`, `app/js/signin.js`, `app/js/chat.js`, `app/style.css`) as the mockups (`/mnt/project-files/frontend-mockups/index.html`, the owner reviewed 2026-12-26): agent picker, messages, composer, card frames at their phone or computer size; with no sign-in every screen but sign-in and first sign-in shows the sign-in page; on a dropped stream the page reloads the chat when it reconnects
 - [ ] T025 [US1] Add a stack test in `crates/sesh-cli/tests/stack/household.rs` that signs in as two people over `/api`, chats with each one's stub agent, and proves neither reaches the other's agent, chat, card or file through any route (rewriting the group's Open WebUI steps)
 
@@ -89,7 +89,7 @@ found, not only a rerun.
 - [ ] T030 [US3] Write failing tests in `crates/sesh-gateway-core/src/answers.rs` and `relay/tests.rs`: `POST /api/answers` with a pressed code answers the ask for its owner only; another person's sign-in, no sign-in, a spent code or an expired one decides nothing; a confirmation (ADR 0077) the same; the agent sees only the ask's result; the core's typed answer line in a chat no longer answers anything
 - [ ] T031 [US3] Change `crates/sesh-gateway-core/src/answers.rs` to take the owner from the sign-in, and add the route, until T030 passes
 - [ ] T032 [US3] Write failing tests in `crates/sesh-gateway-core/src/cards/tests.rs`: `frame-ancestors` names `app_origins` and nothing else; `card.js` posts `sesh:height` and `sesh:answer` only (contracts/card-messages.md); then change `cards/routes.rs` and `cards/model/card.js`
-- [ ] T033 [P] [US3] Write failing `node --test` tests in `app/test/frames.test.js` for `app/js/frames.js`: a message is taken only from a frame the page made, only the two types, `height` finite, `code` of at most 64 `[A-Za-z0-9_-]`; then implement it
+- [X] T033 [P] [US3] Write failing `node --test` tests in `app/test/frames.test.js` for `app/js/frames.js`: a message is taken only from a frame the page made, only the two types, `height` finite, `code` of at most 64 `[A-Za-z0-9_-]`; then implement it
 
 ## Phase 6: User Story 4 - The gateway keeps the chats (Priority: P1)
 
