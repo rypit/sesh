@@ -31,7 +31,7 @@ pub struct Read {
     pub from: u64,
 }
 
-fn shown(n: usize, m: &Message) -> Value {
+fn shown(n: usize, zone: &str, m: &Message) -> Value {
     let marks: Vec<String> = m
         .marks
         .iter()
@@ -48,7 +48,12 @@ fn shown(n: usize, m: &Message) -> Value {
         parts::Who::Agent(a) => a.clone(),
         parts::Who::Post(c) => format!("sesh, a run's post: {c}"),
     };
-    json!({"n": n, "who": who, "at": m.at, "text": m.text, "marks": marks})
+    // The moment as RFC 9557 (specs/124 T020).
+    let at = match sesh_gateway_core::chats::moment(&m.at, zone) {
+        a if a.is_empty() => m.at.clone(),
+        a => a,
+    };
+    json!({"n": n, "who": who, "at": at, "text": m.text, "marks": marks})
 }
 
 pub fn read<'a>(cx: &'a mut Cx<'_>, args: Read) -> BoxFuture<'a, Result<Outcome, Refusal>> {
@@ -107,7 +112,7 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, args: Read) -> BoxFuture<'a, Result<Outcome,
                 m.text = m.text.chars().take(MAX_CHARS).collect();
                 m.marks.push(Mark::Cut);
             }
-            messages.push(shown(n, &m));
+            messages.push(shown(n, &chat.zone, &m));
         }
         let lo = kept.first().copied().unwrap_or(from);
         let hi = kept.last().copied().unwrap_or(from);

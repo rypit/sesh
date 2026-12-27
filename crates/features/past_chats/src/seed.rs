@@ -56,7 +56,7 @@ impl sesh_gateway_core::declare::Seed for ChatsSeed {
                     &[&id, &day],
                 )
                 .await?;
-            sync_index(cx, &id, &chat.messages, &[1], 0).await?;
+            sync_index(cx, &id, &chat.zone, &chat.messages, &[1], 0).await?;
             Ok(vec![("chat_id", id)])
         })
     }
