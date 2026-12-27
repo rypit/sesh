@@ -1,9 +1,9 @@
 //! Files (specs/028, ADR 0036; specs/037; specs/106, ADR 0102): the one
 //! feature for every file a person has, however it came. sesh keeps each
 //! file's bytes itself, on the gateway's volume in its owner's folder
-//! (`cx.files`); a file the person sends comes in through their chat app
-//! (Open WebUI), reached only as that person (`cx.files`, the core's
-//! seam), and is copied in once; a
+//! (`cx.files`); a file the person sends comes in through sesh's own
+//! chat app, kept by the core as theirs and reached only as that person
+//! (`cx.files`), and is copied in once; a
 //! handed-over file is shown there. Every file is read one way, by the
 //! converter (`cx.files.read_bytes`): text taken out of documents, OCR
 //! for scans and PDF pages with no text, pictures made ready for the

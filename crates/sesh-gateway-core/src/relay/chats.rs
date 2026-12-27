@@ -165,10 +165,10 @@ pub(super) async fn open(
         let run = runs.iter().find(|(n, _)| *n == i + 1).map(|(_, r)| *r);
         let mut v = message_json(k, &s.owner, &agent, i + 1, m, run).await;
         for (_, f) in sent.iter().filter(|(n, _)| *n == i + 1) {
-            if let Ok(Some(f)) = k.sent_find(&s.owner, f).await {
-                v["files"]
-                    .as_array_mut()
-                    .map(|a| a.push(crate::refs::file_item(&f)));
+            if let Ok(Some(f)) = k.sent_find(&s.owner, f).await
+                && let Some(a) = v["files"].as_array_mut()
+            {
+                a.push(crate::refs::file_item(&f));
             }
         }
         messages.push(v);

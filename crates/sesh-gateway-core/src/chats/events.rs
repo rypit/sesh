@@ -56,10 +56,10 @@ impl Hub {
     /// Tells `owner`'s listeners, if any.
     pub fn send(&self, owner: &Owner, e: Event) {
         let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(tx) = m.get(&owner.0) {
-            if tx.send(e).is_err() {
-                m.remove(&owner.0);
-            }
+        if let Some(tx) = m.get(&owner.0)
+            && tx.send(e).is_err()
+        {
+            m.remove(&owner.0);
         }
     }
 }
