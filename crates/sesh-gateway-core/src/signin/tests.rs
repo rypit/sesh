@@ -785,3 +785,52 @@ async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
     let s = k.signed_in(&t).await.unwrap();
     assert!(k.add_passkey_begin(&s).await.is_ok());
 }
+
+#[tokio::test]
+async fn removing_a_method_needs_a_fresh_check_and_never_takes_the_last() {
+    // T055: §3's `DELETE /api/methods/{id}`.
+    let w = pw().await;
+    with_password(&w, "ana", PW).await;
+    let k = &w.kernel;
+    let t = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let s = k.signed_in(&t).await.unwrap();
+    let only = k.methods(&ana()).await.unwrap();
+    assert_eq!(only.len(), 1);
+    let pw_id = only[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(k.remove_method(&s, &pw_id).await, Err(Refused::Last));
+    // A passkey added, the password can go; the passkey then can't.
+    let options = k.add_passkey_begin(&s).await.unwrap();
+    let mut p = Passkey::new(APP);
+    k.add_passkey_finish(&s, &p.create(&options), "iPhone")
+        .await
+        .unwrap();
+    let key_id = k
+        .methods(&ana())
+        .await
+        .unwrap()
+        .iter()
+        .find(|m| m["kind"] == "passkey")
+        .and_then(|m| m["id"].as_str().map(str::to_string))
+        .unwrap();
+    // Another person's method id is not found, as an unknown one.
+    let ben_link = k.first_link(&Owner("ben".into())).await.unwrap();
+    k.first_password(&ben_link, PW, "d").await.unwrap();
+    let ben_id = k.methods(&Owner("ben".into())).await.unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(k.remove_method(&s, &ben_id).await, Err(Refused::NotFound));
+    assert_eq!(k.remove_method(&s, "nothing").await, Err(Refused::NotFound));
+    assert_eq!(k.methods(&Owner("ben".into())).await.unwrap().len(), 1);
+    // Past ten minutes, a fresh check first.
+    w.clock.set(START + FRESH_SECS + 1);
+    let stale = k.signed_in(&t).await.unwrap();
+    assert_eq!(k.remove_method(&stale, &pw_id).await, Err(Refused::Fresh));
+    let t = passkey_sign_in(k, &mut p, "c").await.unwrap();
+    let s = k.signed_in(&t).await.unwrap();
+    k.remove_method(&s, &pw_id).await.unwrap();
+    assert_eq!(k.remove_method(&s, &key_id).await, Err(Refused::Last));
+    let left = k.methods(&ana()).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["kind"], "passkey");
+}

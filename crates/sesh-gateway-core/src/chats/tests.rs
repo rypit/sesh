@@ -213,3 +213,53 @@ async fn a_rename_changes_only_the_name_and_a_delete_is_one_change_as_the_person
         Err(Refusal::Conflict(_))
     ));
 }
+
+#[tokio::test]
+async fn a_new_chat_is_named_from_its_first_words_and_found_by_its_words_alone() {
+    // T034: a name from the first message, no model asked (FR-024); a
+    // search through the owner's own chats; a delete tells the keeper,
+    // so its index drops the chat.
+    let w = w().await;
+    let k = &w.kernel;
+    let a1 = AgentId(A1.into());
+    let c = k.new_chat(&ana(), &a1, false).await.unwrap();
+    let long = "Could you find a plumber who can come out this week to fix the dripping kitchen tap please";
+    k.chat_add(&ana(), &c.id, vec![said(Who::Person, long)], None)
+        .await
+        .unwrap();
+    let (info, _) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+    assert!(info.name.chars().count() <= 60, "{}", info.name);
+    assert!(long.starts_with(&info.name), "{}", info.name);
+    assert!(!info.name.ends_with(' '));
+    // A later message doesn't rename it.
+    k.chat_add(&ana(), &c.id, vec![said(Who::Person, "and the bath")], None)
+        .await
+        .unwrap();
+    let (again, _) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+    assert_eq!(again.name, info.name);
+    // Ben's chat with the same words is not ana's to find.
+    let ben = Owner("ben".into());
+    let bc = k.new_chat(&ben, &AgentId(B1.into()), false).await.unwrap();
+    k.chat_add(
+        &ben,
+        &bc.id,
+        vec![said(Who::Person, "a DRIPPING tap")],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(k.chats_with(&ana(), "dripping").await, vec![c.id.clone()]);
+    assert_eq!(k.chats_with(&ben, "dripping").await, vec![bc.id.clone()]);
+    assert!(k.chats_with(&ana(), "nothing like it").await.is_empty());
+    let of_it = || {
+        TOLD.lock()
+            .unwrap()
+            .iter()
+            .filter(|(o, p)| o == "ana" && p.iter().any(|p| p.starts_with(&c.dir)))
+            .count()
+    };
+    let before = of_it();
+    k.delete_chat(&ana(), &c.id).await.unwrap();
+    assert_eq!(of_it(), before + 1, "the keeper is told of the delete");
+    assert!(k.chats_with(&ana(), "dripping").await.is_empty());
+}

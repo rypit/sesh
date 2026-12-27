@@ -1331,3 +1331,45 @@ fn a_button_opens_only_an_https_address_under_its_declared_origins() {
     // An origin that isn't https opens nothing.
     assert!(out_address(&["http://waze.com/"], "http://waze.com/ul").is_err());
 }
+
+#[tokio::test]
+async fn a_lapsed_code_decides_nothing_and_a_code_typed_in_a_chat_answers_nothing() {
+    // T030: a code past its ten minutes is refused as a spent one; the
+    // same words sent as a chat message are only words.
+    static WITH_CHATS: &[&Feature] = &[&PROBE, &crate::testing::probe::CHATS];
+    let w = world(WITH_CHATS, |_| {}).await;
+    let base = serve(&w, &[], None).await;
+    let (_, link) = ask_card(&w, "one tin").await;
+    let act = format!("{base}{}/act", link.path);
+    let (s, b) = post(&act, json!({"secret": link.secret, "action": "yes"})).await;
+    assert_eq!(s, 200, "{b}");
+    let code = b["answer"].as_str().unwrap().to_string();
+    let sent = || async {
+        w.db.admin_rows("SELECT count(*) FROM probe_items WHERE sent_to IS NOT NULL")
+            .await[0]
+            .get::<_, i64>(0)
+    };
+    // Typed into a chat, as the old answer line was: nothing runs, and
+    // the code stays good for the page.
+    let c = w
+        .kernel
+        .new_chat(&ana(), &crate::cx::AgentId(A1.into()), false)
+        .await
+        .unwrap();
+    let m = crate::chats::parts::Message {
+        who: crate::chats::parts::Who::Person,
+        at: String::new(),
+        text: format!("[sesh answer {code}] {code}"),
+        marks: vec![],
+    };
+    w.kernel
+        .chat_add(&ana(), &c.id, vec![m], None)
+        .await
+        .unwrap();
+    assert_eq!(sent().await, 0);
+    // Past ten minutes the code has lapsed.
+    w.clock.set(START + crate::answers::OFFER_SECS + 1);
+    let e = w.kernel.answer_pressed(&ana(), &code).await.unwrap_err();
+    assert_eq!(e.status, 410);
+    assert_eq!(sent().await, 0);
+}

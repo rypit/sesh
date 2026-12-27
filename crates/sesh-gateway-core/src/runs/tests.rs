@@ -3083,3 +3083,82 @@ async fn a_post_is_kept_under_its_sources_words_with_its_run() {
     assert_eq!(posts[0].0.called, "Your probe");
     assert!(posts[0].0.run.is_some_and(|r| r.0 >= 1000));
 }
+
+#[tokio::test]
+async fn a_result_goes_into_the_main_chat_made_if_missing_with_its_run_and_marks() {
+    // T043: `InFolder` posts into the person's chats in their folder.
+    use crate::chats::parts::Who as Said;
+    use crate::declare::Mark;
+    use crate::effects::Delivery;
+    use crate::testing::probe::CHATS;
+    static WITH_CHATS: &[&Feature] = &[&PROBE, &PROBE_WORK, &CHATS];
+    let w = world(WITH_CHATS, |_| {}).await;
+    let k = w.kernel.clone();
+    let ana = Owner("ana".into());
+    let a1 = AgentId(A1.into());
+    assert!(k.chats(&ana).await.unwrap().iter().all(|c| !c.main));
+    let to = post::InFolder(k.clone());
+    let p = post::Post {
+        owner: ana.clone(),
+        agent: a1.clone(),
+        chat: None,
+        text: "The forecast is in.".into(),
+        effects: vec![Delivery {
+            kind: DeliveryKind::Show,
+            feature: "probe".into(),
+            key: "k1".into(),
+        }],
+        embeds: vec![],
+        files: vec![json!({"id": "f1", "name": "forecast.pdf"})],
+        title: "Agent".into(),
+        called: "Your schedule".into(),
+        run: Some(RunId(77)),
+    };
+    let posted = post::Chats::post(&to, &p).await.unwrap();
+    let main = k.main_chat(&ana, &a1).await.unwrap();
+    assert_eq!(posted.chat, main.id, "the main chat, made");
+    let (_, msgs) = k.open_chat(&ana, &main.id).await.unwrap().unwrap();
+    let last = msgs.last().unwrap();
+    assert_eq!(last.text, "The forecast is in.");
+    assert!(
+        matches!(&last.who, Said::Post(c) if c == "Your schedule"),
+        "{last:?}"
+    );
+    assert_eq!(
+        last.marks,
+        vec![
+            Mark::Card(Some("probe".into())),
+            Mark::File(Some("forecast.pdf".into()))
+        ]
+    );
+    assert!(
+        k.chat_runs(&ana, &main.id)
+            .await
+            .iter()
+            .any(|(_, r)| *r == RunId(77)),
+        "marked with its run"
+    );
+    // A second result finds the same main chat.
+    let again = post::Chats::post(&to, &p).await.unwrap();
+    assert_eq!(again.chat, main.id);
+    assert_eq!(
+        k.chats(&ana)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|c| c.main)
+            .count(),
+        1
+    );
+    // A chat that is gone isn't posted in: the post says so.
+    let gone = post::Post {
+        chat: Some("aaaaaaaaaaaa".into()),
+        ..p.clone()
+    };
+    assert_eq!(
+        post::Chats::post(&to, &gone).await,
+        Err(post::PostFailed::Gone)
+    );
+    // Ben's chats are untouched.
+    assert!(k.chats(&Owner("ben".into())).await.unwrap().is_empty());
+}

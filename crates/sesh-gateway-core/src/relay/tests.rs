@@ -854,3 +854,172 @@ async fn a_passkey_is_made_from_a_first_link_signs_in_and_is_added_in_account() 
         .await;
     assert_eq!(s, 200);
 }
+
+#[tokio::test]
+async fn a_rename_shows_at_another_sign_in_and_a_search_finds_the_owners_chats_only() {
+    // T034: §4's PATCH and `GET /api/chats?q=`.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let r = t
+        .req(reqwest::Method::POST, "/api/signin/password", None)
+        .json(&json!({"user": "ana", "password": "a long enough passphrase", "device": "iPad"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let other = cookie_of(&r);
+    let id = t.chat("ana", A1).await;
+    let said = |text: &str| Message {
+        who: Said::Person,
+        at: String::new(),
+        text: text.into(),
+        marks: vec![],
+    };
+    t.w.kernel
+        .chat_add(
+            &ana(),
+            &id,
+            vec![said("the boiler makes a knocking noise")],
+            None,
+        )
+        .await
+        .unwrap();
+    let r = t
+        .req(
+            reqwest::Method::PATCH,
+            &format!("/api/chats/{id}"),
+            Some(&c),
+        )
+        .json(&json!({"name": "Boiler"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let (s, chat) = t.get(&format!("/api/chats/{id}"), &other).await;
+    assert_eq!((s, chat["name"].as_str()), (200, Some("Boiler")));
+    // Ben's chat holds the same word.
+    let bc = t.chat("ben", B1).await;
+    t.w.kernel
+        .chat_add(
+            &Owner("ben".into()),
+            &bc,
+            vec![said("knocking again")],
+            None,
+        )
+        .await
+        .unwrap();
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for q in ["boil", "KNOCKING"] {
+        let (s, found) = t.get(&format!("/api/chats?q={q}"), &c).await;
+        assert_eq!((s, ids(&found)), (200, vec![id.clone()]), "{q}");
+    }
+    let (_, none) = t.get("/api/chats?q=nowhere", &c).await;
+    assert_eq!(ids(&none), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn no_route_edits_a_sent_message_or_asks_for_a_new_reply() {
+    // T036 (FR-020a): a sent message stays as sent.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let id = t.chat("ana", A1).await;
+    for (m, path) in [
+        (
+            reqwest::Method::PATCH,
+            format!("/api/chats/{id}/messages/1"),
+        ),
+        (reqwest::Method::PUT, format!("/api/chats/{id}/messages/1")),
+        (
+            reqwest::Method::DELETE,
+            format!("/api/chats/{id}/messages/1"),
+        ),
+        (reqwest::Method::POST, format!("/api/chats/{id}/regenerate")),
+        (
+            reqwest::Method::POST,
+            format!("/api/chats/{id}/messages/1/regenerate"),
+        ),
+        (reqwest::Method::PUT, format!("/api/chats/{id}/messages")),
+        (reqwest::Method::PATCH, format!("/api/chats/{id}/messages")),
+    ] {
+        let s = t
+            .req(m.clone(), &path, Some(&c))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert!(s == 404 || s == 405, "{m} {path}: {s}");
+    }
+}
+
+#[tokio::test]
+async fn a_reply_with_no_thinking_sends_none_and_a_page_gone_away_leaves_it_whole() {
+    // T049: no thinking, no `thinking` event. T020: the page closing
+    // mid-reply doesn't cut what is written.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let id = t.chat("ana", A1).await;
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            Ok(Heard::of(
+                true,
+                vec![text("Plain."), finish(), Ok(Event::Done)],
+            ))
+        })
+    });
+    let (s, ev) = t.send(&c, &id, "hello").await;
+    assert_eq!(s, 200);
+    assert!(ev.iter().all(|(n, _)| n != "thinking"), "{ev:?}");
+    // The next reply takes its time; the page reads its first event and
+    // goes away.
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            let first = futures_util::stream::iter(vec![text("Slowly, ")]);
+            let rest = futures_util::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                text("but whole.")
+            });
+            let rest = futures_util::StreamExt::chain(
+                rest,
+                futures_util::stream::iter(vec![finish(), Ok(Event::Done)]),
+            );
+            Ok(Heard::new(
+                true,
+                futures_util::StreamExt::chain(first, rest),
+            ))
+        })
+    });
+    let r = t
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/chats/{id}/messages"),
+            Some(&c),
+        )
+        .json(&json!({"text": "and then?"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let mut body = r.bytes_stream();
+    futures_util::StreamExt::next(&mut body)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(body);
+    let mut whole = false;
+    for _ in 0..50 {
+        let (_, chat) = t.get(&format!("/api/chats/{id}"), &c).await;
+        if chat["messages"].as_array().map(Vec::len) == Some(4) {
+            assert_eq!(chat["messages"][3]["text"], "Slowly, but whole.");
+            whole = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(whole, "the reply was written whole");
+}
