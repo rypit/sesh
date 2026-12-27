@@ -37,7 +37,8 @@ use std::sync::Arc;
 /// Where a notification's link points.
 #[derive(Clone, Debug, Default)]
 pub struct Links {
-    /// Open WebUI, as the phone reaches it.
+    /// The chat app, as the phone reaches it (the first of `[gateway]
+    /// app_origins`); a chat opens at `#chat=<id>` (specs/123).
     pub chats_base: String,
 }
 
@@ -194,7 +195,7 @@ impl Limited {
                     // there, signed in (threat model F6).
                     link: match (self.links.chats_base.is_empty(), chat) {
                         (true, _) => String::new(),
-                        (false, Some(c)) => format!("{}/c/{c}", base(&self.links.chats_base)),
+                        (false, Some(c)) => format!("{}/#chat={c}", base(&self.links.chats_base)),
                         (false, None) => base(&self.links.chats_base),
                     },
                 },
@@ -211,7 +212,7 @@ impl Limited {
                     link: if self.links.chats_base.is_empty() {
                         String::new()
                     } else {
-                        format!("{}/c/{chat}", base(&self.links.chats_base))
+                        format!("{}/#chat={chat}", base(&self.links.chats_base))
                     },
                 },
             ),
@@ -227,7 +228,7 @@ impl Limited {
                     link: if self.links.chats_base.is_empty() {
                         String::new()
                     } else {
-                        format!("{}/c/{chat}", base(&self.links.chats_base))
+                        format!("{}/#chat={chat}", base(&self.links.chats_base))
                     },
                 },
             ),
@@ -677,12 +678,12 @@ mod tests {
             m[0].message,
             "Robin asks to use probe.remove. Open your chat to decide."
         );
-        assert_eq!(m[0].link, "http://chat.test/c/chat-1");
+        assert_eq!(m[0].link, "http://chat.test/#chat=chat-1");
         assert_eq!(
             m[1].message,
             "Robin posted a result in your chat. Tap to read."
         );
-        assert_eq!(m[1].link, "http://chat.test/c/chat-1");
+        assert_eq!(m[1].link, "http://chat.test/#chat=chat-1");
         assert_eq!(m[2].topic, "topic-ben", "to its owner's topic only");
         assert!(m[2].message.starts_with(&format!("Agent {A1} ")));
         // An ask with no stored chat opens the chats.
@@ -699,7 +700,8 @@ mod tests {
         assert_eq!(m[3].link, "http://chat.test");
         assert!(
             m.iter()
-                .all(|x| !x.link.contains('#') && !x.link.contains("/c/core/"))
+                .all(|x| x.link.split('#').nth(1).is_none_or(|f| f.starts_with("chat="))
+                    && !x.link.contains("/c/core/"))
         );
     }
 

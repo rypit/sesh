@@ -116,6 +116,8 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/model/check", get(model_check))
         .route("/admin/secret-store", get(secret_store))
         .route("/admin/version", get(version))
+        .route("/admin/users/{name}/link", post(user_link))
+        .route("/admin/users/{name}/signin", get(user_signin))
         .route("/admin/credentials/{feature}/{name}", post(rotate))
         .route("/admin/test/chat", post(test_chat))
         .route("/admin/test/chat/end", post(test_chat_end))
@@ -877,6 +879,54 @@ async fn version(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
     }
     Json(json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION}))
         .into_response()
+}
+
+/// `POST /admin/users/<name>/link` (specs/123 contracts/cli.md): a new
+/// first sign-in link's path, `/first#<token>`; every older one of the
+/// user's ends. The token is never logged or audited.
+async fn user_link(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    match a.kernel.first_link(&super::cx::Owner(name)).await {
+        Ok(token) => Json(json!({"path": format!("{}{token}", super::signin::links::PATH)}))
+            .into_response(),
+        Err(e) => refused(signin_refusal(e)),
+    }
+}
+
+/// `GET /admin/users/<name>/signin`: how the user signs in, by kind and
+/// device, never a credential.
+async fn user_signin(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    if a.kernel.directory.user(&name).is_none() {
+        return refused(signin_refusal(super::signin::Refused::NotFound));
+    }
+    match a.kernel.methods(&super::cx::Owner(name)).await {
+        Ok(m) => Json(json!({"methods": m})).into_response(),
+        Err(e) => refused(signin_refusal(e)),
+    }
+}
+
+fn signin_refusal(e: super::signin::Refused) -> Refused {
+    let (status, message) = match e {
+        super::signin::Refused::NotFound => (404, "no such user"),
+        _ => (503, "the database is unavailable; nothing was done"),
+    };
+    Refused {
+        status,
+        message: message.into(),
+    }
 }
 
 /// `POST /admin/credentials/<feature>/<name>` with `{value}`.
@@ -1841,6 +1891,32 @@ mod tests {
             let (s, _) = post(&format!("{base}{path}"), ADMIN, json!({"owner": "ana"})).await;
             assert_eq!(s, 404, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_operator_makes_a_first_sign_in_link_and_sees_how_a_user_signs_in() {
+        // specs/123 T027, contracts/cli.md
+        let w = world(REG, |_| {}).await;
+        let base = serve(&w, None).await;
+        let link = format!("{base}/admin/users/ana/link");
+        assert_eq!(post(&link, "", json!({})).await.0, 401);
+        assert_eq!(post(&link, "tok-a1", json!({})).await.0, 403);
+        let (s, v) = post(&link, ADMIN, json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        let path = v["path"].as_str().unwrap();
+        let token = path.strip_prefix("/first#").expect("the token in the fragment");
+        assert_eq!(w.kernel.first_link_owner(token).await.unwrap().0, "ana");
+        // A newer link ends the older one.
+        let (_, v2) = post(&link, ADMIN, json!({})).await;
+        assert_ne!(v2["path"], v["path"]);
+        assert!(w.kernel.first_link_owner(token).await.is_err());
+        let (s, _) = post(&format!("{base}/admin/users/nobody/link"), ADMIN, json!({})).await;
+        assert_eq!(s, 404);
+        let (s, v) = get(&format!("{base}/admin/users/ana/signin"), ADMIN).await;
+        assert_eq!((s, v), (200, json!({"methods": []})));
+        // The token is in no audit row.
+        let rows = w.db.audit_rows().await;
+        assert!(!json!(rows).to_string().contains(token));
     }
 
     #[tokio::test]

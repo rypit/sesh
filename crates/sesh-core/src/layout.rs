@@ -131,6 +131,9 @@ pub const EDGE_ONLY: &[(&str, u16)] = &[
 /// approvals listener, and published on the host's loopback only.
 pub const ADMIN_PORT: u16 = 7005;
 
+/// The chat app's port on the host's loopback address (specs/123).
+pub const APP_PORT: u16 = 31337;
+
 /// The paths the stack uses (contracts/networks.md "Allowed paths").
 /// Every other reachable pair is a `reverse` path: open because a network
 /// carries traffic both ways, but unused.
