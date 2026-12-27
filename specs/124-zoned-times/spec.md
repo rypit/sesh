@@ -447,9 +447,10 @@ in Account clears it and the next question asks for a place.
 - **FR-028**: While a page of the person's is open and location is
   allowed, the gateway MUST keep the latest location the browser gives,
   with its accuracy and the zoned time it was taken.
-- **FR-029**: sesh MUST keep only the person's last known location, [NEEDS
-  CLARIFICATION: how exact: as the browser gives it, or rounded to about
-  a hundred metres?], and no history of past locations.
+- **FR-029**: sesh MUST keep only the person's last known location, as
+  exact as the browser gives it, and no history of past locations: it
+  lives in the gateway's store, not the person's folder, whose history
+  would otherwise become a trail of where they went.
 - **FR-030**: [NEEDS CLARIFICATION: who uses the location: is the agent
   told the person's town each turn beside the time, or does it reach
   the location only through the features that need a place?] Weather,
