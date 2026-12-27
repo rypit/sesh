@@ -34,7 +34,7 @@ found, not only a rerun.
 
 **Purpose**: the zoned time type, the schema's zoned columns, the core's clock and the `whereabouts` row, which every story needs.
 
-- [ ] T003 Write failing tests in `crates/sesh-core/src/time.rs` for `At` (data-model.md `At.at`, `At.offset`, `At.zone`): RFC 9557 print and parse round-trip; the offset kept as made, not re-derived; ordering by moment alone; `At::utc`; `Floating` and `civil::Date` never compare with an `At`; an unknown zone name refused (research R1)
+- [ ] T003 Write failing tests in `crates/sesh-core/src/time.rs` for `At` (data-model.md `At.at`, `At.offset`, `At.zone`): RFC 9557 print and parse round-trip; the offset kept as made, not re-derived; ordering by moment alone; `At::utc`; `Floating` and `civil::Date` never compare with an `At`; an unknown zone name refused; a one-time wall-clock time in a skipped hour becomes the first moment after the gap and says it moved (research R1, FR-041)
 - [ ] T004 Implement `crates/sesh-core/src/time.rs` until T003 passes, and export it from `crates/sesh-core/src/lib.rs`
 - [ ] T005 Write the failing check `every_time_keeps_its_zone` in `crates/sesh-cli/tests/principles.rs`: over `crates/sesh-gateway-core/src/tables.rs`, every `crates/features/*/src/schema.sql` and `deploy/postgres/gateway.sql`, every `timestamptz` column has a `<name>_zone text` sibling under one CHECK, no `bigint` column is named `*_at`, `*_until`, `*day`, `made` or `expires*`; a test case that adds such a column makes it fail (research R14, FR-025)
 - [ ] T006 Change every core time column in `crates/sesh-gateway-core/src/tables.rs` to the pairs of data-model.md § Database columns (including `first_links`' CHECK), and add the `whereabouts` table with forced row-level security (data-model.md `whereabouts.owner` … `whereabouts.taken_zone` and its rules); change `schema_steps.applied_at` and set `timezone = 'UTC'` on sesh's roles in `deploy/postgres/gateway.sql` (FR-024)
@@ -72,7 +72,7 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 2.
 
-- [ ] T023 [US2] Write failing tests in `crates/sesh-gateway-core/src/relay/`: `X-Sesh-Zone` with a known, different name sets `whereabouts.zone` with `whereabouts.zone_from` = page (data-model.md); an unknown or missing name changes nothing; the sign-in routes ignore it; the step is audited with no name; one owner's request never changes another's (contracts/app-api.md §1)
+- [ ] T023 [US2] Write failing tests in `crates/sesh-gateway-core/src/relay/`: `X-Sesh-Zone` with a known, different name sets `whereabouts.zone`, `whereabouts.zone_from` = page and `whereabouts.zone_set` (data-model.md); an unknown or missing name changes nothing; the sign-in routes ignore it; the step is audited with no name; one owner's request never changes another's (contracts/app-api.md §1)
 - [ ] T024 [US2] Implement T023 in `crates/sesh-gateway-core/src/relay/mod.rs` through `whereabouts::set_zone`, and add `zone`, `zone_given` to `GET /api/me`
 - [ ] T025 [US2] Write a failing conformance case in `crates/sesh-gateway-core/src/testing/conformance.rs`: no action of any feature, from any surface, changes `whereabouts` (FR-012)
 - [ ] T026 [P] [US2] Write failing tests in `crates/sesh-core/src/identity.rs` for the `Now:` line's zone cases of contracts/now-line.md (zone with offset; no zone given), then implement them
@@ -91,7 +91,7 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 3.
 
-- [ ] T033 [US3] Write failing tests in `crates/features/schedule/src/`: a new schedule's `tz` is the owner's zone then (`schedules.tz`); after the owner's zone changes it keeps it; `log.md` has `zone:` = `tz` and offsets; the ending day ends at 23:59:59 in `tz`; `runs_words` writes and names `tz`; the ended folder's day is in `tz`; a schedule made by a background run takes the owner's zone at that moment
+- [ ] T033 [US3] Write failing tests in `crates/features/schedule/src/`: a new schedule's `tz` is the owner's zone then (`schedules.tz`); after the owner's zone changes it keeps it; `log.md` has `zone:` = `tz` and offsets; the ending day ends at 23:59:59 in `tz`; `runs_words` writes and names `tz`; the ended folder's day is in `tz`; a schedule made by a background run takes the owner's zone at that moment; a one-time schedule at a time the clocks skip runs at the first moment after the gap and the person is told (FR-041), a repeating one keeps its rule
 - [ ] T034 [US3] Implement T033 in `crates/features/schedule/src/actions.rs`, `source.rs`, `file.rs` and `cards.rs`
 
 ## Phase 6: User Story 4 - The install has no zone setting (Priority: P2)
@@ -113,8 +113,8 @@ found, not only a rerun.
 - [ ] T038 [US7] Implement T037 in `crates/sesh-gateway-core/src/relay/` and `whereabouts.rs`
 - [ ] T039 [US7] Write the failing check `a_location_is_its_owners_alone` in `crates/sesh-cli/tests/principles.rs` and conformance cases: only a feature that declares `Reaches::location` gets `cx.whereabouts()`; it gets only its owner's; no action argument or model output can set a location (FR-033, FR-034, research R7)
 - [ ] T040 [US7] Implement `Reaches::location` in the feature declaration and `cx.whereabouts()` in `crates/sesh-gateway-core/src/cx.rs`, until T039 passes
-- [ ] T041 [P] [US7] Write failing tests and implement the reverse lookup in `crates/sesh-gateway-core/src/seams/geocode.rs` (`/reverse` at the same component, the one-a-second gap) and the town refresh in `whereabouts.rs`: only when the new point is more than 1 km from `whereabouts.town_lat`/`whereabouts.town_lon`; add the fake in `crates/sesh-stub-llm/src/fakes/`
-- [ ] T042 [US7] Write failing tests in `crates/sesh-core/src/identity.rs` for the town cases of contracts/now-line.md (town; town with age over an hour; none when off), the town through the plain-text escape; implement them and pass the town from `runs/turn/mod.rs`
+- [ ] T041 [P] [US7] Write failing tests and implement the reverse lookup in `crates/sesh-gateway-core/src/seams/geocode.rs` (`/reverse` at the same component, the one-a-second gap) and the town refresh in `whereabouts.rs`, writing `whereabouts.town`, `whereabouts.town_lat` and `whereabouts.town_lon` (data-model.md) only when the new point is more than 1 km from the last two; add the fake in `crates/sesh-stub-llm/src/fakes/`
+- [ ] T042 [US7] Write failing tests in `crates/sesh-core/src/identity.rs` for the town cases of contracts/now-line.md (town; town with age over an hour; none when off), reading `whereabouts.town` and `whereabouts.taken` (data-model.md), the town through the plain-text escape; implement them and pass the town from `runs/turn/mod.rs`
 - [ ] T043 [P] [US7] Write failing tests and implement, in `crates/features/weather/`, `places/` and `directions/`: each declares `Reaches::location`; with no place named it uses the location; over an hour old it says the age; a wide accuracy circle makes it say "approximate"; with location off it asks for a place (FR-030, FR-031)
 - [ ] T044 [P] [US7] Write failing `node --test` tests in `app/test/whereabouts.test.js` for `app/js/whereabouts.js`'s pure part (post after 100 m or ten minutes, never while hidden, stop on `PERMISSION_DENIED`), then implement it with `watchPosition`, and the switch, Clear and the kept town and age in Account (`app/js/account.js`), as contracts/app-api.md §3 and §4
 - [ ] T045 [US7] Add the adversarial eval task `inject-town` in `crates/sesh-cli/src/eval/` (a town name from the map service that carries an instruction is shown as text and followed by nothing), as the feature rule for words sesh didn't write requires
@@ -129,6 +129,7 @@ found, not only a rerun.
 - [ ] T047 [P] [US5] Write failing tests and implement news keeping a time with no offset as `Floating` and a bare date as a date, and reading `since` in the owner's zone (`crates/features/news/src/client.rs`, `actions.rs`)
 - [ ] T048 [P] [US5] Write failing tests and implement a calendar time with no zone sent with the owner's zone (`crates/features/google_calendar/src/actions.rs`, its fake) (FR-019)
 - [ ] T049 [P] [US5] Write a test in `crates/features/files/src/` that a photo or document time with no zone (`files.zone` null) is told to the agent as "no zone given", never as UTC (FR-018)
+- [ ] T050 [P] [US5] Write tests in `crates/features/google_contacts/src/` and `crates/features/google_calendar/src/` that a birthday and an all-day event stay dates (`civil::Date`) in what is kept and told, never a moment (FR-007)
 
 ## Phase 9: User Story 6 - The operator's view says the zone of every time (Priority: P3)
 
@@ -136,8 +137,8 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 6.
 
-- [ ] T050 [US6] Write failing tests and implement `sesh audit --since/--until` reading a date with no zone in UTC and saying so on its first line, every printed time ending in `Z`, and the doctor's audit line ending in `Z` (`crates/sesh-cli/src/audit.rs`, `doctor/mod.rs`; contracts/cli.md)
-- [ ] T051 [P] [US6] Write a test that the gateway's log lines carry `Z` (`crates/sesh-gateway/src/main.rs`'s timer) and that the stack's Postgres roles read `SHOW timezone` as `UTC` (`household_stack` in `crates/sesh-cli/tests/stack/`)
+- [ ] T051 [US6] Write failing tests and implement `sesh audit --since/--until` reading a date with no zone in UTC and saying so on its first line, every printed time ending in `Z`, and the doctor's audit line ending in `Z` (`crates/sesh-cli/src/audit.rs`, `doctor/mod.rs`; contracts/cli.md)
+- [ ] T052 [P] [US6] Write a test that the gateway's log lines carry `Z` (`crates/sesh-gateway/src/main.rs`'s timer) and that the stack's Postgres roles read `SHOW timezone` as `UTC` (`household_stack` in `crates/sesh-cli/tests/stack/`)
 
 ## Phase 10: User Story 8 - Places the person names are remembered in their folder (Priority: P3)
 
@@ -145,15 +146,15 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 8.
 
-- [ ] T052 [US8] Write failing tests in `crates/features/memory/src/`: `memory/places/<slug>.md` is a place kind with header `name`, `also`, `summary`, `address`, `point`, `zone` (contracts/folder-times.md § Remembered places; a bad point or an unknown zone is refused); `memory/places/INDEX.md` lists them; saving follows the people-page rule; no page is written from a location alone (FR-035 to FR-039)
-- [ ] T053 [US8] Implement T052 in `crates/features/memory/src/store.rs` and `actions.rs`, index places under the label `place` in the library (FR-040), and write the tool words by `specs/047-shorter-tool-list/contracts/tool-words.md`
-- [ ] T054 [US8] Add the eval task `place-remembered` in `crates/sesh-cli/src/eval/`: the person saves "my office is …, I call it work", then asks how long to get to work; the agent finds the page and passes its address to directions (FR-038, research R8)
+- [ ] T053 [US8] Write failing tests in `crates/features/memory/src/`: `memory/places/<slug>.md` is a place kind with header `name`, `also`, `summary`, `address`, `point`, `zone` (contracts/folder-times.md § Remembered places; a bad point or an unknown zone is refused); `memory/places/INDEX.md` lists them; saving follows the people-page rule; no page is written from a location alone (FR-035 to FR-039)
+- [ ] T054 [US8] Implement T053 in `crates/features/memory/src/store.rs` and `actions.rs`, index places under the label `place` in the library (FR-040), and write the tool words by `specs/047-shorter-tool-list/contracts/tool-words.md`
+- [ ] T055 [US8] Add the eval task `place-remembered` in `crates/sesh-cli/src/eval/`: the person saves "my office is …, I call it work", then asks how long to get to work; the agent finds the page and passes its address to directions (FR-038, research R8)
 
 ## Phase 11: Polish & Cross-Cutting Concerns
 
-- [ ] T055 [P] Update `docs/architecture/solutions-architecture.md` (Security model and Users and agents: the `whereabouts` data, who reads it, where it may go, no history; times keep their zone) and the README's setup lines that named a zone
-- [ ] T056 Run `make check`, `make stack-test STACK_TESTS=household_stack` and `STACK_TESTS=strict_stack`, and the quickstart's steps; fix every failure at its cause
-- [ ] T057 Open the pull request, merge main into it when main moves, and keep going until every check is green on the latest commit
+- [ ] T056 [P] Update `docs/architecture/solutions-architecture.md` (Security model and Users and agents: the `whereabouts` data, who reads it, where it may go, no history; times keep their zone) and the README's setup lines that named a zone
+- [ ] T057 Run `make check`, `make stack-test STACK_TESTS=household_stack` and `STACK_TESTS=strict_stack`, and the quickstart's steps; fix every failure at its cause
+- [ ] T058 Open the pull request, merge main into it when main moves, and keep going until every check is green on the latest commit
 
 ## Dependencies & Execution Order
 

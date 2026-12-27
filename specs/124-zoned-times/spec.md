@@ -309,7 +309,7 @@ in Account clears it and the next question asks for a place.
    **Then** sesh keeps the latest location the browser gives, with the
    moment and zone it was taken in.
 3. **Given** no page open, **Then** sesh uses the last location kept,
-   and says how old it is when it uses it.
+   and says how old it is when it is more than an hour old.
 4. **Given** a weather, places or directions question with no place
    named, **Then** it uses the person's location.
 5. **Given** the person turns location off in Account, **Then** sesh
@@ -415,13 +415,19 @@ can't read it.
   the person's offset at that moment.
 - **FR-007**: A calendar date with no time (a birthday, an all-day
   event) MUST stay a date and MUST NOT be turned into a moment.
+- **FR-041**: A one-time wall-clock time given by the person or the
+  agent that never happens in its zone (the hour skipped when clocks go
+  forward) MUST be moved to the first moment after the gap, and the
+  person MUST be told the time it will be; a repeating schedule keeps
+  its rule (a time that doesn't happen is skipped, one that happens
+  twice runs once).
 
 **Each person's zone**
 
 - **FR-008**: Each person MUST have one zone of their own, an IANA zone
   name, kept by the gateway.
 - **FR-009**: The chat app MUST send the browser's zone with every
-  request; the gateway MUST make it the person's zone when it is a zone
+  request but the sign-in routes; the gateway MUST make it the person's zone when it is a zone
   sesh knows and differs from the one kept.
 - **FR-010**: A person who has never given a zone MUST have UTC, and
   the agent's `Now:` line, the Account view and `sesh user list` MUST
@@ -504,7 +510,8 @@ can't read it.
 - **FR-033**: A person's location MUST be theirs alone: no other person,
   agent or the operator's commands may read it, it MUST NOT be written
   to the audit log or the gateway's log, and it MUST leave sesh only in
-  a request to a weather or map service the person's question needs.
+  a request to a weather or map service the person's question needs, or
+  in the one lookup at the map service that names its town (FR-030).
 - **FR-034**: An agent, a tool argument or model output MUST NOT set or
   change a person's location; only their signed-in page may, and
   clearing it from Account always works.
