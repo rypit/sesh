@@ -4099,10 +4099,6 @@ const OLD_CHAT_ALLOWED: &[(&str, &str)] = &[
     ),
     // llama.cpp's own flag, turning off its own page.
     ("deploy/inference/start.sh", "--no-webui"),
-    // specs/123 T041, T042: rewritten for the chat app's API
-    ("crates/sesh-cli/tests/stack/", ""),
-    // specs/123 T041, T042: rewritten for the chat app's API
-    ("crates/sesh-cli/src/eval/", ""),
 ];
 
 /// Each line of `text` (the file `file`, from the root) that names the

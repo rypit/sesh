@@ -17,14 +17,8 @@ const SAM: &AgentName = &AgentName("sam-agent");
 const BEN: &AgentName = &AgentName("ben-agent");
 
 /// (role, database, the service that uses it, its password's key).
-const DB_ROLES: [(&str, &str, &str, &str); 6] = [
+const DB_ROLES: [(&str, &str, &str, &str); 5] = [
     ("litellm", "litellm", "litellm", "LITELLM_DB_PASSWORD"),
-    (
-        "openwebui",
-        "openwebui",
-        "open-webui",
-        "OPENWEBUI_DB_PASSWORD",
-    ),
     ("sesh_gateway", "gateway", "gateway", "GATEWAY_DB_PASSWORD"),
     ("sesh_sweeper", "gateway", "gateway", "SWEEPER_DB_PASSWORD"),
     (
@@ -37,10 +31,8 @@ const DB_ROLES: [(&str, &str, &str, &str); 6] = [
 ];
 
 /// (client, its Redis, the network they alone share).
-const REDIS_CLIENTS: [(&str, &str, &str); 2] = [
-    ("open-webui", "redis-openwebui", "sesh_openwebui-redis"),
-    ("infisical", "redis-infisical", "sesh_infisical-redis"),
-];
+const REDIS_CLIENTS: [(&str, &str, &str); 1] =
+    [("infisical", "redis-infisical", "sesh_infisical-redis")];
 
 /// Objects in the current database that its owner doesn't own, other
 /// than an extension's and array types (which follow their element type).
@@ -66,13 +58,14 @@ ORDER BY 1 LIMIT 20";
 const ENV: [(&str, &str); 2] = [STRICT, ("STUB_SCRIPT", "agent")];
 
 /// A strict stub stack, as both groups start it: sam with a runtime and
-/// a browser, ben with a runtime; what sesh printed.
-fn strict(s: &Stack) -> Vec<String> {
+/// a browser, ben with a runtime; what sesh printed, and sam signed in to
+/// the chat app.
+fn strict(s: &Stack) -> (Vec<String>, Person) {
     s.step(
         "setup",
         "a strict stub stack: sam with a runtime and a browser, ben with a runtime",
     );
-    let mut printed = vec![s.init(&["--stub", "--admin-email", "admin@sesh.test"])];
+    let mut printed = vec![s.init(&["--stub"])];
     s.user("sam");
     s.user("ben");
     s.step(
@@ -113,9 +106,9 @@ fn strict(s: &Stack) -> Vec<String> {
     printed.push(s.up(&ENV));
     // sam chats with sam's agent: a household's gateway starts a run for
     // nothing else.
-    s.people(&["sam"], &ENV);
+    let sam = s.sign_in("sam");
     no_relaxation_is_in_effect(s);
-    printed
+    (printed, sam)
 }
 
 /// What the household's isolation rests on: no relaxation, every network
@@ -125,12 +118,12 @@ fn strict(s: &Stack) -> Vec<String> {
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn strict_stack() {
     let s = Stack::new("strict-stack");
-    let printed = strict(&s);
-    the_browser_and_news_keep_to_public_addresses(&s);
+    let (printed, sam) = strict(&s);
+    the_browser_and_news_keep_to_public_addresses(&s, &sam);
     every_network_path_is_the_layouts(&s);
     every_database_login_is_its_services(&s);
     every_redis_is_its_clients(&s, &ENV);
-    rotations(&s, &ENV);
+    rotations(&s, &sam, &ENV);
     s.step("L-SEC-032", "nothing sesh printed holds a secret value");
     assert_printed_no_secret(&s, &printed);
 }
@@ -141,7 +134,7 @@ pub(crate) fn strict_stack() {
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn strict_ports_stack() {
     let s = Stack::new("strict-ports-stack");
-    let mut printed = strict(&s);
+    let (mut printed, _) = strict(&s);
     ports_are_on_loopback(&s);
     printed.extend(the_eval_beside_the_stack(&s));
     s.step("L-SEC-032", "nothing sesh printed holds a secret value");
@@ -280,7 +273,7 @@ fn no_relaxation_is_in_effect(s: &Stack) {
     );
 }
 
-fn the_browser_and_news_keep_to_public_addresses(s: &Stack) {
+fn the_browser_and_news_keep_to_public_addresses(s: &Stack, sam: &Person) {
     s.step(
         "L-EGR-031",
         "without the relaxations the browser refuses the fake site's private address and the gateway refuses a private feed",
@@ -302,7 +295,7 @@ fn the_browser_and_news_keep_to_public_addresses(s: &Stack) {
         "fake-news.test",
     ]);
     let before = opened();
-    let a = relay_text(s, "[agent:browse] open the article");
+    let a = sam.say(SAM, "[agent:browse] open the article");
     assert!(
         a.contains("didn't work"),
         "L-EGR-031: the browser opened a private address: {a}"
@@ -342,7 +335,7 @@ fn the_browser_and_news_keep_to_public_addresses(s: &Stack) {
         json!({"username": "ana@example.org", "password": "hunter2-strict"}),
     );
     assert_eq!(st, 200, "the login is stored: {v}");
-    let a = relay_text(s, "[agent:login] my statement");
+    let a = sam.say(SAM, "[agent:login] my statement");
     assert!(!a.contains("Login: done"), "L-SEC-012: {a}");
     assert!(
         !s.sites_seen().iter().any(|x| x["kind"] == "login"),
@@ -398,7 +391,7 @@ fn every_network_path_is_the_layouts(s: &Stack) {
                 .any(|x| &x.name == n && !x.internal)
         })
     };
-    let published = [3000u16, 4000, 7000, 7002, 7005, 8090, 8222];
+    let published = [31337u16, 4000, 7000, 7002, 7005, 8090, 8222];
     let mut host_wrong = vec![];
     let mut host_reached = vec![];
     let running: Vec<String> = layout::services_with(true, &i)
@@ -963,7 +956,7 @@ fn ports_are_on_loopback(s: &Stack) {
         "L-EGR-012: {checks}"
     );
     if let Some(ip) = non_loopback_ip() {
-        for port in [3000, 4000, 7002, 7005, 8090] {
+        for port in [31337, 4000, 7002, 7005, 8090] {
             let addr = format!("{ip}:{port}").parse().unwrap();
             assert!(
                 std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_err(),
@@ -979,10 +972,10 @@ fn ports_are_on_loopback(s: &Stack) {
     let file = s.dir.join("open-port.yaml");
     std::fs::write(
         &file,
-        "services:\n  webui-port:\n    ports:\n      - \"0.0.0.0:3001:8080\"\n",
+        "services:\n  chat-app:\n    ports:\n      - \"0.0.0.0:31338:8080\"\n",
     )
     .unwrap();
-    let out = s.compose(&[&file], &[], &["up", "-d", "--wait", "webui-port"]);
+    let out = s.compose(&[&file], &[], &["up", "-d", "--wait", "chat-app"]);
     assert!(
         out.status.success(),
         "{}",
@@ -999,20 +992,19 @@ fn ports_are_on_loopback(s: &Stack) {
     let (st, detail) = check_of(&checks, "ports-loopback");
     assert_eq!(st, "fail", "L-EGR-012: {detail}");
     assert!(
-        detail.contains("webui-port") && detail.contains("3001"),
+        detail.contains("chat-app") && detail.contains("31338"),
         "L-EGR-012: {detail}"
     );
-    s.compose_ok(&["up", "-d", "--wait", "webui-port"]);
+    s.compose_ok(&["up", "-d", "--wait", "chat-app"]);
     let _ = std::fs::remove_file(&file);
     assert_eq!(s.check("ports-loopback").0, "pass", "L-EGR-012: put right");
 }
 
-fn rotations(s: &Stack, env: &[(&str, &str)]) {
+fn rotations(s: &Stack, sam: &Person, env: &[(&str, &str)]) {
     s.step(
         "L-OPS-022",
         "Postgres's, the gateway's two database logins', Miniflux's, SearXNG's and the eval's secrets rotate; after each, the services that use them work",
     );
-    let admin = std::cell::RefCell::new(s.webui_admin());
     s.rotate_each(
         env,
         &[
@@ -1025,34 +1017,19 @@ fn rotations(s: &Stack, env: &[(&str, &str)]) {
             "EVAL_ROUTER_KEY",
         ],
         |name| {
-            // The gateway's database, Miniflux through the gateway, and a
-            // chat through Open WebUI, the router and the runtime.
+            // The gateway's database (sam's sign-in is kept there),
+            // Miniflux through the gateway, and a chat through the chat
+            // app, the router and the runtime.
             s.sesh_ok(&["rules", "list", "sam"]);
             s.sesh_ok(&["news", "list", "sam"]);
-            let a = relay_text(s, "[agent:web] the varden beacon?");
+            assert!(
+                sam.signed_in(),
+                "L-OPS-022: sam's sign-in ended after rotating {name}"
+            );
+            let a = sam.say(SAM, "[agent:web] the varden beacon?");
             assert!(
                 a.starts_with("Found: "),
                 "L-OPS-022: sam's agent after rotating {name}: {a}"
-            );
-            let (st, _) = call(
-                "GET",
-                &format!("{WEBUI}/api/models"),
-                Some(&admin.borrow()),
-                None,
-            );
-            if st != 200 {
-                *admin.borrow_mut() = s.webui_admin();
-            }
-            let (st, body) = call(
-                "POST",
-                &format!("{WEBUI}/api/chat/completions"),
-                Some(&admin.borrow()),
-                Some(json!({"model": "agent-main", "stream": false,
-                    "messages": [{"role": "user", "content": "hello"}]})),
-            );
-            assert_eq!(
-                st, 200,
-                "L-OPS-022: the admin's chat after rotating {name}: {body}"
             );
             s.assert_services_healthy(&format!("after rotating {name}"));
             for (role, db, _, _) in DB_ROLES {
@@ -1070,22 +1047,6 @@ fn rotations(s: &Stack, env: &[(&str, &str)]) {
             }
         },
     );
-}
-
-/// sam's chat with sam's agent through the relay, as Open WebUI sends it:
-/// the reply's text.
-fn relay_text(s: &Stack, text: &str) -> String {
-    let (st, body) = s.relay(
-        SAM,
-        &s.webui_id("sam"),
-        json!({"model": SAM, "stream": false, "messages": [{"role": "user", "content": text}]}),
-    );
-    assert_eq!(st, 200, "{body}");
-    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    v.pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("no reply: {body}"))
-        .to_string()
 }
 
 /// The eval beside the stack, as an operator runs it: through the

@@ -3887,7 +3887,6 @@ dependencies = [
  "clap",
  "ctrlc",
  "flate2",
- "hmac",
  "nix",
  "psl",
  "serde",

@@ -7,7 +7,7 @@
 //! one agent turn on a real chat model, the inference container's
 //! isolation, and a change of embedding model under a live index.
 //! `inference_rotations_stack`, a start of its own, rotates the router's
-//! and Open WebUI's secrets with the real models behind the router.
+//! secrets with the real models behind the router.
 
 use super::*;
 
@@ -98,7 +98,7 @@ fn inference(name: &str) -> Stack {
         "setup",
         "a stub stack whose aliases the inference stack serves",
     );
-    s.init(&["--stub", "--admin-email", "admin@sesh.test"]);
+    s.init(&["--stub"]);
     s.user("sam");
     s.agent(SAM, "sam", "memory,library,files", true);
     // The tiny pinned models are tried on direct tool calls; what scripts
@@ -310,7 +310,7 @@ pub(crate) fn inference_stack() {
 
     s.step(
         "L-EGR-040",
-        "the inference container holds no secret, is on one internal network with the router, reaches nothing, and Open WebUI can't reach it",
+        "the inference container holds no secret, is on one internal network with the router, reaches nothing, and neither the chat app nor the gateway can reach it",
     );
     assert_eq!(
         s.network_names(layout::INFERENCE_SERVICE),
@@ -332,7 +332,7 @@ pub(crate) fn inference_stack() {
         ("gateway", 7000),
         ("postgres", 5432),
         ("stub-llm", 8000),
-        ("open-webui", 8080),
+        ("chat-app", 8080),
     ]
     .iter()
     .map(|(h, p)| (h.to_string(), *p))
@@ -348,7 +348,7 @@ pub(crate) fn inference_stack() {
         .into_iter()
         .flat_map(|a| layout::INFERENCE_PORTS.map(|p| (a.clone(), p)))
         .collect();
-    for from in ["open-webui", "gateway"] {
+    for from in ["chat-app", "gateway"] {
         assert!(
             s.probe_many(from, &inference_addrs).iter().all(|ok| !ok),
             "L-EGR-040: {from} reached the inference container"
@@ -518,18 +518,22 @@ pub(crate) fn inference_stack() {
 
     s.step(
         "L-RUN-055",
-        "one agent turn through the relay and the runtime on the real chat model ends with a well-formed reply",
+        "one agent turn through the chat app and the runtime on the real chat model ends with a well-formed reply",
     );
-    s.people(&["sam"], &env);
-    let (st, body) = s.relay(
-        SAM,
-        &s.webui_id("sam"),
-        json!({"model": SAM, "stream": false,
-            "messages": [{"role": "user", "content": "Say hello in a few words."}]}),
+    let sam = s.sign_in("sam");
+    let id = sam.new_chat(SAM);
+    let r = sam.send(&id, "Say hello in a few words.", &[]);
+    assert_eq!(
+        (r.status, r.how.as_str()),
+        (200, "done"),
+        "L-RUN-055: the turn failed: {}",
+        r.raw
     );
-    assert_eq!(st, 200, "L-RUN-055: the turn failed: {body}");
-    let v: Value = serde_json::from_str(&body).unwrap_or_else(|_| panic!("not JSON: {body}"));
-    message(&v);
+    assert!(
+        !r.text.trim().is_empty(),
+        "L-RUN-055: an empty reply: {}",
+        r.raw
+    );
 
     s.step(
         "L-IDX-020",
@@ -568,34 +572,30 @@ pub(crate) fn inference_stack() {
     assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
 }
 
-/// The router's and Open WebUI's secrets rotate on the real models: after
-/// each, the model channel and a client's and the admin's chats work.
+/// The router's secrets rotate on the real models: after each, the model
+/// channel, a client's chat through the router and a person's chat
+/// through the chat app work.
 #[test]
 #[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
 pub(crate) fn inference_rotations_stack() {
     let env = [STACK];
     let s = inference("inference-rotations-stack");
-    // sam is linked, as on the stack the rotations ran on before.
-    s.people(&["sam"], &env);
+    let sam = s.sign_in("sam");
     s.step(
         "L-OPS-022",
-        "the router's and Open WebUI's secrets rotate; after each, the model channel and a client's and the admin's chats work",
+        "the router's secrets rotate; after each, the model channel, a client's chat and sam's chat in the chat app work",
     );
-    let admin = std::cell::RefCell::new(s.webui_admin());
     s.rotate_each(
         &env,
         &[
             "GATEWAY_ROUTER_KEY",
             "LITELLM_MASTER_KEY",
             "LITELLM_DB_PASSWORD",
-            "WEBUI_SECRET_KEY",
-            "WEBUI_ADMIN_PASSWORD",
-            "WEBUI_ROUTER_KEY",
         ],
         |name| {
-            // The channel's self-checks (as the doctor reads them, without
-            // its sign-in to Open WebUI), a client's chat through the
-            // router and the admin's through Open WebUI.
+            // The channel's self-checks (as the doctor reads them), a
+            // client's chat through the router (sam's runtime's key) and
+            // sam's through the chat app and the runtime.
             let (st, v) = s.admin_call("GET", "/admin/model/check", None);
             let checks = v["checks"].as_array().cloned().unwrap_or_default();
             assert!(
@@ -603,31 +603,21 @@ pub(crate) fn inference_rotations_stack() {
                 "L-OPS-022: the channel after rotating {name}: {v}"
             );
             assert_eq!(
-                chat("agent-main", &s.secret("WEBUI_ROUTER_KEY")).0,
+                chat(
+                    "agent-main",
+                    &s.secret(&agent_key_name("AGENT_<sam-agent>_ROUTER_KEY"))
+                )
+                .0,
                 200,
                 "L-OPS-022: a client's chat after rotating {name}"
             );
-            let (st, _) = call(
-                "GET",
-                &format!("{WEBUI}/api/models"),
-                Some(&admin.borrow()),
-                None,
-            );
-            if st != 200 {
-                *admin.borrow_mut() = s.webui_admin();
-            }
-            let (st, body) = call(
-                "POST",
-                &format!("{WEBUI}/api/chat/completions"),
-                Some(&admin.borrow()),
-                Some(
-                    json!({"model": "agent-main", "stream": false, "max_tokens": 8,
-                    "messages": [{"role": "user", "content": "hello"}]}),
-                ),
-            );
+            let id = sam.new_chat(SAM);
+            let r = sam.send(&id, "Say hello in a few words.", &[]);
             assert_eq!(
-                st, 200,
-                "L-OPS-022: the admin's chat after rotating {name}: {body}"
+                (r.status, r.how.as_str()),
+                (200, "done"),
+                "L-OPS-022: sam's chat after rotating {name}: {}",
+                r.raw
             );
         },
     );

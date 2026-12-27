@@ -51,6 +51,9 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
  && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor -p sesh-converter \
  && rm -rf crates
 COPY crates ./crates
+# The chat app's page, which the gateway's program embeds (specs/123,
+# `crates/sesh-gateway/src/app.rs`).
+COPY app ./app
 # COPY keeps the context's file times, which can be older than the
 # placeholders: touch them so cargo rebuilds sesh's crates. Keep only the
 # binaries in this layer.
