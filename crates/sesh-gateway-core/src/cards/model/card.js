@@ -46,10 +46,9 @@ async function post(path, body) {
   }
 }
 
-// A time the gateway drew in UTC because it doesn't know the person's
-// zone (`data-at`): said again in the browser's own zone, in words, as
-// the gateway says one it knows ("today at 10:00", "in 15 minutes").
-// Every other time is already in the person's own.
+// Every moment on a card (`data-at`), which the gateway draws in UTC:
+// said again in the browser's own zone and clock style, in words
+// ("today at 10:00", "in 15 minutes"; specs/123 research R12).
 function times(card) {
   const rel = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
   const midnight = (x) => { const y = new Date(x); y.setHours(0, 0, 0, 0); return y; };

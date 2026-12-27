@@ -465,23 +465,22 @@ impl Time {
         }
     }
 
-    /// As HTML: a `<time>` with its instant. Only where the person's
-    /// zone is unknown does it carry `data-at`, for the card's script to
-    /// put it in the browser's own zone.
+    /// As HTML: a `<time>` with its instant, which the card's script
+    /// says again in the browser's own zone and clock style (specs/123
+    /// research R12). The gateway's own words inside it, there for a
+    /// page that runs no script, are in UTC: never in a zone of the
+    /// gateway's.
     pub(crate) fn html_at(&self, c: Option<&Clock>) -> String {
         let Ok(t) = jiff::Timestamp::from_second(self.at) else {
             return String::new();
         };
         let iso = t.to_string();
-        let shown = escape(&self.words(c), FieldKind::Other);
-        if c.is_some_and(|c| c.zone.is_some()) {
-            format!("<time datetime={iso}>{shown}</time>")
-        } else {
-            format!(
-                "<time datetime={iso} data-at={iso} data-style={}>{shown}</time>",
-                self.style.as_str()
-            )
-        }
+        let utc = c.map(|c| Clock::new(c.now, None, c.dates));
+        let shown = escape(&self.words(utc.as_ref()), FieldKind::Other);
+        format!(
+            "<time datetime={iso} data-at={iso} data-style={}>{shown}</time>",
+            self.style.as_str()
+        )
     }
 }
 
@@ -1127,25 +1126,26 @@ data-style=date>15 January 2026</time>"
     fn a_time_on_a_card_is_drawn_in_words_against_its_clock() {
         let c = oslo(sesh_core::Dates::Dmy);
         let t = |s: &str, style| Time::new(at(s), style).html_at(Some(&c));
+        // Every moment is the browser's to say (specs/123 research R12):
+        // the gateway writes it in UTC, never in the person's zone.
+        let slot = |iso: &str, style: &str, words: &str| {
+            format!("<time datetime={iso} data-at={iso} data-style={style}>{words}</time>")
+        };
         assert_eq!(
             t("2026-01-15T10:00:00Z", TimeStyle::Relative),
-            "<time datetime=2026-01-15T10:00:00Z>in 1 hour</time>"
+            slot("2026-01-15T10:00:00Z", "relative", "in 1 hour")
         );
+        let tomorrow = t("2026-01-16T06:30:00Z", TimeStyle::DateTime);
         assert_eq!(
-            t("2026-01-16T06:30:00Z", TimeStyle::DateTime),
-            "<time datetime=2026-01-16T06:30:00Z>tomorrow at 07:30</time>"
+            tomorrow,
+            slot("2026-01-16T06:30:00Z", "datetime", "tomorrow at 06:30 UTC")
         );
-        assert_eq!(
-            t("2026-01-16T06:30:00Z", TimeStyle::Clock),
-            "<time datetime=2026-01-16T06:30:00Z>07:30</time>"
-        );
-        // An unknown zone: in UTC, and the script may put it in the
-        // browser's own.
+        assert!(!tomorrow.contains("07:30"), "Oslo's clock is not written");
+        assert!(!t("2026-01-16T06:30:00Z", TimeStyle::Clock).contains("07:30"));
         let utc = Clock::new(NOW, None, sesh_core::Dates::Dmy);
         assert_eq!(
             Time::new(NOW, TimeStyle::DateTime).html_at(Some(&utc)),
-            "<time datetime=2026-01-15T09:00:00Z data-at=2026-01-15T09:00:00Z \
-data-style=datetime>today at 09:00 UTC</time>"
+            slot("2026-01-15T09:00:00Z", "datetime", "today at 09:00 UTC")
         );
         // Slots: a day, a time of day and a size.
         let w = Words::fill(
