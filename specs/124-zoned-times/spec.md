@@ -522,7 +522,7 @@ can't read it.
 - **FR-038**: A question that names a remembered place, by name or one
   of its other names, MUST use its point and zone in weather, places,
   directions and calendar events.
-- **FR-039**: No page or line in the folder MUST record where the person
+- **FR-039**: The folder MUST NOT record where the person
   was or when: a place page is about the place, and sesh MUST NOT make
   or change one from the person's location alone.
 - **FR-040**: Remembered places MUST be found by the library's search
