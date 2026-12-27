@@ -287,15 +287,17 @@ fn state_long(n: usize) -> Refusal {
     ))
 }
 
-/// A time as the agent reads it: local, in the household's time zone.
-pub fn local(cx: &Cx<'_>, t: i64) -> String {
-    jiff::Timestamp::from_second(t)
-        .map(|ts| {
-            ts.to_zoned_datetime(cx.time_zone())
-                .strftime("%A %-d %B %Y, %H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
+/// A time as the agent reads it: in the schedule's zone `tz`, with its
+/// offset and the zone named (specs/124 FR-022):
+/// `Wednesday 23 December 2026, 05:30 -05:00 America/New_York`.
+pub fn local(tz: &str, t: i64) -> String {
+    let at = sesh_core::time::At::in_zone(t, tz);
+    format!(
+        "{} {} {}",
+        at.wall().strftime("%A %-d %B %Y, %H:%M"),
+        sesh_core::time::offset_text(at.offset()),
+        at.zone()
+    )
 }
 
 /// A time, short: `Wed 23 Dec 05:30`, in `tz`.
@@ -320,11 +322,14 @@ pub fn runs_words(whens: &Whens, zone: &jiff::tz::TimeZone, cx: &Cx<'_>) -> Stri
     let next: Vec<String> = whens
         .upcoming(cx.now, zone, 3)
         .into_iter()
-        .map(|t| short(t, &cx.time_zone()))
+        .map(|t| short(t, zone))
         .collect();
+    // The schedule's times are in its own zone, which it names (specs/124
+    // FR-021, FR-022).
+    let name = zone.iana_name().unwrap_or("UTC");
     match next.is_empty() {
-        true => whens.words(),
-        false => format!("{} · next {}", whens.words(), next.join(", ")),
+        true => format!("{} ({name})", whens.words()),
+        false => format!("{} · next {} ({name})", whens.words(), next.join(", ")),
     }
 }
 
@@ -533,8 +538,8 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
                 "id": id,
                 "name": p.def.name,
                 "runs": p.def.whens.words(),
-                "next_run": local(cx, next),
-                "ends": local(cx, p.ends_at),
+                "next_run": local(&p.def.tz, next),
+                "ends": local(&p.def.tz, p.ends_at),
                 "note": "Approved and set up. The card on your reply shows your owner the schedule; a short reply is enough.",
             }),
             vec![Effect::Show(CardRef::about(LIST, id))],
@@ -1038,8 +1043,8 @@ async fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Result<Value, R
         "id": s.id,
         "name": s.name,
         "runs": runs,
-        "next_run": s.next_run_at.map(|t| local(cx, t)),
-        "ends": local(cx, s.ends_at),
+        "next_run": s.next_run_at.map(|t| local(&s.tz, t)),
+        "ends": local(&s.tz, s.ends_at),
         "state": s.state,
         "paused_why": s.paused_why,
         "skipped": s.skipped,
@@ -1091,7 +1096,7 @@ pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
                     "id": s.id,
                     "name": s.name,
                     "state": s.state,
-                    "next_run": s.next_run_at.map(|t| local(cx, t)),
+                    "next_run": s.next_run_at.map(|t| local(&s.tz, t)),
                 })
             })
             .collect();
@@ -1200,7 +1205,7 @@ pub fn extend<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
         )
         .await?;
         Ok(
-            Outcome::result(json!({"id": s.id, "ends": local(cx, to)})).saying(Words::fill(
+            Outcome::result(json!({"id": s.id, "ends": local(&s.tz, to)})).saying(Words::fill(
                 "Extended: it now ends {}.",
                 vec![Slot::Time(Time::new(to, TimeStyle::DateTime))],
             )),
@@ -1266,13 +1271,10 @@ pub async fn file_away(cx: &Cx<'_>, s: &Schedule) -> Result<(), Refusal> {
     if s.folder.starts_with(file::ENDED) {
         return Ok(());
     }
-    let day = jiff::Timestamp::from_second(cx.now)
-        .map(|t| {
-            t.to_zoned_datetime(cx.time_zone())
-                .strftime("%Y-%m-%d")
-                .to_string()
-        })
-        .unwrap_or_default();
+    // The day it ended, in its own zone (specs/124).
+    let day = sesh_core::time::At::in_zone(cx.now, &s.tz)
+        .day()
+        .to_string();
     let folder = cx.folder()?;
     if folder.list(&s.dir()).await?.is_empty() {
         return Ok(());

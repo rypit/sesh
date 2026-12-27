@@ -221,8 +221,7 @@ fn focus(sh: &Shown, s: &Schedule, o: &Opened) -> Vec<Block> {
     // What its runs left: the last five, its state and its whole log.
     let mut left = vec![];
     if let Some(log) = &o.log {
-        let last: Vec<&str> = log
-            .text
+        let last: Vec<&str> = super::source::log_body(&log.text)
             .lines()
             .filter(|l| !l.trim().is_empty())
             .take(5)
@@ -470,6 +469,7 @@ async fn opened(cx: &Cx<'_>, s: &Schedule) -> Result<Opened, Refusal> {
         let shown = files::Shown {
             lines: match f {
                 "schedule" => vec![],
+                "log" => lines(&key, super::source::log_body(&t.text)),
                 _ => lines(&key, &t.text),
             },
             edit: live && f != "log",

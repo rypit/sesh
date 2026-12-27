@@ -62,7 +62,7 @@ found, not only a rerun.
 - [X] T019 [US1] Implement T018 in `crates/features/memory/src/store.rs` and `actions.rs` (`today()`/`local()` take the owner's `At`)
 - [ ] T020 [P] [US1] Write failing tests and implement `chats_kept.started` as a zoned pair (data-model.md § Days) and the `at` the agent and the index get as RFC 9557 in `crates/features/past_chats/src/` (`changed.rs`, `read.rs`, `lib.rs`, `schema.sql`)
 - [X] T021 [P] [US1] Write a failing test and implement commit times at the owner's offset in `crates/sesh-gateway-core/src/folders/git.rs` (`signature()`), reading history back as `At`
-- [ ] T022 [US1] Write the check `a_kept_time_reads_the_same_after_a_zone_change` in `crates/sesh-features/src/together/`: a chat turn, a daily note line, a schedule log line, an audit row and a run written under `America/New_York`; the owner's zone set to `Europe/Lisbon`; every moment reads back the same and no file changed (research R14, FR-026, SC-001)
+- [X] T022 [US1] Write the check `a_kept_time_reads_the_same_after_a_zone_change` in `crates/sesh-features/src/together/`: a chat turn, a daily note line, a schedule log line, an audit row and a run written under `America/New_York`; the owner's zone set to `Europe/Lisbon`; every moment reads back the same and no file changed (research R14, FR-026, SC-001)
 
 **Checkpoint**: User Story 1 works with any zone set by a test.
 
@@ -77,7 +77,7 @@ found, not only a rerun.
 - [X] T025 [US2] Write a failing conformance case in `crates/sesh-gateway-core/src/testing/conformance.rs`: no action of any feature, from any surface, changes `whereabouts` (FR-012)
 - [X] T026 [P] [US2] Write failing tests in `crates/sesh-core/src/identity.rs` for the `Now:` line's zone cases of contracts/now-line.md (zone with offset; no zone given), then implement them
 - [X] T027 [US2] Build the `Now:` line from the owner's zone in `crates/sesh-gateway-core/src/runs/turn/mod.rs`, and read the new line in `crates/sesh-stub-llm/src/main.rs` and `crates/sesh-cli/src/eval/run_loop.rs`
-- [ ] T028 [US2] Write failing tests in `crates/sesh-gateway-core/src/runs/` and `crates/features/job/` that a background run, deferred work and a job's step with no page open write in the owner's last zone, and two owners in two zones each get their own (FR-011, SC-003); make them pass
+- [X] T028 [US2] Write failing tests in `crates/sesh-gateway-core/src/runs/` and `crates/features/job/` that a background run, deferred work and a job's step with no page open write in the owner's last zone, and two owners in two zones each get their own (FR-011, SC-003); make them pass
 - [X] T029 [P] [US2] Write failing tests and implement quiet hours read in the owner's zone at the time and `notify_prefs.day` as the day in that zone (data-model.md § Days, `notify_prefs.day`, `notify_prefs.quiet_from`, `notify_prefs.quiet_to`) in `crates/sesh-gateway-core/src/notify.rs` and `tables.rs` (FR-014)
 - [X] T030 [P] [US2] Write failing tests and implement `directions_asked.day` as the day in the owner's zone (data-model.md § Days, `directions_asked.day`) in `crates/features/directions/src/` (FR-005)
 - [X] T031 [US2] Write failing tests and implement `sesh user set <name> --zone <IANA>` (refused for an unknown name; sets `whereabouts.zone_from` = operator) and the zone column of `sesh user list` (contracts/cli.md) in `crates/sesh-cli/src/` and the admin route in `crates/sesh-gateway-core/src/commands.rs`
@@ -91,8 +91,8 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 3.
 
-- [ ] T033 [US3] Write failing tests in `crates/features/schedule/src/`: a new schedule's `tz` is the owner's zone then (`schedules.tz`); after the owner's zone changes it keeps it; `log.md` has `zone:` = `tz` and offsets; the ending day ends at 23:59:59 in `tz`; `runs_words` writes and names `tz`; the ended folder's day is in `tz`; a schedule made by a background run takes the owner's zone at that moment; a one-time schedule at a time the clocks skip runs at the first moment after the gap and the person is told (FR-041), a repeating one keeps its rule
-- [ ] T034 [US3] Implement T033 in `crates/features/schedule/src/actions.rs`, `source.rs`, `file.rs` and `cards.rs`
+- [X] T033 [US3] Write failing tests in `crates/features/schedule/src/`: a new schedule's `tz` is the owner's zone then (`schedules.tz`); after the owner's zone changes it keeps it; `log.md` has `zone:` = `tz` and offsets; the ending day ends at 23:59:59 in `tz`; `runs_words` writes and names `tz`; the ended folder's day is in `tz`; a schedule made by a background run takes the owner's zone at that moment; a one-time schedule at a time the clocks skip runs at the first moment after the gap and the person is told (FR-041), a repeating one keeps its rule
+- [X] T034 [US3] Implement T033 in `crates/features/schedule/src/actions.rs`, `source.rs`, `file.rs` and `cards.rs`
 
 ## Phase 6: User Story 4 - The install has no zone setting (Priority: P2)
 
