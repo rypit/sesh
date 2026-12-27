@@ -517,9 +517,10 @@ impl<'a> Folder<'a> {
         })
     }
 
-    /// This handle, its changes recorded as coming from the chat app: a
-    /// chat the person deleted there (specs/122 FR-016). Only for the
-    /// feature that keeps past chats; any other is left as it was.
+    /// This handle, its changes recorded as the person's: a chat they
+    /// named or deleted in the chat app (specs/123). Only for the
+    /// feature that keeps past chats, through the core; any other is
+    /// left as it was.
     pub fn from_the_chat_app(mut self) -> Self {
         self.chat_app = self.f.keeps.chats;
         self
@@ -572,7 +573,7 @@ impl<'a> Folder<'a> {
     /// Where a change this handle makes comes from.
     pub fn origin(&self) -> Origin {
         if self.chat_app {
-            return Origin::CHAT_APP;
+            return Origin::BY_PERSON;
         }
         origin_of(self.k(), self.w.parts().2, self.run.as_ref())
     }

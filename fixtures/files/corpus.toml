@@ -366,7 +366,7 @@ made_by = "by hand: a note, sent under a name like a path with a control charact
 reading = "DESCRIPTION: A note about the crane.\nSUBJECTS: crane"
 today = { chat = "read", words = ["crane is booked"], found_by = "crane" }
 later = "unchanged"
-real = { chat = "read", words = ["crane is booked"], found = true }
+real = { upload = "refused" }
 
 [[file]]
 id = "empty"
@@ -378,7 +378,7 @@ made_by = "an empty file"
 converter = { refused = "empty" }
 today = { chat = "unread: it is empty", words = [], found_by = "\"empty.txt\"" }
 later = "unchanged"
-real = { upload = "refused" }
+real = { chat = "unread: it is empty", words = [], found = true }
 
 [[file]]
 id = "archive-zip"

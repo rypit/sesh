@@ -10,9 +10,6 @@
 -- only that database: never the superuser (specs/007 research.md R1,
 -- ADR 0010).
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'openwebui') THEN
-    CREATE ROLE openwebui LOGIN;
-  END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'litellm') THEN
     CREATE ROLE litellm LOGIN;
   END IF;
@@ -23,7 +20,6 @@ DO $$ BEGIN
     CREATE ROLE miniflux LOGIN;
   END IF;
 END $$;
-ALTER ROLE openwebui LOGIN PASSWORD :'openwebui_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE litellm LOGIN PASSWORD :'litellm_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE infisical LOGIN PASSWORD :'infisical_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE miniflux LOGIN PASSWORD :'miniflux_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -33,7 +29,6 @@ ALTER ROLE miniflux LOGIN PASSWORD :'miniflux_pw' NOSUPERUSER NOCREATEDB NOCREAT
 -- (`sesh-gateway schema`, ADR 0043 d25) and applies after this file.
 SELECT 'CREATE DATABASE gateway' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'gateway') \gexec
 -- Each service's database, owned by its login.
-SELECT 'CREATE DATABASE openwebui OWNER openwebui' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'openwebui') \gexec
 SELECT 'CREATE DATABASE litellm OWNER litellm' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'litellm') \gexec
 SELECT 'CREATE DATABASE infisical OWNER infisical' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'infisical') \gexec
 SELECT 'CREATE DATABASE miniflux OWNER miniflux' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'miniflux') \gexec
@@ -59,13 +54,11 @@ GRANT sesh_gateway TO sesh_sweeper;
 
 -- Only a database's own login may connect to it (and the superuser).
 REVOKE CONNECT ON DATABASE gateway FROM PUBLIC;
-REVOKE CONNECT ON DATABASE openwebui FROM PUBLIC;
 REVOKE CONNECT ON DATABASE litellm FROM PUBLIC;
 REVOKE CONNECT ON DATABASE infisical FROM PUBLIC;
 REVOKE CONNECT ON DATABASE miniflux FROM PUBLIC;
 GRANT CONNECT ON DATABASE gateway TO sesh_gateway;
 GRANT CONNECT ON DATABASE gateway TO sesh_sweeper;
-GRANT CONNECT ON DATABASE openwebui TO openwebui;
 GRANT CONNECT ON DATABASE litellm TO litellm;
 GRANT CONNECT ON DATABASE infisical TO infisical;
 GRANT CONNECT ON DATABASE miniflux TO miniflux;

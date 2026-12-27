@@ -1,6 +1,6 @@
 //! The file corpus on the real services (specs/103 FR-008, specs/106): every
-//! file of `fixtures/files/` sent to the real Open WebUI as a person's
-//! upload, copied into sesh's own store and read by the real converter
+//! file of `fixtures/files/` sent in the chat app as a person's file
+//! (`POST /api/files`), kept in sesh's own store and read by the real converter
 //! (its OCR, its PDF batches, its photo facts), then found by its words.
 //! A row's `real` in `corpus.toml` says what these gave; a row without one
 //! is printed, so a first run (or one with `SESH_CORPUS_RECORD=1`) says
@@ -91,8 +91,8 @@ fn start_of(text: &str) -> String {
 }
 
 /// The names `files.list` may show for a file sent as `name`, cleaned as
-/// the gateway cleans one: whole, or its last part if Open WebUI kept
-/// only that.
+/// the gateway cleans one: whole, or its last part, which is all the
+/// chat app's store keeps of a path.
 fn shown(name: &str) -> [String; 2] {
     let clean = |n: &str| -> String {
         n.replace(['"', '`', '\\'], "'")
@@ -108,34 +108,20 @@ fn shown(name: &str) -> [String; 2] {
     [clean(name), clean(last)]
 }
 
-/// `token`'s upload to Open WebUI, as `upload` sends it: its id, or what
-/// Open WebUI answered when it refused the file (it refuses an empty one).
-fn try_upload(token: &str, name: &str, kind: &str, bytes: &[u8]) -> Result<String, String> {
-    let boundary = "----sesh-stack";
-    let mut body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n"
-    )
-    .into_bytes();
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let mut r = agent()
-        .post(&format!("{WEBUI}/api/v1/files/"))
-        .header("Authorization", &format!("Bearer {token}"))
-        .header(
-            "Content-Type",
-            &format!("multipart/form-data; boundary={boundary}"),
-        )
-        .send(&body[..])
-        .map_err(|e| e.to_string())?;
-    let text = r.body_mut().read_to_string().unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    v["id"].as_str().map(String::from).ok_or(text)
+/// `p`'s file sent in the chat app: its id, or what the chat app
+/// answered when it refused the file.
+fn try_upload(p: &Person, name: &str, kind: &str, bytes: &[u8]) -> Result<String, String> {
+    let (st, v) = p.try_upload(name, kind, bytes);
+    match v["id"].as_str() {
+        Some(id) if st == 201 => Ok(id.to_string()),
+        _ => Err(format!("{st} {v}")),
+    }
 }
 
 /// What the stack found for one row.
 #[derive(Debug, Default)]
 struct Found {
-    /// Open WebUI refused the upload: nothing else was tried.
+    /// The chat app refused the file: nothing else was tried.
     refused: bool,
     chat: String,
     words: Vec<String>,
@@ -169,7 +155,7 @@ impl Found {
     /// difference of `found` how the search answered.
     fn differences(&self, id: &str, real: &toml::Table) -> Vec<String> {
         if (text(real, "upload") == "refused") != self.refused {
-            return vec![format!("{id}: Open WebUI refused it: {}", self.refused)];
+            return vec![format!("{id}: the chat app refused it: {}", self.refused)];
         }
         if self.refused {
             return vec![];
@@ -217,10 +203,10 @@ impl Found {
     }
 }
 
-pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
+pub(crate) fn the_file_corpus(s: &Stack, person: &Person, agent: &str) {
     s.step(
         "specs/106",
-        "every file of the corpus through the real Open WebUI, into sesh's own store and read by the real converter",
+        "every file of the corpus sent in the chat app, into sesh's own store and read by the real converter",
     );
     let (dir, rows) = corpus();
     let mut found: Vec<(String, Found)> = vec![];
@@ -231,10 +217,10 @@ pub(crate) fn the_file_corpus(s: &Stack, token: &str, agent: &str) {
             .and_then(toml::Value::as_str)
             .unwrap_or(text(r, "file"));
         let bytes = std::fs::read(dir.join(text(r, "file"))).expect("a fixture");
-        match try_upload(token, name, text(r, "kind"), &bytes) {
+        match try_upload(person, name, text(r, "kind"), &bytes) {
             Ok(_) => sent.push(r),
             Err(why) => {
-                note(&format!("specs/103: Open WebUI refused {name}: {why}"));
+                note(&format!("specs/103: the chat app refused {name}: {why}"));
                 let refused = Found {
                     refused: true,
                     ..Found::default()
@@ -456,7 +442,7 @@ found = true"#,
     };
     assert_eq!(
         refused.differences("empty", &want),
-        ["empty: Open WebUI refused it: true"]
+        ["empty: the chat app refused it: true"]
     );
     assert!(
         refused

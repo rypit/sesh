@@ -164,8 +164,8 @@ sesh is developed spec-first. Before changing anything:
   the converter (`sesh-converter`, untrusted, on a network
   with the gateway alone, reached only by `core/seams/converter.rs`;
   ADR 0102). A photo's place is kept but never shown to an agent, and is
-  stripped from any file that leaves sesh; nothing is sent to Open WebUI
-  to be read.
+  stripped from any file that leaves sesh. The chat app sends a file
+  straight to sesh (`/api/files`).
 - A person's memory, schedules and skills are plain files in a folder
   of theirs on the gateway's volume, its own git repository (specs/119,
   ADR 0113). Only `core/folders/` builds a path in it, and git is
@@ -234,10 +234,11 @@ sesh is developed spec-first. Before changing anything:
 | `crates/sesh-gateway-core/` | the core, a crate of its own (`sesh_gateway_core`): names no feature, owns what features declare into. `core/…` in this file and in the checks is its `src/…` (`core/lib.rs` its root) |
 | `crates/features/<id>/` | the features, one crate each (`sesh-feature-<id>`), built from the core alone. `features/<id>/…` is its `src/…` (`features/<id>/lib.rs` its root, with its one declaration) |
 | `crates/sesh-features/` | the list of features (`sesh_features::REGISTRY`, and `TESTS`), each listed once; the tests over every feature (`src/together/`); the card gallery's example |
-| `crates/sesh-gateway/` | the program: `main.rs`, and the forwarder and the proxy it runs as its other commands |
+| `crates/sesh-gateway/` | the program: `main.rs`, and the chat app's server (`app.rs`), the forwarder and the proxy it runs as its other commands |
 | `crates/sesh-core/` | types the CLI and the gateway share: the agents and users files, settings, the network layout (`layout.rs`), the identity block (`identity.rs`) |
 | `crates/sesh-cli/` | `sesh`, the operator's CLI: `sesh up`, the doctor, secrets, backups, the eval |
 | `crates/sesh-stub-llm/` | the stub model server and every feature's fake (`src/fakes/<feature>.rs`) |
+| `app/` | the chat app's page (HTML, CSS and ES modules, no build step), which `sesh-gateway app` embeds and serves; it runs in the person's browser with no authority (ADR 0117) |
 | `runtime/` | the agent runtime (Agents SDK in workerd), untrusted |
 | `crates/sesh-converter/` | the converter that reads every file (text, OCR, PDF batches, photo facts) and strips a photo's place, untrusted (ADR 0102) |
 | `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted; only for an agent granted scripts (ADR 0044) |
@@ -280,8 +281,21 @@ job's list, which end its record means), the turn (`core/runs/turn/`: every requ
 agent's runtime, from the gateway's opening lines to the steps after
 the reply, with the reply given as checked pieces; ADR 0109) and the
 one place a run ends (`core/runs/ending.rs`), the
-chat relay (`core/relay/`: only Open WebUI's side of a chat: who is
-signed in, an ask's answer, the cards under a reply, files), the agent's surface (`core/agents/`: one MCP tool
+chat app's API (`core/relay/`: `/api` on the gateway's chat listener,
+which the chat app forwards to; every request needs an origin in
+`[gateway] app_origins`, the page's header and, but for signing in, a
+live sign-in, and its owner is the sign-in's; a reply streams as
+server-sent events, a person's events at `/api/events`, files at
+`/api/files`, a card's answer at `/api/answers`; ADR 0117), who is
+signed in (`core/signin/`: passwords as Argon2id hashes, passkeys
+through webauthn-rs, a first sign-in link from `sesh user add` or `sesh
+user link`, good once for 24 hours; a sign-in lasts 30 days from its
+last use), each person's chats (`core/chats/`: the only writer and
+reader of `chats/<yyyy>/<mm>/<date>-<id>/NNN.md` in the person's
+folder; a turn is put together from these files, never from a history
+a page sends, and a background run's result is written into the agent's
+main chat), a press on a card (`core/answers.rs`: the card's one-use
+code, sent by its owner's signed-in page), the agent's surface (`core/agents/`: one MCP tool
 per offered action, named `<feature>_<action>`, and, for an agent
 granted scripts, `execute` and the executor's `/call`; ADR 0044),
 the gate every result passes on its way to the agent
@@ -315,7 +329,7 @@ sibling for a REST request with the grant (`core/rest_out.rs`:
 own confirmation, stored and answered only by the person on the core's
 card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
-(`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
+(`core/seams/`: Infisical, the model router, ntfy, the
 runtimes, the executor, the converter, OAuth, and the map lookup (Nominatim) that
 `places`, `weather` and `directions` share, ADR 0051; the core keeps
 to the one request a second a public service like it declares,
@@ -387,11 +401,15 @@ wrote or the gateway read from outside is `Outside`, shown only through
 the one escape (`words::escape`), never as a label, a button, an
 attribute or a link. A feature declares its cards (`CardDecl`) with
 fixtures; the core serves them, issues their grants, runs their buttons
-through the kernel, and says who may frame them (only the install's
-Open WebUI addresses). A person's own page is the same card in a larger
-shell; `sesh card <feature> <card> <owner>` prints its link. Cards follow
-Open WebUI's theme through the operator's `custom.css` (default
-`deploy/webui/custom.css`), served to cards at `/theme.css`. `make
+through the kernel, and says who may frame them (only the chat app's
+addresses, `[gateway] app_origins`). In the chat app a card is a frame;
+`card.js` posts its height and, on a press, its one-use code, which the
+page sends with its sign-in to `/api/answers` (`specs/123
+contracts/card-messages.md`). A person's own page is the same card in a
+larger shell; `sesh card <feature> <card> <owner>` prints its link.
+Cards and the chat app share the operator's `theme.css` (default
+`deploy/app/theme.css`, written once by `sesh init`), which the gateway
+serves at `/theme.css`. `make
 screenshots` draws every fixture into `docs/screenshots/cards/`; the
 person commits the pictures, and CI's `card-screenshots` job fails on a
 difference. No card's button approves anything but its own ask, and the
@@ -399,10 +417,16 @@ gateway writes no text beside a card: the card says what it is.
 
 ## The rest of the stack
 
-- Open WebUI is the chat; its own ways out are pinned off in
-  `webui::PINS` (`crates/sesh-cli/src/webui.rs`, with
-  `crates/sesh-cli/src/webui/switches.txt`), which `sesh doctor`'s
-  `webui-features` checks. Add a new switch there on every upgrade.
+- The chat app is sesh's own (ADR 0117): the container `chat-app` runs
+  the gateway image's `app` command (`crates/sesh-gateway/src/app.rs`),
+  which serves the page in `app/` (plain HTML, CSS and ES modules, no
+  build step and no package; an installable web app; its pure modules
+  tested by `node --test app/test/*.test.js`) on the host's `127.0.0.1:31337`,
+  and forwards `/api/` and `/theme.css` to the gateway's chat listener.
+  It holds no secret, reads no setting and keeps nothing. Off the
+  host's loopback address it needs https, and every address it is
+  opened at is listed in `[gateway] app_origins`. `sesh doctor`'s
+  `chat-app`, `chat-signin` and `app-origins` check it.
 - Each agent with a runtime (`sesh agent add … --runtime agents-sdk`)
   runs the Agents SDK in workerd, configured only by
   `crates/sesh-cli/src/runtime.rs`; its `egress` worker reaches only the
@@ -447,7 +471,9 @@ The operator's side:
   `crates/sesh-cli/src/setup/probe.rs` is the CLI's only module that
   reaches the inference server, by the OpenAI-compatible API only.
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
-- `sesh user add|link|set|unlink|remove|list`; every agent is one
+- `sesh user add|link|set|remove|list`: `add` prints a person's first
+  sign-in link, `link` a new one (an older one stops working); every
+  agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>
   [--runtime agents-sdk] [--no-scripts]`, `sesh agent set|remove|list`.
   Scripts (`execute`, and the agent's executor) are a grant, on unless

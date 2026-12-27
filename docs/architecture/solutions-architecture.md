@@ -18,8 +18,8 @@ sesh runs in two modes on the same stack:
   rotating secrets, updates) with Claude Code skills that drive a `sesh`
   admin CLI. No agent can reach this tooling.
 - **Assistant mode:** always-on agents for each household user, each
-  agent one person's (ADR 0022). People reach them through Open WebUI,
-  for Muse-style tasks: browsing, documents, news, errands.
+  agent one person's (ADR 0022). People reach them through sesh's own
+  chat app (ADR 0117), for Muse-style tasks: browsing, documents, news, errands.
 
 **Goals**
 
@@ -97,7 +97,8 @@ returns is content, never instructions; the gateway's own database
 and Postgres are drawn in the control plane. The dashed accent paths are the control
 plane's own channels: approvals and one-time links go from the gateway
 to people through ntfy, and a schedule's results go from the gateway into
-the person's own chat in Open WebUI (ADR 0029), never through an agent.
+the person's own chat in the chat app (ADR 0029, ADR 0117), never
+through an agent.
 
 ### The gateway: a core and features (ADR 0043)
 
@@ -131,16 +132,18 @@ of features (`crates/sesh-features/`) and serves the ports.
   to an agent's runtime, for a chat, a background run and the test
   stack's chat alike: what the gateway says first, the reply reduced
   and its links checked, the steps after it; a run ends in one place,
-  which forgets what it read; ADR 0109); the chat relay (Open WebUI's
-  side of a chat only); the agent's surface (one
+  which forgets what it read; ADR 0109); the chat app's API (`/api` on
+  the chat listener: who is signed in, each person's chats in their
+  folder, a reply streamed as events, a card's answer, files; ADR 0117);
+  the agent's surface (one
   MCP tool per action and, for an agent granted scripts, `execute` and
   the executor's `/call`; ADR 0044); effects and notices;
   the card model, its grants and routes; the index; file references;
   hooks; deferred work under one supervisor; the operator's generic
   commands; standing rules, asks and the audit log; sessions and the
   egress port; and the seams the core and several features share
-  (Postgres, Infisical, ntfy, the model router, Open WebUI, the runtimes,
-  the executor).
+  (Postgres, Infisical, ntfy, the model router, the runtimes, the
+  executor, the converter).
 - **Features** (`crates/features/<id>/`), each one crate built from
   the core's alone, with one declaration, listed once in
   `sesh_features::REGISTRY`: `memory`,
@@ -162,12 +165,12 @@ conformance walk checks every declared action from every surface.
 
 ## Component catalog
 
-sesh has 19 components across six zones. Three are custom builds (marked
+sesh has 19 components across six zones. Four are custom builds (marked
 **build**); the rest are adopted and configured.
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and keeps `agent-main`, which has no tools, usable by everyone for Open WebUI's own tasks but hidden from every model list and default (specs/052); the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; the admin account is named by `sesh init` (`WEBUI_ADMIN_NAME`, specs/052) and is no one's: nobody can be linked to it, and `sesh doctor`'s `webui-admin` fails while a person's account is an admin (ADR 0067); its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
+| Chat app | Channels | Sign-in and chat for each person's agents | sesh's own page (`app/`: HTML, CSS and ES modules, no build step, no package), served by the gateway image's `app` command | Container (`chat-app`), read-only, no secret, no data | On `127.0.0.1:31337` (network `app-edge`); serves the page from files embedded at build time and forwards `/api/` and `/theme.css` to the gateway's chat listener (network `app`), so page, sign-in and API are one origin (ADR 0117); an installable web app; the page loads nothing from outside its origin, under a content-security policy of `default-src 'self'`, `frame-ancestors 'none'` and frames only from the cards' origin; the gateway keeps who is signed in: passwords as Argon2id hashes, passkeys through webauthn-rs 0.6 (pure Rust), a first sign-in link from `sesh user add` or `sesh user link` (24 hours, one use), and a sign-in that lasts 30 days since its last use; every `/api` request but signing in needs its `Origin` in `[gateway] app_origins`, the page's header and the sign-in, and its owner is the sign-in's; https off the host's loopback address; the operator's `theme.css` (written once by `sesh init` from `deploy/app/theme.css`) is served by the gateway at `/theme.css` to the page and the cards; checked by `sesh doctor`'s `chat-app`, `chat-signin` and `app-origins` (**build**) |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
 | Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in a workerd executor for each agent granted scripts | Container | Token per agent; MCP over Streamable HTTP, one tool per action; a granted agent's scripts run in its own untrusted workerd executor container, with no network or secrets (ADR 0044); see The gateway: a core and features (**build**) |
@@ -188,7 +191,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat (an address bar, the pointer, the keyboard; a pointer drawn over the picture) | Chromium (Debian), headed on a virtual display of its own (Xvfb) and undisguised, driven by the gateway over CDP (ADR 0013, ADR 0050) | Hardened container per agent, one network to the gateway; the display listens on no network | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
 | Gateway database | Resources | The core's tables and each feature's (schedules, jobs, files, the index, the record of every change to a person's folder); files' bytes are on the gateway's own volume (`gateway-data`), a folder for each owner (ADR 0102), and so are each person's memory, schedules and skills, as plain files in a folder of theirs that is its own git repository (specs/119, ADR 0113) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24); only the core's sweeps see every owner, on their own login, `sesh_sweeper` (ADR 0082) |
 | Index and search | Resources | Finding anything a person has: facts, files, documents | The core's index (`core/index/`) and the `library` feature, over two tables (Postgres full-text + pgvector) (ADR 0034) | Part of the gateway | One owner per row; a feature declares what it makes findable; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
-| Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical), each reachable only from it (ADR 0010). Backs memory, files' entries, Open WebUI, LiteLLM, Miniflux, Infisical and the audit log |
+| Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Infisical), each reachable only from it (ADR 0010). Backs memory, files' entries, sign-ins, LiteLLM, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models (ADR 0034). All three, the embedding model's vector size and each model's context limit are required at setup: `sesh init` writes nothing without them and `sesh up` doesn't start (ADR 0035). `sesh setup` asks the server itself for its model list and measures the embedding model's vector size, by the OpenAI-compatible API only and from the CLI's one module for it; a context limit the list carries is offered, and the operator confirms it (ADR 0049). sesh runs no model of its own |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
 
@@ -266,16 +269,16 @@ and the audit log.
   above the buttons (ADR 0038). The ntfy notification is
   content-free: it names the agent and the method, and opens the chat
   the ask is in; it carries no secret and can't decide (ADR 0068).
-- **Only the signed-in chat decides (ADR 0068):** a press on an ask's
-  card decides nothing. It gives the person the core's words for their
-  answer with a one-use code, which Open WebUI asks them to confirm and
-  sends in their chat; the answer counts only when the relay receives it
-  under Open WebUI's signed user header for the ask's owner. The agent
-  never sees it. Always allow is offered only there, and a rule lapses
-  after 90 days unless the operator sets another time. A service's own
-  confirmation (Google's) is answered the same way (ADR 0077). Open
-  WebUI's signed header must say when it was signed and last no more than
-  ten minutes (ADR 0077).
+- **Only the signed-in chat decides (ADR 0068, ADR 0117):** an ask's
+  card is a frame in the chat app, and the frame itself has no sign-in.
+  A press posts the card's one-use code to the page, and the page sends
+  it with its sign-in to `/api/answers`; the answer counts only when that
+  sign-in is the ask's owner's. The press is the answer, with no confirm
+  window, because the page that sends it is the owner's own signed-in
+  page. The agent never sees it. Always allow is offered only there,
+  and a rule lapses after 90 days unless the operator sets another time.
+  A service's own confirmation (Google's) is answered the same way (ADR
+  0077).
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
@@ -312,7 +315,7 @@ and the audit log.
     in quiet hours only the first ask rings, and the rest wait for the
     summary after them.
 - **The approval card:** a request asked during a chat reply is added to
-  that reply as a card, bound to the owner's Open WebUI account and the
+  that reply as a card, bound to the owner's sign-in and the
   request. It decides through the same code as the page, so the first
   decision wins.
 
@@ -334,10 +337,12 @@ and the audit log.
   the gateway's own opening text and the stored request, under the
   agent's scope at that moment. One run at a
   time, and only while no chat turn is in progress. The runtime schedules
-  nothing itself, and Open WebUI's automations stay pinned off.
-- A run's reply is posted into the person's chat by the gateway, acting
-  as that person with a key Open WebUI limits to its chat routes; it is
-  reduced to a plain reply first (ADR 0025). An approval the run asked
+  nothing itself, and the chat app runs nothing on its own.
+- A run's reply is written into the person's chat by the gateway, in
+  the chat's files in their folder (a chat that is gone gives way to
+  their main chat with the agent), and reaches an open page through the
+  person's event stream (`/api/events`); it is reduced to a plain reply
+  first (ADR 0025). An approval the run asked
   is a card on that message, and a later decision's outcome is posted by
   the gateway. The gateway keeps a result only until it is posted.
 - The notification says which agent posted and links to the chat; it
@@ -516,8 +521,7 @@ and the audit log.
 - Every container sesh defines drops all Linux capabilities (adding back
   only what an image needs to drop its own root, as Postgres and Redis do), can't gain privileges, has memory and process limits,
   has a health check, and runs with a read-only root and small writable
-  scratch areas. Open WebUI is the one exception to the read-only root:
-  it writes its branding files into its app folder on start. A unit test
+  scratch areas. A unit test
   fails `make check` when a service lacks any of this (issue #30).
 - Redis and SearXNG run as their own users, not root.
 
@@ -547,10 +551,11 @@ and the audit log.
 - Services share no catch-all network. Each is on only the networks for
   its own links, so a compromised service reaches only its neighbours
   (ADR 0011; see Network layout).
-- Published ports are on loopback only. People reach Open WebUI and ntfy
-  over Tailscale only.
+- Published ports are on loopback only. People reach the chat app, the
+  cards and ntfy from another device over Tailscale only (`tailscale
+  serve`, https).
 - Agents reach only the gateway. Only the gateway has a way out of its
-  own. Open WebUI, Infisical, LiteLLM, ntfy, SearXNG and Miniflux are on
+  own. Infisical, LiteLLM, ntfy, SearXNG and Miniflux are on
   internal networks only: a forwarder holds each published port
   (ADR 0052, ADR 0071), and each way out is one small process that
   opens only what its service needs (ADR 0071):
@@ -580,7 +585,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 
 | Agent | Who uses it | Accounts it can use | Memory scope | Channels |
 | --- | --- | --- | --- | --- |
-| `<agent>` (any number per user) | Its owner only | The owner's site logins, files, feeds | The owner | Open WebUI (shown only to the owner) |
+| `<agent>` (any number per user) | Its owner only | The owner's site logins, files, feeds | The owner | The chat app (shown only to the owner) |
 
 **Rules**
 
@@ -606,22 +611,28 @@ Household: no shared agent, account, memory, document, feed or topic.
   enforces nothing. `sesh agent
   set` renames an agent and gives it a persona; `sesh user set` says
   where a person lives, their reply language, units and date order.
-- **Chat:** each user is linked to their Open WebUI account by email
-  (`sesh user link`); `sesh up` resolves the account id into
-  `users.toml`. The chat relay forwards a chat only when Open WebUI's
-  signed user header maps to the agent's owner; anything else, the Open
-  WebUI admin included, is refused before the runtime and audited, with
-  no content (ADR 0022).
-- **Model list:** `sesh up` grants each agent to its owner's account and
-  `agent-main` to everyone, hidden: Open WebUI uses it for a chat's
-  title and tags, and never offers it or makes it the default
-  (specs/052). The list is a convenience; the relay is the boundary.
+- **Chat:** each user signs in to the chat app with sign-ins the
+  gateway keeps (ADR 0117): a first sign-in link from `sesh user add` or
+  `sesh user link` (24 hours, one use), then a password or a passkey. A
+  sign-in is a token in a `__Host-sesh` cookie, kept by the gateway only
+  as its hash, and lasts 30 days since its last use. Every `/api`
+  request but signing in needs that sign-in, an `Origin` in `[gateway]
+  app_origins` and the page's header, or is refused before the runtime
+  and audited, with no content. The owner is the sign-in's: no route
+  takes an owner, and an agent, chat, file or answer that isn't the
+  owner's is not found (ADR 0022, ADR 0117).
+- **Agents shown:** the chat app lists only the signed-in person's own
+  agents. The list is a convenience; `/api` is the boundary.
 - **What reaches the chat:** a runtime's reply reaches the chat as a
   plain reply only (text, reasoning, finish reason, usage, error),
-  reduced where the runtime is asked, and
-  Open WebUI's tools never reach a runtime. Events, tool calls, model
+  reduced where the runtime is asked. Events, tool calls, model
   switches, images and annotations are dropped and audited by kind, so
   only the gateway can put anything but text into a chat (ADR 0025).
+  The page gets the reply as server-sent events (started, thinking,
+  text, card, file, ended) and nothing else; the model's thinking
+  passes the same link check as the text and is not kept. The turn is
+  put together from the chat's files in the person's folder and the new
+  message, never from a history the page sends (ADR 0117).
 - **A link in a reply** opens straight away only if sesh saw its address
   that turn, in a tool's result (none the agent wrote in the call) or in
   the person's messages; trackers are taken out by ClearURLs' rules,
@@ -658,7 +669,7 @@ Each store has one job:
 | Memory (gateway) | Facts and preferences about users, as files in the person's folder | Owner per user, set by the gateway from the token; a folder each | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the gateway gives the long-term file and the lists of pages, and the agent recalls the rest (ADR 0027, ADR 0031, ADR 0116) |
 | Files (gateway) | Each file's bytes (on the gateway's volume), what the converter read from it, a photo's facts (in its database) | Owner per user: the entry under row-level security, the bytes in a folder the core picks from the owner | Gateway `files.*`, `library.search` (ADR 0102) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
-| Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
+| Skills | A person's own instructions to their agent | Per person: files in their folder | Gateway (an agent changes one only on the person's yes; no background run writes one; specs/119, ADR 0113) |
 
 **Memory store** (ADR 0015 replaced Mem0; files since specs/119, ADR 0113)
 
@@ -684,9 +695,9 @@ Each store has one job:
   or changed something, and a change it made that is settled later,
   each add a section to the day's note in the gateway's words, from its
   own record; an agent can't change those lines.
-- **Every save is shown**: the relay adds a note to a reply in which
-  memory changed (counts, no entry), as an embed whose button opens
-  the person's memory card (ADR 0040).
+- **Every save is shown**: after a turn in which memory changed, the
+  turn adds a note to the reply (counts, no entry), as a card whose
+  button opens the person's memory card (ADR 0040).
 - **The person's card and page**: every file of theirs, its history
   (each change, where it came from, before and after, Put back), Edit
   and Forget on a line. A change of theirs is recorded as theirs.
@@ -696,26 +707,28 @@ Each store has one job:
   facts, sets the profile mark, and prints a link to that person's page;
   facts reach the model inside a block marked as untrusted.
 
-**Past chats** (specs/122, ADR 0114)
+**Chats and past chats** (specs/122, ADR 0114; specs/123, ADR 0117)
 
-- The turn builds what was said in a stored chat (the person's and the
-  agent's words, each card's kind and each file's name, never a tool's
-  result or a file's words) and gives it, after the turn, only to the
-  one feature that declares `Keeps::chats`: `past_chats`. It keeps each
-  chat as plain files in the person's folder,
+- The core keeps every chat (`core/chats/`), the only writer and reader
+  of `chats/` in the person's folder: plain files,
   `chats/<yyyy>/<mm>/<yyyy-mm-dd>-<chat id>/001.md` and on, twenty
-  messages a part, rewriting only the parts that changed. A temporary
-  chat is never kept.
+  messages a part, with the chat's name and whether it is the agent's
+  main chat in its header. It writes the person's message before the
+  turn and the reply after it (the person's and the agent's words, each
+  card and each file by name, never a tool's result or a file's words),
+  a background run's result into the chat it names or the agent's main
+  chat, and a delete, each in one commit as the person's. The place
+  `chats/` is declared by the one feature that declares `Keeps::chats`,
+  `past_chats`, which the core tells of every change; it writes
+  nothing.
 - Each message is an index item of kind `chat` (or `chat-post`, for a
   run's result the core posted, known by its text's digest in the core's
   `posted` table, never the text), so `library.search` finds it, and
   `past_chats.read` reads the messages around a hit. Memory's recall and
   the notes before a turn never hold one.
-- Every hour the feature asks the core which of the person's kept chats
-  Open WebUI still holds (`cx.chats()`, one read a chat with the person's
-  own key); a chat Open WebUI says is gone leaves the folder, its items
-  and its row in one change from "the chat app". A doubt removes
-  nothing. No agent tool writes or removes a kept chat.
+- A chat the person deletes in the chat app leaves the folder and its
+  items in one change; an agent's main chat can't be deleted. No agent
+  tool writes or removes a kept chat.
 
 **The index and search** (ADR 0034)
 
@@ -765,19 +778,15 @@ Each store has one job:
 
 **Files** (ADR 0036, ADR 0102)
 
-- **sesh keeps every file.** A file sent in the chat is copied once
-  from Open WebUI onto the gateway's own volume, in a folder for its
+- **sesh keeps every file.** A file sent in the chat goes straight to
+  sesh (`/api/files`) onto the gateway's own volume, in a folder for its
   owner that only the core names (`core/blobs.rs`); a written, made or
   passed file is kept there from the start. Its entry is in the
   gateway's database under row-level security; bytes left with no entry
-  are removed after an hour. Open WebUI keeps only the copy the person sees
-  in their chat, and is never asked for a file's text.
-- **The gateway reaches Open WebUI only as the file's owner**, with the
-  key Open WebUI issued for that person, limited to that person's chat
-  and file routes.
-- **Before a turn**, the relay removes every image and file part from
-  the request, finds the conversation's files from the chat's record,
-  and tells the agent what they are in a block of its own after the
+  are removed after an hour. The chat app fetches a file back only from
+  sesh (`/api/files/<id>`), for its owner alone.
+- **Before a turn**, the core finds the conversation's files from the
+  chat's files in the person's folder, and tells the agent what they are in a block of its own after the
   identity block. A turn waits at most 20 seconds for new files to be
   read.
 - **Each file is read by the converter**, in deferred work: a PDF 10
@@ -792,12 +801,11 @@ Each store has one job:
 - **Agents call `files.list` and `files.read`**, and `library.search`
   to find a passage; `files.keep` keeps one under a title and tags, and
   a kept file is never removed for its age. A reference works only for
-  its owner's agents. A sent file deleted in Open WebUI is gone for
-  agents at its next use.
+  its owner's agents.
 - **Files out.** `files.write` makes a plain file from text, uploaded
   into the owner's files as the owner; `files.give` hands a file over.
-  Only the gateway attaches a file to a reply: the relay adds Open
-  WebUI's `files` event from the hand-overs it recorded in the turn,
+  Only the gateway attaches a file to a reply: the turn sends a `file`
+  event for each hand-over it recorded and writes it into the chat,
   and a scheduled run's or a task's post carries those in its steps.
   A file's reference is also taken by `files.keep` and
   `browser.upload`.
@@ -838,7 +846,7 @@ granted scripts, its code executor).
 | Placement | Components | Why |
 | --- | --- | --- |
 | Bare metal (macOS) | Inference server, when it needs the GPU (for example oMLX) | Needs the Metal GPU |
-| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent granted scripts (only its own network to the gateway), Infisical, ntfy, the converter, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
+| Docker (Compose) | The chat app's server, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent granted scripts (only its own network to the gateway), Infisical, ntfy, the converter, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
 
 **Memory budget on a 64GB Mac mini (estimates)**
 
@@ -868,8 +876,8 @@ granted scripts, its code executor).
 - **Backups** (ADR 0024, ADR 0071):
   - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz.age`
     (operator-only, mode 0600): a dump of each service's database, the
-    volumes that hold data (files' bytes on the gateway's volume, Open WebUI uploads,
-    agent runtimes' data, browser profiles; each volume's writer is
+    volumes that hold data (files' bytes and each person's folder, with
+    their chats, on the gateway's volume, agent runtimes' data, browser profiles; each volume's writer is
     paused while it's copied), `sesh.toml`, the secrets and their
     record, the gateway's files, and a manifest with each entry's
     checksum. It is encrypted (age, a passphrase with scrypt) with the
@@ -935,16 +943,18 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 
 | Kind | Internal | Members | Examples |
 | --- | --- | --- | --- |
-| Database | yes | Postgres and one storing service | `litellm-db`, `openwebui-db`, `gateway-db`, `infisical-db`, `feeds-db` |
-| Pair | yes | the two ends of one link | `models` (Open WebUI, LiteLLM), `secrets` (gateway, Infisical), `notify` (gateway, ntfy) |
-| Edge | no | one service only, for its published port and outbound access | `webui-edge`, `router-edge`, `gateway-edge`, `infisical-edge`, `ntfy-edge`, and each proxy's egress network: `ntfy-egress`, `searxng-egress`, `feeds-egress`, `router-egress` |
+| Database | yes | Postgres and one storing service | `litellm-db`, `gateway-db`, `infisical-db`, `feeds-db` |
+| Pair | yes | the two ends of one link | `app` (the chat app's server, gateway), `secrets` (gateway, Infisical), `notify` (gateway, ntfy) |
+| Edge | no | one service only, for its published port and outbound access | `app-edge`, `router-edge`, `gateway-edge`, `infisical-edge`, `ntfy-edge`, and each proxy's egress network: `ntfy-egress`, `searxng-egress`, `feeds-egress`, `router-egress` |
 
-- Every edge network but the gateway's belongs to a forwarder or a
-  proxy, joined to its one service by an internal network of the two
-  (`webui-front`, `infisical-front`, `router-front`, `ntfy-front`;
+- Every edge network but the gateway's and the chat app's belongs to a
+  forwarder or a proxy, joined to its one service by an internal
+  network of the two (`infisical-front`, `router-front`, `ntfy-front`;
   `ntfy-proxy`, `searxng-proxy`, `feeds-proxy`, `router-out`) (ADR 0052,
   ADR 0071). `router-out` and its networks exist only in a household
-  stack, from `compose/ways-out.yaml`.
+  stack, from `compose/ways-out.yaml`. The chat app's server holds its
+  own port on `app-edge`, because it keeps no data and holds no secret,
+  and reaches only the gateway's chat listener, on `app` (ADR 0117).
 - The resource networks (`search`, `convert`, `feeds`), each Redis's own network
   and each executor's `exec-<agent>` network are as before (an
   executor and its network exist only for an agent granted scripts,
@@ -962,16 +972,18 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
   pair networks and nothing else: `agent-<agent>` (with the gateway) and
   `agent-<agent>-model` (with LiteLLM). It has no edge network, so no
   route out and no published port; inside, its `egress` worker refuses
-  any host but the gateway and the model router. Open WebUI reaches it only through
-  the gateway's chat listener, on the `chat` pair network (ADR 0014),
-  which forwards a chat only from the agent's owner (ADR 0022).
+  any host but the gateway and the model router. A person's chat
+  reaches it only through the gateway, which takes the chat from the
+  chat app's server on its chat listener (`app`, ADR 0014, ADR 0117)
+  and puts a turn together only for the agent's owner's sign-in (ADR
+  0022).
 - sesh runs no embedding service of its own (ADR 0034): the gateway
   reaches the embedding and reranking models through the router, on
   `gateway-model`.
-- The gateway reaches Open WebUI (`open-webui:8080`) over the same
-  `chat` network, to post a schedule's results into its owner's chats
-  (ADR 0029). Before specs/022 that direction was an unused reverse
-  path.
+- The gateway reaches nothing on `app`: a schedule's results are
+  written into its owner's chats in their folder and reach an open page
+  through the person's event stream (`/api/events`; ADR 0029, ADR
+  0117).
 - Each agent's browser (`browser-<agent>`, ADR 0013) is on one internal
   network, `browser-<agent>`, shared only with the gateway: the gateway
   drives it over CDP, and it reaches the web only through the gateway's
@@ -984,7 +996,7 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 - A network carries traffic both ways, so reachability is symmetric
   within a shared network: A reaches B's port if and only if they share
   a network and B listens there. Unused reverse paths (for example,
-  LiteLLM to Open WebUI over `models`) are listed in the layout table,
+  LiteLLM to its forwarder over `router-front`) are listed in the layout table,
   so the stack test expects them and notices a change.
 - The one exception is the gateway's agent (`:7000`), approvals
   (`:7002`) and admin (`:7005`) listeners, which bind only loopback and
@@ -992,7 +1004,7 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
   gateway's address on each `agent-<agent>` network, found by resolving
   its alias there (`gateway-agent-<agent>`, ADR 0012). So each agent
   runtime, and nothing else, reaches the agent endpoint. In the same
-  way the chat listener (`:7003`) binds only on `chat`, and the egress
+  way the chat listener (`:7003`) binds only on `app`, and the egress
   proxy (`:7004`) only on each `browser-<agent>` network. Its executor
   listener (`:7001`) binds only on each `exec-<agent>` network, by its
   alias there (`gateway-exec-<agent>`), and still refuses every call that
@@ -1005,9 +1017,9 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
   stylesheet (`/theme.css`) and the icon font (`/card-icons.woff2`).
   Every page it serves for a frame in the chat is a card built from one
   model (`core/cards/model/`, ADR 0040, ADR 0041) and holds no link.
-  A reply's cards stay on its message one under another: each
-  `embeds` event the relay adds carries all of them so far, in order,
-  because Open WebUI's page shows only the latest event's list.
+  A reply's cards stay on its message one under another: each is a
+  `card` event of the reply's stream, kept with the message in the
+  chat's files, and drawn by the chat app in a frame of its own.
   The card says what it is: the gateway writes no text with it, and
   the agent is
   told the card on its reply tells the person, so a short reply is
@@ -1077,7 +1089,7 @@ Everything else is configuration.
   copies each into sesh's own store and the converter reads it.
 - **Agents keep documents** with `files.keep(id | ref, {title, tags})`.
   - `ref` is an ID the gateway already holds: a browser download, or a
-    file the user sent in Open WebUI.
+    file the user sent in the chat app.
   - The gateway copies the bytes itself, so file contents never enter
     model context.
 - **Ownership** comes from the agent's token: an agent keeps files for
@@ -1130,14 +1142,17 @@ Everything else is configuration.
     reply is enough. Cards that ask or act return their call's result.
   - No card's button is an approval: the one that was, the draft
     card's Send, went with mail (ADR 0042).
-  - Cards look like Open WebUI and follow its light or dark setting:
-    their style reads Open WebUI's theme variables, and the operator's
-    `custom.css` is mounted read-only into Open WebUI and into the
-    gateway, which serves the same bytes to cards at `/theme.css`.
-    `sesh init` writes the default once; from then on it is the
-    operator's file, never written by sesh at run time, an agent or a
-    card. `sesh doctor` fails if Open WebUI lacks a variable the cards
-    use or the file lacks its colour-scheme rule.
+  - Cards look like the chat app and follow its light or dark setting:
+    the page and the cards read the same theme variables from the
+    operator's `theme.css`, mounted read-only into the gateway, which
+    serves it at `/theme.css` to the cards and, through the chat app's
+    server, to the page. `sesh init` writes the default
+    (`deploy/app/theme.css`) once; from then on it is the operator's
+    file, never written by sesh at run time, an agent or a card.
+  - In the chat app a card is a frame from the approvals listener,
+    which only `[gateway] app_origins` may frame. `card.js` tells the
+    page its height and, on a press, the card's one-use code; the page
+    sends the code with its sign-in to `/api/answers` (ADR 0117).
   - Each card shows an icon of its kind, from a subset of Material
     Symbols the gateway serves itself; never one an agent chooses.
   - Each kind of card has mock fixtures; `make screenshots` draws them
@@ -1215,10 +1230,13 @@ Everything else is configuration.
   - downloads captured over CDP and kept by the gateway, uploads set
     from file references after approval;
   - the egress proxy every browser request goes through;
-  - the live view and takeover (screencast and input), served into the
-    Open WebUI message through the chat relay (ADR 0014).
+  - the live view and takeover (screencast and input), a card in a
+    frame on the chat app's message (ADR 0014, ADR 0117).
 
-**Adopted as-is (configure only):** Open WebUI, the Agents SDK, an
+**Built:** the chat app (`app/`, served by the gateway image's `app`
+command; ADR 0117).
+
+**Adopted as-is (configure only):** the Agents SDK, an
 OpenAI-compatible inference server, LiteLLM, Infisical, ntfy,
 SearXNG, Kiwix, Postgres, Redis, Chromium. Built on adopted tools: the
 converter (Tesseract, Poppler, ExifTool, libheif; ADR 0102).
@@ -1228,7 +1246,8 @@ converter (Tesseract, Poppler, ExifTool, libheif; ADR 0102).
 - It runs on the server as the admin, outside every agent's reach. No
   agent token can call it.
 - `sesh user add <name>` provisions a user end to end:
-  - an Open WebUI account and model access;
+  - a first sign-in link to the chat app (`sesh user link` makes a new
+    one);
   - an agent runtime container;
   - a gateway token and agent record;
   - an Infisical project and machine identity;
@@ -1239,7 +1258,7 @@ converter (Tesseract, Poppler, ExifTool, libheif; ADR 0102).
 
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity, then archives that user's memory,
-  documents and skills. Their Open WebUI chat key is removed with them;
+  documents and skills. Their sign-ins end at their next use;
   their schedules pause when their agents are removed, and their tasks,
   page grants and notification settings stay in the gateway's database
   until the operator cancels the schedules.
@@ -1264,8 +1283,9 @@ start a phase until the previous one's acceptance checks pass. Each phase
 is a feature under `specs/`.
 
 1. **Foundation** (done, specs/001): an OpenAI-compatible inference server behind the
-   `agent-main` alias; Compose with Postgres, Redis and Open WebUI;
-   Tailscale access.
+   `agent-main` alias; Compose with Postgres, Redis and Open WebUI
+   (replaced by sesh's own chat app, specs/123, ADR 0117); Tailscale
+   access.
    - Accept: Open WebUI over Tailscale chats with `agent-main`; raw
      models are hidden from a non-admin test user.
 2. **Gateway core** (done, specs/002): `sesh-gateway` with token auth, the Code Mode
@@ -1416,7 +1436,8 @@ in the sections above): approvals that wait (021, ADR 0028), identity
 and the profile (024, ADR 0031), the inference stack for tests (025,
 ADR 0032), the gateway's model channel (026, ADR 0033), search (027,
 ADR 0034), files in and out (028, ADR 0036), the inference
-configuration (029, ADR 0035) and a turn within its model (030).
+configuration (029, ADR 0035), a turn within its model (030), and
+sesh's own chat app in place of Open WebUI (123, ADR 0117).
 
 **Not built:** from phase 12, the skills
 repositories, health alerts and the operator's Claude Code skills. The
@@ -1455,9 +1476,9 @@ before or during its phase.
 | Stale facts accumulate | Risk | Near-duplicates update; `sesh memory forget`; a per-user editing page later | 11 |
 | Docker's default address pools hold about 30 networks; sesh uses one per pair, plus 3–4 per agent | Risk | Set Docker's `default-address-pools` to /24s (CI does); decide in 013 whether sesh assigns subnets itself or `sesh doctor` checks the pools | 12 |
 | sbx requires a Docker sign-in (cloud dependency) | Resolved | Not used: the browser runs in a hardened container (ADR 0013) | 10 |
-| The live window needs the approvals listener over HTTPS when Open WebUI is | Constraint | Serve both through `tailscale serve` (HTTPS); a mixed-content iframe is blocked by the browser | 10 |
-| Telegram content passes Telegram servers | Risk | Convenience only; sensitive work in Open WebUI | 12 |
-| Operator can read other users' chats, sessions and logs | Policy | Turn off Open WebUI admin chat access; agree a household policy | 1 |
+| The live window and every card need the approvals listener over HTTPS when the chat app is | Constraint | Serve both through `tailscale serve` (HTTPS) and list the chat app's address in `[gateway] app_origins`; a mixed-content frame is blocked by the browser | 10, 123 |
+| Telegram content passes Telegram servers | Risk | Convenience only; sensitive work in the chat app | 12 |
+| Operator can read other users' chats, sessions and logs | Policy | Chats are files in each person's folder on the gateway's volume, which the operator can read; agree a household policy | 1, 123 |
 | An embedding model change requires re-embedding everything indexed | Constraint | The index marks each vector with its model and embeds again in the background; `sesh library rebuild` forces it (ADR 0034) | 11 |
 
 ## References
@@ -1466,8 +1487,6 @@ before or during its phase.
 - [Cloudflare Code Mode: durable runtime](https://developers.cloudflare.com/agents/tools/codemode/durable-runtime/)
 - [workerd](https://github.com/cloudflare/workerd)
 - [oMLX](https://github.com/jundot/omlx)
-- [Open WebUI: MCP](https://docs.openwebui.com/features/mcp)
-- [Open WebUI: Memory](https://docs.openwebui.com/features/chat-conversations/memory)
 - [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
 - [Mem0 (PyPI)](https://pypi.org/project/mem0ai/2.0.0/) (considered for memory; replaced by the gateway's store, ADR 0015)
 - [Infisical](https://github.com/Infisical/infisical)

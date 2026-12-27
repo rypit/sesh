@@ -24,7 +24,8 @@ agent ever holds a secret, and anything with side effects waits for a
 person's yes. See [Status](#status) for what works today.
 
 - **Assistant mode**: each person chats with their own agents (an
-  Agents SDK runtime per agent, in Open WebUI), and nobody else can.
+  Agents SDK runtime per agent, in sesh's own chat app), and nobody
+  else can.
   Agents use sesh's [features](#features), all through the gateway.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
   agents and credentials, rotates any secret (`sesh secret rotate`), and
@@ -44,7 +45,7 @@ An operator grants each agent the features it may use (`sesh agent add
 | --- | --- | --- |
 | `memory` | remember what you tell it as plain files of yours: a long-term file it reads every turn, a page a person and a subject, a note a day; you read, edit, put back or forget any line on a card | adding to or changing the long-term file, or forgetting a line there |
 | `library` | one search over everything sesh keeps of yours, by phrase, by words and by meaning | |
-| `past_chats` | keep each of your stored chats as plain files in your folder, so your agent finds what you said in another chat; a chat you delete in Open WebUI goes from the folder too | |
+| `past_chats` | keep each of your stored chats as plain files in your folder, so your agent finds what you said in another chat; a chat you delete in the chat app goes from the folder too | |
 | `web` | search the web through the install's own SearXNG | |
 | `wiki` | search and read an offline Wikipedia (Kiwix) | |
 | `weather` | the forecast from Open-Meteo, for a place, by its name or coordinates, shown on a card when the person asked: now, the next hours and the days | |
@@ -75,7 +76,7 @@ stub model only so far ([#70](https://github.com/rypit/sesh/issues/70));
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach nothing except the gateway, drawn in the trusted control plane with its core and its features inside it, beside Infisical for secrets, an append-only audit log, the gateway's database and Postgres with Redis; the outside services are untrusted and each is reached only by its feature: SearXNG, Kiwix, Open-Meteo and Nominatim, Miniflux, sesh's own converter for reading files, a sandboxed browser and a person's Google account (Calendar, Gmail, Contacts, Drive, Docs, Sheets, Slides); approvals reach people through ntfy; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through sesh's own chat app; agents, and the code executor that runs the scripts of an agent granted them, reach nothing except the gateway, drawn in the trusted control plane with its core and its features inside it, beside Infisical for secrets, an append-only audit log, the gateway's database and Postgres with Redis; the outside services are untrusted and each is reached only by its feature: SearXNG, Kiwix, Open-Meteo and Nominatim, Miniflux, sesh's own converter for reading files, a sandboxed browser and a person's Google account (Calendar, Gmail, Contacts, Drive, Docs, Sheets, Slides); approvals reach people through ntfy; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -168,6 +169,7 @@ sesh init --stub
 sesh user add me
 sesh agent add --features web,weather --owner me
 sesh up
+sesh user link me   # my first sign-in link to the chat app
 sesh doctor
 sesh eval      # can the model behind agent-main use sesh's resources?
 ```
@@ -179,11 +181,12 @@ as `<owner>/<name>` (`sesh agent set me/sesh --name max`) or by the
 start of its id. A name is any text on one line, and two people's
 agents can share one; one person's can't.
 
-Open WebUI is then on http://127.0.0.1:3000 (admin password in
-`~/.local/share/sesh/secrets.env`). The admin account runs the chat and
-is no one's (ADR 0067): sign in as it, add each person's own account
-under Admin Panel > Users, link it (`sesh user link me --email …`), then
-`sesh up`. For real models, on any
+The chat app is then on http://127.0.0.1:31337. `sesh user add` prints
+each person's first sign-in link, which works once, for 24 hours; there
+they set a password, and later add a passkey under Account. `sesh user
+link me` prints a new link (an older one stops working), and `sesh user
+add` run before `sesh up` says to use it. A sign-in lasts 30 days since
+it was last used. For real models, on any
 OpenAI-compatible server, `sesh init` takes the whole inference
 configuration at once, as flags (`sesh setup` asks for the same): a chat model, an embedding model with its vector
 size, a reranking model, and how many tokens each takes.
@@ -214,16 +217,28 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   when their agent needs it; it goes straight to the secret store,
   Infisical, and only the gateway can read it. The install's own keys
   are made by `sesh init` and `sesh up`.
-- **Your phone:** run `tailscale serve` for ports 7002 (approvals) and
-  8090 (ntfy), and set `approvals_base_url` in `sesh.toml`. Then
-  subscribe in the ntfy app as `u-<user>`, with `NTFY_PASSWORD_<USER>`
-  from `secrets.env`. See
+- **Your phone:** run `tailscale serve` for ports 31337 (the chat app),
+  7002 (approvals and cards) and 8090 (ntfy):
+
+  ```bash
+  tailscale serve --bg --https=443 http://127.0.0.1:31337
+  tailscale serve --bg --https=7002 http://127.0.0.1:7002
+  ```
+
+  In `sesh.toml`, set `[gateway]` `app_origins =
+  ["https://<name>.ts.net"]` and `approvals_base_url =
+  "https://<name>.ts.net:7002"`, then `sesh up`. On the phone, open the
+  https address, sign in, make a passkey under Account, and add the page
+  to the Home Screen: it installs as an app. Then subscribe in the ntfy
+  app as `u-<user>`, with `NTFY_PASSWORD_<USER>` from `secrets.env`. See
   [004's quickstart](specs/004-secrets-approvals/quickstart.md).
 - **Cards in the chat:** sesh's cards (an approval, the live browser
-  window) are shown only inside your Open WebUI. `sesh up` expects it on
-  the same host as `approvals_base_url`. If you open Open WebUI at
-  another address, list it in `sesh.toml`, or the cards stay empty:
-  `[gateway]` `webui_origins = ["https://chat.example.net"]`.
+  window) are shown only inside the chat app, and a press on one is the
+  answer. Off this computer the chat app needs https, and every address
+  you open it at goes in `sesh.toml`, or the cards stay empty and the
+  sign-in is refused: `[gateway]` `app_origins =
+  ["https://chat.example.net"]`. The first https one is where `sesh user
+  add` and `sesh user link` send people, and where passkeys belong.
 - **Search engines:** web searches go to DuckDuckGo, Brave and
   Wikipedia, through the install's own SearXNG. Each engine sees every
   query, so pick them in `sesh.toml`, for example
@@ -353,7 +368,7 @@ sesh is licensed under the [Apache License 2.0](LICENSE). If you
 redistribute it, keep the license and the attribution in [NOTICE](NOTICE),
 and mark the files you changed.
 
-The components sesh runs (Open WebUI, LiteLLM, Infisical, ntfy, SearXNG,
+The components sesh runs (LiteLLM, Infisical, ntfy, SearXNG,
 Miniflux, Postgres, Redis and the rest) keep their own licenses: sesh
 pulls their published images and doesn't redistribute them. The
 converter's image is built from Debian's packages of Tesseract, Poppler,

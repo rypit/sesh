@@ -126,6 +126,10 @@ pub struct Settings {
     /// approvals base URL): where a card's address and a notification's
     /// link point. Empty: nothing is addressed.
     pub cards_base: String,
+    /// The addresses people open the chat app at (`[gateway]
+    /// app_origins`; specs/123): the only origins a request to `/api`
+    /// may come from, and where a notification's link points.
+    pub app_origins: Vec<String>,
     /// Each feature's own section, by the feature's id: what `cx.settings`
     /// reads (contract §4). A feature reads its own and no other.
     pub features: std::collections::BTreeMap<String, Value>,
@@ -186,6 +190,7 @@ impl Default for Settings {
             ref_ttl_secs: 3600,
             login_card_secs: 900,
             cards_base: String::new(),
+            app_origins: vec![],
             features: std::collections::BTreeMap::new(),
             outside: std::collections::BTreeMap::new(),
             sessions: std::collections::BTreeMap::new(),
@@ -277,9 +282,6 @@ pub struct Seams {
     pub secrets: Arc<dyn SecretStore>,
     /// The model channel (the alias router).
     pub model: Arc<Channel>,
-    /// The people's own files in their chat app (Open WebUI): where a
-    /// file comes in and where a handed-over one is shown.
-    pub shelf: Arc<dyn super::refs::Shelf>,
     /// The converter, which reads every file (specs/106).
     pub converter: Arc<dyn super::seams::converter::Converter>,
     /// The gateway's volume, where files' bytes are kept (ADR 0102).
@@ -295,7 +297,6 @@ impl Default for Seams {
         Seams {
             secrets: Arc::new(NoStore),
             model: Arc::new(Channel::none()),
-            shelf: Arc::new(super::refs::NoShelf),
             converter: Arc::new(super::seams::converter::NoConverter),
             blobs: Arc::new(super::blobs::Blobs::none()),
             folders: Arc::new(super::folders::Folders::none()),
@@ -434,6 +435,17 @@ pub struct Kernel {
     pub(crate) reads: super::links::Reads,
     /// Which runs each agent may be in (`core/runs/slot.rs`).
     pub(crate) places: Arc<super::runs::slot::Places>,
+    /// Failed sign-ins to the chat app, slowed (`core/signin`).
+    pub(crate) signins: super::signin::Slowed,
+    /// The passkey ceremonies waiting for the browser (specs/123).
+    pub(crate) passkeys: super::signin::passkey::Ceremonies,
+    /// Password hashes running now: each holds 19 MiB, so only
+    /// [`ARGON_AT_ONCE`](super::signin::password::ARGON_AT_ONCE) run at
+    /// once and a sign-in past them is slowed.
+    pub(crate) argon: tokio::sync::Semaphore,
+    /// Each person's chat events, for their signed-in pages
+    /// (`core/chats/events.rs`).
+    pub chat_events: super::chats::events::Hub,
 }
 
 /// The most calls one agent has holding a connection at once: well under
@@ -686,6 +698,10 @@ impl Kernel {
             status_key: Default::default(),
             slots: Slots::default(),
             reads: Default::default(),
+            signins: Default::default(),
+            passkeys: Default::default(),
+            argon: tokio::sync::Semaphore::new(super::signin::password::ARGON_AT_ONCE),
+            chat_events: Default::default(),
         }
     }
 
@@ -697,6 +713,20 @@ impl Kernel {
 
     pub(crate) fn now(&self) -> i64 {
         self.clock.now()
+    }
+
+    /// The household's time zone (`[gateway] time_zone`), UTC if none.
+    pub fn zone(&self) -> jiff::tz::TimeZone {
+        self.settings
+            .zone
+            .as_deref()
+            .and_then(|z| jiff::tz::TimeZone::get(z).ok())
+            .unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
+    /// The agents of `owner`, from the agents file.
+    pub fn agents_of(&self, owner: &crate::cx::Owner) -> Vec<sesh_core::Agent> {
+        self.directory.agents_of(owner.as_str())
     }
 
     // -- 1. Authorise the actor ---------------------------------------------
@@ -1971,8 +2001,9 @@ impl Kernel {
     // -- The person's answer ----------------------------------------------------
 
     /// The person answers ask `id`, signed in to their chat as `by`: the
-    /// relay read `by` from Open WebUI's signed header and the account
-    /// linked to it (threat model F6). Nothing else answers an ask: an
+    /// chat app's API read `by` from the person's sign-in (`core/signin`)
+    /// and the ask from a card's one-use code (`answer_pressed`; threat
+    /// model F6). Nothing else answers an ask: an
     /// ask has no secret, and a card's link decides nothing. The answer is
     /// the person's (an `Actor::Person` of the ask's owner, who must be
     /// `by`) and audited as theirs; a yes runs the stored call at once, as

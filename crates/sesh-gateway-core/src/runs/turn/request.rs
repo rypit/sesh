@@ -55,15 +55,12 @@ pub struct RunRequest {
     pub chat: Option<Chat>,
 }
 
-/// What a chat's turn carries from the chat app.
+/// What a chat's turn carries: the request the relay built from the
+/// chat's files and the new message (specs/123), with nothing from the
+/// page but that message's words.
 #[derive(Clone, Debug)]
 pub struct Chat {
-    /// The chat app's request, as the relay cleaned it: no tools of the
-    /// chat app's, no files, no cards, no answers to cards.
     pub body: Value,
-    /// The only headers of the chat app's a runtime gets: its key, the
-    /// body's type and what it accepts.
-    pub passed: reqwest::header::HeaderMap,
 }
 
 impl RunRequest {
@@ -188,10 +185,7 @@ mod tests {
             words: Words::new(""),
             request: String::new(),
             so_far: String::new(),
-            chat: Some(Chat {
-                body,
-                passed: reqwest::header::HeaderMap::new(),
-            }),
+            chat: Some(Chat { body }),
             ..background()
         }
     }

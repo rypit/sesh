@@ -1,6 +1,6 @@
 # 0067. The chat's admin account is no one's
 
-- **Status**: Proposed
+- **Status**: Superseded by 0117
 - **Date**: 2026-12-13
 - **Feature**: specs/069-webui-admin
 - **Supersedes / Amends**: amends specs/052 FR-004 and specs/048 plan D5

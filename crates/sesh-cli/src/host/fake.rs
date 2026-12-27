@@ -373,6 +373,18 @@ impl Http for FakeHttp {
     }
 }
 
+/// Nothing listening: every call fails, as with a stack that is down.
+pub struct DownHttp;
+
+impl Http for DownHttp {
+    fn get(&self, url: &str, _bearer: Option<&str>) -> Result<Reply> {
+        anyhow::bail!("connection refused: {url}")
+    }
+    fn post(&self, url: &str, _bearer: Option<&str>, _body: &Value) -> Result<Reply> {
+        anyhow::bail!("connection refused: {url}")
+    }
+}
+
 pub struct FakeTailscale(pub Option<bool>);
 
 impl Tailscale for FakeTailscale {

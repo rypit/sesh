@@ -1,6 +1,6 @@
 # 0062. Open WebUI loads styles and fonts only from itself
 
-- **Status**: Proposed
+- **Status**: Superseded by 0117
 - **Date**: 2026-12-13
 - **Feature**: specs/064-webui-styles
 - **Supersedes / Amends**: amends 0025 item 5 and 0037 item 1 (the policy's text)

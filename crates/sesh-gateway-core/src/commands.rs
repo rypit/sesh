@@ -35,8 +35,8 @@
 //!   feature and key); `POST /admin/test/asks` with
 //!   `{owner}` gives the cards of the person's pending asks, as their chat
 //!   shows them, oldest first; `POST /admin/test/answer` with `{owner,
-//!   text}` is a message the person sent in their signed-in chat, taken
-//!   as the relay takes an ask's answer (threat model F6); `POST
+//!   code}` is a card's answer the person's signed-in page sent back,
+//!   taken as the chat app's API takes it (threat model F6); `POST
 //!   /admin/test/run` with `{agent}` asks the scheduler for one pass and
 //!   hands over the background run it started for the agent, with the
 //!   messages its runtime would be sent, and `POST /admin/test/run/end`
@@ -116,6 +116,8 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/model/check", get(model_check))
         .route("/admin/secret-store", get(secret_store))
         .route("/admin/version", get(version))
+        .route("/admin/users/{name}/link", post(user_link))
+        .route("/admin/users/{name}/signin", get(user_signin))
         .route("/admin/credentials/{feature}/{name}", post(rotate))
         .route("/admin/test/chat", post(test_chat))
         .route("/admin/test/chat/end", post(test_chat_end))
@@ -879,6 +881,55 @@ async fn version(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
         .into_response()
 }
 
+/// `POST /admin/users/<name>/link` (specs/123 contracts/cli.md): a new
+/// first sign-in link's path, `/first#<token>`; every older one of the
+/// user's ends. The token is never logged or audited.
+async fn user_link(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    match a.kernel.first_link(&super::cx::Owner(name)).await {
+        Ok(token) => {
+            Json(json!({"path": format!("{}{token}", super::signin::links::PATH)})).into_response()
+        }
+        Err(e) => refused(signin_refusal(e)),
+    }
+}
+
+/// `GET /admin/users/<name>/signin`: how the user signs in, by kind and
+/// device, never a credential.
+async fn user_signin(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    if a.kernel.directory.user(&name).is_none() {
+        return refused(signin_refusal(super::signin::Refused::NotFound));
+    }
+    match a.kernel.methods(&super::cx::Owner(name)).await {
+        Ok(m) => Json(json!({"methods": m})).into_response(),
+        Err(e) => refused(signin_refusal(e)),
+    }
+}
+
+fn signin_refusal(e: super::signin::Refused) -> Refused {
+    let (status, message) = match e {
+        super::signin::Refused::NotFound => (404, "no such user"),
+        _ => (503, "the database is unavailable; nothing was done"),
+    };
+    Refused {
+        status,
+        message: message.into(),
+    }
+}
+
 /// `POST /admin/credentials/<feature>/<name>` with `{value}`.
 async fn rotate(
     State(a): State<Arc<Admin>>,
@@ -936,8 +987,8 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
             message: "not found".into(),
         });
     };
-    // A stored chat's id, for a past chat (specs/122): the shape the
-    // relay takes from Open WebUI.
+    // A stored chat's id, for a past chat (specs/122): the shape a chat's
+    // id has in the person's folder (`chats::plain_id`).
     let chat = b["chat"].as_str();
     if chat.is_some_and(|c| {
         c.is_empty() || c.len() > 64 || !c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -948,10 +999,36 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
         });
     }
     let id = AgentId(agent.to_string());
+    // A named chat is kept as the relay keeps one (specs/123): made if it
+    // is new, the person's message in it before the turn, the reply
+    // after.
+    if let Some(c) = chat
+        && let Err(e) = a.kernel.named_chat(&owner, &id, c).await
+    {
+        return refused(Refused {
+            status: 503,
+            message: format!("the chat couldn't be kept: {e:?}"),
+        });
+    }
     let started = match a.kernel.start_chat(&id, chat).await {
         Ok(s) => s,
         Err(r) => return refused(r),
     };
+    if let Some(c) = chat {
+        let said = crate::chats::parts::Message {
+            who: crate::chats::parts::Who::Person,
+            at: String::new(),
+            text: b["message"].as_str().unwrap_or("").to_string(),
+            marks: vec![],
+        };
+        if let Err(e) = a.kernel.chat_add(&owner, c, vec![said], None).await {
+            let _ = a.kernel.end_chat(&owner, started.run, true).await;
+            return refused(Refused {
+                status: 503,
+                message: format!("the chat couldn't be kept: {e:?}"),
+            });
+        }
+    }
     let mut e = Entry::new(Who::Operator, Logged::Allowed);
     e.agent = Some(agent.to_string());
     e.owner = Some(owner.0.clone());
@@ -969,9 +1046,8 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
     let asked = Asked::Chat {
         body: json!({"model": agent, "stream": true,
             "messages": [{"role": "user", "content": b["message"].as_str().unwrap_or("")}]}),
-        passed: reqwest::header::HeaderMap::new(),
+        chat: chat.map(str::to_string),
         attached: false,
-        marks: vec![],
     };
     let turn = match hand.turns.begin(&started.row, asked).await {
         Ok(t) => t,
@@ -1239,25 +1315,29 @@ async fn test_asks(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
     Json(json!({"cards": cards})).into_response()
 }
 
-/// `POST /admin/test/answer` with `{owner, text}`: a message the person
-/// sent in their signed-in chat, taken as the relay takes an answer to an
-/// ask's card. `{said}`, or the refusal.
+/// `POST /admin/test/answer` with `{owner, code}`: a card's answer the
+/// person's signed-in page sent back, taken as the chat app's API takes
+/// it. `{said}`, or the refusal.
 async fn test_answer(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
     let owner = match test_person(&a, &h, b["owner"].as_str().unwrap_or("")).await {
         Ok(o) => o,
         Err(r) => return refused(r),
     };
-    let text = b["text"].as_str().unwrap_or("");
-    match a.kernel.answer_in_chat(&owner, text).await {
-        Some(Ok(done)) => {
+    let Some(code) = b["code"]
+        .as_str()
+        .filter(|c| !c.is_empty() && c.len() <= 64)
+    else {
+        return refused(Refused {
+            status: 400,
+            message: "not an answer".into(),
+        });
+    };
+    match a.kernel.answer_pressed(&owner, code).await {
+        Ok(done) => {
             let card = done.card.map(|c| c.address(&a.kernel.settings.cards_base));
             Json(json!({"said": done.said, "card": card})).into_response()
         }
-        Some(Err(r)) => refused(r),
-        None => refused(Refused {
-            status: 400,
-            message: "not an answer".into(),
-        }),
+        Err(r) => refused(r),
     }
 }
 
@@ -1281,7 +1361,7 @@ mod tests {
     use crate::testing::world::{ADMIN, World, world};
     use std::time::Duration;
 
-    static REG: &[&Feature] = &[&PROBE];
+    static REG: &[&Feature] = &[&PROBE, &crate::testing::probe::CHATS];
 
     async fn serve(w: &World, sup: Option<Arc<Supervisor>>) -> String {
         let app = router(Admin {
@@ -1330,6 +1410,26 @@ mod tests {
         let now = w.kernel.run_in_progress(&a1).await.unwrap();
         assert_eq!(now.id.0, v["run"].as_i64().unwrap());
         assert_eq!(now.chat.as_deref(), Some("eval-plumber"));
+        // The core keeps it as the relay keeps a chat (specs/123): the
+        // person's message and the reply, where a past chat is read.
+        let end = format!("{base}/admin/test/chat/end");
+        let run = v["run"].as_i64().unwrap();
+        let (s, v) = post(
+            &end,
+            ADMIN,
+            json!({"agent": A1, "run": run, "reply": "Noted."}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        let ana = Owner("ana".into());
+        let (_, kept) = w
+            .kernel
+            .open_chat(&ana, "eval-plumber")
+            .await
+            .unwrap()
+            .unwrap();
+        let texts: Vec<&str> = kept.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["hi", "Noted."]);
     }
 
     #[tokio::test]
@@ -1484,9 +1584,8 @@ mod tests {
         let asked = Asked::Chat {
             body: json!({"model": A1, "stream": true,
                 "messages": [{"role": "user", "content": "hello"}]}),
-            passed: axum::http::HeaderMap::new(),
+            chat: None,
             attached: false,
-            marks: vec![],
         };
         let turn = relays.begin(&started.row, asked).await.unwrap();
         assert_eq!(&turn.request().messages(), &json!(m2));
@@ -1824,11 +1923,11 @@ mod tests {
         assert_eq!((s, v["cards"].as_array().map(Vec::len)), (200, Some(0)));
         let answer = format!("{base}/admin/test/answer");
         let (s, _) = post(&answer, ADMIN, json!({"owner": "ana", "text": "yes"})).await;
-        assert_eq!(s, 400, "words with no answer's code");
+        assert_eq!(s, 400, "no answer's code");
         let (s, v) = post(
             &answer,
             ADMIN,
-            json!({"owner": "ana", "text": "[sesh answer 0123456789abcdef0123456789abcdef]"}),
+            json!({"owner": "ana", "code": "0123456789abcdef0123456789abcdef"}),
         )
         .await;
         assert_eq!(s, 410, "{v}");
@@ -1838,6 +1937,34 @@ mod tests {
             let (s, _) = post(&format!("{base}{path}"), ADMIN, json!({"owner": "ana"})).await;
             assert_eq!(s, 404, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_operator_makes_a_first_sign_in_link_and_sees_how_a_user_signs_in() {
+        // specs/123 T027, contracts/cli.md
+        let w = world(REG, |_| {}).await;
+        let base = serve(&w, None).await;
+        let link = format!("{base}/admin/users/ana/link");
+        assert_eq!(post(&link, "", json!({})).await.0, 401);
+        assert_eq!(post(&link, "tok-a1", json!({})).await.0, 403);
+        let (s, v) = post(&link, ADMIN, json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        let path = v["path"].as_str().unwrap();
+        let token = path
+            .strip_prefix("/first#")
+            .expect("the token in the fragment");
+        assert_eq!(w.kernel.first_link_owner(token).await.unwrap().0, "ana");
+        // A newer link ends the older one.
+        let (_, v2) = post(&link, ADMIN, json!({})).await;
+        assert_ne!(v2["path"], v["path"]);
+        assert!(w.kernel.first_link_owner(token).await.is_err());
+        let (s, _) = post(&format!("{base}/admin/users/nobody/link"), ADMIN, json!({})).await;
+        assert_eq!(s, 404);
+        let (s, v) = get(&format!("{base}/admin/users/ana/signin"), ADMIN).await;
+        assert_eq!((s, v), (200, json!({"methods": []})));
+        // The token is in no audit row.
+        let rows = w.db.audit_rows().await;
+        assert!(!json!(rows).to_string().contains(token));
     }
 
     #[tokio::test]

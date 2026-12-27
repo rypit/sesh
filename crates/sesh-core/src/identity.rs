@@ -161,8 +161,6 @@ mod tests {
         User {
             name: "ana".into(),
             topic: "t".into(),
-            email: None,
-            webui_id: None,
             language: None,
             units: None,
             dates: None,
@@ -322,16 +320,12 @@ Reply in plain text or Markdown.";
         a.runtime = Some("agents-sdk".into());
         let mut u = ana();
         u.topic = "topic-secret-123".into();
-        u.email = Some("ana@example.org".into());
-        u.webui_id = Some("id-ana".into());
         let b = block(&a, &u, Kind::Chat);
         for absent in [
             "ana-main",
             &"ab".repeat(32),
             "agents-sdk",
             "topic-secret-123",
-            "ana@example.org",
-            "id-ana",
         ] {
             assert!(!b.contains(absent), "{absent}");
         }

@@ -2,7 +2,7 @@
 //! person's things in them, in three groups, each its own start:
 //!
 //! - `lifecycle_stack`: changes to a running install. `sesh up` setting
-//!   up and changing a model, an owner unlinked and an agent removed,
+//!   up and changing a model, an agent removed from its signed-in owner,
 //!   and `sesh down`.
 //! - `secret_store_stack`: a login kept in the secret store across the
 //!   rotations of the secrets that reach the store and the approval
@@ -45,7 +45,7 @@ fn logs_in(s: &Stack) -> String {
 /// `ben`, ben's: `sesh init`, the users and agents, and the first `sesh
 /// up`, whose output it returns with `init`'s.
 fn setup(s: &Stack, ben: bool) -> Vec<String> {
-    let mut printed = vec![s.init(&["--stub", "--admin-email", "admin@sesh.test"])];
+    let mut printed = vec![s.init(&["--stub"])];
     s.user("sam");
     s.agent(
         SAM,
@@ -136,21 +136,18 @@ pub(crate) fn lifecycle_stack() {
 
     s.step(
         "L-OPS-038",
-        "`sesh up` sets up the secret store and says so, reports each runtime up with the gateway's tools only, and warns of an unlinked owner",
+        "`sesh up` sets up the secret store and says so, reports each runtime up with the gateway's tools only, and names the chat app's address",
     );
     if fresh {
         assert!(
             first.contains("set up the secret store"),
             "L-OPS-038: {first}"
         );
-        assert!(
-            first.contains(&format!(
-                "ben/{}: nobody can chat with it until ben is linked",
-                BEN.0
-            )),
-            "L-OPS-038: the unlinked owner: {first}"
-        );
     }
+    assert!(
+        first.contains(APP),
+        "specs/123: `sesh up` names {APP}: {first}"
+    );
     assert!(
         first.contains(&format!(
             "agent sam/{} is up (agents-sdk, tools: the gateway's only)",
@@ -158,14 +155,14 @@ pub(crate) fn lifecycle_stack() {
         )),
         "L-OPS-038: {first}"
     );
-    let people = s.people(&["sam", "ben"], &ENV);
-    let ben_session = &people[1];
+    let people = s.people(&["sam", "ben"]);
+    let ben = &people[1];
 
     s.step(
         "L-OPS-038",
-        "a model change restarts only the router and doesn't recreate Open WebUI",
+        "a model change restarts only the router and doesn't recreate the chat app",
     );
-    let webui = s.container("open-webui");
+    let app = s.container("chat-app");
     s.sesh_ok(&[
         "init",
         "--inference-url",
@@ -176,37 +173,19 @@ pub(crate) fn lifecycle_stack() {
     let up = s.up(&ENV);
     assert!(up.contains("restarted litellm"), "L-OPS-038: {up}");
     assert_eq!(
-        s.container("open-webui"),
-        webui,
-        "L-OPS-038: Open WebUI was recreated"
+        s.container("chat-app"),
+        app,
+        "L-OPS-038: the chat app was recreated"
     );
     s.sesh_ok(&["init", "--stub"]);
     s.up(&ENV);
 
     s.step(
-        "L-ISO-027",
-        "after `sesh user unlink` and `sesh up`, Open WebUI no longer shows ben his agent, nor lets him chat with it",
-    );
-    s.sesh_ok(&["user", "unlink", "ben"]);
-    s.up(&ENV);
-    assert!(
-        !model_ids(ben_session).contains(&BEN.to_string()),
-        "L-ISO-027: still shown"
-    );
-    let (st, _) = call(
-        "POST",
-        &format!("{WEBUI}/api/chat/completions"),
-        Some(ben_session),
-        Some(json!({"model": BEN, "stream": false,
-            "messages": [{"role": "user", "content": "[agent:web] still there?"}]})),
-    );
-    assert_ne!(st, 200, "L-ISO-027: an unlinked owner's chat went through");
-
-    s.step(
         "L-OPS-039",
-        "after `sesh agent remove` and `sesh up`, the agent's router key, runtime, networks, model entry and token are gone, and the doctor passes",
+        "after `sesh agent remove` and `sesh up`, the agent's router key, runtime, networks and token are gone, the chat app offers it no more, and the doctor passes",
     );
     let token = s.token(BEN);
+    let bens = ben.new_chat(BEN);
     s.sesh_ok(&["agent", "remove", BEN]);
     let out = s.up(&ENV);
     assert!(
@@ -224,9 +203,23 @@ pub(crate) fn lifecycle_stack() {
     for n in layout::agent_nets(BEN) {
         assert!(!s.network_exists(&n.name), "L-OPS-039: {} is left", n.name);
     }
+    s.step(
+        "L-ISO-027, L-OPS-039",
+        "once ben's agent is removed, the chat app offers ben no agent, and neither a new chat with it nor ben's chat with it goes through",
+    );
+    let (st, me) = ben.api("GET", "/api/me", None);
     assert!(
-        !model_ids(&s.webui_admin()).contains(&BEN.to_string()),
-        "L-OPS-039: the model entry"
+        st == 200 && me["agents"].as_array().is_some_and(|a| a.is_empty()),
+        "L-ISO-027: ben is still offered the removed agent: {me}"
+    );
+    let (st, v) = ben.api("POST", "/api/chats", Some(json!({"agent": BEN})));
+    assert_eq!(st, 404, "L-ISO-027: a new chat with the removed agent: {v}");
+    let r = ben.send(&bens, "[agent:web] still there?", &[]);
+    assert_ne!(
+        (r.status, r.how.as_str()),
+        (200, "done"),
+        "L-ISO-027: ben's chat with the removed agent went through: {}",
+        r.raw
     );
     assert!(
         Mcp::connect(&token).is_err(),
@@ -275,17 +268,14 @@ pub(crate) fn lifecycle_stack() {
         config_before,
         "specs/048: sesh.toml changed"
     );
-    // FR-010: the closing lines name the account that signs in. Its email
-    // is kept in `secrets.env` but is an address, not a secret, so this
-    // output is checked here, against every other value.
+    // FR-010: the closing lines name where people chat (specs/123).
     if out.status.success() {
-        let admin = s.secret("WEBUI_ADMIN_EMAIL");
         assert!(
-            said.contains(&format!("Sign in as {admin}")),
-            "specs/048: the account to sign in as isn't named: {said}"
+            said.contains(&format!("Chat: {APP}")),
+            "specs/048: the chat's address isn't named: {said}"
         );
     }
-    assert_printed_no_secret_but(&s, &[said], &["WEBUI_ADMIN_EMAIL"]);
+    assert_printed_no_secret(&s, &[said]);
 
     s.step("L-OPS-038", "`sesh down` stops the stack");
     printed.push(s.sesh_ok(&["down"]));
@@ -345,8 +335,7 @@ pub(crate) fn restore_stack() {
     let s = Stack::new("restore-stack");
     s.step("setup", "a stub-mode household: sam's agent with a browser");
     let mut printed = setup(&s, false);
-    let people = s.people(&["sam"], &ENV);
-    let sam_session = &people[0];
+    let sam = s.sign_in("sam");
 
     s.step(
         "seed",
@@ -378,7 +367,7 @@ pub(crate) fn restore_stack() {
     the_document_is_found(&s, "the kept document before the backup");
     a_login(&s);
     let before = s.notifications("sam").len();
-    let a = webui_chat(sam_session, SAM, "[agent:schedule] every morning please");
+    let a = sam.say(SAM, "[agent:schedule] every morning please");
     assert!(a.contains("Schedule"), "{a}");
     let (st, v) = s
         .newest_ask("sam", before)
@@ -651,14 +640,22 @@ fn backup_and_restore(
         logs_in(s).contains("\"ok\":true"),
         "L-OPS-021: the stored login still decrypts"
     );
+    let listed = s.sesh_ok(&["user", "list"]);
     assert!(
-        s.sesh_ok(&["user", "list"]).contains("sam@sesh.test"),
-        "L-OPS-021: the link"
+        listed
+            .lines()
+            .any(|l| l.contains("sam") && l.contains("password")),
+        "L-OPS-021: how sam signs in: {listed}"
     );
-    let session = signin("sam@sesh.test", &password_of("sam"));
+    let sam = s.sign_in_again("sam");
+    let (st, me) = sam.api("GET", "/api/me", None);
     assert!(
-        model_ids(&session).contains(&SAM.to_string()),
-        "L-OPS-021: the account and its agent"
+        st == 200 && me["agents"].to_string().contains(SAM.id()),
+        "L-OPS-021: sam's sign-in and agent: {me}"
+    );
+    assert!(
+        sam.chats().iter().any(|c| c["agent"] == SAM.id()),
+        "L-OPS-021: sam's chats"
     );
     assert_eq!(
         s.sesh_ok(&["schedule", "list", "sam"]),

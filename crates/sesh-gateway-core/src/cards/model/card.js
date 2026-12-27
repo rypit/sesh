@@ -15,8 +15,9 @@ let last = null, digest = null, timer = null;
 // shows a site login card made for it).
 let here = base, key = secret;
 
-// Open WebUI's light or dark reaches the frame as its colour scheme; a
-// class on the page lets an operator's theme rules for `.dark` apply.
+// The chat app's light or dark reaches the frame as its colour scheme
+// (its page sets it on the frame); a class on the page lets an operator's
+// theme rules for `.dark` apply.
 const scheme = matchMedia("(prefers-color-scheme: dark)");
 const paint = () => {
   document.documentElement.classList.toggle("dark", scheme.matches);
@@ -26,7 +27,7 @@ paint();
 scheme.addEventListener("change", paint);
 
 const tell = () => {
-  if (parent !== window) parent.postMessage({type: "iframe:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*");
+  if (parent !== window) parent.postMessage({type: "sesh:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*");
 };
 new ResizeObserver(tell).observe(document.body);
 const say = (m) => {
@@ -45,10 +46,9 @@ async function post(path, body) {
   }
 }
 
-// A time the gateway drew in UTC because it doesn't know the person's
-// zone (`data-at`): said again in the browser's own zone, in words, as
-// the gateway says one it knows ("today at 10:00", "in 15 minutes").
-// Every other time is already in the person's own.
+// Every moment on a card (`data-at`), which the gateway draws in UTC:
+// said again in the browser's own zone and clock style, in words
+// ("today at 10:00", "in 15 minutes"; specs/123 research R12).
 function times(card) {
   const rel = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
   const midnight = (x) => { const y = new Date(x); y.setHours(0, 0, 0, 0); return y; };
@@ -225,11 +225,12 @@ async function run(b, at) {
     leave(b.dataset.leave, t.leave.address);
   if (b.hasAttribute("data-out") && s === 200 && t.out && typeof t.out.address === "string")
     out(t.out.address, b.dataset.out === "beside");
-  // An answer counts only once the chat sends it, signed in as the
-  // person: Open WebUI asks them to confirm it first.
-  if (s === 200 && typeof t.chat === "string") {
+  // An answer counts only once the person's signed-in page sends its
+  // code back (specs/123 contracts/card-messages.md). Only the chat app
+  // may frame a card, so only it hears this.
+  if (s === 200 && typeof t.answer === "string") {
     if (parent === window) t.message = "Open this card in your chat to answer it.";
-    else parent.postMessage({type: "input:prompt:submit", text: t.chat}, "*");
+    else parent.postMessage({type: "sesh:answer", code: t.answer}, "*");
   }
   if (s === 200 && typeof t.html === "string") draw(s, t, t.message);
   else await load(t.message || (s ? "Error " + s : "The gateway can't be reached."));

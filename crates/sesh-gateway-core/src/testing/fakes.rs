@@ -1,6 +1,7 @@
 //! Fakes of the outside services the core reaches through its seams
 //! (specs/037 contract §13): an agent's runtime that plays a script, and
-//! Open WebUI's chats. ntfy's is `world::Recorder`.
+//! where a background run's result is posted (`Chats`). ntfy's is
+//! `world::Recorder`.
 
 use crate::cx::RunId;
 use crate::runs::post::{Chats, Post, PostFailed, Posted};
@@ -124,15 +125,16 @@ impl Runtime for FakeRuntime {
     }
 }
 
-/// Open WebUI's chats: each person's chats, by id; a main chat per agent
-/// made on the first post that has none. Can be down, or refuse the key.
+/// Where posts go (`Chats`, which the core's `InFolder` is): each
+/// person's chats, by id; a main chat per agent made on the first post
+/// that has none. Can be down, as a person's chats are when they can't be
+/// read or written.
 #[derive(Default)]
 pub struct FakeChats {
     /// chat id -> owner.
     chats: Mutex<HashMap<String, String>>,
     posts: Mutex<Vec<(Post, String)>>,
     pub down: AtomicBool,
-    pub key_refused: AtomicBool,
 }
 
 impl FakeChats {
@@ -160,9 +162,6 @@ impl Chats for FakeChats {
         Box::pin(async move {
             if self.down.load(Ordering::SeqCst) {
                 return Err(PostFailed::Down);
-            }
-            if self.key_refused.load(Ordering::SeqCst) {
-                return Err(PostFailed::KeyRefused);
             }
             let mut chats = self.chats.lock().unwrap();
             let chat = match &post.chat {

@@ -76,7 +76,7 @@ pub(super) fn inference_key_check(config: &Config, http: &dyn Http) -> Check {
 
 pub(super) fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) -> Vec<Check> {
     let url = router_url(config);
-    let Some(key) = secrets.get(secrets::WEBUI_ROUTER_KEY) else {
+    let Some(key) = secrets.get(secrets::EVAL_ROUTER_KEY) else {
         let fix = "run `sesh up`";
         return vec![
             Check::fail("alias-answers", "no router client key yet", fix),

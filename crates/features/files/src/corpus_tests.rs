@@ -3,8 +3,8 @@
 //! one path for files, and each row of `fixtures/files/corpus.toml` says
 //! what happens to it. A new kind of file is a new row, not new code here.
 //!
-//! The person's files arrive in the fake Open WebUI, reached through the
-//! core's real seam, and are copied into sesh's own store; a row's
+//! The person's files arrive as the files they send in the chat app, kept
+//! by the core, and are copied into sesh's own store; a row's
 //! `converter` is what the fake converter answers for its bytes (the real
 //! converter runs over the same files in `household_stack`), and its
 //! `reading` what the model reads in its picture.
@@ -15,6 +15,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 use sesh_feature_library::LIBRARY;
 use sesh_gateway_core::kernel::{Authorised, Refused};
+use sesh_gateway_core::sent::{clean_mime, clean_name};
 use sesh_gateway_core::testing::corpus::{self, Differences, Row};
 use sesh_gateway_core::testing::fakes::{TINY_JPEG, says};
 use sesh_gateway_core::testing::world::{World, world_serving};
@@ -122,13 +123,12 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
             }
             ids.push((r.clone(), id));
         } else {
+            // The core keeps a sent file's type in lower case, as MIME
+            // types are case-insensitive.
             if let Some(v) = answer(r) {
-                w.converter.answer_as(&bytes, &r.kind, v);
+                w.converter.answer_as(&bytes, &clean_mime(&r.kind), v);
             }
-            w.webui
-                .lock()
-                .unwrap()
-                .upload("ana", r.sent_as(), &r.kind, &bytes, "");
+            w.upload("ana", r.sent_as(), &r.kind, &bytes).await;
             ids.push((r.clone(), None));
         }
     }
@@ -139,15 +139,16 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
     let list = list.as_array().unwrap().clone();
 
     for (r, made) in &ids {
-        // 2. Listed, its name cleaned, its kind and size as sent, and its
-        // bytes in sesh's own store.
+        // 2. Listed, its name cleaned (by the core as it keeps a sent
+        // file, then as files shows a name), its kind and size as sent, and
+        // its bytes in sesh's own store.
         let name = match made {
             Some(_) => None,
-            None => Some(block::name(r.sent_as())),
+            None => Some(block::name(&clean_name(r.sent_as()))),
         };
         let entry = list.iter().find(|f| match (made, &name) {
             (Some(id), _) => f["id"] == json!(id),
-            (None, Some(n)) => f["name"] == json!(n) && f["kind"] == json!(r.kind),
+            (None, Some(n)) => f["name"] == json!(n) && f["kind"] == json!(clean_mime(&r.kind)),
             _ => false,
         });
         let Some(entry) = entry else {
@@ -266,8 +267,7 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
         d.holds(&r.id, "give", "handed over", given.is_ok());
     }
 
-    // 9. No file's name, words or text in the audit log, and the chat
-    // app was never asked for a file's text.
+    // 9. No file's name, words or text in the audit log.
     let audit = json!(w.db.audit_rows().await).to_string();
     for r in &rows {
         let mut secret: Vec<&str> = r.today.words.iter().map(String::as_str).collect();
@@ -283,13 +283,5 @@ async fn every_file_in_the_corpus_takes_the_same_path() {
             );
         }
     }
-    let asked_text = w
-        .webui
-        .lock()
-        .unwrap()
-        .file_calls
-        .iter()
-        .any(|(c, _)| c.contains("data/content"));
-    d.holds("(all)", "text asked", "never", !asked_text);
     d.finish();
 }

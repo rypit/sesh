@@ -157,7 +157,6 @@ pub struct Options {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
     pub name: String,
-    pub email: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,7 +223,7 @@ impl Plan {
             ));
         }
         if let Some(p) = &self.person {
-            out.push(format!("  person: {} <{}>", p.name, p.email));
+            out.push(format!("  person: {}", p.name));
         }
         if let Some(a) = &self.agent {
             out.push(format!(
@@ -506,7 +505,7 @@ pub fn plan(
     let users = user::load(dir)?;
     if users.users.is_empty() {
         io.say("")?;
-        io.say("The first person. Each person signs in to the chat with their own account and has their own agents.")?;
+        io.say("The first person. Each person signs in to the chat with a link of their own and has their own agents.")?;
         let suggested = env("USER")
             .map(|u| u.to_lowercase())
             .filter(|u| sesh_core::valid_user_name(u));
@@ -524,12 +523,7 @@ pub fn plan(
                 }
             },
         )?;
-        let email = io.ask_checked(
-            "Their email, which is their sign-in to the chat",
-            None,
-            |a| sesh_core::normalize_email(a).ok_or_else(|| "an email address".to_string()),
-        )?;
-        plan.person = Some(Person { name, email });
+        plan.person = Some(Person { name });
     } else {
         let names: Vec<&str> = users.users.iter().map(|u| u.name.as_str()).collect();
         plan.kept.push(format!("the people ({})", names.join(", ")));
@@ -605,7 +599,7 @@ pub fn apply(dir: &Path, plan: &Plan, served: &Served) -> Result<Vec<String>> {
         ));
     }
     if let Some(p) = &plan.person {
-        user::add(dir, &p.name, Some(&p.email))?;
+        user::add_record(dir, &p.name)?;
         out.push(format!("added {}", p.name));
     }
     if let Some(a) = &plan.agent {
@@ -623,36 +617,30 @@ pub fn apply(dir: &Path, plan: &Plan, served: &Served) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// The last lines (FR-010): where the chat is, who signs in, where the
-/// password is kept (never the password), and what comes next.
-pub fn closing(dir: &Path) -> Result<Vec<String>> {
+/// The last lines (FR-010): where the chat is, the link the person
+/// setup added first signs in with (specs/123), and what comes next.
+pub fn closing(dir: &Path, http: &dyn Http, first: Option<&str>) -> Result<Vec<String>> {
     let config = Config::load(dir)?;
-    let secrets = secrets::Secrets::load(dir)?;
     let agents = agent::load(dir)?;
     let mut out = vec![
         String::new(),
         "sesh is set up.".to_string(),
-        format!("  Chat: {}", crate::webui::base_url(config.ports.webui)),
+        format!("  Chat: {}", config.loopback_app_url()),
     ];
-    if let Some(email) = secrets.get(secrets::WEBUI_ADMIN_EMAIL) {
-        out.push(format!(
-            "  Sign in as {email}; the password is WEBUI_ADMIN_PASSWORD in {} (not shown here)",
-            dir.join(secrets::FILE_NAME).display()
-        ));
-        // ADR 0067: the admin account is no one's, so each person chats
-        // from an account of their own.
-        let users = user::load(dir)?;
-        let missing: Vec<&str> = users
-            .users
-            .iter()
-            .filter(|u| u.webui_id.is_none())
-            .filter_map(|u| u.email.as_deref())
-            .collect();
-        if !missing.is_empty() {
-            out.push(format!(
-                "  That account runs the chat and is no one's: there, add an account for {} (Admin Panel > Users), then run `sesh up`",
-                missing.join(", ")
-            ));
+    if config.app_url() != config.loopback_app_url() {
+        out.push(format!("  From a phone: {}", config.app_url()));
+    }
+    if let Some(name) = first {
+        match user::link(dir, http, name) {
+            Ok(link) => {
+                out.push(format!(
+                    "  {name} first signs in with this link; it works once, for 24 hours:"
+                ));
+                out.extend(link.into_iter().skip(1).map(|l| format!("  {l}")));
+            }
+            Err(e) => out.push(format!(
+                "  No sign-in link for {name} yet ({e:#}); `sesh user link {name}` makes one"
+            )),
         }
     }
     let names: Vec<&str> = agents
@@ -663,7 +651,7 @@ pub fn closing(dir: &Path) -> Result<Vec<String>> {
         .collect();
     if !names.is_empty() {
         out.push(format!(
-            "  Pick your agent in the chat's model list: {}",
+            "  Pick your agent in the chat: {}",
             names.join(", ")
         ));
     }
@@ -736,8 +724,7 @@ mod tests {
     }
 
     /// The whole of a first run's answers: Enter wherever one is offered.
-    const FIRST: &str =
-        "http://192.168.1.20:8080/v1\n\n\n\n\n8192\n512\nana\nAna@Example.net\n\n\n";
+    const FIRST: &str = "http://192.168.1.20:8080/v1\n\n\n\n\n8192\n512\nana\n\n\n";
 
     fn files(dir: &Path) -> Vec<String> {
         let mut out = vec![];
@@ -781,19 +768,11 @@ mod tests {
         }
         assert_eq!(
             plan.init,
-            // ADR 0067: the admin account is no one's, so the person's
-            // email isn't its.
             InitOptions {
                 ..crate::init::tests::real()
             }
         );
-        assert_eq!(
-            plan.person,
-            Some(Person {
-                name: "ana".into(),
-                email: "ana@example.net".into()
-            })
-        );
+        assert_eq!(plan.person, Some(Person { name: "ana".into() }));
         let agent = plan.agent.clone().unwrap();
         assert_eq!((agent.name.as_str(), agent.owner.as_str()), ("sesh", "ana"));
         assert_eq!(agent.features, default_features(&served()));
@@ -801,11 +780,7 @@ mod tests {
         // FR-004: nothing is written before the yes.
         assert!(!dir.exists(), "plan wrote something");
         let shown = plan.lines(&dir).join("\n");
-        for part in [
-            "qwen3 (32768 tokens)",
-            "vectors of 1024",
-            "ana <ana@example.net>",
-        ] {
+        for part in ["qwen3 (32768 tokens)", "vectors of 1024", "person: ana"] {
             assert!(shown.contains(part), "{part}: {shown}");
         }
         assert!(!shown.contains("admin"), "{shown}");
@@ -819,12 +794,11 @@ mod tests {
             std::fs::read_to_string(dir.join(config::FILE_NAME)).unwrap(),
             std::fs::read_to_string(by_hand.join(config::FILE_NAME)).unwrap()
         );
-        // The same person and agent as `sesh user add --email` and
+        // The same person and agent as `sesh user add` and
         // `sesh agent add --runtime agents-sdk`.
         let users = user::load(&dir).unwrap();
         assert_eq!(users.users.len(), 1);
         assert_eq!(users.users[0].name, "ana");
-        assert_eq!(users.users[0].email.as_deref(), Some("ana@example.net"));
         let agents = agent::load(&dir).unwrap();
         assert_eq!(agents.agents.len(), 1);
         let a = &agents.agents[0];
@@ -833,29 +807,37 @@ mod tests {
         // Scripts, as `sesh agent add` gives (ADR 0097 d2).
         assert!(a.scripts);
         let s = secrets::Secrets::load(&dir).unwrap();
-        assert_eq!(
-            s.get(secrets::WEBUI_ADMIN_EMAIL),
-            Some(init::DEFAULT_ADMIN_EMAIL)
-        );
+        // The admin port, once the stack is up: ana's first link.
+        let gateway = FakeHttp::new(|method, url, _| {
+            assert!(
+                method == "POST" && url.ends_with("/admin/users/ana/link"),
+                "{url}"
+            );
+            (200, json!({"path": "/first#tok-1"}))
+        });
         // No secret's value in anything said.
         let said = format!(
             "{printed}{shown}{}{}",
             lines.join("\n"),
-            closing(&dir).unwrap().join("\n")
+            closing(&dir, &gateway, Some("ana")).unwrap().join("\n")
         );
         for key in crate::secrets::generated() {
             assert!(!said.contains(s.get(key).unwrap()), "{key} was shown");
         }
-        let end = closing(&dir).unwrap().join("\n");
+        let end = closing(&dir, &gateway, Some("ana")).unwrap().join("\n");
         for part in [
-            "http://127.0.0.1:3000",
-            "Sign in as admin@sesh.local",
-            "WEBUI_ADMIN_PASSWORD",
-            "add an account for ana@example.net (Admin Panel > Users), then run `sesh up`",
-            "Pick your agent in the chat's model list: sesh",
+            "Chat: http://127.0.0.1:31337",
+            "ana first signs in with this link; it works once, for 24 hours:\n  http://127.0.0.1:31337/first#tok-1",
+            "Pick your agent in the chat: sesh",
         ] {
             assert!(end.contains(part), "{part}: {end}");
         }
+        assert!(!end.contains("From a phone"), "{end}");
+        // The stack not answering: how to get the link later.
+        let end = closing(&dir, &crate::host::fake::DownHttp, Some("ana"))
+            .unwrap()
+            .join("\n");
+        assert!(end.contains("`sesh user link ana` makes one"), "{end}");
     }
 
     #[test]
@@ -879,7 +861,7 @@ mod tests {
         let dir = tempdir("missing");
         // A person and no agent: only the agent, and it is theirs.
         init::run(&dir, &crate::init::tests::real()).unwrap();
-        user::add(&dir, "ben", None).unwrap();
+        user::add_record(&dir, "ben").unwrap();
         let (plan, printed) = run_plan(
             &dir,
             &server(),
@@ -898,10 +880,10 @@ mod tests {
             })
         );
         assert!(!printed.contains("address"), "{printed}");
-        // An existing install keeps its admin account (plan D5).
+        // An existing install's configuration is kept (plan D5).
         assert_eq!(plan.init, InitOptions::default());
         // Two people: whose agent is asked.
-        user::add(&dir, "cy", None).unwrap();
+        user::add_record(&dir, "cy").unwrap();
         let (plan, _) = run_plan(
             &dir,
             &server(),
@@ -943,8 +925,6 @@ mod tests {
             "Ana",     // not a name
             "gateway", // reserved
             "ana",
-            "ana", // not an email
-            "ana@example.net",
             "a name of more than thirty-two characters", // too long
             "max",
             "web,telepathy", // not a feature
@@ -968,7 +948,6 @@ mod tests {
             "a number of tokens",
             "between 256 and 4,000,000",
             "starting with a letter",
-            "an email address",
             "1 to 32 characters on one line",
             "no feature \"telepathy\"",
         ] {
@@ -1018,14 +997,13 @@ mod tests {
             &none,
             &opts,
             &|n| (n == "USER").then(|| "Sam".to_string()),
-            "\nsam@example.net\n\n\n\n",
+            "\n\n\n\n",
         );
         let plan = plan.unwrap();
         assert!(plan.init.stub && plan.configures);
         // $USER, lowercased, is the name offered.
         assert!(printed.contains("[sam]"), "{printed}");
         assert!(!printed.contains("as the chat shows it"), "{printed}");
-        assert_eq!(plan.init.admin_email, None);
         assert_eq!(plan.person.as_ref().unwrap().name, "sam");
         apply(&dir, &plan, &served()).unwrap();
         assert_eq!(

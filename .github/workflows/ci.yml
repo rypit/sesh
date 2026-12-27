@@ -77,7 +77,7 @@ jobs:
           # Saved from main only: branches restore it, and eleven matrix
           # jobs no longer race to save near-identical caches.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-deny@0.22.1
       # The kernel, conformance and feature tests' Postgres (specs/037).
@@ -232,10 +232,11 @@ jobs:
           path: /tmp/inference/sesh-inference.tar
           retention-days: 1
 
-  # The card screenshots (specs/035 US6, contracts/screenshots.md): when
-  # card code, its fixtures, the tool or the Makefile change, regenerate
+  # The card screenshots (specs/035 US6, contracts/screenshots.md) and the
+  # chat app's (specs/123 T054): when card code, its fixtures, the chat
+  # app (app/, its theme), the tools or the Makefile change, regenerate
   # them in the pinned Playwright image and fail if docs/screenshots/cards
-  # differs, uploading the fresh set. Nothing here commits them: a person
+  # or docs/screenshots/app differs, uploading the fresh set. Nothing here commits them: a person
   # does (FR-029). Runs when `check` does; like `changes`, it compares the
   # whole branch with main, and main always runs it.
   card-screenshots:
@@ -258,11 +259,11 @@ jobs:
           fi
           base=$(git merge-base origin/main HEAD)
           files=$(git diff --name-only "$base" HEAD)
-          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway-core/src/cards/|crates/sesh-gateway-core/assets/|crates/features/[^/]+/src/cards\.rs$|crates/features/files/assets/|crates/sesh-features/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|Makefile$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway-core/src/cards/|crates/sesh-gateway-core/assets/|crates/features/[^/]+/src/cards\.rs$|crates/features/files/assets/|crates/sesh-features/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|app/|deploy/app/theme\.css$|docs/screenshots/app/|Makefile$)'; then
             echo "cards=true" >> "$GITHUB_OUTPUT"
           else
             echo "cards=false" >> "$GITHUB_OUTPUT"
-            echo "no card, fixture or screenshot tool change: skipping the screenshots"
+            echo "no card, fixture, chat app or screenshot tool change: skipping the screenshots"
           fi
       - name: Rust toolchain (from rust-toolchain.toml)
         if: steps.diff.outputs.cards == 'true'
@@ -283,7 +284,9 @@ jobs:
         if: failure() && steps.diff.outputs.cards == 'true'
         with:
           name: card-screenshots
-          path: docs/screenshots/cards
+          path: |
+            docs/screenshots/cards
+            docs/screenshots/app
           if-no-files-found: warn
 
   # `make images` compiles inside the image build (the Dockerfile's

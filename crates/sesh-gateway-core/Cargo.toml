@@ -14,7 +14,9 @@ publish.workspace = true
 testing = []
 
 [dependencies]
-axum = { workspace = true, features = ["ws"] }
+argon2.workspace = true
+webauthn-rs.workspace = true
+axum = { workspace = true, features = ["ws", "multipart"] }
 base64.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
@@ -40,6 +42,8 @@ regex-automata.workspace = true
 workspace = true
 
 [dev-dependencies]
+# A software passkey for the passkey tests (specs/123 T017).
+p256-signer.workspace = true
 tokio-tungstenite.workspace = true
 # An in-process MCP client for the elicitation tests (specs/021).
 rmcp = { workspace = true, features = ["client", "transport-async-rw"] }

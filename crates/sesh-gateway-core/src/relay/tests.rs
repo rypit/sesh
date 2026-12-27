@@ -1,1264 +1,1066 @@
-//! The core tier for the chat relay (T012), with the runtime faked at its
-//! HTTP seam. Each test names the ledger lines it checks.
+//! specs/123 T011, T019, T020: the chat app's API over HTTP, on a real
+//! Postgres with the runtime faked: every request's checks, signing in,
+//! another person's things answering as nothing, and a reply's events.
 
 use super::*;
-use crate::cards::CORE;
-use crate::cards::model::render;
-use crate::runs::turn::DROPPED;
-use crate::seams::keys::Keys;
-use crate::seams::runtime::RUN_HEADER;
-use crate::testing::probe::PROBE;
-use crate::testing::world::A1;
-use crate::testing::world::{START, World, world};
-use axum::Json;
-use axum::extract::Path as P;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use std::sync::Mutex;
+use crate::chats::parts::{Message, Who as Said};
+use crate::cx::{AgentId, Owner};
+use crate::declare::Feature;
+use crate::seams::runtime::reply::Event;
+use crate::seams::runtime::{Cut, Heard};
+use crate::testing::fakes::FakeRuntime;
+use crate::testing::probe::{CHATS, PROBE};
+use crate::testing::world::{A1, B1, World, world};
+use std::sync::Arc;
 
-static REG: &[&crate::declare::Feature] = &[&PROBE];
-const SECRET: &str = "jwt-test-secret";
-const CARDS: &str = "http://people.test";
+const APP: &str = "https://chat.test";
 
-/// A token Open WebUI would send for account `sub`: signed five minutes
-/// before `exp`, as Open WebUI signs one.
-pub(crate) fn jwt(sub: &str, secret: &str, exp: i64, alg: &str) -> String {
-    signed(
-        &json!({"sub": sub, "iat": exp - 300, "exp": exp}),
-        secret,
-        alg,
-    )
+static REG: &[&Feature] = &[&CHATS, &PROBE];
+
+struct T {
+    w: World,
+    rt: Arc<FakeRuntime>,
+    base: String,
 }
 
-/// A token with these claims, signed with `secret`.
-fn signed(claims: &Value, secret: &str, alg: &str) -> String {
-    let h = B64.encode(json!({"alg": alg, "typ": "JWT"}).to_string());
-    let p = B64.encode(claims.to_string());
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(format!("{h}.{p}").as_bytes());
-    let sig = B64.encode(mac.finalize().into_bytes());
-    format!("{h}.{p}.{sig}")
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    /// Acts as the agent (a card, a pin), then replies with extras.
-    Act,
-    Fail,
-    /// Reads an address, then replies with links split across chunks
-    /// (specs/090); streamed, or whole.
-    Links,
-    LinksWhole,
-    /// Replies after a moment, having noted how many runs its agent
-    /// had in progress.
-    Slow,
-}
-
-#[derive(Default)]
-struct Seen {
-    bodies: Vec<Value>,
-    headers: Vec<Vec<String>>,
-    results: Vec<String>,
-    /// How many times the model list was asked for.
-    models: usize,
-    /// How many runs the agent had in progress, each time it was asked
-    /// (`Mode::Slow`).
-    at_once: Vec<usize>,
-}
-
-async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) {
-    let seen: Arc<Mutex<Seen>> = Arc::default();
-    let s2 = seen.clone();
-    let listed = seen.clone();
-    let app = Router::new()
-        .route(
-            "/{agent}/v1/models",
-            get(move |P(agent): P<String>| {
-                let seen = listed.clone();
-                async move {
-                    seen.lock().unwrap().models += 1;
-                    Json(json!({"object": "list", "data": [{"id": agent, "object": "model"}]}))
-                }
-            }),
-        )
-        .route(
-        "/{agent}/v1/chat/completions",
-        post(move |P(agent): P<String>, h: HeaderMap, Json(b): Json<Value>| {
-            let (k, seen) = (k.clone(), s2.clone());
-            async move {
-                {
-                    let mut s = seen.lock().unwrap();
-                    s.bodies.push(b);
-                    s.headers.push(h.keys().map(|n| n.to_string()).collect());
-                }
-                if mode == Mode::Slow {
-                    let id = AgentId(agent.clone());
-                    let n = k.places.in_progress(&k, &Owner("ana".into()), &id).await.len();
-                    seen.lock().unwrap().at_once.push(n);
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    let ev = |v: Value| format!("data: {v}\n\n");
-                    let mut out = ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hello"}}]}));
-                    out += "data: [DONE]\n\n";
-                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
-                }
-                if mode == Mode::Fail {
-                    // What the agent reached before it failed.
-                    k.contacts.note(&agent, Some("reached.example"));
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        [("content-type", "application/json")],
-                        json!({"error": {"message": "boom", "detail": "secret stack"}}).to_string(),
-                    );
-                }
-                if matches!(mode, Mode::Links | Mode::LinksWhole) {
-                    let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
-                    // What a tool's result showed the agent this turn.
-                    k.reads.note(run.id.0, "{\"result\": \"see https://read.example/a?utm_source=feed\"}");
-                    let parts = [
-                        "Read [it](https://rea",
-                        "d.example/a?utm_source=reply) and https://evil.exa",
-                        "mple/?d=c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIzNDU2 now. ",
-                        "You said https://person.example/p",
-                    ];
-                    if mode == Mode::LinksWhole {
-                        let text: String = parts.concat();
-                        return (
-                            StatusCode::OK,
-                            [("content-type", "application/json")],
-                            json!({"id": "c1", "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}).to_string(),
-                        );
-                    }
-                    let ev = |v: Value| format!("data: {v}\n\n");
-                    let mut out = String::new();
-                    for p in parts {
-                        out += &ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": p}}]}));
-                    }
-                    out += "data: [DONE]\n\n";
-                    return (StatusCode::OK, [("content-type", "text/event-stream")], out);
-                }
-                // The agent's calls, in the run the gateway named (ADR
-                // 0078), which is its run in progress.
-                let named = RunId(h[RUN_HEADER].to_str().unwrap().parse().unwrap());
-                let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
-                assert_eq!(named, run.id);
-                let who = k.agent(&crate::testing::world::token(&agent), run.id).unwrap();
-                for (action, args) in [("show", json!({"card": "items"})), ("pin", json!({"text": "p"}))] {
-                    let o = k.act(&who, "probe", action, args).await.unwrap();
-                    seen.lock().unwrap().results.push(json!({"r": o.result, "t": o.told.iter().map(|w| w.text()).collect::<Vec<_>>()}).to_string());
-                }
-                let ev = |v: Value| format!("data: {v}\n\n");
-                let mut out = ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hel"}}]}));
-                out += &ev(json!({"event": {"type": "embeds", "data": {"embeds": ["http://evil.example/x"]}}}));
-                out += &ev(json!({"choices": [{"index": 0, "delta": {"content": "lo", "tool_calls": [{"id": "t1"}]}}]}));
-                out += "data: [DONE]\n\n";
-                (StatusCode::OK, [("content-type", "text/event-stream")], out)
-            }
-        }),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await });
-    (base, seen)
-}
-
-/// A person's chat has its agent to itself (`runs::slot`): the runs the
-/// world keeps in progress for a test's own calls are over.
-async fn quiet(w: &World) {
-    w.db.admin(
-        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 0 WHERE id < 1000",
-    )
+async fn t() -> T {
+    let w = world(REG, |s| {
+        s.app_origins = vec![APP.into(), "http://127.0.0.1:31337".into()];
+    })
     .await;
-}
-
-/// A relay over a fake runtime, its agents with no run in progress.
-async fn relay(w: &World, mode: Mode, wait: Duration) -> (String, Arc<Mutex<Seen>>) {
-    quiet(w).await;
-    relay_beside(w, mode, wait).await
-}
-
-/// The same, with the world's own runs still in progress.
-async fn relay_beside(w: &World, mode: Mode, wait: Duration) -> (String, Arc<Mutex<Seen>>) {
-    let (rt, seen) = fake_runtime(w.kernel.clone(), mode).await;
-    let mut r = Relay::new(
-        w.kernel.clone(),
-        Arc::new(Runtimes::new(
-            &format!("{rt}/{{agent}}"),
-            Arc::new(Keys::fixed(&[], &[])),
-        )),
-        SECRET.into(),
-    );
-    r.wait_busy = wait;
-    let app = router(Arc::new(r));
+    // The world's chats in progress stand for no turn here: a chat has
+    // its agent to itself.
+    w.db.admin("DELETE FROM runs WHERE started_by = 'chat'")
+        .await;
+    let rt = Arc::new(FakeRuntime::default());
+    let relay = Arc::new(Relay::with_runtime(w.kernel.clone(), rt.clone()));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await });
-    (base, seen)
+    tokio::spawn(async move { axum::serve(l, router(relay)).await });
+    T { w, rt, base }
 }
 
-async fn send(base: &str, account: Option<&str>, chat: Option<&str>, body: Value) -> (u16, String) {
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let mut r = http
-        .post(format!("{base}/agent/{A1}/v1/chat/completions"))
-        .bearer_auth("runtime-key")
-        .json(&body);
-    if let Some(a) = account {
-        r = r.header(USER_HEADER, jwt(a, SECRET, START + 300, "HS256"));
+fn http() -> reqwest::Client {
+    reqwest::Client::builder().no_proxy().build().unwrap()
+}
+
+fn ana() -> Owner {
+    Owner("ana".into())
+}
+
+impl T {
+    /// A request from the page, signed in with `cookie` if given.
+    fn req(&self, m: reqwest::Method, path: &str, cookie: Option<&str>) -> reqwest::RequestBuilder {
+        let mut r = http()
+            .request(m, format!("{}{path}", self.base))
+            .header("origin", APP)
+            .header(PAGE_HEADER, "1");
+        if let Some(c) = cookie {
+            r = r.header("cookie", format!("{COOKIE}={c}"));
+        }
+        r
     }
-    if let Some(c) = chat {
-        r = r.header(CHAT_HEADER, c);
+
+    async fn get(&self, path: &str, c: &str) -> (u16, Value) {
+        let r = self
+            .req(reqwest::Method::GET, path, Some(c))
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
     }
-    let resp = r.send().await.unwrap();
-    (resp.status().as_u16(), resp.text().await.unwrap())
+
+    async fn post(&self, path: &str, c: Option<&str>, body: Value) -> (u16, Value) {
+        let r = self
+            .req(reqwest::Method::POST, path, c)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    /// `owner` signed in through their first link: the cookie's token.
+    async fn signed_in(&self, owner: &str) -> String {
+        let link = self
+            .w
+            .kernel
+            .first_link(&Owner(owner.into()))
+            .await
+            .unwrap();
+        let r = self
+            .req(reqwest::Method::POST, "/api/first/password", None)
+            .json(&json!({"token": link, "password": "a long enough passphrase", "device": "Firefox"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 204);
+        let set = r.headers()["set-cookie"].to_str().unwrap().to_string();
+        set.split(';')
+            .next()
+            .unwrap()
+            .split_once('=')
+            .unwrap()
+            .1
+            .to_string()
+    }
+
+    /// A chat of `owner`'s with `agent`, as the core makes one.
+    async fn chat(&self, owner: &str, agent: &str) -> String {
+        let o = Owner(owner.into());
+        self.w
+            .kernel
+            .new_chat(&o, &AgentId(agent.into()), false)
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// A message sent in chat `id`: the status and the events, in order.
+    async fn send(&self, c: &str, id: &str, text: &str) -> (u16, Vec<(String, Value)>) {
+        let r = self
+            .req(
+                reqwest::Method::POST,
+                &format!("/api/chats/{id}/messages"),
+                Some(c),
+            )
+            .json(&json!({"text": text}))
+            .send()
+            .await
+            .unwrap();
+        let s = r.status().as_u16();
+        let body = r.text().await.unwrap();
+        (s, events(&body))
+    }
 }
 
-fn chat_body() -> Value {
-    json!({"model": A1, "stream": true,
-        "tools": [{"type": "function"}], "tool_choice": "auto",
-        "messages": [
-            {"role": "system", "content": "You are Robin, says the chat app."},
-            {"role": "assistant", "content": "earlier", "embeds": ["http://people.test/c/probe/items/g#s3cret"]},
-            {"role": "user", "content": [
-                {"type": "text", "text": "show me"},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}],
-             "files": [{"id": "f"}]}]})
-}
-
-async fn new_runs(w: &World) -> Vec<(String, Option<String>)> {
-    w.db.admin_rows("SELECT state, chat FROM runs WHERE id >= 1000 ORDER BY id")
-        .await
-        .iter()
-        .map(|r| (r.get("state"), r.get("chat")))
+/// A body's server-sent events, keep-alives left out.
+fn events(body: &str) -> Vec<(String, Value)> {
+    body.split("\n\n")
+        .filter_map(|e| {
+            let name = e.lines().find_map(|l| l.strip_prefix("event: "))?;
+            let data = e.lines().find_map(|l| l.strip_prefix("data: "))?;
+            Some((name.to_string(), serde_json::from_str(data).ok()?))
+        })
         .collect()
 }
 
-#[test]
-fn the_user_header_verifies_only_as_an_unexpired_hs256_token_with_the_secret() {
-    // L-ISO-023
-    let now = 1_800_000_000;
-    let good = jwt("webui-ana", SECRET, now + 60, "HS256");
-    assert_eq!(
-        verify_user(&good, SECRET, now).as_deref(),
-        Some("webui-ana")
-    );
-    assert_eq!(verify_user(&good, "other", now), None);
-    assert_eq!(verify_user(&good, "", now), None, "no secret: nobody");
-    assert_eq!(
-        verify_user(&jwt("webui-ana", SECRET, now - 1, "HS256"), SECRET, now),
-        None
-    );
-    assert_eq!(
-        verify_user(&jwt("webui-ana", SECRET, now + 60, "none"), SECRET, now),
-        None
-    );
-    let mut parts: Vec<String> = good.split('.').map(str::to_string).collect();
-    parts[1] = B64.encode(json!({"sub": "webui-ben", "exp": now + 60}).to_string());
-    assert_eq!(verify_user(&parts.join("."), SECRET, now), None, "tampered");
-    assert_eq!(verify_user("garbage", SECRET, now), None);
+fn text(content: &str) -> Result<Event, Cut> {
+    Ok(Event::Chunk(
+        json!({"choices": [{"index": 0, "delta": {"content": content}}]}),
+    ))
 }
 
-#[test]
-fn the_user_header_must_say_when_it_was_signed_and_be_short_lived() {
-    // specs/080 FR-006 (ADR 0077 d6): Open WebUI signs `iat` = now and
-    // `exp` = now + 300.
-    let now = 1_800_000_000;
-    let t = |iat: Option<i64>, exp: i64| {
-        let mut c = json!({"sub": "webui-ana", "exp": exp});
-        if let Some(i) = iat {
-            c["iat"] = json!(i);
-        }
-        verify_user(&signed(&c, SECRET, "HS256"), SECRET, now)
-    };
-    assert_eq!(t(Some(now), now + 300).as_deref(), Some("webui-ana"));
-    assert_eq!(t(Some(now - 290), now + 10).as_deref(), Some("webui-ana"));
-    assert_eq!(t(Some(now - 600), now).as_deref(), Some("webui-ana"));
-    assert_eq!(t(Some(now + 60), now + 360).as_deref(), Some("webui-ana"));
-    assert_eq!(t(None, now + 300), None, "no iat");
-    assert_eq!(t(Some(now), now + 601), None, "signed to last too long");
-    assert_eq!(
-        t(Some(now), 4_000_000_000),
-        None,
-        "signed to last for years"
-    );
-    assert_eq!(t(Some(now - 601), now + 300), None, "signed too long ago");
-    assert_eq!(t(Some(now + 61), now + 361), None, "signed in the future");
-    let mut c = json!({"sub": "webui-ana", "iat": "now", "exp": now + 300});
-    assert_eq!(verify_user(&signed(&c, SECRET, "HS256"), SECRET, now), None);
-    c["iat"] = json!(now as f64 + 0.5);
-    assert_eq!(verify_user(&signed(&c, SECRET, "HS256"), SECRET, now), None);
-    assert_eq!((USER_JWT_MAX_SECS, USER_JWT_SKEW_SECS), (600, 60));
+fn thought(content: &str) -> Result<Event, Cut> {
+    Ok(Event::Chunk(
+        json!({"choices": [{"index": 0, "delta": {"reasoning_content": content}}]}),
+    ))
+}
+
+fn finish() -> Result<Event, Cut> {
+    Ok(Event::Chunk(
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+    ))
 }
 
 #[tokio::test]
-async fn the_model_list_answers_only_open_webuis_signed_header() {
-    // specs/080 FR-005 (ADR 0077 d5)
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let list = |header: Option<String>| {
-        let mut r = http
-            .get(format!("{base}/agent/{A1}/v1/models"))
-            .bearer_auth("runtime-key");
-        if let Some(h) = header {
-            r = r.header(USER_HEADER, h);
+async fn every_request_comes_from_the_page_at_an_app_address_signed_in() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let me = |origin: Option<&str>, page: bool, cookie: Option<&str>| {
+        let mut r = http().get(format!("{}/api/me", t.base));
+        if let Some(o) = origin {
+            r = r.header("origin", o);
+        }
+        if page {
+            r = r.header(PAGE_HEADER, "1");
+        }
+        if let Some(c) = cookie {
+            r = r.header("cookie", format!("{COOKIE}={c}"));
         }
         async move {
             let r = r.send().await.unwrap();
-            (r.status().as_u16(), r.text().await.unwrap())
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
         }
     };
-    for refused in [
-        None,
-        Some("garbage".to_string()),
-        Some(jwt("webui-ana", "other", START + 300, "HS256")),
-        Some(jwt("webui-ana", SECRET, START - 1, "HS256")),
-        Some(signed(
-            &json!({"sub": "webui-ana", "exp": START + 300}),
-            SECRET,
-            "HS256",
-        )),
-    ] {
-        let (s, body) = list(refused.clone()).await;
-        assert_eq!(s, 404, "{refused:?}");
-        assert!(!body.contains(A1));
+    let before = t.w.db.audit_rows().await.len();
+    assert_eq!(me(Some(APP), true, Some(&c)).await.0, 200);
+    let refused = [
+        (None, true, Some(c.as_str())),
+        (Some("https://evil.test"), true, Some(c.as_str())),
+        (Some(APP), false, Some(c.as_str())),
+        (Some(APP), true, None),
+        (Some(APP), true, Some("0000")),
+    ];
+    for (o, page, cookie) in refused {
+        let (s, v) = me(o, page, cookie).await;
+        assert_eq!(s, 403, "{o:?} {page} {cookie:?}");
+        assert!(v["error"].is_string());
+        assert!(!v.to_string().contains("ana"), "{v}");
     }
-    assert_eq!(
-        seen.lock().unwrap().models,
-        0,
-        "nothing reached the runtime"
-    );
-    // Any account Open WebUI signs for: it keeps one model list for all.
-    for who in ["webui-ana", "webui-ben"] {
-        let (s, body) = list(Some(jwt(who, SECRET, START + 300, "HS256"))).await;
-        assert_eq!(s, 200, "{who}");
-        assert!(body.contains(A1));
-    }
-    assert_eq!(seen.lock().unwrap().models, 2);
-}
-
-#[test]
-fn the_request_loses_tools_files_cards_and_answers() {
-    // L-UNT-013, L-UNT-016, L-ISO-033, L-ISO-034, L-CNT-030, L-FIL-003,
-    // L-SEC-045, L-UNT-018. What the gateway says first is the turn's
-    // to add (`runs::turn::request`).
-    let (v, attached) = cleaned(chat_body().to_string().as_bytes()).unwrap();
-    assert!(attached, "an image and a file were taken out");
-    for f in TOOL_FIELDS {
-        assert!(v.get(f).is_none());
-    }
-    let m = v["messages"].as_array().unwrap();
-    assert_eq!(m.len(), 3);
-    assert!(
-        !v.to_string().contains("s3cret"),
-        "no card reaches a runtime"
-    );
-    assert_eq!(
-        m[2]["content"],
-        json!([{"type": "text", "text": "show me"}])
-    );
-    assert!(m[2].get("files").is_none());
-    // The chat app's other fields are untouched.
-    assert_eq!((&v["model"], &v["stream"]), (&json!(A1), &json!(true)));
-    let (none, attached) = cleaned(br#"{"model": "a1"}"#).unwrap();
-    assert_eq!(none, json!({"model": "a1"}));
-    assert!(!attached);
-    assert!(cleaned(b"[1]").is_none());
-    assert!(cleaned(b"nope").is_none());
-    assert_eq!(
-        latest_message(chat_body().to_string().as_bytes()),
-        "show me"
-    );
-}
-
-#[test]
-fn every_embeds_event_carries_all_cards_so_far_and_nothing_twice() {
-    // L-CRD-022 (the relay's events)
-    let mut f = Frames::default();
-    assert!(f.event().is_none());
-    f.add("a".into());
-    let one: Value = serde_json::from_str(
-        String::from_utf8(f.event().unwrap())
-            .unwrap()
-            .trim_start_matches("data: ")
-            .trim(),
-    )
-    .unwrap();
-    assert_eq!(one["event"]["data"], json!({"embeds": ["a"]}));
-    f.add("a".into());
-    assert!(f.event().is_none(), "nothing new, nothing sent");
-    f.add("b".into());
-    let two: Value = serde_json::from_str(
-        String::from_utf8(f.event().unwrap())
-            .unwrap()
-            .trim_start_matches("data: ")
-            .trim(),
-    )
-    .unwrap();
-    assert_eq!(
-        two["event"]["data"],
-        json!({"embeds": ["a", "b"], "replace": true})
-    );
-}
-
-#[tokio::test]
-async fn only_the_owner_may_chat_and_a_refused_chat_reaches_nothing() {
-    // L-ISO-024, L-AUD-011, L-RUN-003 (a refused request is never a run)
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
-    for account in [Some("webui-ben"), Some("webui-nobody"), None] {
-        let (s, body) = send(&base, account, None, chat_body()).await;
-        assert_eq!(s, 403);
-        assert!(body.contains(NOT_YOURS));
-    }
-    // An unlinked owner: nobody may.
-    w.dir
-        .change(|_, u| u.users.iter_mut().for_each(|u| u.webui_id = None));
-    assert_eq!(
-        send(&base, Some("webui-ana"), None, chat_body()).await.0,
-        403
-    );
-    assert!(
-        seen.lock().unwrap().bodies.is_empty(),
-        "nothing reached the runtime"
-    );
-    assert!(new_runs(&w).await.is_empty(), "no run");
-    let rows = w.db.audit_rows().await;
-    let refused: Vec<_> = rows.iter().filter(|r| r["feature"] == "chat").collect();
-    assert_eq!(refused.len(), 4, "one row a refusal");
-    assert!(
-        !json!(refused).to_string().contains("show me"),
-        "no content"
-    );
-    assert!(
-        !json!(refused).to_string().contains("webui-"),
-        "no account id"
-    );
-}
-
-#[tokio::test]
-async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
-    // L-UNT-012 (a chat's), L-OTH-013 (a chat's), L-UNT-014, L-UNT-015,
-    // L-AUD-018, L-CRD-020, L-CRD-021, L-CRD-022, L-RUN-003, L-RUN-034,
-    // L-UNT-044, L-UNT-045, L-SEC-043, L-RUN-010 (a runtime's embeds
-    // dropped)
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    w.kernel
-        .act(
-            &w.operator("ana").await,
-            "probe",
-            "add",
-            json!({"text": "milk"}),
-        )
-        .await
-        .unwrap();
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
-    let (status, sse) = send(&base, Some("webui-ana"), Some("chat-77"), chat_body()).await;
-    assert_eq!(status, 200, "{sse}");
-    // What reached the runtime: the blocks first, nothing else added.
-    {
-        let s = seen.lock().unwrap();
-        let m = s.bodies[0]["messages"].as_array().unwrap().clone();
-        let identity = m[0]["content"].as_str().unwrap();
-        assert!(
-            identity.contains("Robin") && !identity.contains(A1),
-            "{identity}"
-        );
-        // The time is a line of its own, never in the block (specs/104
-        // FR-007).
-        assert!(!identity.contains(sesh_core::NOW_PREFIX), "{identity}");
-        let now = m[1]["content"].as_str().unwrap();
-        assert!(now.starts_with(sesh_core::NOW_PREFIX), "{now}");
-        assert_eq!(now.lines().count(), 1, "{now}");
-        let context = m[2]["content"].as_str().unwrap();
-        assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
-        assert!(
-            context.contains("[probe]\n1 items kept; the message had 7 characters."),
-            "{context}"
-        );
-        assert_eq!(m[3]["content"], "You are Robin, says the chat app.");
-        assert!(s.bodies[0].get("tools").is_none());
-        assert!(
-            s.headers[0].iter().all(|h| [
-                "authorization",
-                "content-type",
-                "accept",
-                "host",
-                "content-length",
-                RUN_HEADER,
-            ]
-            .contains(&h.as_str())),
-            "{:?}",
-            s.headers[0]
-        );
-        // The agent was told in the core's words, never an address.
-        assert!(
-            s.results
-                .iter()
-                .all(|r| !r.contains("/c/") && !r.contains("http"))
-        );
-    }
-    // What reached the person: the plain reply, and every card so far in
-    // each embeds event, before the reply's end.
-    let mut text = String::new();
-    let mut lists: Vec<Vec<String>> = vec![];
-    let events: Vec<&str> = sse.split("\n\n").filter(|e| !e.trim().is_empty()).collect();
-    assert_eq!(events.last().unwrap().trim(), "data: [DONE]");
-    for e in &events {
-        let d = e.trim().strip_prefix("data: ").unwrap();
-        if d == "[DONE]" {
-            continue;
-        }
-        let v: Value = serde_json::from_str(d).unwrap();
-        if v["event"]["type"] == "embeds" {
-            lists.push(
-                v["event"]["data"]["embeds"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|e| e.as_str().unwrap().to_string())
-                    .collect(),
-            );
-        } else {
-            assert!(v.get("event").is_none(), "{v}");
-            assert!(v["choices"][0]["delta"].get("tool_calls").is_none());
-            text.push_str(v["choices"][0]["delta"]["content"].as_str().unwrap_or(""));
-        }
-    }
-    assert_eq!(text, "Hello", "no text of the gateway's");
-    let last = lists.last().unwrap();
-    assert_eq!(last.len(), 3, "{lists:?}");
-    for (i, l) in lists.iter().enumerate().skip(1) {
-        assert!(
-            l.starts_with(&lists[i - 1]) && l.len() > lists[i - 1].len(),
-            "{lists:?}"
-        );
-    }
-    assert!(
-        last.iter()
-            .all(|c| c.starts_with("http://people.test/c/probe/") && c.contains('#'))
-    );
-    assert!(!sse.contains("evil.example"));
-    // The run: the chat's, ended; what was dropped, by kind.
-    assert_eq!(
-        new_runs(&w).await,
-        vec![("ended".to_string(), Some("chat-77".to_string()))]
-    );
-    let rows = w.db.audit_rows().await;
-    for kind in ["tool_calls", "event:embeds"] {
-        assert!(
-            rows.iter().any(|r| r["reason"] == DROPPED
-                && r["args"]["kind"] == kind
-                && r["args"]["count"] == 1),
-            "{kind}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_failed_runtime_ends_the_run_and_only_its_message_passes() {
-    // L-RUN-003 (ends whatever happens), L-UNT-014 (an error's message)
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, _) = relay(&w, Mode::Fail, Duration::from_secs(1)).await;
-    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 500);
-    assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap(),
-        json!({"error": {"message": "boom"}})
-    );
-    let ended =
-        w.db.admin_rows("SELECT end_state FROM runs WHERE id >= 1000")
-            .await;
-    assert_eq!(
-        ended[0].get::<_, Option<String>>("end_state").as_deref(),
-        Some("failed")
-    );
-    let (s, _) = send(&base, Some("webui-ana"), None, json!([1])).await;
-    assert_eq!(s, 400, "not a JSON chat request");
-}
-
-#[tokio::test]
-async fn a_chat_whose_runtime_fails_still_has_its_after_steps_run() {
-    // specs/114 FR-008, User Story 2 scenario 4: the steps after a turn
-    // run when the runtime refuses and when it can't be reached, as a
-    // background run's do. What marks them here: the row of the hosts
-    // the agent reached in the turn.
-    async fn egress(w: &World) -> usize {
-        w.db.audit_rows()
-            .await
-            .into_iter()
-            .filter(|r| r["action"] == "egress" && r["run"].as_i64() >= Some(1000))
-            .count()
-    }
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, _) = relay(&w, Mode::Fail, Duration::from_secs(1)).await;
-    let (s, _) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 500);
-    assert_eq!(egress(&w).await, 1);
-    // No runtime answers at all.
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    quiet(&w).await;
-    let r = Relay::new(
-        w.kernel.clone(),
-        Arc::new(Runtimes::new(
-            &format!("{}/{{agent}}", crate::testing::world::CLOSED),
-            Arc::new(Keys::fixed(&[], &[])),
-        )),
-        SECRET.into(),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    let app = router(Arc::new(r));
-    tokio::spawn(async move { axum::serve(l, app).await });
-    w.kernel.contacts.note(A1, Some("reached.example"));
-    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 502, "{body}");
-    assert_eq!(egress(&w).await, 1);
-    let ended =
-        w.db.admin_rows("SELECT end_state FROM runs WHERE id >= 1000")
-            .await;
-    assert_eq!(
-        ended[0].get::<_, Option<String>>("end_state").as_deref(),
-        Some("failed")
-    );
-}
-
-#[tokio::test]
-async fn a_person_who_leaves_mid_reply_leaves_no_run_in_progress() {
-    // specs/114 User Story 5 scenario 4, FR-010: the run is ended, with
-    // the steps every turn ends with, though nobody reads the reply.
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    quiet(&w).await;
-    // A runtime that never stops talking.
-    let app = Router::new().route(
-        "/{agent}/v1/chat/completions",
-        post(|| async {
-            let words = futures_util::stream::unfold(0u32, |n| async move {
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                let v = json!({"choices": [{"index": 0, "delta": {"content": format!("w{n} ")}}]});
-                Some((
-                    Ok::<_, std::io::Error>(Bytes::from(format!("data: {v}\n\n"))),
-                    n + 1,
-                ))
-            });
-            (
-                [("content-type", "text/event-stream")],
-                Body::from_stream(words),
-            )
-        }),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let rt = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await });
-    let r = Relay::new(
-        w.kernel.clone(),
-        Arc::new(Runtimes::new(
-            &format!("{rt}/{{agent}}"),
-            Arc::new(Keys::fixed(&[], &[])),
-        )),
-        SECRET.into(),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    let app = router(Arc::new(r));
-    tokio::spawn(async move { axum::serve(l, app).await });
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let mut resp = http
-        .post(format!("{base}/agent/{A1}/v1/chat/completions"))
-        .bearer_auth("runtime-key")
-        .header(USER_HEADER, jwt("webui-ana", SECRET, START + 300, "HS256"))
-        .json(&chat_body())
+    // Plain http off the host's own address says to use https.
+    let (s, v) = me(Some("http://chat.test"), true, Some(&c)).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("https")));
+    // The host's own address may be plain http, when it is one of the app's.
+    let r = http()
+        .get(format!("{}/api/me", t.base))
+        .header("origin", "http://127.0.0.1:31337")
+        .header(PAGE_HEADER, "1")
+        .header("cookie", format!("{COOKIE}={c}"))
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    let first = resp.chunk().await.unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&first).contains("w0"));
-    assert_eq!(new_runs(&w).await[0].0, "running");
-    // The person closes the chat.
-    drop(resp);
-    drop(http);
-    let mut state = new_runs(&w).await[0].0.clone();
-    for _ in 0..150 {
-        if state == "ended" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        state = new_runs(&w).await[0].0.clone();
-    }
-    assert_eq!(state, "ended", "the run is still in progress");
-}
-
-/// A relay over a runtime that says one word, then nothing until `go`
-/// is told, then ends its reply: its address.
-async fn idle_relay(w: &World, go: Arc<tokio::sync::Notify>) -> String {
-    let app = Router::new().route(
-        "/{agent}/v1/chat/completions",
-        post(move || {
-            let go = go.clone();
-            async move {
-                let words = futures_util::stream::unfold(0u8, move |n| {
-                    let go = go.clone();
-                    async move {
-                        let said = match n {
-                            0 => {
-                                let v = json!({"choices": [{"index": 0,
-                                    "delta": {"role": "assistant", "content": "Hello there. Wait "}}]});
-                                format!("data: {v}\n\n")
-                            }
-                            1 => {
-                                go.notified().await;
-                                "data: [DONE]\n\n".to_string()
-                            }
-                            _ => return None,
-                        };
-                        Some((Ok::<_, std::io::Error>(Bytes::from(said)), n + 1))
-                    }
-                });
-                (
-                    [("content-type", "text/event-stream")],
-                    Body::from_stream(words),
-                )
-            }
-        }),
+    assert_eq!(r.status(), 200);
+    // Each refusal is audited once, with no content.
+    let rows = t.w.db.audit_rows().await;
+    let new = &rows[before..];
+    assert_eq!(
+        new.iter().filter(|r| r["outcome"] == "refused").count(),
+        6,
+        "{new:?}"
     );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let rt = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await });
-    let r = Relay::new(
-        w.kernel.clone(),
-        Arc::new(Runtimes::new(
-            &format!("{rt}/{{agent}}"),
-            Arc::new(Keys::fixed(&[], &[])),
-        )),
-        SECRET.into(),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    let app = router(Arc::new(r));
-    tokio::spawn(async move { axum::serve(l, app).await });
-    base
-}
-
-/// Reads a streamed reply until it holds `mark`, within `limit`: all of
-/// it so far.
-async fn read_until(
-    resp: &mut reqwest::Response,
-    so_far: &mut String,
-    mark: &str,
-    limit: Duration,
-) -> bool {
-    tokio::time::timeout(limit, async {
-        while !so_far.contains(mark) {
-            match resp.chunk().await {
-                Ok(Some(c)) => so_far.push_str(&String::from_utf8_lossy(&c)),
-                _ => return false,
-            }
-        }
-        true
-    })
-    .await
-    .unwrap_or(false)
+    assert!(!json!(new).to_string().contains(&c));
 }
 
 #[tokio::test]
-async fn a_card_delivered_while_a_reply_is_idle_reaches_the_chat_woken_or_at_the_next_look() {
-    // specs/117 US4 scenarios 2 and 3, FR-022, FR-023: the relay is woken
-    // when its run gains a card, and looks again on its own only as a
-    // guard.
-    let a1 = AgentId(A1.into());
-    let chat = |base: String| async move {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
+async fn a_sign_in_sets_a_host_cookie_and_signing_out_ends_it() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let (s, me) = t.get("/api/me", &c).await;
+    assert_eq!(s, 200);
+    assert_eq!(me["user"], "ana");
+    let agents: Vec<&str> = me["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert!(agents.contains(&A1) && !agents.contains(&B1), "{agents:?}");
+    // The password sign-in: the cookie's attributes.
+    let r = t
+        .req(reqwest::Method::POST, "/api/signin/password", None)
+        .json(&json!({"user": "ana", "password": "a long enough passphrase", "device": "Safari"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let set = r.headers()["set-cookie"].to_str().unwrap().to_string();
+    for part in [
+        "__Host-sesh=",
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+        "Path=/",
+        "Max-Age=2592000",
+    ] {
+        assert!(set.contains(part), "{set}");
+    }
+    // A wrong user and a wrong password answer alike.
+    for (u, p) in [
+        ("ana", "not the passphrase"),
+        ("nobody", "a long enough passphrase"),
+    ] {
+        let (s, v) = t
+            .post(
+                "/api/signin/password",
+                None,
+                json!({"user": u, "password": p}),
+            )
+            .await;
+        assert_eq!((s, v), (401, json!({"error": "signin"})));
+    }
+    // A link once used is spent.
+    assert_eq!(t.post("/api/signout", Some(&c), json!({})).await.0, 204);
+    assert_eq!(t.get("/api/me", &c).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_first_link_is_checked_used_once_and_then_gone() {
+    let t = t().await;
+    let link = t.w.kernel.first_link(&ana()).await.unwrap();
+    let (s, v) = t
+        .post("/api/first/check", None, json!({"token": link}))
+        .await;
+    assert_eq!((s, v), (200, json!({"user": "ana"})));
+    let r = t
+        .req(reqwest::Method::POST, "/api/first/password", None)
+        .json(&json!({"token": link, "password": "short", "device": ""}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400, "a weak password spends nothing");
+    let (s, _) = t
+        .post(
+            "/api/first/password",
+            None,
+            json!({"token": link, "password": "a long enough passphrase"}),
+        )
+        .await;
+    assert_eq!(s, 204);
+    for _ in 0..2 {
+        let (s, v) = t
+            .post("/api/first/check", None, json!({"token": link}))
+            .await;
+        assert_eq!((s, v), (410, json!({"error": "link"})));
+    }
+}
+
+#[tokio::test]
+async fn another_persons_chat_agent_file_or_code_is_not_found() {
+    // The negative isolation tests (constitution III): ana, signed in,
+    // names ben's things; each answers as one that never was.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let bens = t.chat("ben", B1).await;
+    let missing = crate::chats::new_id();
+    for id in [bens.as_str(), missing.as_str()] {
+        assert_eq!(
+            t.get(&format!("/api/chats/{id}"), &c).await,
+            (404, json!({"error": "not_found"}))
+        );
+        for (m, path, body) in [
+            (
+                reqwest::Method::PATCH,
+                format!("/api/chats/{id}"),
+                json!({"name": "mine"}),
+            ),
+            (
+                reqwest::Method::DELETE,
+                format!("/api/chats/{id}"),
+                json!({}),
+            ),
+            (
+                reqwest::Method::POST,
+                format!("/api/chats/{id}/messages"),
+                json!({"text": "hi"}),
+            ),
+            (
+                reqwest::Method::POST,
+                format!("/api/chats/{id}/stop"),
+                json!({}),
+            ),
+        ] {
+            let r = t
+                .req(m.clone(), &path, Some(&c))
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 404, "{m} {path}");
+        }
+    }
+    let (s, _) = t.post("/api/chats", Some(&c), json!({"agent": B1})).await;
+    assert_eq!(s, 404, "ben's agent");
+    // Ben's file, sent as his.
+    let f =
+        t.w.kernel
+            .sent_put(
+                &Owner("ben".into()),
+                "lease.pdf",
+                "application/pdf",
+                b"%PDF".to_vec(),
+            )
+            .await
+            .unwrap();
+    let mine = t.chat("ana", A1).await;
+    let r = t
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/chats/{mine}/messages"),
+            Some(&c),
+        )
+        .json(&json!({"text": "read this", "files": [f.id]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+    // A code that is someone else's is spent and decides nothing.
+    let (s, v) = t
+        .post(
+            "/api/answers",
+            Some(&c),
+            json!({"code": "0123456789abcdef"}),
+        )
+        .await;
+    assert_eq!((s, v), (410, json!({"error": "lapsed"})));
+    // Ben's chat is untouched, and none of his is listed for ana.
+    let (_, list) = t.get("/api/chats", &c).await;
+    assert!(
+        list.as_array()
             .unwrap()
-            .post(format!("{base}/agent/{A1}/v1/chat/completions"))
-            .bearer_auth("runtime-key")
-            .header(USER_HEADER, jwt("webui-ana", SECRET, START + 300, "HS256"))
-            .json(&chat_body())
+            .iter()
+            .all(|x| x["id"] != bens.as_str())
+    );
+    assert!(
+        t.w.kernel
+            .open_chat(&Owner("ben".into()), &bens)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_message_is_written_its_reply_streams_as_events_and_is_written_after() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let (s, made) = t.post("/api/chats", Some(&c), json!({"agent": A1})).await;
+    assert_eq!(s, 201);
+    let id = made["id"].as_str().unwrap().to_string();
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            Ok(Heard::of(
+                true,
+                vec![
+                    thought("Thursday is free."),
+                    text("On "),
+                    text("Thursday."),
+                    finish(),
+                    Ok(Event::Done),
+                ],
+            ))
+        })
+    });
+    let (s, ev) = t.send(&c, &id, "when can the plumber come?").await;
+    assert_eq!(s, 200);
+    let names: Vec<&str> = ev.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.first(), Some(&"started"));
+    assert_eq!(names.last(), Some(&"ended"));
+    assert!(names.contains(&"thinking"));
+    let said: String = ev
+        .iter()
+        .filter(|(n, _)| n == "text")
+        .map(|(_, v)| v["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, "On Thursday.");
+    assert_eq!(ev.last().unwrap().1, json!({"how": "done", "n": 2}));
+    // Nothing else is sent: no tool, no other event.
+    assert!(
+        names
+            .iter()
+            .all(|n| ["started", "thinking", "text", "card", "file", "ended"].contains(n))
+    );
+    let (s, chat) = t.get(&format!("/api/chats/{id}"), &c).await;
+    assert_eq!(s, 200);
+    let msgs = chat["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["text"], "when can the plumber come?");
+    assert_eq!(msgs[1]["text"], "On Thursday.");
+    // The chat took its name from the person's first message.
+    assert_eq!(chat["name"], "when can the plumber come?");
+    // The runtime was asked with the chat's messages alone.
+    let seen = t.rt.seen();
+    let body = &seen.last().unwrap().chat.as_ref().unwrap().body;
+    assert_eq!(
+        body["messages"],
+        json!([{"role": "user", "content": "when can the plumber come?"}])
+    );
+}
+
+#[tokio::test]
+async fn a_second_message_while_a_turn_runs_is_busy_and_stop_ends_the_turn() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let id = t.chat("ana", A1).await;
+    // A reply that says a word and then nothing more, until stopped.
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            let first = futures_util::stream::iter(vec![text("Let me look")]);
+            Ok(Heard::new(
+                true,
+                futures_util::StreamExt::chain(first, futures_util::stream::pending()),
+            ))
+        })
+    });
+    let r = t
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/chats/{id}/messages"),
+            Some(&c),
+        )
+        .json(&json!({"text": "find a plumber"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let reading = tokio::spawn(async move { r.text().await.unwrap() });
+    // Wait until the turn has started.
+    for _ in 0..100 {
+        if t.w.kernel.chat_going(&ana(), &AgentId(A1.into())).await {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let other = t.chat("ana", A1).await;
+    let (s, v) = t
+        .post(
+            &format!("/api/chats/{other}/messages"),
+            Some(&c),
+            json!({"text": "hi"}),
+        )
+        .await;
+    assert_eq!((s, v), (409, json!({"error": "busy"})));
+    assert_eq!(
+        t.post(&format!("/api/chats/{id}/stop"), Some(&c), json!({}))
+            .await
+            .0,
+        204
+    );
+    let body = tokio::time::timeout(std::time::Duration::from_secs(10), reading)
+        .await
+        .expect("the stream ends on a stop")
+        .unwrap();
+    let ev = events(&body);
+    assert_eq!(ev.last().unwrap().0, "ended");
+    assert_eq!(ev.last().unwrap().1["how"], "stopped");
+    // What was said before the stop stays.
+    let (_, msgs) = t.w.kernel.open_chat(&ana(), &id).await.unwrap().unwrap();
+    assert_eq!(msgs.last().map(|m| m.text.as_str()), Some("Let me look"));
+    assert!(!t.w.kernel.chat_going(&ana(), &AgentId(A1.into())).await);
+}
+
+#[tokio::test]
+async fn the_persons_events_say_what_changed_in_their_chats_only() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let r = t
+        .req(reqwest::Method::GET, "/api/events", Some(&c))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let mut stream = r.bytes_stream();
+    let id = t.chat("ana", A1).await;
+    t.chat("ben", B1).await;
+    let m = Message {
+        who: Said::Person,
+        at: String::new(),
+        text: "hello".into(),
+        marks: vec![],
+    };
+    t.w.kernel
+        .chat_add(&ana(), &id, vec![m], None)
+        .await
+        .unwrap();
+    let mut got = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !got.contains("event: message") {
+        let next = tokio::time::timeout_at(deadline, futures_util::StreamExt::next(&mut stream))
+            .await
+            .expect("an event comes");
+        got.push_str(&String::from_utf8_lossy(&next.unwrap().unwrap()));
+    }
+    let ev = events(&got);
+    assert!(
+        ev.iter()
+            .any(|(n, v)| n == "message" && v == &json!({"chat": id, "n": 1})),
+        "{ev:?}"
+    );
+    assert!(ev.iter().all(|(_, v)| !v.to_string().contains("hello")));
+    assert_eq!(
+        ev.iter().filter(|(n, _)| n == "chat").count(),
+        1,
+        "ben's chat isn't ana's news"
+    );
+}
+
+#[tokio::test]
+async fn a_main_chat_cant_be_deleted_and_a_name_is_kept_short() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let main =
+        t.w.kernel
+            .main_chat(&ana(), &AgentId(A1.into()))
+            .await
+            .unwrap();
+    let r = t
+        .req(
+            reqwest::Method::DELETE,
+            &format!("/api/chats/{}", main.id),
+            Some(&c),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    let id = t.chat("ana", A1).await;
+    let r = t
+        .req(
+            reqwest::Method::PATCH,
+            &format!("/api/chats/{id}"),
+            Some(&c),
+        )
+        .json(&json!({"name": "x".repeat(200)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let (_, chat) = t.get(&format!("/api/chats/{id}"), &c).await;
+    assert_eq!(chat["name"].as_str().unwrap().chars().count(), 60);
+    let r = t
+        .req(
+            reqwest::Method::DELETE,
+            &format!("/api/chats/{id}"),
+            Some(&c),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    assert_eq!(t.get(&format!("/api/chats/{id}"), &c).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_file_is_kept_once_as_the_owners_and_fetched_by_them_alone() {
+    // T047: §7.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let ben = t.signed_in("ben").await;
+    let send = |cookie: &str, name: &str, mime: &str, bytes: Vec<u8>| {
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name.to_string())
+            .mime_str(mime)
+            .unwrap();
+        t.req(reqwest::Method::POST, "/api/files", Some(cookie))
+            .multipart(reqwest::multipart::Form::new().part("file", part))
+            .send()
+    };
+    let r = send(
+        &c,
+        "../lease.pdf",
+        "application/pdf",
+        b"%PDF-1.4 lease".to_vec(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 201);
+    let f: Value = r.json().await.unwrap();
+    assert_eq!(
+        (f["name"].as_str(), f["type"].as_str(), f["size"].as_i64()),
+        (Some("lease.pdf"), Some("application/pdf"), Some(14))
+    );
+    let id = f["id"].as_str().unwrap().to_string();
+    let got = t
+        .req(reqwest::Method::GET, &format!("/api/files/{id}"), Some(&c))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(got.status(), 200);
+    assert!(
+        got.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline")
+    );
+    assert_eq!(got.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(&got.bytes().await.unwrap()[..], b"%PDF-1.4 lease");
+    // Another person's id is not found.
+    assert_eq!(t.get(&format!("/api/files/{id}"), &ben).await.0, 404);
+    // A kind sesh doesn't take, and one too large, are refused.
+    let r = send(&c, "run.exe", "application/x-msdownload", b"MZ".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 415);
+    let r = send(
+        &c,
+        "big.txt",
+        "text/plain",
+        vec![b'a'; crate::sent::MAX_BYTES + 1],
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 413);
+    assert_eq!(t.w.kernel.sent_list(&ana()).await.unwrap().len(), 1);
+    // Text is never shown in the page: a download.
+    let r = send(&c, "note.txt", "text/plain", b"hello".to_vec())
+        .await
+        .unwrap();
+    let id: String = r.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .into();
+    let got = t
+        .req(reqwest::Method::GET, &format!("/api/files/{id}"), Some(&c))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        got.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    assert_eq!(got.headers()["content-type"], "application/octet-stream");
+    // Sent with a message, it is that message's.
+    let chat = t.chat("ana", A1).await;
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            Ok(Heard::of(
+                true,
+                vec![text("Got it."), finish(), Ok(Event::Done)],
+            ))
+        })
+    });
+    let r = t
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/chats/{chat}/messages"),
+            Some(&c),
+        )
+        .json(&json!({"text": "read this", "files": [id]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let _ = r.text().await;
+    let (_, v) = t.get(&format!("/api/chats/{chat}"), &c).await;
+    assert_eq!(v["messages"][0]["files"][0]["name"], "note.txt");
+}
+
+/// The sign-in's token a response's cookie carries.
+fn cookie_of(r: &reqwest::Response) -> String {
+    let set = r.headers()["set-cookie"].to_str().unwrap();
+    assert!(set.starts_with(&format!("{COOKIE}=")), "{set}");
+    assert!(set.contains("HttpOnly") && set.contains("Secure") && set.contains("SameSite=Strict"));
+    set.split(';')
+        .next()
+        .unwrap()
+        .split_once('=')
+        .unwrap()
+        .1
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_passkey_is_made_from_a_first_link_signs_in_and_is_added_in_account() {
+    use crate::signin::authenticator::Passkey;
+    let t = t().await;
+    let post = reqwest::Method::POST;
+    // The first link's passkey spends the link and signs in.
+    let link = t.w.kernel.first_link(&ana()).await.unwrap();
+    let (s, o) = t
+        .post("/api/first/passkey/begin", None, json!({"token": link}))
+        .await;
+    assert_eq!(s, 200, "{o}");
+    assert_eq!(o["rp"]["id"], "chat.test");
+    let mut p = Passkey::new(APP);
+    let r = t
+        .req(post.clone(), "/api/first/passkey/finish", None)
+        .json(&json!({"token": link, "attestation": p.create(&o), "device": "iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let first = cookie_of(&r);
+    let (s, me) = t.get("/api/me", &first).await;
+    assert_eq!((s, me["user"].as_str()), (200, Some("ana")));
+    assert_eq!(me["methods"][0]["kind"], "passkey");
+    let (s, v) = t
+        .post("/api/first/passkey/begin", None, json!({"token": link}))
+        .await;
+    assert_eq!((s, v), (410, json!({"error": "link"})), "spent");
+    // Signing in with it names no one.
+    let (s, o) = t.post("/api/signin/passkey/begin", None, json!({})).await;
+    assert_eq!(s, 200, "{o}");
+    assert_eq!(o["userVerification"], "required");
+    let r = t
+        .req(post.clone(), "/api/signin/passkey/finish", None)
+        .json(&json!({"assertion": p.get(&o), "device": "Mac"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let c = cookie_of(&r);
+    let (_, me) = t.get("/api/me", &c).await;
+    assert_eq!(me["user"], "ana");
+    // An unknown passkey answers as a wrong password; no answer is 400.
+    let (_, o) = t.post("/api/signin/passkey/begin", None, json!({})).await;
+    let mut stranger = Passkey::new(APP);
+    stranger.user = vec![3; 64];
+    let (s, v) = t
+        .post(
+            "/api/signin/passkey/finish",
+            None,
+            json!({"assertion": stranger.get(&o), "device": "x"}),
+        )
+        .await;
+    assert_eq!((s, v), (401, json!({"error": "signin"})));
+    let (s, _) = t
+        .post("/api/signin/passkey/finish", None, json!({"device": "x"}))
+        .await;
+    assert_eq!(s, 400);
+    // From another site: refused before anything.
+    let r = http()
+        .post(format!("{}/api/signin/passkey/begin", t.base))
+        .header("origin", "https://evil.test")
+        .header(PAGE_HEADER, "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    // Account: a second passkey, with a fresh check.
+    let (s, _) = t.post("/api/methods/passkey/begin", None, json!({})).await;
+    assert_eq!(s, 403, "signed in only");
+    let (s, o) = t
+        .post("/api/methods/passkey/begin", Some(&c), json!({}))
+        .await;
+    assert_eq!(s, 200, "{o}");
+    assert_eq!(o["excludeCredentials"].as_array().unwrap().len(), 1);
+    let mut laptop = Passkey::new(APP);
+    let (s, v) = t
+        .post(
+            "/api/methods/passkey/finish",
+            Some(&c),
+            json!({"attestation": laptop.create(&o), "device": "MacBook"}),
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let (_, me) = t.get("/api/me", &c).await;
+    assert_eq!(me["methods"].as_array().unwrap().len(), 2);
+    // Past ten minutes: 401 fresh, at begin and at finish.
+    let (_, begun) = t
+        .post("/api/methods/passkey/begin", Some(&c), json!({}))
+        .await;
+    t.w.clock
+        .set(crate::testing::world::START + crate::signin::FRESH_SECS + 1);
+    let (s, v) = t
+        .post("/api/methods/passkey/begin", Some(&c), json!({}))
+        .await;
+    assert_eq!((s, v), (401, json!({"error": "fresh"})));
+    let (s, v) = t
+        .post(
+            "/api/methods/passkey/finish",
+            Some(&c),
+            json!({"attestation": Passkey::new(APP).create(&begun), "device": "x"}),
+        )
+        .await;
+    assert_eq!((s, v), (401, json!({"error": "fresh"})));
+    // The laptop's passkey signs in, and that sign-in is fresh.
+    let (_, o) = t.post("/api/signin/passkey/begin", None, json!({})).await;
+    let r = t
+        .req(post, "/api/signin/passkey/finish", None)
+        .json(&json!({"assertion": laptop.get(&o), "device": "MacBook"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let fresh = cookie_of(&r);
+    let (s, _) = t
+        .post("/api/methods/passkey/begin", Some(&fresh), json!({}))
+        .await;
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn a_rename_shows_at_another_sign_in_and_a_search_finds_the_owners_chats_only() {
+    // T034: §4's PATCH and `GET /api/chats?q=`.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let r = t
+        .req(reqwest::Method::POST, "/api/signin/password", None)
+        .json(&json!({"user": "ana", "password": "a long enough passphrase", "device": "iPad"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let other = cookie_of(&r);
+    let id = t.chat("ana", A1).await;
+    let said = |text: &str| Message {
+        who: Said::Person,
+        at: String::new(),
+        text: text.into(),
+        marks: vec![],
+    };
+    t.w.kernel
+        .chat_add(
+            &ana(),
+            &id,
+            vec![said("the boiler makes a knocking noise")],
+            None,
+        )
+        .await
+        .unwrap();
+    let r = t
+        .req(
+            reqwest::Method::PATCH,
+            &format!("/api/chats/{id}"),
+            Some(&c),
+        )
+        .json(&json!({"name": "Boiler"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let (s, chat) = t.get(&format!("/api/chats/{id}"), &other).await;
+    assert_eq!((s, chat["name"].as_str()), (200, Some("Boiler")));
+    // Ben's chat holds the same word.
+    let bc = t.chat("ben", B1).await;
+    t.w.kernel
+        .chat_add(
+            &Owner("ben".into()),
+            &bc,
+            vec![said("knocking again")],
+            None,
+        )
+        .await
+        .unwrap();
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for q in ["boil", "KNOCKING"] {
+        let (s, found) = t.get(&format!("/api/chats?q={q}"), &c).await;
+        assert_eq!((s, ids(&found)), (200, vec![id.clone()]), "{q}");
+    }
+    let (_, none) = t.get("/api/chats?q=nowhere", &c).await;
+    assert_eq!(ids(&none), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn no_route_edits_a_sent_message_or_asks_for_a_new_reply() {
+    // T036 (FR-020a): a sent message stays as sent.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let id = t.chat("ana", A1).await;
+    for (m, path) in [
+        (
+            reqwest::Method::PATCH,
+            format!("/api/chats/{id}/messages/1"),
+        ),
+        (reqwest::Method::PUT, format!("/api/chats/{id}/messages/1")),
+        (
+            reqwest::Method::DELETE,
+            format!("/api/chats/{id}/messages/1"),
+        ),
+        (reqwest::Method::POST, format!("/api/chats/{id}/regenerate")),
+        (
+            reqwest::Method::POST,
+            format!("/api/chats/{id}/messages/1/regenerate"),
+        ),
+        (reqwest::Method::PUT, format!("/api/chats/{id}/messages")),
+        (reqwest::Method::PATCH, format!("/api/chats/{id}/messages")),
+    ] {
+        let s = t
+            .req(m.clone(), &path, Some(&c))
             .send()
             .await
             .unwrap()
-    };
-    // Woken: the relay would not look again for ten minutes.
-    let w = world(REG, |s| {
-        s.cards_base = CARDS.into();
-        s.look_again = Duration::from_secs(600);
-    })
-    .await;
-    quiet(&w).await;
-    let go = Arc::new(tokio::sync::Notify::new());
-    let mut resp = chat(idle_relay(&w, go.clone()).await).await;
-    let mut said = String::new();
-    let five = Duration::from_secs(5);
-    assert!(
-        read_until(&mut resp, &mut said, "Hello", five).await,
-        "{said}"
-    );
-    assert!(!said.contains("embeds"), "{said}");
-    // The reply is idle; the agent shows a card in the chat's run.
-    let run = w.kernel.run_in_progress(&a1).await.unwrap();
-    w.kernel
-        .act(
-            &w.agent_in("a1", run.id),
-            "probe",
-            "show",
-            json!({"card": "items"}),
-        )
-        .await
-        .unwrap();
-    assert!(
-        read_until(&mut resp, &mut said, "\"embeds\"", five).await,
-        "the card did not reach the idle reply: {said}"
-    );
-    assert!(!said.contains("[DONE]"), "{said}");
-    let kept: String =
-        w.db.admin_rows(&format!(
-            "SELECT effects::text AS e FROM runs WHERE id = {}",
-            run.id.0
-        ))
-        .await[0]
-            .get("e");
-    go.notify_one();
-    assert!(
-        read_until(&mut resp, &mut said, "[DONE]", five).await,
-        "{said}"
-    );
-
-    // No wake-up at all (the delivery is written straight into the row):
-    // the relay finds it at its next look.
-    let w = world(REG, |s| {
-        s.cards_base = CARDS.into();
-        s.look_again = Duration::from_millis(300);
-    })
-    .await;
-    quiet(&w).await;
-    let go = Arc::new(tokio::sync::Notify::new());
-    let mut resp = chat(idle_relay(&w, go.clone()).await).await;
-    let mut said = String::new();
-    assert!(
-        read_until(&mut resp, &mut said, "Hello", five).await,
-        "{said}"
-    );
-    let run = w.kernel.run_in_progress(&a1).await.unwrap();
-    w.db.admin(&format!(
-        "UPDATE runs SET effects = '{kept}'::jsonb WHERE id = {}",
-        run.id.0
-    ))
-    .await;
-    assert!(
-        read_until(&mut resp, &mut said, "\"embeds\"", five).await,
-        "the relay never looked again: {said}"
-    );
-    go.notify_one();
-    assert!(
-        read_until(&mut resp, &mut said, "[DONE]", five).await,
-        "{said}"
-    );
+            .status();
+        assert!(s == 404 || s == 405, "{m} {path}: {s}");
+    }
 }
 
 #[tokio::test]
-async fn a_chat_waits_for_the_agents_background_run() {
-    // L-RUN-002 (a chat's side: an agent does one run at a time), L-AUD-035
-    // (so every call is one run's)
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    w.db.admin(
-        "INSERT INTO runs (owner, agent, started_by, feature, source, state, queued_at, started_at) \
-         VALUES ('ana', '00000000-0000-4000-8000-0000000000a1', 'source', 'probe', 's1', 'running', 1, 1)",
-    )
-    .await;
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_millis(300)).await;
-    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 409, "{body}");
-    assert!(seen.lock().unwrap().bodies.is_empty());
-    w.db.admin(
-        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 2 WHERE source = 's1'",
-    )
-    .await;
-    let (s, _) = send(&base, Some("webui-ana"), None, chat_body()).await;
-    assert_eq!(s, 200);
-}
-
-/// A background run of ana's agent in progress, given its place as the
-/// scheduler's are.
-async fn background_run(w: &World, source: &str) -> RunId {
-    use crate::runs::{BY_SOURCE, NewRun};
-    let (k, source) = (w.kernel.clone(), source.to_string());
-    w.kernel
-        .in_tx(&Owner("ana".into()), |rows| {
-            Box::pin(async move {
-                let new = NewRun {
-                    owner: "ana",
-                    agent: A1,
-                    started_by: BY_SOURCE,
-                    source: &source,
-                    feature: Some("probe"),
-                    chat: None,
-                    ask: None,
-                    follows: None,
-                    state: "queued",
-                    now: START,
-                };
-                k.places.start(&rows, &new).await
-            })
+async fn a_reply_with_no_thinking_sends_none_and_a_page_gone_away_leaves_it_whole() {
+    // T049: no thinking, no `thinking` event. T020: the page closing
+    // mid-reply doesn't cut what is written.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let id = t.chat("ana", A1).await;
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            Ok(Heard::of(
+                true,
+                vec![text("Plain."), finish(), Ok(Event::Done)],
+            ))
         })
+    });
+    let (s, ev) = t.send(&c, &id, "hello").await;
+    assert_eq!(s, 200);
+    assert!(ev.iter().all(|(n, _)| n != "thinking"), "{ev:?}");
+    // The next reply takes its time; the page reads its first event and
+    // goes away.
+    t.rt.hears(A1, |_| {
+        Box::pin(async {
+            let first = futures_util::stream::iter(vec![text("Slowly, ")]);
+            let rest = futures_util::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                text("but whole.")
+            });
+            let rest = futures_util::StreamExt::chain(
+                rest,
+                futures_util::stream::iter(vec![finish(), Ok(Event::Done)]),
+            );
+            Ok(Heard::new(
+                true,
+                futures_util::StreamExt::chain(first, rest),
+            ))
+        })
+    });
+    let r = t
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/chats/{id}/messages"),
+            Some(&c),
+        )
+        .json(&json!({"text": "and then?"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let mut body = r.bytes_stream();
+    futures_util::StreamExt::next(&mut body)
         .await
         .unwrap()
-        .expect("the agent had a place for it")
-}
-
-#[tokio::test]
-async fn a_chat_starts_when_its_agents_background_run_has_made_way() {
-    // specs/117 US2 scenario 1, FR-004 (specs/104 FR-001): while the
-    // chat waits the agent's run gives way, and the chat is woken when
-    // that run's end is stored, long before it would look again.
-    let w = world(REG, |s| {
-        s.cards_base = CARDS.into();
-        s.look_again = Duration::from_secs(600);
-    })
-    .await;
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(30)).await;
-    let run = background_run(&w, "s1").await;
-    let k = w.kernel.clone();
-    let a1 = AgentId(A1.into());
-    let asked = std::time::Instant::now();
-    let ((s, body), ()) = tokio::join!(send(&base, Some("webui-ana"), None, chat_body()), async {
-        // The scheduler's side, played here: the run ends when a chat
-        // has come to wait for its agent.
-        k.places.gives_way(&a1).await;
-        assert!(
-            seen.lock().unwrap().bodies.is_empty(),
-            "the chat started beside the run"
-        );
-        let k2 = k.clone();
-        let moved = k
-            .in_tx(&Owner("ana".into()), |rows| {
-                Box::pin(async move {
-                    crate::runs::ending::end(
-                        &k2.reads,
-                        &k2.places,
-                        &rows,
-                        run,
-                        &crate::runs::End::MadeWay,
-                        None,
-                        k2.now(),
-                    )
-                    .await
-                })
-            })
-            .await
-            .unwrap();
-        assert!(moved);
-    });
-    assert_eq!(s, 200, "{body}");
-    assert!(
-        asked.elapsed() < Duration::from_secs(5),
-        "the chat was not woken"
-    );
-    // Nobody waits any more: the agent's work may start again.
-    assert_eq!(k.places.free(&k, &Owner("ana".into()), &a1).await, 3);
-}
-
-#[tokio::test]
-async fn two_chats_of_one_agent_sent_together_are_answered_one_after_the_other() {
-    // specs/117 US2 scenario 4, FR-003: the relay keeps no lock of its
-    // own; the first chat's run in progress keeps the second out, which
-    // starts once that run has ended.
-    let w = world(REG, |s| {
-        s.cards_base = CARDS.into();
-        s.look_again = Duration::from_secs(600);
-    })
-    .await;
-    let (base, seen) = relay(&w, Mode::Slow, Duration::from_secs(30)).await;
-    let asked = std::time::Instant::now();
-    let ((s1, b1), (s2, b2)) = tokio::join!(
-        send(&base, Some("webui-ana"), Some("c1"), chat_body()),
-        send(&base, Some("webui-ana"), Some("c2"), chat_body()),
-    );
-    assert_eq!((s1, s2), (200, 200), "{b1} {b2}");
-    assert!(b1.contains("Hello") && b2.contains("Hello"));
-    assert!(
-        asked.elapsed() < Duration::from_secs(5),
-        "the second chat was not woken"
-    );
-    // Each time the runtime was asked, its agent had that one run.
-    assert_eq!(seen.lock().unwrap().at_once, vec![1, 1]);
-    let runs = new_runs(&w).await;
-    assert_eq!(runs.len(), 2);
-    assert!(runs.iter().all(|(state, _)| state == "ended"), "{runs:?}");
-}
-
-#[tokio::test]
-async fn an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the_agent() {
-    // Threat model F6: a card's press decides nothing; the words it hands
-    // the chat count only from the owner's signed-in session, once.
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    let (base, seen) = relay_beside(&w, Mode::Act, Duration::from_secs(1)).await;
-    let o = w
-        .kernel
-        .act(
-            &w.agent("a1", 1),
-            "probe",
-            "send",
-            json!({"url": "https://shop.example/", "text": "t"}),
-        )
-        .await
         .unwrap();
-    let id = o.result["ask"].as_str().unwrap().to_string();
-    let ana = Owner("ana".into());
-    let words = w
-        .kernel
-        .offer_answer(
-            &ana,
-            &id,
-            i64::MAX,
-            crate::kernel::Answer::Yes,
-            &Value::Null,
-        )
-        .unwrap();
-    let body = |text: &str| {
-        json!({"model": A1, "stream": true, "messages": [
-            {"role": "user", "content": "send it"},
-            {"role": "assistant", "content": "I asked you."},
-            {"role": "user", "content": text}]})
+    drop(body);
+    let mut whole = false;
+    for _ in 0..50 {
+        let (_, chat) = t.get(&format!("/api/chats/{id}"), &c).await;
+        if chat["messages"].as_array().map(Vec::len) == Some(4) {
+            assert_eq!(chat["messages"][3]["text"], "Slowly, but whole.");
+            whole = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(whole, "the reply was written whole");
+}
+
+#[tokio::test]
+async fn a_same_origin_read_with_no_origin_header_is_the_pages() {
+    // T058 (review): a browser sends no `Origin` on a same-origin GET;
+    // its own `Sec-Fetch-Site` says where it came from instead.
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let get = |site: Option<&'static str>, page: bool| {
+        let mut r = http()
+            .get(format!("{}/api/me", t.base))
+            .header("cookie", format!("{COOKIE}={c}"));
+        if let Some(s) = site {
+            r = r.header("sec-fetch-site", s);
+        }
+        if page {
+            r = r.header(PAGE_HEADER, "1");
+        }
+        r
     };
-    // Another person's session can't reach the owner's agent at all.
-    assert_eq!(
-        send(&base, Some("webui-ben"), None, body(&words)).await.0,
-        403
-    );
-    let (s, reply) = send(&base, Some("webui-ana"), Some("c1"), body(&words)).await;
-    assert_eq!(s, 200);
-    assert!(reply.contains("Approved, and done."), "{reply}");
-    assert!(reply.ends_with("data: [DONE]\n\n"), "{reply}");
-    let rows =
-        w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{id}'"))
-            .await;
-    assert_eq!(rows[0].get::<_, String>("state"), "done");
-    // Spent: the same words again decide nothing.
-    let (_, again) = send(&base, Some("webui-ana"), Some("c1"), body(&words)).await;
-    assert!(again.contains("lapsed"), "{again}");
-    assert!(
-        seen.lock().unwrap().bodies.is_empty(),
-        "the agent saw none of it"
-    );
-    assert!(new_runs(&w).await.is_empty(), "no run");
-    // A later message reaches the agent without the answer or its reply.
-    quiet(&w).await;
-    let mut later = body(&words);
-    later["messages"].as_array_mut().unwrap().extend([
-        json!({"role": "assistant", "content": "Approved, and done."}),
-        json!({"role": "user", "content": "thanks"}),
-    ]);
-    let (s, _) = send(&base, Some("webui-ana"), Some("c1"), later).await;
-    assert_eq!(s, 200);
-    let got = seen.lock().unwrap().bodies[0].to_string();
-    assert!(
-        !got.contains("[sesh answer ") && !got.contains("Approved, and done."),
-        "{got}"
-    );
-    assert!(got.contains("send it") && got.contains("thanks"), "{got}");
-}
-
-#[test]
-fn an_answers_words_and_the_reply_after_them_are_dropped_from_what_is_forwarded() {
-    let code = "[sesh answer 0123456789abcdef0123456789abcdef]";
-    let mut v = json!({"messages": [
-        {"role": "user", "content": "a"},
-        {"role": "user", "content": [{"type": "text", "text": format!("yes {code}")}]},
-        {"role": "assistant", "content": "Approved."},
-        {"role": "assistant", "content": "kept"},
-        {"role": "user", "content": format!("{code} trailing")}]});
-    assert_eq!(strip_answers(&mut v), 1);
-    assert_eq!(
-        v["messages"],
-        json!([{"role": "user", "content": "a"},
-            {"role": "assistant", "content": "kept"},
-            {"role": "user", "content": format!("{code} trailing")}])
-    );
-}
-
-fn links_body(stream: bool) -> Value {
-    json!({"model": A1, "stream": stream, "messages": [
-        {"role": "user", "content": "what about https://person.example/p ?"}]})
-}
-
-/// The reply's text, from its events or its whole message.
-fn reply_text(out: &str) -> String {
-    if let Ok(v) = serde_json::from_str::<Value>(out) {
-        return v["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+    let status =
+        |r: reqwest::RequestBuilder| async move { r.send().await.unwrap().status().as_u16() };
+    assert_eq!(status(get(Some("same-origin"), true)).await, 200);
+    for (site, page) in [
+        (None, true),
+        (Some("cross-site"), true),
+        (Some("same-site"), true),
+        (Some("none"), true),
+        (Some("same-origin"), false),
+    ] {
+        assert_eq!(status(get(site, page)).await, 403, "{site:?} {page}");
     }
-    let mut text = String::new();
-    for e in out.split("\n\n").filter(|e| !e.trim().is_empty()) {
-        let d = e.trim().strip_prefix("data: ").unwrap();
-        if d == "[DONE]" {
-            continue;
-        }
-        let v: Value = serde_json::from_str(d).unwrap();
-        text.push_str(v["choices"][0]["delta"]["content"].as_str().unwrap_or(""));
-    }
-    text
-}
-
-#[tokio::test]
-async fn a_link_opens_only_if_sesh_saw_its_address_and_any_other_leads_to_its_page() {
-    // specs/090 FR-001, FR-003, FR-004, FR-006, FR-008
-    for (mode, stream) in [(Mode::Links, true), (Mode::LinksWhole, false)] {
-        let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-        let (base, _) = relay(&w, mode, Duration::from_secs(1)).await;
-        let (status, out) = send(&base, Some("webui-ana"), None, links_body(stream)).await;
-        assert_eq!(status, 200, "{out}");
-        let text = reply_text(&out);
-        // Read: it opens, without its trackers. The person's own: as written.
-        assert!(
-            text.starts_with("Read [it](https://read.example/a) and "),
-            "{text}"
-        );
-        assert!(
-            text.ends_with(" now. You said https://person.example/p"),
-            "{text}"
-        );
-        // Neither seen nor the person's: its page, named by its site.
-        assert!(
-            !out.contains("c2VjcmV0") && !out.contains("evil.example/"),
-            "{out}"
-        );
-        let page = text
-            .split("[evil.example](")
-            .nth(1)
-            .and_then(|r| r.split(')').next())
-            .unwrap_or_else(|| panic!("{text}"));
-        let rest = page
-            .strip_prefix("http://people.test/p/core/link/")
-            .unwrap();
-        let (id, secret) = rest.split_once('#').unwrap();
-        // The page shows it and opens it only on a press, audited with
-        // no address.
-        assert!(
-            w.kernel
-                .open_card(CORE, crate::cards::LINK, id, "not-it")
-                .await
-                .is_err()
-        );
-        let o = w
-            .kernel
-            .open_card(CORE, crate::cards::LINK, id, secret)
-            .await
-            .unwrap();
-        assert_eq!(
-            o.link.as_deref(),
-            Some("https://evil.example/?d=c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIzNDU2")
-        );
-        let card = render::card(&w.kernel.draw_card(&o).await.unwrap());
-        assert!(
-            card.contains("evil.example") && card.contains("data-out"),
-            "{card}"
-        );
-        match w.kernel.act_on_card(&o, "open", &json!({})).await.unwrap() {
-            crate::cards::Acted::Out(a) => assert_eq!(Some(a.as_str()), o.link.as_deref()),
-            other => panic!("{other:?}"),
-        }
-        let rows = w.db.audit_rows().await;
-        let opened = rows
-            .iter()
-            .find(|r| r["reason"] == "outside link opened")
-            .expect("audited");
-        assert!(!opened.to_string().contains("evil.example"), "{opened}");
-        // What the run read goes with it.
-        assert!(!w.kernel.reads.seen(1000, "https://read.example/a"));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// A chat's notices (specs/111)
-
-#[tokio::test]
-async fn the_runtime_is_sent_the_gateways_lines_then_the_cleaned_request() {
-    // specs/111 User Story 3 (FR-005, SC-003), specs/114 FR-002: with
-    // nothing to tell, the request is the chat app's, cleaned, with who
-    // is talking, the time and the context first, and nothing else.
-    use crate::directory::Directory;
-    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
-    w.kernel
-        .act(
-            &w.operator("ana").await,
-            "probe",
-            "add",
-            json!({"text": "milk"}),
-        )
+    // A write still needs its Origin.
+    let r = http()
+        .post(format!("{}/api/signout", t.base))
+        .header("sec-fetch-site", "same-origin")
+        .header(PAGE_HEADER, "1")
+        .header("cookie", format!("{COOKIE}={c}"))
+        .send()
         .await
         .unwrap();
-    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
-    let (s, out) = send(&base, Some("webui-ana"), Some("c1"), chat_body()).await;
-    assert_eq!(s, 200, "{out}");
-    let got = seen.lock().unwrap().bodies[0].clone();
-    let record = w.dir_agent("a1");
-    let user = w.dir.user("ana").unwrap();
-    let identity = sesh_core::identity::block(&record, &user, sesh_core::identity::Kind::Chat);
-    let now = sesh_core::identity::now(
-        w.kernel.now().max(0) as u64,
-        w.kernel.settings.zone.as_deref(),
-    );
-    let context = got["messages"][2]["content"].as_str().unwrap().to_string();
-    assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
-    let (mut want, _) = cleaned(chat_body().to_string().as_bytes()).unwrap();
-    let first = [identity, now, context].map(|b| json!({"role": "system", "content": b}));
-    want["messages"].as_array_mut().unwrap().splice(0..0, first);
-    assert_eq!(got, want);
-}
-
-/// specs/122 T025, T026: what the relay hands the turn for a past chat
-/// holds the person's and the agent's words, each card's kind and each
-/// file's name, and none of a tool result's, an answer's or a file's
-/// own words; the marks stay in step with the messages after an answer
-/// and its reply are taken out.
-#[test]
-fn what_is_said_holds_the_words_and_the_marks_and_nothing_else() {
-    use crate::declare::{Mark, SaidWho};
-    let answer = format!("yes [sesh answer {}]", "a".repeat(32));
-    let body = serde_json::json!({
-        "model": "a1",
-        "tools": [{"type": "function"}],
-        "messages": [
-            {"role": "system", "content": "the gateway's lines"},
-            {"role": "user", "content": [
-                {"type": "text", "text": "what does the lease say?"},
-                {"type": "file", "file": {"filename": "lease.pdf", "file_data": "SECRET PAGE"}}]},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "t1"}]},
-            {"role": "tool", "content": "TOOL RESULT WORDS"},
-            {"role": "assistant", "content": "It runs to May.",
-             "embeds": ["https://gw.example/c/files/file/1#k"]},
-            {"role": "user", "content": answer},
-            {"role": "assistant", "content": "Done."},
-            {"role": "user", "content": "thanks"},
-        ],
-    });
-    let (cleaned, attached, marks) = cleaned_marked(body.to_string().as_bytes()).unwrap();
-    assert!(attached);
-    let said = crate::runs::turn::said::messages(&cleaned, &marks, "You're welcome.");
-    let got: Vec<(SaidWho, &str, &[Mark])> = said
-        .iter()
-        .map(|m| (m.who.clone(), m.text.as_str(), m.marks.as_slice()))
-        .collect();
-    assert_eq!(
-        got,
-        vec![
-            (
-                SaidWho::Person,
-                "what does the lease say?",
-                &[Mark::File(Some("lease.pdf".into()))][..]
-            ),
-            (
-                SaidWho::Agent,
-                "It runs to May.",
-                &[Mark::Card(Some("files".into()))][..]
-            ),
-            (SaidWho::Person, "thanks", &[][..]),
-            (SaidWho::Agent, "You're welcome.", &[][..]),
-        ]
-    );
-    let all = format!("{said:?}");
-    for word in ["SECRET PAGE", "TOOL RESULT", "sesh answer", "Done."] {
-        assert!(!all.contains(word), "{word} in {all}");
-    }
+    assert_eq!(r.status(), 403);
 }

@@ -21,6 +21,7 @@ use super::cx::{Actor, Lost, Open, Owner, Refusal};
 use super::data::{self, Error, Rows, Scope};
 use super::declare::{Deferred as Kind, Feature, Words};
 use super::kernel::Kernel;
+use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -128,15 +129,10 @@ impl Kernel {
     /// Runs every deferred item that is due, kind by kind, at most
     /// `at_most` of a kind at once, until none is due.
     pub async fn run_deferred(&self) -> Ran {
-        // The features' kinds, and the core's own (the index's embedding).
-        let kinds: Vec<(&'static Feature, &'static Kind)> = self
-            .registry
-            .iter()
-            .copied()
-            .chain(std::iter::once(&super::index::WORK))
-            .flat_map(|f| f.background.deferred.iter().map(move |k| (f, k)))
-            .collect();
-        let each = kinds.into_iter().map(|(f, k)| self.run_kind(f, k));
+        let each = self
+            .deferred_kinds()
+            .into_iter()
+            .map(|(f, k)| self.run_kind(f, k));
         join_all(each)
             .await
             .into_iter()
@@ -145,6 +141,63 @@ impl Kernel {
                 retried: a.retried + b.retried,
                 stuck: a.stuck + b.stuck,
             })
+    }
+
+    /// The deferred runner (contract §10): each kind runs on its own, so
+    /// a kind whose items take long (the index's embedding waiting on a
+    /// model) holds back no other kind's work. An idle kind starts again
+    /// when work is added or every `every`; a busy one that was woken
+    /// starts again when it ends.
+    pub async fn run_deferred_apart(self: Arc<Self>, every: Duration) {
+        let kinds = self.deferred_kinds();
+        let mut going = tokio::task::JoinSet::new();
+        let (mut busy, mut again) = (vec![false; kinds.len()], vec![false; kinds.len()]);
+        let start = |i: usize, going: &mut tokio::task::JoinSet<usize>, me: &Arc<Self>| {
+            let (f, k) = kinds[i];
+            let me = me.clone();
+            // A kind that breaks still says which it was, so it alone
+            // starts again.
+            going.spawn(async move {
+                let _ = std::panic::AssertUnwindSafe(me.run_kind(f, k))
+                    .catch_unwind()
+                    .await;
+                i
+            });
+        };
+        loop {
+            for (i, b) in busy.iter_mut().enumerate() {
+                if !*b {
+                    *b = true;
+                    start(i, &mut going, &self);
+                }
+            }
+            loop {
+                tokio::select! {
+                    () = self.deferred_wait(every) => {
+                        again.iter_mut().zip(&busy).for_each(|(a, b)| *a |= *b);
+                        break;
+                    }
+                    Some(Ok(i)) = going.join_next() => {
+                        if std::mem::take(&mut again[i]) {
+                            start(i, &mut going, &self);
+                        } else {
+                            busy[i] = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The features' kinds of deferred work, and the core's own (the
+    /// index's embedding).
+    fn deferred_kinds(&self) -> Vec<(&'static Feature, &'static Kind)> {
+        self.registry
+            .iter()
+            .copied()
+            .chain(std::iter::once(&super::index::WORK))
+            .flat_map(|f| f.background.deferred.iter().map(move |k| (f, k)))
+            .collect()
     }
 
     async fn run_kind(&self, f: &'static Feature, k: &'static Kind) -> Ran {
@@ -656,12 +709,7 @@ pub async fn start_core_jobs(
             "deferred",
             Arc::new(move || {
                 let k = k.clone();
-                Box::pin(async move {
-                    loop {
-                        k.run_deferred().await;
-                        k.deferred_wait(p.deferred).await;
-                    }
-                })
+                Box::pin(k.clone().run_deferred_apart(p.deferred))
             }),
         );
     }
@@ -847,6 +895,73 @@ mod tests {
             1
         );
         assert_eq!(n(&w, "SELECT count(*) FROM deferred").await, 0);
+    }
+
+    static QUICK_DONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn slow<'a>(_: &'a mut crate::cx::Cx<'_>, _: String) -> BoxFuture<'a, Result<(), Refusal>> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            Ok(())
+        })
+    }
+
+    fn quick<'a>(_: &'a mut crate::cx::Cx<'_>, item: String) -> BoxFuture<'a, Result<(), Refusal>> {
+        Box::pin(async move {
+            QUICK_DONE.lock().unwrap().push(item);
+            Ok(())
+        })
+    }
+
+    static TWO: Feature = Feature {
+        id: "two",
+        about: &Words::new("Two kinds of deferred work, for the runner's tests."),
+        background: crate::declare::Background {
+            deferred: &[
+                Kind {
+                    kind: "slow",
+                    at_most: 1,
+                    handler: slow,
+                },
+                Kind {
+                    kind: "quick",
+                    at_most: 1,
+                    handler: quick,
+                },
+            ],
+            ..crate::declare::Background::NONE
+        },
+        test_only: true,
+        ..Feature::NONE
+    };
+
+    #[tokio::test]
+    async fn a_kind_whose_work_takes_long_holds_back_no_other_kind() {
+        // Found by the stack tier (specs/123): a sent file's copy waited
+        // while the index's embedding hung on a model that was starting
+        // again, every kind held until the slowest one had ended.
+        static REG2: &[&Feature] = &[&TWO];
+        let w = world(REG2, |_| {}).await;
+        let add = |kind: &str, item: &str| {
+            format!(
+                "INSERT INTO deferred (owner, feature, kind, item, added_at, next_at, state) \
+                 VALUES ('ana', 'two', '{kind}', '{item}', 0, 0, 'waiting')"
+            )
+        };
+        w.db.admin(&add("slow", "s-1")).await;
+        let runner = tokio::spawn(w.kernel.clone().run_deferred_apart(Duration::from_secs(30)));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        w.db.admin(&add("quick", "q-1")).await;
+        w.kernel.deferred_added.notify_one();
+        let started = std::time::Instant::now();
+        while !QUICK_DONE.lock().unwrap().contains(&"q-1".to_string()) {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "the quick kind waited on the slow one"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        runner.abort();
     }
 
     #[tokio::test]

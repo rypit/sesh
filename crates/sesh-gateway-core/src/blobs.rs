@@ -59,6 +59,16 @@ impl Blobs {
         Blobs { root: None }
     }
 
+    /// The files kept in folder `name` under this root (a name that is no
+    /// owner's folder, which is 32 hex digits): the core's own, apart from
+    /// the features'.
+    pub fn under(&self, name: &str) -> Blobs {
+        debug_assert!(is_blob_id(name) && name.len() != 32);
+        Blobs {
+            root: self.root.as_ref().map(|r| r.join(name)),
+        }
+    }
+
     fn folder(&self, owner: &str) -> Result<PathBuf, BlobError> {
         let root = self.root.as_ref().ok_or(BlobError::None)?;
         if owner.is_empty() {

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 /// Where archives go, beside the secrets' own backups.
 pub const DIR: &str = "backups";
 /// Every database the stack holds (research.md R1).
-pub const DATABASES: [&str; 5] = ["gateway", "openwebui", "litellm", "infisical", "miniflux"];
+pub const DATABASES: [&str; 4] = ["gateway", "litellm", "infisical", "miniflux"];
 /// sesh's files in its data directory: everything else there is generated
 /// by `sesh up`, downloaded, or a backup itself.
 pub const FILES: [&str; 7] = [
@@ -781,12 +781,11 @@ mod tests {
     }
 
     fn stack() -> FakeCompose {
-        let f =
-            FakeCompose::healthy(&[("postgres", None), ("open-webui", None), ("miniflux", None)]);
+        let f = FakeCompose::healthy(&[("postgres", None), ("ntfy", None), ("miniflux", None)]);
         *f.volumes.borrow_mut() = vec![
             "postgres-data".into(),
             "redis-infisical-data".into(),
-            "open-webui-data".into(),
+            "ntfy-data".into(),
             "miniflux-data".into(),
             "browser-ana-bot-profile".into(),
         ];
@@ -801,7 +800,7 @@ mod tests {
         assert_eq!(writer_of("gateway-data"), "gateway");
         assert!(is_data_volume("gateway-data"));
         assert_eq!(writer_of("browser-ana-bot-profile"), "browser-ana-bot");
-        assert!(is_data_volume("open-webui-data"));
+        assert!(is_data_volume("ntfy-data"));
         assert!(!is_data_volume("postgres-data") && !is_data_volume("redis-infisical-data"));
         assert_eq!(timestamp(0), "19700101T000000Z");
         assert_eq!(timestamp(1_795_996_800), "20261130T000000Z");
@@ -826,8 +825,8 @@ mod tests {
                 .position(|c| c == s)
                 .unwrap_or_else(|| panic!("{s}: {calls:?}"))
         };
-        assert!(at("pause open-webui") < at("volume_to_file open-webui-data"));
-        assert!(at("volume_to_file open-webui-data") < at("unpause open-webui"));
+        assert!(at("pause ntfy") < at("volume_to_file ntfy-data"));
+        assert!(at("volume_to_file ntfy-data") < at("unpause ntfy"));
         assert!(at("pause miniflux") < at("volume_to_file miniflux-data"));
         assert!(
             calls.contains(&"volume_to_file browser-ana-bot-profile".to_string()),
@@ -844,7 +843,7 @@ mod tests {
                 .any(|c| c.starts_with("up ") || c.starts_with("stop ")),
             "postgres ran"
         );
-        assert_eq!((w.databases, w.volumes), (5, 3));
+        assert_eq!((w.databases, w.volumes), (DATABASES.len(), 3));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -994,9 +993,7 @@ mod tests {
                 .position(|c| c.starts_with(s))
                 .unwrap_or_else(|| panic!("{s}: {calls:?}"))
         };
-        assert!(
-            at("volume_from_file open-webui-data <- files of open-webui-data") < at("up postgres")
-        );
+        assert!(at("volume_from_file ntfy-data <- files of ntfy-data") < at("up postgres"));
         assert!(
             at("up postgres")
                 < at(
@@ -1012,7 +1009,7 @@ mod tests {
                 .iter()
                 .filter(|c| c.starts_with("exec_from_file"))
                 .count(),
-            5
+            DATABASES.len()
         );
         assert!(
             calls

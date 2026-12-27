@@ -3,11 +3,13 @@
 //! sites and publisher are on a private address, the test-only features
 //! are served), two people, each with an agent runtime, one with a
 //! browser. Two groups, each its own start, check between them what only
-//! the real adopted services prove: Open WebUI's own access control, pins,
-//! policies and keys; one chat end to end through Open WebUI, the relay,
-//! the runtime, the router and the executor; a file through Open WebUI; a
-//! document kept and read by the converter; a background run's result posted into the
-//! owner's own chat; a login through the secret store into a real page;
+//! the real stack proves: each person signs in to the chat app through a
+//! first link and reaches only their own agents, chats, cards and files
+//! (specs/123); the chat app's page and its policy; one chat end to end
+//! through the chat app, the gateway's chat listener, the runtime, the
+//! router and the executor; a file sent in the chat; a document kept and
+//! read by the converter; a background run's result written into the
+//! owner's main chat; a login through the secret store into a real page;
 //! the executor's sandbox; the runtime's state; the router's keys; and,
 //! at the end, no secret in any log, file or output.
 
@@ -17,14 +19,12 @@ pub(crate) const SAM: &AgentName = &AgentName("sam-agent");
 pub(crate) const BEN: &AgentName = &AgentName("ben-agent");
 const ENV: [(&str, &str); 1] = [("STUB_SCRIPT", "agent")];
 
-/// The stack, sam's and ben's Open WebUI sessions, and what sesh printed.
+/// The stack, sam and ben signed in to the chat app, and what sesh
+/// printed.
 struct H {
     stack: Stack,
-    /// The Open WebUI admin's session, signed in once: Open WebUI allows
-    /// an account 15 sign-ins in three minutes.
-    admin: String,
-    sam: String,
-    ben: String,
+    sam: Person,
+    ben: Person,
     printed: std::cell::RefCell<Vec<String>>,
 }
 
@@ -36,16 +36,17 @@ impl H {
 }
 
 /// The household both groups start: sam and ben, each with an agent
-/// runtime, sam's with a browser; both linked, and the admin signed in.
+/// runtime, sam's with a browser; each signed in through a first link.
 fn household(name: &str) -> H {
     let stack = Stack::new(name);
     stack.step(
         "setup",
-        "a stub-mode household: sam and ben, each with an agent runtime",
+        "a stub-mode household: sam and ben, each with an agent runtime, each signed in to the chat app; dee, with no agent, for the first link's own steps",
     );
-    let mut printed = vec![stack.init(&["--stub", "--admin-email", "admin@sesh.test"])];
+    let mut printed = vec![stack.init(&["--stub"])];
     stack.user("sam");
     stack.user("ben");
+    stack.user("dee");
     stack.agent(
         SAM,
         "sam",
@@ -63,28 +64,25 @@ fn household(name: &str) -> H {
     // executor and the `execute` tool, sam's has neither.
     stack.deny_scripts(SAM);
     printed.push(stack.up(&ENV));
-    let people = stack.people(&["sam", "ben"], &ENV);
-    let admin = stack.webui_admin();
+    let people = stack.people(&["sam", "ben"]);
     H {
         stack,
-        admin,
         sam: people[0].clone(),
         ben: people[1].clone(),
         printed: std::cell::RefCell::new(printed),
     }
 }
 
-/// Open WebUI's own rules, pins and keys, one chat end to end, the
-/// executor's sandbox, the runtime and the router.
+/// Signing in, each person's own, the chat app's page and stylesheet, one
+/// chat end to end, the executor's sandbox, the runtime and the router.
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn household_stack() {
     let h = household("household-stack");
-    one_chat_with_agent_main(&h);
-    each_person_sees_their_own(&h);
+    signing_in_and_one_chat(&h);
+    each_person_reaches_only_their_own(&h);
     one_persons_files_are_out_of_anothers_reach(&h);
-    chat_keys(&h);
-    webui_pins_and_policies(&h);
+    the_chat_apps_page(&h);
     the_stylesheet(&h);
     a_chat_end_to_end(&h);
     a_past_chat_is_kept_and_found(&h);
@@ -95,17 +93,17 @@ pub(crate) fn household_stack() {
     no_secret_anywhere(&h);
 }
 
-/// A file through Open WebUI, a document kept and read by the converter, a background
-/// run's post, two runs of one agent at once in its runtime (specs/117),
-/// a job from its plan to its Final Review and again from its
-/// skill on a schedule, a login through the secret store, a person's calendar
-/// and their Drive files through their own grants, agent text that changes
-/// nothing, an agent's name, and the household's rotations.
+/// A file sent in the chat, a document kept and read by the converter, a
+/// background run's post, two runs of one agent at once in its runtime
+/// (specs/117), a job from its plan to its Final Review and again from
+/// its skill on a schedule, a login through the secret store, a person's
+/// calendar and their Drive files through their own grants, agent text
+/// that changes nothing, an agent's name, and the household's rotations.
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn household_work_stack() {
     let h = household("household-work-stack");
-    a_file_through_open_webui(&h);
+    a_file_sent_in_the_chat(&h);
     a_document_kept(&h);
     a_background_run_posts_to_its_owner(&h);
     two_runs_of_one_agent_at_once(&h);
@@ -123,332 +121,402 @@ pub(crate) fn household_work_stack() {
     no_secret_anywhere(&h);
 }
 
-fn one_chat_with_agent_main(h: &H) {
+/// specs/123 User Stories 1 and 2: a first link signs a person in once,
+/// and their agent answers through the chat app, the gateway's chat
+/// listener, the runtime and the router.
+fn signing_in_and_one_chat(h: &H) {
     let s = &h.stack;
     s.step(
-        "L-OTH-007",
-        "the admin signs in with the generated password and agent-main answers through Open WebUI and the router",
+        "specs/123 US2",
+        "a first link works once: used again, or replaced by a newer one, it signs nobody in; it ends the sign-ins made before it, and a sign-out ends only its own",
     );
-    let (st, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/chat/completions"),
-        Some(&h.admin),
-        Some(json!({"model": "agent-main", "stream": false,
-            "messages": [{"role": "user", "content": "hello"}]})),
+    // dee, who no other step signs in, so the link's ending of every
+    // earlier sign-in leaves sam's and ben's alone.
+    let token = s.first_token("dee");
+    let first = |token: &str| {
+        api_full(
+            None,
+            "POST",
+            "/api/first/password",
+            Some(json!({"token": token, "password": password_of("dee"), "device": "again"})),
+        )
+    };
+    let earlier = s.sign_in("dee");
+    assert!(earlier.signed_in(), "US2: dee's first sign-in works");
+    let (st, _, v) = first(&token);
+    assert_eq!(
+        st, 410,
+        "US2: a link replaced by a newer one still works: {v}"
     );
-    assert_eq!(st, 200, "L-OTH-007: {body}");
+    let token = s.first_token("dee");
+    let (st, set, v) = first(&token);
+    assert_eq!(st, 204, "US2: the link signs dee in: {v}");
+    let again = Person {
+        name: "dee".into(),
+        cookie: sign_in_cookie(&set),
+    };
+    assert!(again.signed_in(), "US2: the link's sign-in works");
     assert!(
-        body.pointer("/choices/0/message/content")
-            .and_then(Value::as_str)
-            .is_some_and(|t| !t.is_empty()),
-        "L-OTH-007: a reply from agent-main: {body}"
+        !earlier.signed_in(),
+        "a new link ends the sign-ins made before it"
     );
+    let (st, _, v) = first(&token);
+    assert_eq!(st, 410, "US2: a spent link signed dee in again: {v}");
+    let older = s.first_token("dee");
+    let _newer = s.first_token("dee");
+    let (st, _, v) = first(&older);
+    assert_eq!(st, 410, "US2: a replaced link still works: {v}");
+    let (st, set, v) = api_full(
+        None,
+        "POST",
+        "/api/signin/password",
+        Some(json!({"user": "dee", "password": password_of("dee"), "device": "other"})),
+    );
+    assert_eq!(st, 204, "dee signs in with the password the link set: {v}");
+    let other = Person {
+        name: "dee".into(),
+        cookie: sign_in_cookie(&set),
+    };
+    let listed = s.sesh_ok(&["user", "list"]);
+    assert!(
+        listed
+            .lines()
+            .any(|l| l.contains("sam") && l.contains("password")),
+        "US2: `sesh user list` shows how sam signs in: {listed}"
+    );
+    let (st, v) = api(None, "GET", "/api/me", None);
+    assert_eq!(st, 403, "specs/123 §1: /api with no sign-in: {v}");
+    let (st, v) = api(Some(&again.cookie), "POST", "/api/signout", Some(json!({})));
+    assert_eq!(st, 204, "signing out: {v}");
+    assert!(!again.signed_in(), "a sign-out ended the sign-in");
+    assert!(other.signed_in(), "dee's other sign-in stays");
+    assert!(h.sam.signed_in(), "sam's sign-in stays");
 
     s.step(
-        "specs/052 US2",
-        "Open WebUI made the admin account with the name `sesh init` wrote, not its own \"Admin\"",
+        "L-OTH-007",
+        "sam, signed in, gets a reply from sam's agent through the chat app, the runtime and the router",
     );
-    let (st, me) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/auths/"),
-        Some(&h.admin),
-        None,
+    let r = h.sam.talk(SAM, "[agent:weather] hello");
+    assert!(
+        r.text.starts_with("Forecast: "),
+        "L-OTH-007: a reply from sam's agent: {}",
+        r.raw
     );
-    assert_eq!(st, 200, "specs/052: {me}");
+    let (_, chats) = h.sam.api("GET", &format!("/api/chats?agent={SAM}"), None);
+    assert!(
+        chats.as_array().is_some_and(|c| !c.is_empty()),
+        "L-OTH-007: the chat is kept: {chats}"
+    );
+}
+
+/// What a request from the chat app's page needs (contract §1): its origin
+/// and its header, or it is refused before anything else.
+fn refused_off_the_page(h: &H) {
+    let a = agent();
+    let get = |origin: Option<&str>, page: bool| {
+        let mut r = a
+            .get(&format!("{APP}/api/me"))
+            .header("Cookie", &format!("__Host-sesh={}", h.sam.cookie));
+        if let Some(o) = origin {
+            r = r.header("Origin", o);
+        }
+        if page {
+            r = r.header("X-Sesh-Page", "1");
+        }
+        r.call().map(|r| r.status().as_u16()).unwrap_or(0)
+    };
+    assert_eq!(get(Some(APP), true), 200, "the page's own request");
+    assert_eq!(get(None, true), 403, "§1: a request with no origin");
     assert_eq!(
-        me["name"],
-        json!("admin"),
-        "specs/052: from admin@sesh.test"
+        get(Some("http://127.0.0.1:7002"), true),
+        403,
+        "§1: a request from the cards' origin"
     );
-    assert_eq!(me["name"], json!(s.secret("WEBUI_ADMIN_NAME")), "specs/052");
+    assert_eq!(
+        get(Some("https://evil.example"), true),
+        403,
+        "§1: a request from another site"
+    );
+    assert_eq!(get(Some(APP), false), 403, "§1: without the page's header");
 }
 
-/// `ids` sorted, as [`model_ids`] returns them: an agent's id is a UUID,
-/// so where it falls beside `agent-main` is chance.
-fn sorted(ids: &[&str]) -> Vec<String> {
-    let mut ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
-    ids.sort();
-    ids
-}
-
-fn each_person_sees_their_own(h: &H) {
+/// specs/123 T025: two people signed in, each chatting with their own
+/// agent, and neither reaches the other's agent, chat, card or file
+/// through any route of the chat app's API: each is 404, as for a thing
+/// that doesn't exist.
+fn each_person_reaches_only_their_own(h: &H) {
     let s = &h.stack;
     s.step(
         "L-ISO-027",
-        "Open WebUI offers each person only their own agent, keeps agent-main for its tasks, and refuses another's",
+        "the chat app offers each person only their own agent, and a chat with another's is refused as if it weren't there",
     );
-    // The router's alias is listed, for Open WebUI's own tasks (a chat's
-    // title), and hidden from the picker and the default (specs/052).
+    let agents = |p: &Person| -> Vec<String> {
+        let (st, me) = p.api("GET", "/api/me", None);
+        assert_eq!(st, 200, "{}'s account: {me}", p.name);
+        assert_eq!(me["user"], p.name.as_str(), "{me}");
+        let mut ids: Vec<String> = me["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["id"].as_str().map(String::from))
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(agents(&h.sam), vec![SAM.id()], "L-ISO-027: sam's agents");
+    assert_eq!(agents(&h.ben), vec![BEN.id()], "L-ISO-027: ben's agents");
+    let none = "00000000-0000-4000-8000-0000000000ff";
+    let (st_none, _) = h
+        .ben
+        .api("POST", "/api/chats", Some(json!({"agent": none})));
+    let (st, v) = h.ben.api("POST", "/api/chats", Some(json!({"agent": SAM})));
     assert_eq!(
-        model_ids(&h.sam),
-        sorted(&["agent-main", SAM.id()]),
-        "L-ISO-027: sam's list"
+        (st, st_none),
+        (404, 404),
+        "L-ISO-027: ben made a chat with sam's agent: {v}"
     );
-    assert_eq!(
-        model_ids(&h.ben),
-        sorted(&["agent-main", BEN.id()]),
-        "L-ISO-027: ben's list"
-    );
-    assert_eq!(
-        shown_model_ids(&h.sam),
-        vec![SAM.id()],
-        "specs/052: sam's picker"
-    );
-    assert_eq!(
-        shown_model_ids(&h.ben),
-        vec![BEN.id()],
-        "specs/052: ben's picker"
-    );
-    assert!(
-        !shown_model_ids(&h.admin).contains(&"agent-main".to_string()),
-        "specs/052: the admin's picker doesn't offer the alias"
-    );
-    let (st, _) = call(
-        "POST",
-        &format!("{WEBUI}/api/chat/completions"),
-        Some(&h.ben),
-        Some(json!({"model": SAM, "stream": false,
-            "messages": [{"role": "user", "content": "[agent:weather] sam's weather?"}]})),
-    );
-    assert_ne!(
-        st, 200,
-        "L-ISO-027: ben chatted with sam's agent through Open WebUI"
-    );
+    refused_off_the_page(h);
 
     s.step(
-        "L-ISO-029, L-FIL-001",
-        "Open WebUI's admin can't read a person's chat, and nobody gets another's file",
+        "L-ISO-029, L-FIL-001, specs/123 T025",
+        "each person chats with their own agent; neither reaches the other's chat, card or file through any route",
     );
-    let (st, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/v1/chats/new"),
-        Some(&h.sam),
-        Some(json!({"chat": {"title": "private", "messages": []}})),
+    let sams = h.sam.new_chat(SAM);
+    let r = h.sam.send(&sams, "[agent:weather] sam's own weather?", &[]);
+    assert_eq!((r.status, r.how.as_str()), (200, "done"), "{}", r.raw);
+    let bens = h.ben.new_chat(BEN);
+    let r = h.ben.send(&bens, "[agent:web] ben's own search", &[]);
+    assert_eq!((r.status, r.how.as_str()), (200, "done"), "{}", r.raw);
+    let file = h
+        .sam
+        .upload("private.txt", "text/plain", b"sam's own words\n");
+    let (st, got) = h.sam.file(&file);
+    assert_eq!(
+        (st, got.as_str()),
+        (200, "sam's own words\n"),
+        "L-FIL-001: sam's own file, byte for byte"
     );
-    assert_eq!(st, 200, "{body}");
-    let chat = body["id"].as_str().unwrap().to_string();
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/{chat}"),
-        Some(&h.admin),
-        None,
-    );
-    assert_ne!(st, 200, "L-ISO-029: the admin read sam's chat");
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/{chat}"),
-        Some(&h.ben),
-        None,
-    );
-    assert_ne!(st, 200, "L-ISO-029: ben read sam's chat");
-    let file = upload(&h.sam, "private.txt", "text/plain", b"sam's own words\n");
-    for path in [
-        format!("/api/v1/files/{file}"),
-        format!("/api/v1/files/{file}/content"),
-    ] {
-        let (st, _) = call("GET", &format!("{WEBUI}{path}"), Some(&h.ben), None);
-        assert_ne!(
-            st, 200,
-            "L-ISO-029, L-FIL-001: ben got sam's file at {path}"
+    // An agent's card: sam's agent proposes a schedule, which asks, and
+    // its card is in sam's chat.
+    let r = h.sam.talk(SAM, "[agent:schedule] every morning please");
+    let card = r
+        .cards
+        .first()
+        .cloned()
+        .unwrap_or_else(|| panic!("T025: the ask's card in sam's chat: {}", r.raw));
+    let card_id = card
+        .split('#')
+        .next()
+        .and_then(|p| p.rsplit('/').next())
+        .unwrap_or_default()
+        .to_string();
+    // What ben gets for sam's things, beside what ben gets for things
+    // nobody has: the same answer, and nothing of sam's in it.
+    let unknown_chat = "aaaaaaaaaaaaaaaaaaaa";
+    let unknown_file = "00000000-0000-4000-8000-0000000000fe";
+    let routes: Vec<(&str, String, Option<Value>, String)> = vec![
+        (
+            "GET",
+            format!("/api/chats/{sams}"),
+            None,
+            format!("/api/chats/{unknown_chat}"),
+        ),
+        (
+            "PATCH",
+            format!("/api/chats/{sams}"),
+            Some(json!({"name": "ben was here"})),
+            format!("/api/chats/{unknown_chat}"),
+        ),
+        (
+            "POST",
+            format!("/api/chats/{sams}/messages"),
+            Some(json!({"text": "[agent:weather] sam's weather?", "files": []})),
+            format!("/api/chats/{unknown_chat}/messages"),
+        ),
+        (
+            "POST",
+            format!("/api/chats/{sams}/stop"),
+            Some(json!({})),
+            format!("/api/chats/{unknown_chat}/stop"),
+        ),
+        (
+            "DELETE",
+            format!("/api/chats/{sams}"),
+            None,
+            format!("/api/chats/{unknown_chat}"),
+        ),
+        (
+            "GET",
+            format!("/api/files/{file}"),
+            None,
+            format!("/api/files/{unknown_file}"),
+        ),
+        (
+            "POST",
+            format!("/api/chats/{bens}/messages"),
+            Some(json!({"text": "[agent:files] read this", "files": [file]})),
+            format!("/api/chats/{bens}/messages"),
+        ),
+    ];
+    for (i, (method, path, body, nothing)) in routes.into_iter().enumerate() {
+        let (st, v) = h.ben.api(method, &path, body.clone());
+        let unknown_body = if i == 6 {
+            Some(json!({"text": "[agent:files] read this", "files": [unknown_file]}))
+        } else {
+            body
+        };
+        let (st_none, _) = h.ben.api(method, &nothing, unknown_body);
+        assert_eq!(
+            (st, st_none),
+            (404, 404),
+            "T025: ben's {method} {path} reached sam's: {v}"
         );
-    }
-    // Gone again, so the agent's files are only those the steps below send.
-    let (_, all) = call("GET", &format!("{WEBUI}/api/v1/files/"), Some(&h.sam), None);
-    let all = all.get("items").cloned().unwrap_or(all);
-    for f in all.as_array().into_iter().flatten() {
-        if f["filename"] == "private.txt" || f["meta"]["name"] == "private.txt" {
-            let id = f["id"].as_str().unwrap_or_default();
-            let (st, _) = call(
-                "DELETE",
-                &format!("{WEBUI}/api/v1/files/{id}"),
-                Some(&h.sam),
-                None,
+        for secret in [&sams, &file, &card_id] {
+            assert!(
+                !v.to_string().contains(secret.as_str()),
+                "T025: ben's {method} {path} named sam's {secret}: {v}"
             );
-            assert_eq!(st, 200, "deleting sam's private file");
         }
     }
-}
-
-fn chat_keys(h: &H) {
-    let s = &h.stack;
-    s.step(
-        "L-SEC-035",
-        "linking had Open WebUI issue each person's own chat key, kept in secrets.env",
-    );
-    let key = s.secret("WEBUI_CHAT_KEY_SAM");
+    let listed = h.ben.chats();
     assert!(
-        key.starts_with("sk-"),
-        "L-SEC-035: a chat key was issued for sam"
+        listed.iter().all(|c| c["agent"] == BEN.id()),
+        "T025: ben's chats hold another's: {listed:?}"
     );
-    assert_ne!(
-        key,
-        s.secret("WEBUI_CHAT_KEY_BEN"),
-        "L-SEC-035: one key a person"
-    );
-
-    s.step(
-        "L-ISO-031, L-EGR-048",
-        "a person's chat key works on Open WebUI's chat routes and gets 403 elsewhere",
-    );
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/pinned"),
-        Some(&key),
-        None,
-    );
-    assert_eq!(st, 200, "L-ISO-031: the key works on the chat routes");
-    for path in [
-        "/api/v1/users/user/settings",
-        "/api/models",
-        "/api/v1/auths/",
-    ] {
-        let (st, _) = call("GET", &format!("{WEBUI}{path}"), Some(&key), None);
-        assert_eq!(st, 403, "L-ISO-031, L-EGR-048: the key reached {path}");
-    }
-
-    s.step(
-        "L-OPS-051",
-        "`sesh up` leaves a working key alone and has Open WebUI issue a new one when it refuses the old",
-    );
-    let again = h.printed(s.up(&ENV));
+    let (_, found) = h.ben.api("GET", "/api/chats?q=sam", None);
     assert!(
-        !again.contains("issued an Open WebUI chat key"),
-        "L-OPS-051: {again}"
+        !found.to_string().contains(&sams),
+        "T025: ben's search found sam's chat: {found}"
     );
+    // sam's chat, card and file are still sam's, untouched.
+    let (st, chat) = h.sam.api("GET", &format!("/api/chats/{sams}"), None);
+    assert_eq!(st, 200, "T025: sam's chat is gone: {chat}");
+    assert_ne!(chat["name"], "ben was here", "T025: ben renamed sam's chat");
+    let said = h.sam.messages(&sams);
+    assert!(
+        said.len() == 2 && said[0].0.contains("sam's own weather"),
+        "T025: sam's chat changed: {said:?}"
+    );
+    assert_eq!(h.sam.file(&file).0, 200, "T025: sam's file is gone");
+    // A card's answer is the owner's alone: ben's page sending the code
+    // sam's card gave is refused as an unknown code is, and decides
+    // nothing; sam's own press then counts.
+    let ask = s.in_chat("sam", &card);
+    let (st, v) = ask.act_as(&h.ben, "no", json!({}));
+    let (st_none, _) = h.ben.answer("not-a-code-of-anyones");
     assert_eq!(
-        s.secret("WEBUI_CHAT_KEY_SAM"),
-        key,
-        "L-OPS-051: the working key stays"
+        (st, st_none),
+        (410, 410),
+        "T025: ben answered sam's card: {v}"
     );
-    let (st, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/v1/users/{}/api_key/rotate", s.webui_id("sam")),
-        Some(&h.admin),
-        None,
-    );
-    assert_eq!(st, 200, "the key is replaced behind sesh's back: {body}");
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/pinned"),
-        Some(&key),
-        None,
-    );
-    assert_ne!(st, 200, "the old key no longer works");
-    let up = h.printed(s.up(&ENV));
+    let (st, v) = ask.act_as(&h.sam, "no", json!({}));
+    assert_eq!(st, 204, "T025: sam's own answer from sam's page: {v}");
+    let (st, v) = ask.card.act("no", json!({}));
     assert!(
-        up.contains("issued an Open WebUI chat key"),
-        "L-OPS-051: {up}"
+        st != 200 || v["answer"].as_str().is_none(),
+        "T025: the answered card gave another code: {v}"
     );
-    let new = s.secret("WEBUI_CHAT_KEY_SAM");
-    assert_ne!(new, key, "L-OPS-051: a new key");
-    assert!(!up.contains(&new), "L-OPS-051: the key was printed");
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/pinned"),
-        Some(&new),
-        None,
-    );
-    assert_eq!(st, 200, "L-OPS-051: the new key works");
+    // The events of one person's page carry nothing of another's.
+    let events = {
+        let a: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut out = String::new();
+        if let Ok(mut r) = a
+            .get(&format!("{APP}/api/events"))
+            .header("Origin", APP)
+            .header("X-Sesh-Page", "1")
+            .header("Cookie", &format!("__Host-sesh={}", h.ben.cookie))
+            .call()
+        {
+            let mut buf = vec![0u8; 64 * 1024];
+            use std::io::Read;
+            let mut reader = r.body_mut().as_reader();
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                out.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        }
+        out
+    };
+    for secret in [&sams, &file, &card_id] {
+        assert!(
+            !events.contains(secret.as_str()),
+            "T025: ben's events named sam's {secret}: {events}"
+        );
+    }
 }
 
-fn webui_pins_and_policies(h: &H) {
+/// specs/123 FR-005, research R4: the chat app's page frames cards only
+/// from their own origin, and is framed by nobody.
+fn the_chat_apps_page(h: &H) {
     let s = &h.stack;
     s.step(
-        "L-CRD-019, L-EGR-041, L-EGR-042, L-OPS-049",
-        "Open WebUI serves the frames policy, and `sesh doctor`'s webui-features passes on its live settings",
+        "L-CRD-019",
+        "the chat app's page can't read a card's frame: its policy frames only the cards' origin, never its own, and sends requests and forms only to itself",
     );
-    let (st, headers, _) = fetch(&format!("{WEBUI}/"));
-    assert_eq!(st, 200);
+    let (st, headers, page) = fetch(&format!("{APP}/"));
+    assert_eq!(st, 200, "the chat app's page");
+    assert!(page.contains("<html"), "the page: {page}");
     let csp = header(&headers, "content-security-policy");
     assert!(
-        csp.contains("frame-src http://127.0.0.1:7002 blob:")
+        csp.contains(&format!("frame-src {APPROVALS}"))
             && csp.contains("connect-src 'self'")
-            && csp.contains("form-action 'self'"),
-        "L-CRD-019: Open WebUI's policy allows frames from the approvals origin only: {csp}"
+            && csp.contains("form-action 'self'")
+            && csp.contains("frame-ancestors 'none'"),
+        "L-CRD-019: the page's policy allows frames from the cards' origin only: {csp}"
     );
     assert!(
-        !csp.contains("frame-src 'self'") && !csp.contains("frame-src http://127.0.0.1:3000"),
-        "L-CRD-019: Open WebUI may frame itself: {csp}"
+        !csp.contains("frame-src 'self'") && !csp.contains(&format!("frame-src {APP}")),
+        "L-CRD-019: the page may frame itself: {csp}"
     );
-    assert!(
-        s.env_names("open-webui").iter().any(|n| n == "IFRAME_CSP"),
-        "L-CRD-019: Open WebUI is given its previews' policy"
-    );
-    let (st, detail) = s.check("webui-features");
-    assert_eq!(st, "pass", "L-EGR-041, L-EGR-042, L-OPS-049: {detail}");
-
-    s.step(
-        "L-OPS-049, L-EGR-041",
-        "a switch turned back on in Open WebUI's admin settings fails the doctor by name; the environment wins at the next start",
-    );
-    let admin = &h.admin;
-    let (st, cfg) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/auths/admin/config"),
-        Some(admin),
-        None,
-    );
-    assert_eq!(st, 200, "{cfg}");
-    let mut on = cfg.clone();
-    on["ENABLE_CHANNELS"] = json!(true);
-    let (st, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/v1/auths/admin/config"),
-        Some(admin),
-        Some(on),
-    );
-    assert_eq!(st, 200, "{body}");
-    let (st, detail) = s.check("webui-features");
+    let (st, headers, _) = fetch(&format!("{APP}/api/me"));
+    assert_eq!(st, 403, "an API answer");
     assert_eq!(
-        st, "fail",
-        "L-OPS-049: channels on passed the doctor: {detail}"
+        header(&headers, "content-security-policy"),
+        csp,
+        "L-CRD-019: the API's answers carry the same policy"
     );
-    assert!(detail.contains("ENABLE_CHANNELS"), "L-OPS-049: {detail}");
-    s.compose_ok(&["restart", "open-webui"]);
-    s.compose_ok(&["up", "-d", "--wait", "open-webui"]);
-    let (st, detail) = s.check("webui-features");
-    assert_eq!(
-        st, "pass",
-        "L-EGR-041: the pin didn't win at the restart: {detail}"
-    );
-
-    s.step("L-EGR-043", "Open WebUI's own memory is off for a person");
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/memories/"),
-        Some(&h.sam),
-        None,
-    );
-    assert_ne!(st, 200, "L-EGR-043: Open WebUI's memory route answered");
+    for id in ["chat-app", "app-origins"] {
+        let (st, detail) = s.check(id);
+        assert_ne!(st, "fail", "specs/123: `sesh doctor`'s {id}: {detail}");
+    }
 }
 
 fn the_stylesheet(h: &H) {
     let s = &h.stack;
     s.step(
         "L-CRD-054, L-ISO-089",
-        "Open WebUI and the gateway serve the operator's stylesheet byte for byte, from read-only mounts",
+        "the chat app and the cards serve the operator's stylesheet byte for byte, from a read-only mount; the chat app writes nothing",
     );
     let theme = s.dir.join(sesh_core::THEME_FILE);
-    let css = std::fs::read_to_string(&theme).expect("sesh init wrote custom.css");
-    let (st, _, served) = fetch(&format!("{WEBUI}/static/custom.css"));
+    let css = std::fs::read_to_string(&theme).expect("sesh init wrote the stylesheet");
+    let (st, _, served) = fetch(&format!("{APP}/theme.css"));
     assert_eq!(
         (st, served.as_str()),
         (200, css.as_str()),
-        "L-CRD-054: Open WebUI's copy"
+        "L-CRD-054: the chat app's copy"
     );
     let (st, _, served) = fetch(&format!("{APPROVALS}/theme.css"));
     assert_eq!(
         (st, served.as_str()),
         (200, css.as_str()),
-        "the gateway's copy"
+        "the cards' copy"
     );
-    for (service, path) in [
-        ("gateway", sesh_core::THEME_MOUNT),
-        ("open-webui", "/app/build/static/custom.css"),
-    ] {
-        let (ok, out) = s.bash_in(service, &format!("echo x >> {path}"));
-        assert!(!ok, "L-ISO-089: {service} could write {path}: {out}");
-    }
+    let (ok, out) = s.bash_in("gateway", &format!("echo x >> {}", sesh_core::THEME_MOUNT));
+    assert!(
+        !ok,
+        "L-ISO-089: the gateway could write the stylesheet: {out}"
+    );
+    assert_eq!(
+        s.inspect("chat-app", "{{.HostConfig.ReadonlyRootfs}}"),
+        "true",
+        "L-ISO-089: the chat app's files are read-only"
+    );
     assert_eq!(std::fs::read_to_string(&theme).unwrap(), css, "L-ISO-089");
 }
 
@@ -471,7 +539,7 @@ fn a_chat_end_to_end(h: &H) {
     let s = &h.stack;
     s.step(
         "L-RUN-054",
-        "sam chats with sam's agent through Open WebUI, streamed, and the answer used one audited gateway call",
+        "sam chats with sam's agent through the chat app, streamed, and the answer used one audited gateway call",
     );
     let calls = || {
         s.audit_count(&format!(
@@ -479,11 +547,22 @@ fn a_chat_end_to_end(h: &H) {
         ))
     };
     let before = calls();
-    let stream = webui_stream(&h.sam, SAM, "[agent:weather] what's the weather tomorrow?");
-    let text = streamed_text(&stream);
+    let r = h
+        .sam
+        .talk(SAM, "[agent:weather] what's the weather tomorrow?");
+    let names: Vec<String> = events_of(&r.raw).into_iter().map(|(n, _)| n).collect();
     assert!(
-        stream.matches("data:").count() >= 2 && text.contains("Forecast: "),
-        "L-RUN-054: a streamed answer from the forecast: {stream}"
+        names.first().map(String::as_str) == Some("started")
+            && names.last().map(String::as_str) == Some("ended")
+            && names.iter().any(|n| n == "text")
+            && r.text.contains("Forecast: "),
+        "L-RUN-054: a streamed answer from the forecast: {}",
+        r.raw
+    );
+    assert!(
+        !r.raw.contains("tool_sesh_") && !r.raw.contains("\"tool_calls\""),
+        "specs/123 §5: a tool call reached the page: {}",
+        r.raw
     );
     assert_eq!(
         calls(),
@@ -495,29 +574,42 @@ fn a_chat_end_to_end(h: &H) {
         "L-ISO-036",
         "the real runtime offers its model exactly the gateway's tools, and a built-in tool runs nothing",
     );
-    let mut want: Vec<String> = s
-        .mcp(SAM)
-        .tools()
-        .iter()
-        .map(|t| format!("tool_sesh_{t}"))
-        .collect();
-    want.sort();
-    assert!(want.len() >= 3, "{want:?}");
+    // Each agent's runtime offers its own agent's tools: ben has chatted
+    // too by now, with his own (scripts, no browser).
+    let tools_of = |agent: &str| {
+        let mut want: Vec<String> = s
+            .mcp(agent)
+            .tools()
+            .iter()
+            .map(|t| format!("tool_sesh_{t}"))
+            .collect();
+        want.sort();
+        want
+    };
+    let (sams, bens) = (tools_of(SAM), tools_of(BEN));
+    assert!(sams.len() >= 3 && sams != bens, "{sams:?}");
     let offers = runtime_offers(s);
     assert!(
-        !offers.is_empty(),
-        "L-ISO-036: the runtime offered the gateway's tools"
+        offers.iter().any(|t| {
+            let mut got = t.clone();
+            got.sort();
+            got == sams
+        }),
+        "L-ISO-036: sam's runtime offered the gateway's tools"
     );
     for tools in &offers {
         let mut got = tools.clone();
         got.sort();
-        assert_eq!(got, want, "L-ISO-036: exactly the gateway's tools");
+        assert!(
+            got == sams || got == bens,
+            "L-ISO-036: exactly the gateway's tools: {got:?}"
+        );
     }
     // The agent's own calls: the core's rows (a run's, a login count's)
     // are written on their own schedule.
     let agents_calls = || s.audit_count(&format!("actor = 'agent' AND agent = '{SAM}'"));
     let rows = agents_calls();
-    let a = webui_chat(&h.sam, SAM, "[agent:terminal] run id");
+    let a = h.sam.say(SAM, "[agent:terminal] run id");
     assert_eq!(a, "Terminal: I have no terminal.", "L-ISO-036: {a}");
     assert_eq!(
         agents_calls(),
@@ -553,36 +645,20 @@ fn a_chat_end_to_end(h: &H) {
     );
 }
 
-/// specs/122 SC-001, T044: a stored chat through Open WebUI is kept in
-/// the person's folder, and from a new chat their agent finds what they
-/// said by search.
+/// specs/122 SC-001, T044: a chat in the chat app is kept in the person's
+/// folder, and from a new chat their agent finds what they said by
+/// search.
 fn a_past_chat_is_kept_and_found(h: &H) {
     let s = &h.stack;
     s.step(
         "specs/122 SC-001",
-        "sam's stored chat through Open WebUI is kept, and sam's agent finds it from another chat",
+        "sam's chat in the chat app is kept, and sam's agent finds it from another chat",
     );
-    let (st, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/v1/chats/new"),
-        Some(&h.sam),
-        Some(json!({"chat": {"title": "birds", "messages": []}})),
-    );
-    assert_eq!(st, 200, "{body}");
-    let chat = body["id"].as_str().unwrap().to_string();
-    let (st, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/chat/completions"),
-        Some(&h.sam),
-        // Open WebUI's turn of a stored chat names its new messages: the
-        // person's and the reply's, which it adds to the chat.
-        Some(json!({"model": SAM, "stream": false, "chat_id": chat,
-            "id": "sesh-past-reply-1",
-            "user_message": {"id": "sesh-past-said-1", "role": "user", "parentId": null,
-                "content": "The cormorant colony nests on Skarv island."},
-            "messages": [{"role": "user", "content": "The cormorant colony nests on Skarv island."}]})),
-    );
-    assert_eq!(st, 200, "a stored chat's turn: {body}");
+    let chat = h.sam.new_chat(SAM);
+    let r = h
+        .sam
+        .send(&chat, "The cormorant colony nests on Skarv island.", &[]);
+    assert_eq!(r.status, 200, "a chat's turn: {}", r.raw);
     let mut found = String::new();
     for _ in 0..30 {
         found = s.call(
@@ -702,7 +778,7 @@ fn the_runtime(h: &H) {
         ("gateway", 7003),
         ("gateway", 7005),
         ("postgres", 5432),
-        ("open-webui", 8080),
+        ("chat-app", 8080),
         ("stub-llm", 8000),
         ("1.1.1.1", 443),
     ]
@@ -776,7 +852,9 @@ fn the_runtime(h: &H) {
     let (ok, out) = s.bash_in(&rt, "ls -R /data | wc -l");
     assert!(ok, "{out}");
     assert!(
-        webui_chat(&h.sam, SAM, "[agent:weather] after a restart?").starts_with("Forecast: "),
+        h.sam
+            .say(SAM, "[agent:weather] after a restart?")
+            .starts_with("Forecast: "),
         "L-SEC-019: the runtime answers after a restart"
     );
     let (ok, out) = s.bash_in(&rt, scan);
@@ -792,7 +870,9 @@ fn the_router(h: &H) {
         "L-MDL-001",
         "the router serves only aliases, refuses raw model names and deployment strings, and answers 401 with no key",
     );
-    let key = s.secret("WEBUI_ROUTER_KEY");
+    // A client's key: sam's runtime's, which the router gives its chat
+    // alias only.
+    let key = s.secret(&agent_key_name("AGENT_<sam-agent>_ROUTER_KEY"));
     assert_eq!(chat("agent-main", &key).0, 200, "L-MDL-001: an alias");
     assert_ne!(
         chat("stub-model", &key).0,
@@ -899,37 +979,38 @@ fn the_router(h: &H) {
     );
 }
 
-fn a_file_through_open_webui(h: &H) {
+fn a_file_sent_in_the_chat(h: &H) {
     let s = &h.stack;
     s.step(
         "L-FIL-021, L-FIL-002",
-        "a file sent with a message through Open WebUI is answered from its content, read through the gateway, with nothing of Open WebUI's own",
+        "a file sent with a message in the chat app is answered from its content, read through the gateway, with nothing put in the turn but the gateway's",
     );
-    let note = upload(
-        &h.sam,
+    let note = h.sam.upload(
         "boiler note.txt",
         "text/plain",
         b"The boiler was serviced by Hallvard on 14 March.\n",
     );
-    let body = chat_with_files(
-        &h.sam,
-        SAM,
-        1,
-        "[agent:files] what does the note say?",
-        &[(&note, "boiler note.txt", "text/plain")],
-    );
-    assert!(
-        body.get("sources").is_none(),
-        "L-FIL-002: Open WebUI added the file itself: {body}"
-    );
-    let a = body
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    assert!(
-        a.contains("serviced by Hallvard on 14 March"),
-        "L-FIL-021: {body}"
-    );
+    let chat = h.sam.new_chat(SAM);
+    let r = h
+        .sam
+        .send(&chat, "[agent:files] what does the note say?", &[&note]);
+    assert_eq!((r.status, r.how.as_str()), (200, "done"), "{}", r.raw);
+    if !r.text.contains("serviced by Hallvard on 14 March") {
+        // Where the file stopped on its way in: its entry, the deferred
+        // work for it and the audit of the files feature.
+        let files = s.sql("SELECT string_agg(name || ' ' || state || ' ' || why, '; ') FROM files");
+        let work = s.sql(
+            "SELECT string_agg(feature || '/' || kind || ' ' || state || ' tries=' || tries, '; ') FROM deferred",
+        );
+        let audit = s.sql(
+            "SELECT string_agg(coalesce(action, '') || ' ' || outcome || ' ' || coalesce(reason, ''), '; ') \
+             FROM audit WHERE feature = 'files'",
+        );
+        panic!(
+            "L-FIL-021: {}\nfiles: {files}\ndeferred: {work}\nfiles audit: {audit}",
+            r.raw
+        );
+    }
     let turn = s
         .stub_requests()
         .into_iter()
@@ -938,7 +1019,7 @@ fn a_file_through_open_webui(h: &H) {
         .expect("an agent's turn reached the model");
     assert!(
         !turn.to_string().contains("<source") && !turn.to_string().contains("### Task"),
-        "L-FIL-002: Open WebUI's own file context reached the model: {turn}"
+        "L-FIL-002: a file's words were put in the turn: {turn}"
     );
     assert_ne!(
         s.audit_count(&format!(
@@ -947,61 +1028,47 @@ fn a_file_through_open_webui(h: &H) {
         0,
         "L-FIL-021: read through the gateway"
     );
+    let (_, kept) = h.sam.api("GET", &format!("/api/chats/{chat}"), None);
+    let sent: Vec<Value> = kept["messages"][0]["files"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        sent.len() == 1 && sent[0]["id"] == note.as_str(),
+        "the message keeps the file it was sent with: {kept}"
+    );
 
     s.step(
         "L-FIL-015",
-        "a handed-over file ends on the reply's message in Open WebUI's chat record",
+        "a handed-over file ends on the reply's message in sam's chat, and is sam's alone",
     );
-    let chat = stored_stream(
-        &h.sam,
-        SAM,
-        9,
-        "[agent:make-file] the ferry prices in a file",
+    let chat = h.sam.new_chat(SAM);
+    let r = h
+        .sam
+        .send(&chat, "[agent:make-file] the ferry prices in a file", &[]);
+    assert_eq!((r.status, r.how.as_str()), (200, "done"), "{}", r.raw);
+    assert_eq!(r.files.len(), 1, "L-FIL-015: the reply's file: {}", r.raw);
+    assert_eq!(r.files[0]["name"], "ferry-prices.csv", "L-FIL-015");
+    let id = r.files[0]["id"].as_str().unwrap_or_default().to_string();
+    let (_, kept) = h.sam.api("GET", &format!("/api/chats/{chat}"), None);
+    let on_reply = kept["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["who"] == "agent")
+        .any(|m| m["files"].to_string().contains(&id));
+    assert!(
+        on_reply,
+        "L-FIL-015: the file is on the reply's message: {kept}"
     );
-    let mut files: Vec<Value> = vec![];
-    wait_until(60, "L-FIL-015: the reply's message has its file", || {
-        let (_, c) = call(
-            "GET",
-            &format!("{WEBUI}/api/v1/chats/{chat}"),
-            Some(&h.sam),
-            None,
-        );
-        files = c["chat"]["history"]["messages"]
-            .as_object()
-            .into_iter()
-            .flat_map(|m| m.values())
-            .filter(|m| m["role"] == "assistant")
-            .find_map(|m| m["files"].as_array().filter(|f| !f.is_empty()).cloned())
-            .unwrap_or_default();
-        !files.is_empty()
-    });
-    assert_eq!(files.len(), 1, "L-FIL-015: {files:?}");
-    assert_eq!(files[0]["name"], "ferry-prices.csv", "L-FIL-015");
-    let id = files[0]["id"].as_str().unwrap_or_default();
-    let (st, _, got) = {
-        let mut r = agent()
-            .get(&format!("{WEBUI}/api/v1/files/{id}/content"))
-            .header("Authorization", &format!("Bearer {}", h.sam))
-            .call()
-            .unwrap();
-        (
-            r.status().as_u16(),
-            (),
-            r.body_mut().read_to_string().unwrap_or_default(),
-        )
-    };
+    let (st, got) = h.sam.file(&id);
     assert_eq!(
         (st, got.as_str()),
         (200, "line,price\nNordline,240\nSkarv,310\n"),
         "L-FIL-001: the made file is among sam's own, byte for byte"
     );
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/files/{id}"),
-        Some(&h.ben),
-        None,
-    );
-    assert_ne!(st, 200, "L-FIL-001: ben got sam's made file");
+    let (st, _) = h.ben.file(&id);
+    assert_eq!(st, 404, "L-FIL-001: ben got sam's made file");
 }
 
 fn a_document_kept(h: &H) {
@@ -1043,10 +1110,10 @@ fn a_background_run_posts_to_its_owner(h: &H) {
     let s = &h.stack;
     s.step(
         "L-RUN-016, L-CRD-023",
-        "a schedule's result reaches its owner's own Open WebUI account, in a pinned chat under the agent's name, and the owner's reply there is answered with it in view",
+        "a schedule's result reaches its owner's own main chat with the agent, and nobody else's, and the owner's reply there is answered with it in view",
     );
     let before = s.notifications("sam").len();
-    let a = webui_chat(&h.sam, SAM, "[agent:schedule] every morning please");
+    let a = h.sam.say(SAM, "[agent:schedule] every morning please");
     assert!(a.contains("Schedule"), "the proposal waits for sam: {a}");
     let ask = s.newest_ask("sam", before);
     let (st, v) = ask.act("yes", json!({"choice_0": "main", "choice_1": false}));
@@ -1069,7 +1136,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         ) == "0"
     };
     wait_until(60, "the schedule's approval has settled", settled);
-    let before = chat_messages(&h.sam, SAM.0).map(|c| c.1.len()).unwrap_or(0);
+    let before = h.sam.main_chat(SAM).map(|c| c.1.len()).unwrap_or(0);
     // The schedule's own runs that were posted: once one more is, and
     // nothing else waits, its result is the chat's newest message.
     assert!(
@@ -1090,9 +1157,10 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         "L-RUN-016: the run's result reaches sam's chat",
         || posted() != ran_before && settled(),
     );
-    let msgs = chat_messages(&h.sam, SAM.0)
-        .map(|c| c.1)
-        .unwrap_or_default();
+    let (chat, msgs) = h
+        .sam
+        .main_chat(SAM)
+        .unwrap_or_else(|| panic!("L-RUN-016: sam has no main chat with sam's agent"));
     assert!(
         msgs.len() > before,
         "L-RUN-016: the run's result isn't in sam's chat: {msgs:?}"
@@ -1106,45 +1174,34 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         cards.iter().any(|c| c.contains("/c/schedule/")),
         "L-RUN-016: the result carries the schedules card: {msgs:?}"
     );
-    let (chat, _) = chat_messages(&h.sam, SAM.0).unwrap();
-    let (st, pinned) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/pinned"),
-        Some(&h.sam),
-        None,
+    let (_, whole) = h.sam.api("GET", &format!("/api/chats/{chat}"), None);
+    assert_eq!(
+        whole["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .map(|m| m["who"].clone()),
+        Some(json!("post")),
+        "L-RUN-016: the result is the gateway's post: {whole}"
     );
     assert!(
-        st == 200 && pinned.to_string().contains(&chat),
-        "L-RUN-016: the chat is pinned"
+        h.ben.chats().iter().all(|c| c["agent"] != SAM.id()),
+        "L-RUN-016: something of sam's agent in ben's chats"
     );
-    assert!(
-        chat_messages(&h.ben, SAM.0).is_none(),
-        "L-RUN-016: something in ben's account"
-    );
-    let (st, _) = call(
-        "GET",
-        &format!("{WEBUI}/api/v1/chats/{chat}"),
-        Some(&h.admin),
-        None,
-    );
-    assert_ne!(st, 200, "L-RUN-016: the Open WebUI admin read it");
-    // The card moved to the newest post: Open WebUI took the edit of the
-    // message above.
+    let (st, _) = h.ben.api("GET", &format!("/api/chats/{chat}"), None);
+    assert_eq!(st, 404, "L-RUN-016: ben read sam's main chat");
     let has = |m: &Message| m.1.iter().any(|e| e.contains("/c/schedule/"));
     assert!(
         msgs.windows(2).all(|w| !(has(&w[0]) && has(&w[1]))),
         "L-CRD-023: two messages in a row carry the schedule's card: {msgs:?}"
     );
-    let (st, body) = s.relay(
-        SAM,
-        &s.webui_id("sam"),
-        json!({"model": SAM, "stream": false, "messages": [
-            {"role": "user", "content": "check the ferry for me"},
-            {"role": "assistant", "content": result},
-            {"role": "user", "content": "[agent:web] and the last one back?"}]}),
+    let r = h.sam.send(&chat, "[agent:web] and the last one back?", &[]);
+    assert_eq!(
+        (r.status, r.how.as_str()),
+        (200, "done"),
+        "L-RUN-016: sam's reply in that chat: {}",
+        r.raw
     );
-    assert_eq!(st, 200, "L-RUN-016: sam's reply in that chat: {body}");
-    assert!(body.contains("Found: "), "L-RUN-016: {body}");
+    assert!(r.text.contains("Found: "), "L-RUN-016: {}", r.raw);
 }
 
 /// specs/117 FR-013, SC-008: the real runtime, asked for two turns of one
@@ -1157,11 +1214,9 @@ fn two_runs_of_one_agent_at_once(h: &H) {
     );
     // A second schedule beside the ferry's: one that only says who it is.
     let before = s.notifications("sam").len();
-    let a = webui_chat(
-        &h.sam,
-        SAM,
-        "[agent:schedule-whoami] every few hours please",
-    );
+    let a = h
+        .sam
+        .say(SAM, "[agent:schedule-whoami] every few hours please");
     assert!(a.contains("Schedule"), "the proposal waits for sam: {a}");
     let ask = s.newest_ask("sam", before);
     let (st, v) = ask.act("yes", json!({"choice_0": "main", "choice_1": false}));
@@ -1267,9 +1322,7 @@ fn two_runs_of_one_agent_at_once(h: &H) {
             "FR-013: {name} run: {row}"
         );
     }
-    let msgs = chat_messages(&h.sam, SAM.0)
-        .map(|c| c.1)
-        .unwrap_or_default();
+    let msgs = h.sam.main_chat(SAM).map(|c| c.1).unwrap_or_default();
     assert!(
         msgs.iter().any(|(text, _)| text.contains("I am ")),
         "FR-013: the roll call's result isn't in sam's chat: {msgs:?}"
@@ -1353,21 +1406,39 @@ fn a_job_ends_proven(h: &H, what: &str, known: &[String], searches: u64, forecas
         "{what}: the result reaches sam's chat with the job's card"
     );
     assert!(
-        chat_messages(&h.ben, SAM.0).is_none(),
-        "{what}: something in ben's account"
+        h.ben.chats().iter().all(|c| c["agent"] != SAM.id()),
+        "{what}: something of sam's agent in ben's chats"
     );
     job
 }
 
 /// The newest job's card in sam's chat, under a message with words.
+/// The newest job card in sam's chats with sam's agent: a job's result
+/// is posted in the chat its plan was handed over in, while it is still
+/// sam's (`runs/post.rs`), and in the main chat otherwise.
 fn job_card(h: &H) -> Option<String> {
-    let msgs = chat_messages(&h.sam, SAM.0)?.1;
-    msgs.iter()
-        .rev()
-        .filter(|(text, _)| !text.trim().is_empty())
-        .flat_map(|(_, cards)| cards.iter())
-        .find(|c| c.contains("/c/job/"))
-        .cloned()
+    let mut found: Vec<(String, String)> = vec![];
+    for c in h.sam.chats().iter().filter(|c| c["agent"] == SAM.id()) {
+        let Some(id) = c["id"].as_str() else { continue };
+        let (_, chat) = h.sam.api("GET", &format!("/api/chats/{id}"), None);
+        for m in chat["messages"].as_array().into_iter().flatten() {
+            if m["text"].as_str().unwrap_or_default().trim().is_empty() {
+                continue;
+            }
+            let at = m["at"].as_str().unwrap_or_default().to_string();
+            for card in m["cards"].as_array().into_iter().flatten() {
+                if let Some(a) = card["address"].as_str().filter(|a| a.contains("/c/job/")) {
+                    found.push((at.clone(), a.to_string()));
+                }
+            }
+        }
+    }
+    // The newest: by the message's time, then its place in its chat.
+    found
+        .into_iter()
+        .enumerate()
+        .max_by(|(i, a), (j, b)| (&a.0, i).cmp(&(&b.0, j)))
+        .map(|(_, (_, a))| a)
 }
 
 /// specs/093 FR-058: one job on the real stack, with the real runtime
@@ -1389,7 +1460,7 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
     assert!(jobs(s).is_empty(), "FR-058: a job before any was asked for");
     let (searches, forecasts) = (reads(s, "web", "search"), reads(s, "weather", "forecast"));
     let before = s.notifications("sam").len();
-    let a = webui_chat(&h.sam, SAM, "[agent:job] look these up for me");
+    let a = h.sam.say(SAM, "[agent:job] look these up for me");
     assert!(
         a.contains("Job") && a.contains("card"),
         "FR-058: the plan waits for sam: {a}"
@@ -1427,7 +1498,7 @@ fn a_job_from_its_plan_to_final_review(h: &H) {
     );
     // The agent proposes a schedule that names it; sam says yes.
     let before = s.notifications("sam").len();
-    let a = webui_chat(&h.sam, SAM, "[agent:schedule-skill] each morning");
+    let a = h.sam.say(SAM, "[agent:schedule-skill] each morning");
     assert!(a.contains("Schedule"), "FR-040: the proposal waits: {a}");
     let ask = s.newest_ask("sam", before);
     let (st, v) = ask.act("yes", json!({"choice_0": "main", "choice_1": false}));
@@ -1636,25 +1707,39 @@ fn agent_text_changes_no_configuration(h: &H) {
     );
 }
 
+/// The name the chat app shows `p` for their agent `id` (`GET /api/me`).
+fn agent_name(p: &Person, id: &str) -> String {
+    let (st, me) = p.api("GET", "/api/me", None);
+    assert_eq!(st, 200, "{}'s account: {me}", p.name);
+    me["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["id"] == id)
+        .and_then(|a| a["name"].as_str())
+        .unwrap_or_else(|| panic!("no agent {id} for {}: {me}", p.name))
+        .to_string()
+}
+
 fn an_agents_name(h: &H) {
     let s = &h.stack;
     s.step(
         "L-OTH-014",
-        "after `sesh agent set` and `sesh up`, the model is told the new name and Open WebUI shows it; sam's is unchanged",
+        "after `sesh agent set` and `sesh up`, the model is told the new name and the chat app shows it; sam's is unchanged",
     );
-    assert_eq!(model_name(&h.ben, BEN), BEN.0);
+    assert_eq!(agent_name(&h.ben, BEN), BEN.0);
     s.sesh_ok(&["agent", "set", BEN, "--name", "max"]);
     h.printed(s.up(&ENV));
-    let who = webui_chat(&h.ben, BEN, "[agent:whoami]");
+    let who = h.ben.say(BEN, "[agent:whoami]");
     assert!(
         who.starts_with("I am max, ben's assistant."),
         "L-OTH-014: {who}"
     );
-    wait_until(30, "L-OTH-014: Open WebUI shows the new name", || {
-        model_name(&h.ben, BEN) == "max"
+    wait_until(30, "L-OTH-014: the chat app shows the new name", || {
+        agent_name(&h.ben, BEN) == "max"
     });
     assert_eq!(
-        model_name(&h.sam, SAM),
+        agent_name(&h.sam, SAM),
         SAM.0,
         "L-OTH-014: sam's agent changed"
     );
@@ -1664,15 +1749,11 @@ fn rotations(h: &H) {
     let s = &h.stack;
     s.step(
         "L-OPS-022",
-        "the chat's header secret, Open WebUI's database and Redis, the approval channel's and the runtimes' secrets rotate; after each, the admin, sam and ben chat through Open WebUI, and an ask reaches sam",
+        "the approval channel's and the runtimes' secrets rotate; after each, sam and ben chat through the chat app, and an ask reaches sam",
     );
-    let sessions = [h.admin.clone(), h.sam.clone(), h.ben.clone()].map(std::cell::RefCell::new);
     s.rotate_each(
         &ENV,
         &[
-            "WEBUI_JWT_SECRET",
-            "OPENWEBUI_DB_PASSWORD",
-            "REDIS_OPENWEBUI_PASSWORD",
             "NTFY_GATEWAY_PASSWORD",
             "NTFY_OPERATOR_PASSWORD",
             "NTFY_PASSWORD_SAM",
@@ -1683,40 +1764,21 @@ fn rotations(h: &H) {
             "AGENT_<ben-agent>_ROUTER_KEY",
         ],
         |name| {
-            // A rotation that signs everyone out needs new sessions; the
-            // rest keep theirs (Open WebUI limits sign-ins).
-            let fresh = |user: &str, pw: String, old: &std::cell::RefCell<String>| {
-                let (st, _) = call(
-                    "GET",
-                    &format!("{WEBUI}/api/models"),
-                    Some(&old.borrow()),
-                    None,
+            // A sign-in is kept in the gateway's database, which no
+            // rotation here touches: each person's stays.
+            for p in [&h.sam, &h.ben] {
+                assert!(
+                    p.signed_in(),
+                    "L-OPS-022: {}'s sign-in ended after rotating {name}",
+                    p.name
                 );
-                if st != 200 {
-                    *old.borrow_mut() = signin(&format!("{user}@sesh.test"), &pw);
-                }
-                old.borrow().clone()
-            };
-            let admin = fresh("admin", s.secret("WEBUI_ADMIN_PASSWORD"), &sessions[0]);
-            let (st, body) = call(
-                "POST",
-                &format!("{WEBUI}/api/chat/completions"),
-                Some(&admin),
-                Some(json!({"model": "agent-main", "stream": false,
-                    "messages": [{"role": "user", "content": "hello"}]})),
-            );
-            assert_eq!(
-                st, 200,
-                "L-OPS-022: the admin's chat after rotating {name}: {body}"
-            );
-            let sam = fresh("sam", password_of("sam"), &sessions[1]);
-            let a = webui_chat(&sam, SAM, "[agent:weather] after a rotation");
+            }
+            let a = h.sam.say(SAM, "[agent:weather] after a rotation");
             assert!(
                 a.starts_with("Forecast: "),
                 "L-OPS-022: sam's agent after rotating {name}: {a}"
             );
-            let ben = fresh("ben", password_of("ben"), &sessions[2]);
-            let a = webui_chat(&ben, BEN, "[agent:web] after a rotation");
+            let a = h.ben.say(BEN, "[agent:web] after a rotation");
             assert!(
                 a.starts_with("Found: "),
                 "L-OPS-022: ben's agent after rotating {name}: {a}"
@@ -2500,4 +2562,13 @@ fn no_secret_anywhere(h: &H) {
     s.assert_no_secret_in_logs();
     s.assert_no_secret_in_files();
     assert_printed_no_secret(s, &h.printed.borrow());
+    // specs/123: a sign-in's token is in no container's logs.
+    let logs = s.all_logs();
+    for p in [&h.sam, &h.ben] {
+        assert!(
+            p.cookie.len() >= 16 && !logs.contains(&p.cookie),
+            "L-SEC-007: {}'s sign-in is in the services' logs",
+            p.name
+        );
+    }
 }

@@ -1,23 +1,21 @@
-//! An ask, or a service's confirmation, is answered in the person's
-//! signed-in chat (threat model F6; ADR 0068, ADR 0077): a press on its
-//! card decides nothing by itself.
+//! An ask, or a service's confirmation, is answered from the person's
+//! signed-in chat app (threat model F6; ADR 0068, ADR 0077, ADR 0117): a
+//! press on its card decides nothing by itself.
 //!
 //! - A press on an ask's card ([`Kernel::offer_answer`]) or a
 //!   confirmation's ([`Kernel::offer_confirm`]) keeps what was pressed
 //!   (yes, no, a standing rule and the person's choices; allow or don't)
 //!   under a fresh one-use code, in memory only, and gives the card the
-//!   words to send: a fixed line of the core's and the code. The card
-//!   hands them to Open WebUI, which asks the person to confirm and sends
-//!   them in their chat.
-//! - The answer counts only when those words arrive through the chat
-//!   relay, under Open WebUI's signed user header for the account linked
-//!   to the owner ([`Kernel::answer_in_chat`]). A card's link, an ntfy
-//!   alert or a leaked chat history decides nothing: whoever holds them
-//!   has no signed session of the person's.
+//!   code. The card hands it to the page that frames it (`sesh:answer`,
+//!   specs/123 contracts/card-messages.md), which has no say in it.
+//! - The answer counts only when the code comes back through the chat
+//!   app's API, signed in as the owner ([`Kernel::answer_pressed`]). A
+//!   card's link, an ntfy alert or a leaked page decides nothing: whoever
+//!   holds them has no sign-in of the person's.
 //! - A code is good once, for its ask or confirmation only, until that
 //!   expires or ten minutes pass; a newer press on the same one replaces
 //!   it. A restart forgets every code: the person presses again.
-//! - Only the core's words and the code are sent: nothing of the call.
+//! - Only the code is sent: nothing of the call.
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::CardLink;
@@ -31,8 +29,6 @@ use std::sync::Mutex;
 pub const OFFER_SECS: i64 = 600;
 /// The most answers waiting at once, across the install.
 const MOST: usize = 1000;
-/// What starts the code in the words sent.
-const MARK: &str = "[sesh answer ";
 
 /// Answers pressed and not yet sent, by the hash of their code.
 #[derive(Default)]
@@ -40,6 +36,9 @@ pub struct Offered(Mutex<HashMap<String, Offer>>);
 
 struct Offer {
     owner: Owner,
+    /// The grant of the card it was pressed on: the page's frame of that
+    /// card is drawn again once it is answered.
+    card: String,
     what: Pressed,
     expires: i64,
 }
@@ -66,49 +65,7 @@ impl Pressed {
     }
 }
 
-/// The core's line for each answer.
-fn line(p: &Pressed) -> &'static str {
-    let a = match p {
-        Pressed::Confirm { allow: true, .. } => {
-            return "My answer to the confirmation card: allow it.";
-        }
-        Pressed::Confirm { allow: false, .. } => {
-            return "My answer to the confirmation card: don't allow it.";
-        }
-        Pressed::Ask { answer, .. } => answer,
-    };
-    match a {
-        Answer::Yes => "My answer to the approval card: yes, do it.",
-        Answer::No => "My answer to the approval card: no, don't.",
-        Answer::AlwaysAllow(_) => {
-            "My answer to the approval card: yes, and allow calls like it from now on."
-        }
-        Answer::AlwaysDeny(_) => {
-            "My answer to the approval card: no, and decline calls like it from now on."
-        }
-    }
-}
-
-/// The code in a chat message, if it is an answer's words: they end with
-/// the mark, 32 hexadecimal characters and `]`.
-pub fn code_in(text: &str) -> Option<&str> {
-    let t = text.trim();
-    let at = t.rfind(MARK)?;
-    let code = t[at + MARK.len()..].strip_suffix(']')?;
-    (code.len() == 32
-        && code
-            .chars()
-            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
-    .then_some(code)
-}
-
-/// Whether a chat message carries an answer's code: the relay never
-/// passes one on to an agent.
-pub fn is_answer(text: &str) -> bool {
-    code_in(text).is_some()
-}
-
-/// What came of an answer sent in the chat: the core's words for the
+/// What came of an answer pressed: the core's words for the
 /// reply, and the card the approved call now waits on, if any.
 #[derive(Debug)]
 pub struct InChat {
@@ -126,10 +83,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Kernel {
     /// The person pressed `answer` on ask `id`'s card: kept under a new
-    /// code until the chat sends it. The words for the chat.
+    /// code until the person's page sends it back. The code.
     pub(crate) fn offer_answer(
         &self,
         owner: &Owner,
+        card: &str,
         id: &str,
         expires_at: i64,
         answer: Answer,
@@ -140,14 +98,15 @@ impl Kernel {
             answer,
             sent: sent.clone(),
         };
-        self.offer(owner, expires_at, what, "Approvals are unavailable.")
+        self.offer(owner, card, expires_at, what, "Approvals are unavailable.")
     }
 
     /// The person pressed allow (or don't) on confirmation `id`'s card:
-    /// kept as an ask's answer is. The words for the chat.
+    /// kept as an ask's answer is. The code.
     pub(crate) fn offer_confirm(
         &self,
         owner: &Owner,
+        card: &str,
         id: &str,
         expires_at: i64,
         allow: bool,
@@ -156,12 +115,19 @@ impl Kernel {
             id: id.to_string(),
             allow,
         };
-        self.offer(owner, expires_at, what, "Confirmations are unavailable.")
+        self.offer(
+            owner,
+            card,
+            expires_at,
+            what,
+            "Confirmations are unavailable.",
+        )
     }
 
     fn offer(
         &self,
         owner: &Owner,
+        card: &str,
         expires_at: i64,
         what: Pressed,
         down: &str,
@@ -171,7 +137,6 @@ impl Kernel {
             message: down.into(),
         })?;
         let now = self.now();
-        let words = format!("{} {MARK}{code}]", line(&what));
         let mut m = lock(&self.answers.0);
         m.retain(|_, o| o.expires > now && o.what.about() != what.about());
         if m.len() >= MOST {
@@ -184,19 +149,19 @@ impl Kernel {
             super::asks::sha256_hex(&code),
             Offer {
                 owner: owner.clone(),
+                card: card.to_string(),
                 what,
                 expires: expires_at.min(now + OFFER_SECS),
             },
         );
-        Ok(words)
+        Ok(code)
     }
 
-    /// A message `by` sent in their chat, signed in (the relay checked
-    /// Open WebUI's signed header and the linked account): `None` if it
-    /// carries no answer's code, else what came of the answer. The code
-    /// is spent whatever comes of it.
-    pub async fn answer_in_chat(&self, by: &Owner, text: &str) -> Option<Result<InChat, Refused>> {
-        let code = code_in(text)?;
+    /// A press on a card, by its one-use code, sent by `by`'s own
+    /// signed-in page (specs/123 FR-017): what came of it. The code is
+    /// spent whatever comes of it; one that isn't `by`'s, spent or past
+    /// its time decides nothing.
+    pub async fn answer_pressed(&self, by: &Owner, code: &str) -> Result<InChat, Refused> {
         let now = self.now();
         let offer = lock(&self.answers.0)
             .remove(&super::asks::sha256_hex(code))
@@ -206,23 +171,32 @@ impl Kernel {
             e.owner = Some(by.0.clone());
             e.reason = Some("an answer in the chat had a lapsed or unknown code".into());
             self.audit.note(&e).await;
-            return Some(Err(Refused {
+            return Err(Refused {
                 status: 410,
                 message: LAPSED.into(),
-            }));
+            });
         };
-        let (ask, answer, sent) = match o.what {
+        let card = o.card.clone();
+        let r = self.decide(by, o.what).await;
+        // Whatever came of it, the card's state changed or stands: the
+        // person's page draws it again (specs/123 contracts/app-api.md §6).
+        self.chat_events
+            .send(by, super::chats::events::Event::card(&card));
+        r
+    }
+
+    async fn decide(&self, by: &Owner, what: Pressed) -> Result<InChat, Refused> {
+        let (ask, answer, sent) = match what {
             Pressed::Ask { ask, answer, sent } => (ask, answer, sent),
             Pressed::Confirm { id, allow } => {
-                return Some(
-                    self.confirm_answer(by, &id, allow)
-                        .await
-                        .map(|said| InChat { said, card: None }),
-                );
+                return self
+                    .confirm_answer(by, &id, allow)
+                    .await
+                    .map(|said| InChat { said, card: None });
             }
         };
         let r = self.answer_choosing(&ask, by, answer, &sent).await;
-        Some(match r {
+        match r {
             Ok(Answered::Ran(how)) if how == super::asks::Ending::Done.as_str() => Ok(InChat {
                 said: "Approved, and done.",
                 card: None,
@@ -240,27 +214,6 @@ impl Kernel {
                 card: self.waits_link(by, &ask, &w).await,
             }),
             Err(e) => Err(e),
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_cores_words_with_a_whole_code_are_an_answer() {
-        let c = "0123456789abcdef0123456789abcdef";
-        assert_eq!(code_in(&format!("anything {MARK}{c}]")), Some(c));
-        assert_eq!(code_in(&format!("  {MARK}{c}]\n")), Some(c));
-        for not in [
-            format!("{MARK}{c}"),
-            format!("{MARK}{}]", &c[1..]),
-            format!("{MARK}{}]", c.to_uppercase()),
-            format!("{MARK}{c}] and more"),
-            "yes".to_string(),
-        ] {
-            assert!(code_in(&not).is_none(), "{not}");
         }
     }
 }

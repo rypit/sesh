@@ -56,8 +56,10 @@ pub mod relay;
 pub mod rest_out;
 pub mod runs;
 pub mod seams;
+pub mod sent;
 pub mod sessions;
 pub mod shown;
+pub mod signin;
 pub mod tables;
 pub mod takes;
 #[cfg(any(test, feature = "testing"))]

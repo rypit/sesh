@@ -1,14 +1,16 @@
-//! `sesh user add|link|unlink|remove|list` (specs/005 and specs/016
-//! contracts/cli.md): users, each with their own approval topic, ntfy
-//! reader account, and optionally a link to their Open WebUI account.
-//! Every agent and everything it reaches is one user's.
+//! `sesh user add|link|set|remove|list` (specs/005, specs/016 and
+//! specs/123 contracts/cli.md): users, each with their own approval
+//! topic and ntfy reader account, who sign in to the chat app from a
+//! first sign-in link. Every agent and everything it reaches is one
+//! user's.
 
+use crate::admin;
 use crate::agent::gateway_dir;
+use crate::host::http::Http;
 use crate::secrets::{self, Secrets};
 use anyhow::{Result, bail};
-use sesh_core::{
-    RESERVED_USER_NAMES, User, UsersFile, normalize_email, reserved_user_name, valid_user_name,
-};
+use serde_json::json;
+use sesh_core::{RESERVED_USER_NAMES, User, UsersFile, reserved_user_name, valid_user_name};
 use std::path::Path;
 
 /// `secrets.env` key for a user's ntfy password.
@@ -23,7 +25,31 @@ pub fn load(dir: &Path) -> Result<UsersFile> {
     UsersFile::load(&gateway_dir(dir))
 }
 
-pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
+/// `sesh user add` (specs/123 contracts/cli.md): adds the user, then,
+/// when the stack is up, prints the link they first sign in with.
+pub fn add(dir: &Path, http: &dyn Http, name: &str) -> Result<Vec<String>> {
+    let topic = add_record(dir, name)?;
+    let mut out = match first_link(dir, http, name) {
+        Ok(Some(url)) => vec![
+            format!("added {name}. Send them this link; it works once, for 24 hours:"),
+            url,
+        ],
+        Ok(None) => vec![format!(
+            "added {name}. The stack isn't up, so there is no sign-in link yet: run `sesh user link {name}` after `sesh up`"
+        )],
+        // Added all the same: the link can be asked for again.
+        Err(e) => vec![format!(
+            "added {name}, but no sign-in link was made ({e:#}); run `sesh user link {name}` after `sesh up`"
+        )],
+    };
+    out.push(ntfy_line(name, &topic));
+    Ok(out)
+}
+
+/// Adds the user and their approval topic and ntfy password to the
+/// files, and returns the topic. `sesh setup` adds its first person
+/// this way, before the stack is up.
+pub fn add_record(dir: &Path, name: &str) -> Result<String> {
     if reserved_user_name(name) {
         bail!(
             "`{name}` is reserved (sesh uses it for its own service accounts); pick another user name"
@@ -39,17 +65,11 @@ pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
     if users.get(name).is_some() {
         bail!("user {name} already exists");
     }
-    let email = match email {
-        Some(e) => Some(checked_email(dir, &users, name, e)?),
-        None => None,
-    };
     let hex = sesh_core::util::random_hex(4)?;
     let topic = format!("sesh-{name}-{hex}");
     users.users.push(User {
         name: name.into(),
         topic: topic.clone(),
-        email: email.clone(),
-        webui_id: None,
         language: None,
         units: None,
         dates: None,
@@ -59,75 +79,65 @@ pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
     let mut s = Secrets::load(dir)?;
     s.set(&password_key(name), &secrets::random_token()?);
     s.save(dir)?;
-    let mut out = vec![
-        format!("added user {name}; approvals go to ntfy topic {topic}"),
-        format!(
-            "they subscribe in the ntfy app as {} with the password {} in secrets.env (not shown); run `sesh up` to apply",
-            crate::ntfy::reader_name(name),
-            password_key(name)
-        ),
-    ];
-    if let Some(e) = email {
-        out.push(linked_line(name, &e));
-    }
-    Ok(out)
+    Ok(topic)
 }
 
-/// A normalized email no other user has (specs/016 FR-001), and not the
-/// chat's admin account, which is no one's (ADR 0067).
-fn checked_email(dir: &Path, users: &UsersFile, name: &str, email: &str) -> Result<String> {
-    let Some(e) = normalize_email(email) else {
-        bail!("{email:?} isn't an email address");
+/// How the person gets their approvals (the password is never shown).
+fn ntfy_line(name: &str, topic: &str) -> String {
+    format!(
+        "approvals go to ntfy topic {topic}: they subscribe in the ntfy app as {} with the password {} in secrets.env (not shown); run `sesh up` to apply",
+        crate::ntfy::reader_name(name),
+        password_key(name)
+    )
+}
+
+/// `sesh user link` (contracts/cli.md): a new first sign-in link; every
+/// older one of theirs stops working, and nothing else of theirs changes.
+pub fn link(dir: &Path, http: &dyn Http, name: &str) -> Result<Vec<String>> {
+    if load(dir)?.get(name).is_none() {
+        bail!("no user named {name}; see `sesh user list`");
+    }
+    match first_link(dir, http, name)? {
+        Some(url) => Ok(vec![
+            format!(
+                "a new sign-in link for {name}; it works once, for 24 hours, and their older links no longer work:"
+            ),
+            url,
+        ]),
+        None => bail!("{}, then `sesh user link {name}`", admin::UNREACHABLE),
+    }
+}
+
+/// A new first sign-in link from the gateway's admin port, on the chat
+/// app's address; `None` when the gateway doesn't answer (the stack is
+/// down, or was never started). The token is only ever printed.
+fn first_link(dir: &Path, http: &dyn Http, name: &str) -> Result<Option<String>> {
+    let Ok(token) = admin::admin_token(dir) else {
+        return Ok(None);
     };
-    let admin = Secrets::load(dir)?
-        .get(secrets::WEBUI_ADMIN_EMAIL)
-        .and_then(normalize_email);
-    if admin.as_deref() == Some(e.as_str()) {
-        bail!(
-            "{e} is the chat's admin account, which is no one's; link {name} to their own Open WebUI account"
-        );
-    }
-    if let Some(other) = users
-        .users
-        .iter()
-        .find(|u| u.name != name && u.email.as_deref() == Some(e.as_str()))
-    {
-        bail!("{} is already linked to {e}", other.name);
-    }
-    Ok(e)
-}
-
-fn linked_line(name: &str, email: &str) -> String {
-    format!("linked {name} to {email}; run `sesh up` to find their Open WebUI account")
-}
-
-/// Links a user to their Open WebUI account by email; `sesh up` finds the
-/// account. A changed email forgets the old account id.
-pub fn link(dir: &Path, name: &str, email: &str) -> Result<String> {
-    let mut users = load(dir)?;
-    let e = checked_email(dir, &users, name, email)?;
-    let Some(u) = users.users.iter_mut().find(|u| u.name == name) else {
-        bail!("no user named {name}");
+    let url = format!("{}/users/{name}/link", admin::admin_url());
+    let Ok(r) = http.post(&url, Some(&token), &json!({})) else {
+        return Ok(None);
     };
-    if u.email.as_deref() != Some(e.as_str()) {
-        u.webui_id = None;
+    match r.status {
+        200 => {}
+        404 => bail!("the gateway doesn't know {name} yet; run `sesh up`"),
+        401 | 403 => bail!("the gateway refused the admin token; run `sesh up`"),
+        s => bail!("the gateway answered {s}"),
     }
-    u.email = Some(e.clone());
-    users.save(&gateway_dir(dir))?;
-    Ok(linked_line(name, &e))
+    let Some(path) = r.body["path"].as_str().filter(|p| p.starts_with("/first#")) else {
+        bail!("the gateway's answer held no sign-in link");
+    };
+    Ok(Some(format!("{}{path}", app_url(dir)?)))
 }
 
-pub fn unlink(dir: &Path, name: &str) -> Result<String> {
-    let mut users = load(dir)?;
-    let Some(u) = users.users.iter_mut().find(|u| u.name == name) else {
-        bail!("no user named {name}");
-    };
-    u.email = None;
-    u.webui_id = None;
-    users.save(&gateway_dir(dir))?;
-    Ok(format!(
-        "unlinked {name}; their agents can't be reached from the chat until they're linked again (run `sesh up`)"
-    ))
+/// Where people open the chat app (contracts/cli.md): the first https
+/// origin in `[gateway] app_origins`, else this host's loopback.
+fn app_url(dir: &Path) -> Result<String> {
+    if !dir.join(crate::config::FILE_NAME).exists() {
+        return Ok(format!("http://127.0.0.1:{}", crate::layout::APP_PORT));
+    }
+    Ok(crate::config::Config::load(dir)?.app_url())
 }
 
 pub fn remove(dir: &Path, name: &str) -> Result<String> {
@@ -152,31 +162,62 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
     users.save(&gateway_dir(dir))?;
     let mut s = Secrets::load(dir)?;
     s.remove(&password_key(name));
-    // Their Open WebUI chat key (specs/022): nothing posts as them now.
-    s.remove(&crate::secrets::chat_key(name));
     s.save(dir)?;
     Ok(format!(
         "removed user {name}. Run `sesh up` to update the approval channel."
     ))
 }
 
-/// One line per user: name, topic, and their Open WebUI link as of the
-/// last `sesh up` (specs/016 contracts/cli.md).
-pub fn list(dir: &Path) -> Result<Vec<String>> {
-    Ok(load(dir)?
-        .users
-        .iter()
-        .map(|u| {
-            let link = match (&u.email, &u.webui_id) {
-                (Some(e), Some(_)) => format!("{e} (Open WebUI account found)"),
-                (Some(e), None) => {
-                    format!("{e} (no Open WebUI account found yet: create it, then `sesh up`)")
+/// One line per user: name, topic, how they sign in (contracts/cli.md),
+/// and their own settings.
+pub fn list(dir: &Path, http: &dyn Http) -> Result<Vec<String>> {
+    let users = load(dir)?;
+    let token = admin::admin_token(dir).ok();
+    // Once the gateway doesn't answer, no other user is asked.
+    let mut up = token.is_some();
+    let mut out = vec![];
+    for u in &users.users {
+        let signin = if up {
+            let url = format!("{}/users/{}/signin", admin::admin_url(), u.name);
+            match http.get(&url, token.as_deref()) {
+                Ok(r) if r.status == 200 => signin_text(&r.body),
+                Ok(_) => "unknown".to_string(),
+                Err(_) => {
+                    up = false;
+                    "unknown".to_string()
                 }
-                (None, _) => format!("not linked (`sesh user link {} --email …`)", u.name),
-            };
-            format!("{}  {}  {link}{}", u.name, u.topic, settings_text(u))
-        })
-        .collect())
+            }
+        } else {
+            "unknown".to_string()
+        };
+        out.push(format!(
+            "{}  {}  sign-in: {signin}{}",
+            u.name,
+            u.topic,
+            settings_text(u)
+        ));
+    }
+    Ok(out)
+}
+
+/// How a user signs in, from the admin port's `methods`: `password`,
+/// `passkey ×2`, `password, passkey`, or `not yet`.
+fn signin_text(body: &serde_json::Value) -> String {
+    let methods = body["methods"].as_array().cloned().unwrap_or_default();
+    let count = |kind: &str| methods.iter().filter(|m| m["kind"] == kind).count();
+    let mut parts = vec![];
+    for kind in ["password", "passkey"] {
+        match count(kind) {
+            0 => {}
+            1 => parts.push(kind.to_string()),
+            n => parts.push(format!("{kind} ×{n}")),
+        }
+    }
+    if parts.is_empty() {
+        "not yet".into()
+    } else {
+        parts.join(", ")
+    }
 }
 
 /// A user's own settings as `sesh user list` shows them (specs/024), or
@@ -230,8 +271,8 @@ pub fn parse_dates(s: &str) -> std::result::Result<sesh_core::Dates, String> {
     }
 }
 
-/// Sets or clears what describes a user to their agents. Their topic,
-/// email and account link are untouched; a value that breaks its rule is
+/// Sets or clears what describes a user to their agents. Their topic
+/// and sign-in are untouched; a value that breaks its rule is
 /// refused and nothing is written.
 pub fn set(dir: &Path, name: &str, change: &Settings) -> Result<String> {
     if *change == Settings::default() {
@@ -262,6 +303,8 @@ pub fn set(dir: &Path, name: &str, change: &Settings) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::fake::{DownHttp, FakeHttp};
+    use serde_json::{Value, json};
 
     fn tempdir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("sesh-user-{name}-{}", std::process::id()));
@@ -270,11 +313,132 @@ mod tests {
         d
     }
 
+    /// An install whose stack has been started: it has its admin token.
+    fn installed(name: &str) -> std::path::PathBuf {
+        let d = tempdir(name);
+        let mut s = Secrets::load(&d).unwrap();
+        s.set("SESH_GATEWAY_ADMIN_TOKEN", "tok-admin");
+        s.save(&d).unwrap();
+        d
+    }
+
+    /// The admin port: a new link for each `link`, and `methods` for each
+    /// user's `signin`.
+    fn gateway(methods: Value) -> FakeHttp {
+        let n = std::cell::Cell::new(0);
+        FakeHttp::new(move |method, url, _| {
+            if method == "POST" && url.ends_with("/admin/users/ana/link") {
+                n.set(n.get() + 1);
+                return (200, json!({"path": format!("/first#tok-{}", n.get())}));
+            }
+            if method == "GET" && url.ends_with("/signin") {
+                let who = url.rsplit('/').nth(1).unwrap_or("");
+                return match methods.get(who) {
+                    Some(m) => (200, json!({"methods": m})),
+                    None => (404, json!({"message": "no such user"})),
+                };
+            }
+            (404, json!({"message": "no such user"}))
+        })
+    }
+
+    #[test]
+    fn add_prints_a_first_sign_in_link_on_the_apps_address() {
+        // specs/123 contracts/cli.md, FR-011.
+        let d = installed("add-link");
+        let http = gateway(json!({}));
+        let out = add(&d, &http, "ana").unwrap();
+        assert_eq!(
+            out[..2],
+            [
+                "added ana. Send them this link; it works once, for 24 hours:".to_string(),
+                "http://127.0.0.1:31337/first#tok-1".to_string()
+            ]
+        );
+        assert!(
+            out[2].starts_with("approvals go to ntfy topic sesh-ana-"),
+            "{out:?}"
+        );
+        let calls = http.calls.borrow().clone();
+        assert!(
+            calls.len() == 1 && calls[0].ends_with("/admin/users/ana/link"),
+            "{calls:?}"
+        );
+        // The first https address the app is served at, when one is set.
+        let mut c = crate::config::Config::new(crate::init::STUB_URL, "m");
+        c.gateway.app_origins = vec![
+            "http://localhost:31337".into(),
+            "https://box.tail1234.ts.net".into(),
+        ];
+        c.save(&d).unwrap();
+        let out = link(&d, &http, "ana").unwrap();
+        assert_eq!(out[1], "https://box.tail1234.ts.net/first#tok-2");
+        assert!(
+            out[0].contains("their older links no longer work"),
+            "{out:?}"
+        );
+        assert!(
+            link(&d, &http, "zed")
+                .unwrap_err()
+                .to_string()
+                .contains("no user named zed")
+        );
+    }
+
+    #[test]
+    fn with_the_stack_down_add_says_to_link_after_sesh_up() {
+        // contracts/cli.md: the user is added all the same.
+        let d = installed("add-down");
+        let out = add(&d, &DownHttp, "ana").unwrap();
+        assert!(
+            out[0].starts_with("added ana.")
+                && out[0].contains("run `sesh user link ana` after `sesh up`"),
+            "{out:?}"
+        );
+        assert!(load(&d).unwrap().get("ana").is_some());
+        let e = link(&d, &DownHttp, "ana").unwrap_err().to_string();
+        assert!(
+            e.contains("run `sesh up`") && e.contains("sesh user link ana"),
+            "{e}"
+        );
+        // Never started: no admin token, nothing asked.
+        let fresh = tempdir("add-fresh");
+        let none = FakeHttp::new(|_, url, _| panic!("asked {url}"));
+        let out = add(&fresh, &none, "ana").unwrap();
+        assert!(out[0].contains("after `sesh up`"), "{out:?}");
+    }
+
+    #[test]
+    fn list_shows_how_each_user_signs_in() {
+        // contracts/cli.md: whether, and how, each has signed in.
+        let d = installed("list-signin");
+        add_record(&d, "ana").unwrap();
+        add_record(&d, "ben").unwrap();
+        add_record(&d, "cy").unwrap();
+        add_record(&d, "dee").unwrap();
+        let pw =
+            json!({"id": "m1", "kind": "password", "device": null, "added_at": 1, "used_at": 2});
+        let pk = json!({"id": "m2", "kind": "passkey", "device": "iPhone", "added_at": 1, "used_at": null});
+        let http = gateway(json!({"ana": [pw, pk], "ben": [pk, pk], "cy": []}));
+        let l = list(&d, &http).unwrap();
+        assert!(
+            l[0].starts_with("ana  sesh-ana-") && l[0].ends_with("sign-in: password, passkey"),
+            "{l:?}"
+        );
+        assert!(l[1].ends_with("sign-in: passkey ×2"), "{l:?}");
+        assert!(l[2].ends_with("sign-in: not yet"), "{l:?}");
+        assert!(l[3].ends_with("sign-in: unknown"), "{l:?}");
+        // The stack down: unknown for all, asked once.
+        let l = list(&d, &DownHttp).unwrap();
+        assert!(l.iter().all(|x| x.ends_with("sign-in: unknown")), "{l:?}");
+        assert_eq!(signin_text(&json!({"methods": [pw]})), "password");
+    }
+
     #[test]
     fn set_changes_only_what_describes_the_person() {
         // specs/024 US4 scenarios 3 and 4.
         let d = tempdir("set");
-        add(&d, "ana", Some("ana@example.org")).unwrap();
+        add_record(&d, "ana").unwrap();
         let before = load(&d).unwrap().users[0].clone();
         let all = Settings {
             language: Some(Some("Norwegian".into())),
@@ -287,12 +451,12 @@ mod tests {
             "{out}"
         );
         let u = load(&d).unwrap().users[0].clone();
-        assert_eq!(
-            (&u.name, &u.topic, &u.email, &u.webui_id),
-            (&before.name, &before.topic, &before.email, &before.webui_id)
-        );
+        assert_eq!((&u.name, &u.topic), (&before.name, &before.topic));
         assert_eq!(u.language.as_deref(), Some("Norwegian"));
-        assert!(list(&d).unwrap()[0].ends_with("replies in Norwegian, units imperial, dates ymd"));
+        assert!(
+            list(&d, &DownHttp).unwrap()[0]
+                .ends_with("replies in Norwegian, units imperial, dates ymd")
+        );
         // One cleared, the rest left.
         let clear_units = Settings {
             units: Some(None),
@@ -350,8 +514,8 @@ mod tests {
     #[test]
     fn add_list_remove() {
         let d = tempdir("alr");
-        let out = add(&d, "ana", None).unwrap();
-        assert!(out[0].contains("sesh-ana-"));
+        let out = add(&d, &DownHttp, "ana").unwrap();
+        assert!(out.join("\n").contains("sesh-ana-"));
         let pw = Secrets::load(&d)
             .unwrap()
             .get("NTFY_PASSWORD_ANA")
@@ -361,26 +525,16 @@ mod tests {
             !out.join(" ").contains(&pw),
             "the password is never printed"
         );
-        assert!(add(&d, "ana", None).is_err());
-        let e = add(&d, "gateway", None).unwrap_err().to_string();
+        assert!(add(&d, &DownHttp, "ana").is_err());
+        let e = add(&d, &DownHttp, "gateway").unwrap_err().to_string();
         assert!(
             e.contains("gateway") && e.contains("reserved"),
             "a clear error: {e}"
         );
-        assert!(add(&d, "Bad", None).is_err());
-        assert_eq!(list(&d).unwrap().len(), 1);
-        // specs/022: a chat key `sesh up` issued for them goes too.
-        let mut s = Secrets::load(&d).unwrap();
-        s.set(&crate::secrets::chat_key("ana"), "sk-test-chat-key");
-        s.save(&d).unwrap();
+        assert!(add(&d, &DownHttp, "Bad").is_err());
+        assert_eq!(list(&d, &DownHttp).unwrap().len(), 1);
         remove(&d, "ana").unwrap();
-        assert!(list(&d).unwrap().is_empty());
-        assert!(
-            Secrets::load(&d)
-                .unwrap()
-                .get("WEBUI_CHAT_KEY_ANA")
-                .is_none()
-        );
+        assert!(list(&d, &DownHttp).unwrap().is_empty());
         assert!(
             Secrets::load(&d)
                 .unwrap()
@@ -394,7 +548,7 @@ mod tests {
     fn agents_need_a_known_owner_and_keep_their_user() {
         let d = tempdir("owner");
         assert!(crate::agent::add(&d, "a1", &["web".into()], "ana", None).is_err());
-        add(&d, "ana", None).unwrap();
+        add_record(&d, "ana").unwrap();
         assert!(
             crate::agent::add(&d, "a1", &["web".into()], "ana", None)
                 .unwrap()
@@ -409,45 +563,7 @@ mod tests {
     #[test]
     fn household_is_an_ordinary_name() {
         let d = tempdir("hh");
-        add(&d, "household", None).unwrap();
-        assert!(list(&d).unwrap()[0].starts_with("household  sesh-household-"));
-    }
-
-    #[test]
-    fn links_are_by_email_one_per_user_and_listed() {
-        let d = tempdir("link");
-        let out = add(&d, "ana", Some(" Ana@Example.org ")).unwrap();
-        assert!(out[2].contains("linked ana to ana@example.org"), "{out:?}");
-        add(&d, "ben", None).unwrap();
-        let e = link(&d, "ben", "ana@example.org").unwrap_err().to_string();
-        assert!(e.contains("ana is already linked"), "{e}");
-        assert!(link(&d, "ben", "not-an-email").is_err());
-        assert!(link(&d, "zed", "z@example.org").is_err());
-        link(&d, "ben", "ben@example.org").unwrap();
-        // ADR 0067: nobody is linked to the admin account.
-        let mut s = Secrets::load(&d).unwrap();
-        s.set(secrets::WEBUI_ADMIN_EMAIL, "admin@sesh.local");
-        s.save(&d).unwrap();
-        let e = link(&d, "ben", "Admin@sesh.local").unwrap_err().to_string();
-        assert!(
-            e.contains("the chat's admin account, which is no one's"),
-            "{e}"
-        );
-        assert!(add(&d, "cy", Some("admin@sesh.local")).is_err());
-        // `sesh up` found ana's account; a new email forgets it.
-        let mut f = load(&d).unwrap();
-        f.users[0].webui_id = Some("id-ana".into());
-        f.save(&gateway_dir(&d)).unwrap();
-        let l = list(&d).unwrap();
-        assert!(
-            l[0].ends_with("ana@example.org (Open WebUI account found)"),
-            "{l:?}"
-        );
-        assert!(l[1].contains("no Open WebUI account found yet"), "{l:?}");
-        link(&d, "ana", "ana2@example.org").unwrap();
-        assert_eq!(load(&d).unwrap().users[0].webui_id, None);
-        link(&d, "ana", "ana2@example.org").unwrap();
-        unlink(&d, "ben").unwrap();
-        assert!(list(&d).unwrap()[1].contains("not linked (`sesh user link ben --email …`)"));
+        add_record(&d, "household").unwrap();
+        assert!(list(&d, &DownHttp).unwrap()[0].starts_with("household  sesh-household-"));
     }
 }

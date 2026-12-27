@@ -30,7 +30,6 @@ mod setup;
 mod up;
 mod user;
 mod ways_out;
-mod webui;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -66,13 +65,6 @@ enum Command {
         /// Use the stub model server (development and CI).
         #[arg(long, conflicts_with_all = ["inference_url", "model"])]
         stub: bool,
-        /// Email of the first Open WebUI admin account.
-        #[arg(long)]
-        admin_email: Option<String>,
-        /// The name Open WebUI shows for that account, when it makes it
-        /// (default: the email's local part); change it later in Open WebUI.
-        #[arg(long)]
-        admin_name: Option<String>,
         /// How many tokens the chat model takes in one call.
         #[arg(long, conflicts_with = "stub")]
         context: Option<u32>,
@@ -256,19 +248,10 @@ enum SecretCommand {
 
 #[derive(Subcommand)]
 enum UserCommand {
-    /// Add a user and their approval topic.
-    Add {
-        name: String,
-        /// The email of their Open WebUI account, to link it (specs/016).
-        #[arg(long)]
-        email: Option<String>,
-    },
-    /// Link a user to their Open WebUI account, by its email.
-    Link {
-        name: String,
-        #[arg(long)]
-        email: String,
-    },
+    /// Add a user and their approval topic, and print the link they first sign in with.
+    Add { name: String },
+    /// Print a new first sign-in link for a user; every older one stops working.
+    Link { name: String },
     /// Set what a user's agents know of them: reply language, units and
     /// date order. `--no-…` clears one.
     Set {
@@ -289,11 +272,9 @@ enum UserCommand {
         #[arg(long)]
         no_dates: bool,
     },
-    /// Forget a user's Open WebUI link; nobody can chat with their agents.
-    Unlink { name: String },
     /// Remove a user who owns no agents.
     Remove { name: String },
-    /// List users and their Open WebUI links.
+    /// List users and how each signs in.
     List,
 }
 
@@ -325,7 +306,7 @@ enum AgentCommand {
         /// Whose agent this is: a user (`sesh user add`). Required.
         #[arg(long)]
         owner: Option<String>,
-        /// Also run an agent runtime for it (agents-sdk), chatting in Open WebUI.
+        /// Also run an agent runtime for it (agents-sdk), to chat with in the chat app.
         #[arg(long)]
         runtime: Option<String>,
         /// What its owner calls it, any text on one line; one of their agents only.
@@ -398,10 +379,7 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
     let files = up::write_compose_files(dir, &config)?;
     let mut vars = vec![
         ("SESH_DATA_DIR".to_string(), dir.display().to_string()),
-        (
-            "SESH_WEBUI_PORT".to_string(),
-            config.ports.webui.to_string(),
-        ),
+        ("SESH_APP_PORT".to_string(), config.ports.app.to_string()),
         (
             "SESH_ROUTER_PORT".to_string(),
             config.ports.router.to_string(),
@@ -410,11 +388,9 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
             "SESH_ADMIN_PORT".to_string(),
             config.ports.admin.to_string(),
         ),
-        // specs/018 R5: depends on where the gateway's live window is.
-        (
-            "SESH_WEBUI_CSP".to_string(),
-            webui::content_security_policy(&config.gateway.approvals_base_url),
-        ),
+        // specs/123: the origin the cards are served from, which the
+        // chat app's page may frame.
+        ("SESH_CARD_ORIGINS".to_string(), config.card_origins()),
     ];
     // Compose gets nothing else of the shell (specs/073 US3): these by
     // name, each a port on loopback or the stub's own.
@@ -463,8 +439,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
             inference_url,
             model,
             stub,
-            admin_email,
-            admin_name,
             context,
             embed_model,
             embed_dimensions,
@@ -477,8 +451,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 inference_url,
                 model,
                 stub,
-                admin_email,
-                admin_name,
                 context,
                 embed_model,
                 embed_dimensions,
@@ -564,7 +536,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 );
                 return Ok(ExitCode::from(1));
             }
-            for line in setup::closing(&dir)? {
+            let first = plan.person.as_ref().map(|p| p.name.as_str());
+            for line in setup::closing(&dir, &http, first)? {
                 println!("{line}");
             }
         }
@@ -677,9 +650,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Command::User { command } => {
+            let http = UreqHttp::new(Duration::from_secs(30));
             let lines = match command {
-                UserCommand::Add { name, email } => user::add(&dir, &name, email.as_deref())?,
-                UserCommand::Link { name, email } => vec![user::link(&dir, &name, &email)?],
+                UserCommand::Add { name } => user::add(&dir, &http, &name)?,
+                UserCommand::Link { name } => user::link(&dir, &http, &name)?,
                 UserCommand::Set {
                     name,
                     language,
@@ -697,9 +671,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         dates: user::option(dates, no_dates),
                     },
                 )?],
-                UserCommand::Unlink { name } => vec![user::unlink(&dir, &name)?],
                 UserCommand::Remove { name } => vec![user::remove(&dir, &name)?],
-                UserCommand::List => user::list(&dir)?,
+                UserCommand::List => user::list(&dir, &http)?,
             };
             for line in lines {
                 println!("{line}");
@@ -1055,6 +1028,30 @@ mod tests {
         ];
         assert_eq!(name(&base), "sesh");
         assert_eq!(name(&[&base[..], &["--name", "Max"]].concat()), "Max");
+    }
+
+    #[test]
+    fn users_sign_in_by_a_link_and_have_no_email() {
+        // specs/123 contracts/cli.md: `user link <name>` makes a new
+        // first sign-in link; `user unlink`, `--email` and init's admin
+        // account are gone, with no alias (ADR 0043 d30).
+        let c = Cli::try_parse_from(["sesh", "user", "link", "ana"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Command::User {
+                command: UserCommand::Link { ref name }
+            } if name == "ana"
+        ));
+        assert!(Cli::try_parse_from(["sesh", "user", "add", "ana"]).is_ok());
+        for gone in [
+            &["sesh", "user", "add", "ana", "--email", "a@x.org"][..],
+            &["sesh", "user", "link", "ana", "--email", "a@x.org"],
+            &["sesh", "user", "unlink", "ana"],
+            &["sesh", "init", "--stub", "--admin-email", "a@x.org"],
+            &["sesh", "init", "--stub", "--admin-name", "RJ"],
+        ] {
+            assert!(Cli::try_parse_from(gone).is_err(), "{gone:?}");
+        }
     }
 
     #[test]

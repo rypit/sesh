@@ -166,7 +166,7 @@ impl Kernel {
                 });
             }
         }
-        let words = self.offer_confirm(&o.owner, &c.id, c.expires_at, allow)?;
-        Ok(super::Acted::Chat(words))
+        let words = self.offer_confirm(&o.owner, &o.grant, &c.id, c.expires_at, allow)?;
+        Ok(super::Acted::Answer(words))
     }
 }

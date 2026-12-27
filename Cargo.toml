@@ -84,6 +84,15 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
+# specs/123 (ADR 0117): the chat app's passwords, as Argon2id hashes.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+# specs/123 (ADR 0117, research R3): passkeys, the gateway as the
+# relying party. Pure Rust from 0.6 (RustCrypto, no OpenSSL);
+# `conditional-ui` gives discoverable sign-in.
+webauthn-rs = { version = "0.6", default-features = false, features = ["conditional-ui"] }
+# The passkey tests' software authenticator signs with the P-256 crate
+# webauthn-rs verifies with.
+p256-signer = { package = "p256", version = "0.14", default-features = false, features = ["ecdsa"] }
 serde = { version = "1", features = ["derive"] }
 # specs/037: an action's arguments are a Rust type, its JSON Schema
 # derived from it. Already in the tree through rmcp.

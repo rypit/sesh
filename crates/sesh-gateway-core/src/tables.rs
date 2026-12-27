@@ -31,9 +31,6 @@
 //! - `index_items` and `index_passages` hold the index. The vector column
 //!   names no size (`sesh up` may size it from the setting); a passage
 //!   records which model its vector came from.
-//! - `main_chats` holds each person's main chat with each agent, where
-//!   the core posts a result that has no chat of its own; one a person
-//!   and agent, replaced when Open WebUI says it is gone.
 //! - `notes` holds a feature's notes to a person (`Cx::tell`): its fixed
 //!   words, posted by the core into their chat with an agent and then
 //!   erased (a check constraint), with the card it carries by id.
@@ -51,10 +48,22 @@
 //!   kind of change and where it came from, and its state. A started row
 //!   is committed before the disk is touched and settled after; a file's
 //!   history is its settled rows. Never a file's text.
-//! - `posted` (specs/122) marks what the core posted into a person's
-//!   chat: the digest of its text, the run, the source's words and when,
-//!   never the text, so that a past chat keeps a run's post as sesh's.
-//!   A row a year old goes with the core's housekeeping.
+//! - `signin_methods`, `signins` and `first_links` (specs/123, ADR 0117)
+//!   hold how each person signs in to the chat app: a password's
+//!   Argon2id hash or a passkey's public credential, never a password;
+//!   each sign-in by the SHA-256 of its token only, with when it began,
+//!   was last used and last proven; each first sign-in link by its
+//!   token's hash, until it is spent, replaced or 24 hours old. All
+//!   under the owner policy; a token is looked up across owners by the
+//!   core's sweep only.
+//! - `chat_runs` (specs/123) says which run a message of a chat came
+//!   from, by the chat's id and the message's number: its cards and
+//!   files are that run's. Never a word of the chat.
+//! - `sent_files` (specs/123) lists the files a person sent in the chat
+//!   app or a run handed them: each one's id, name, type and size, its
+//!   bytes on the gateway's volume beside the features' own (`core/sent.rs`).
+//! - `chat_files` (specs/123) says which sent files came with a person's
+//!   message, by the chat's id and the message's number.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -81,13 +90,17 @@ pub static SCHEMA: Schema = Schema {
         "file_refs",
         "index_items",
         "index_passages",
-        "main_chats",
         "notes",
         "notify_prefs",
         "site_logins",
         "confirmations",
         "folder_changes",
-        "posted",
+        "signin_methods",
+        "signins",
+        "first_links",
+        "chat_runs",
+        "sent_files",
+        "chat_files",
     ],
     grants: &[
         Rights {
@@ -127,10 +140,6 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE index_items"),
         Rights::all("TABLE index_passages"),
-        Rights {
-            on: "TABLE main_chats",
-            rights: "SELECT, INSERT, UPDATE",
-        },
         Rights::all("TABLE notes"),
         Rights {
             on: "TABLE notify_prefs",
@@ -139,7 +148,12 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE site_logins"),
         Rights::all("TABLE confirmations"),
         Rights::all("TABLE folder_changes"),
-        Rights::all("TABLE posted"),
+        Rights::all("TABLE signin_methods"),
+        Rights::all("TABLE signins"),
+        Rights::all("TABLE first_links"),
+        Rights::all("TABLE chat_runs"),
+        Rights::all("TABLE sent_files"),
+        Rights::all("TABLE chat_files"),
     ],
 };
 
@@ -436,8 +450,8 @@ CREATE TABLE file_refs (
   name       text NOT NULL,
   mime       text NOT NULL,
   size       bigint NOT NULL CHECK (size >= 0),
-  -- The person's own stored file it is, where the core keeps them
-  -- (Open WebUI's id), if it is one: what an attachment shows.
+  -- The file the person sent that it is (its id in `sent_files`, kept
+  -- by the core), if it is one: what an attachment shows.
   stored     text CHECK (stored ~ '^[0-9a-f-]{36}$'),
   created_at bigint NOT NULL,
   expires_at bigint NOT NULL
@@ -477,14 +491,6 @@ CREATE TABLE index_passages (
 CREATE INDEX index_passages_tsv ON index_passages USING gin (tsv);
 CREATE INDEX index_passages_owner_kind ON index_passages (owner, kind);
 REVOKE ALL ON index_items, index_passages FROM PUBLIC;
-
-CREATE TABLE main_chats (
-  owner text NOT NULL,
-  agent uuid NOT NULL,
-  chat  text NOT NULL CHECK (char_length(chat) BETWEEN 1 AND 64),
-  PRIMARY KEY (owner, agent)
-);
-REVOKE ALL ON main_chats FROM PUBLIC;
 
 CREATE TABLE notes (
   id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -568,7 +574,7 @@ CREATE TABLE folder_changes (
   kind         text NOT NULL CHECK (kind IN
     ('made', 'changed', 'put_back', 'forgot', 'moved', 'removed', 'logged')),
   origin       text NOT NULL CHECK (origin IN
-    ('person', 'chat', 'run', 'operator', 'core', 'outside', 'chat_app')),
+    ('person', 'chat', 'run', 'operator', 'core', 'outside')),
   source       text CHECK (source IS NULL OR char_length(source) <= 60),
   agent        uuid,
   run          bigint,
@@ -583,13 +589,71 @@ REVOKE ALL ON folder_changes FROM PUBLIC;
 
 -- What the core posted into a person's chat (specs/122): the digest of
 -- its text, never the text.
-CREATE TABLE posted (
-  owner  text NOT NULL,
-  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
-  run    bigint,
-  called text NOT NULL CHECK (char_length(called) BETWEEN 1 AND 80),
-  at     bigint NOT NULL
+CREATE TABLE signin_methods (
+  id        text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+  owner     text NOT NULL,
+  kind      text NOT NULL CHECK (kind IN ('password', 'passkey')),
+  hash      text CHECK (hash IS NULL OR hash LIKE '$argon2id$%'),
+  credential jsonb,
+  cred_id   text CHECK (cred_id IS NULL OR (cred_id ~ '^[A-Za-z0-9_-]+$' AND char_length(cred_id) BETWEEN 16 AND 1400)),
+  device    text NOT NULL DEFAULT '' CHECK (char_length(device) <= 60),
+  added_at  bigint NOT NULL,
+  used_at   bigint,
+  CHECK ((kind = 'password') = (hash IS NOT NULL)),
+  CHECK ((kind = 'passkey') = (credential IS NOT NULL AND cred_id IS NOT NULL))
 );
-CREATE INDEX posted_digest ON posted (owner, digest);
-REVOKE ALL ON posted FROM PUBLIC;
+CREATE UNIQUE INDEX signin_methods_one_password ON signin_methods (owner) WHERE kind = 'password';
+CREATE UNIQUE INDEX signin_methods_passkey ON signin_methods (cred_id) WHERE cred_id IS NOT NULL;
+REVOKE ALL ON signin_methods FROM PUBLIC;
+
+CREATE TABLE signins (
+  token_hash text PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+  owner      text NOT NULL,
+  device     text NOT NULL DEFAULT '' CHECK (char_length(device) <= 60),
+  began_at   bigint NOT NULL,
+  used_at    bigint NOT NULL,
+  checked_at bigint NOT NULL,
+  ended_at   bigint
+);
+CREATE INDEX signins_owner ON signins (owner) WHERE ended_at IS NULL;
+REVOKE ALL ON signins FROM PUBLIC;
+
+CREATE TABLE first_links (
+  token_hash text PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+  owner      text NOT NULL,
+  made_at    bigint NOT NULL,
+  ends_at    bigint NOT NULL,
+  spent_at   bigint,
+  CHECK (ends_at = made_at + 86400)
+);
+REVOKE ALL ON first_links FROM PUBLIC;
+
+CREATE TABLE chat_runs (
+  owner text NOT NULL,
+  chat  text NOT NULL CHECK (chat ~ '^[A-Za-z0-9-]{1,64}$'),
+  n     integer NOT NULL CHECK (n >= 1),
+  run   bigint NOT NULL,
+  PRIMARY KEY (owner, chat, n)
+);
+REVOKE ALL ON chat_runs FROM PUBLIC;
+
+CREATE TABLE sent_files (
+  owner    text NOT NULL,
+  id       text NOT NULL CHECK (id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+  name     text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 255),
+  mime     text NOT NULL CHECK (char_length(mime) BETWEEN 1 AND 100),
+  size     bigint NOT NULL CHECK (size >= 0),
+  added_at bigint NOT NULL,
+  PRIMARY KEY (owner, id)
+);
+REVOKE ALL ON sent_files FROM PUBLIC;
+
+CREATE TABLE chat_files (
+  owner text NOT NULL,
+  chat  text NOT NULL CHECK (chat ~ '^[A-Za-z0-9-]{1,64}$'),
+  n     integer NOT NULL CHECK (n >= 1),
+  file  text NOT NULL CHECK (file ~ '^[0-9a-f-]{36}$'),
+  PRIMARY KEY (owner, chat, n, file)
+);
+REVOKE ALL ON chat_files FROM PUBLIC;
 "#;
