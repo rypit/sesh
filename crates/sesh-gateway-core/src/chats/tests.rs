@@ -70,14 +70,30 @@ fn a_chats_id_is_twelve_lowercase_base32() {
 }
 
 #[test]
-fn a_headings_time_is_a_moment_in_utc() {
-    let oslo = jiff::tz::TimeZone::get("Europe/Oslo").unwrap();
-    assert_eq!(moment("2026-12-25 09:14", &oslo), "2026-12-25T08:14:00Z");
+fn a_headings_time_is_read_by_its_own_offset() {
+    // specs/124: a heading carries its offset (and its zone's name when it
+    // isn't the chat's), so it reads as one moment whatever zone the
+    // person is in now; a header's time is RFC 9557.
+    let ny = "America/New_York";
     assert_eq!(
-        local(1_800_000_000, &jiff::tz::TimeZone::UTC),
-        "2027-01-15 08:00"
+        moment("2026-12-25 09:14 -05:00", ny),
+        "2026-12-25T09:14:00-05:00[America/New_York]"
     );
-    assert_eq!(moment("not a time", &oslo), "");
+    assert_eq!(
+        moment("2026-12-25 14:14 +00:00 Europe/Lisbon", ny),
+        "2026-12-25T14:14:00+00:00[Europe/Lisbon]"
+    );
+    assert_eq!(
+        moment("2026-12-25T09:14:00-05:00[America/New_York]", "UTC"),
+        "2026-12-25T09:14:00-05:00[America/New_York]"
+    );
+    // The hour a clock goes back: two headings, two moments an hour apart.
+    let a = at_of("2026-11-01 01:30 -04:00", ny).unwrap();
+    let b = at_of("2026-11-01 01:30 -05:00", ny).unwrap();
+    assert_eq!(b.secs() - a.secs(), 3600);
+    // A heading with no offset isn't a time sesh wrote.
+    assert_eq!(moment("2026-12-25 09:14", ny), "");
+    assert_eq!(moment("not a time", ny), "");
 }
 
 #[tokio::test]
@@ -114,7 +130,7 @@ async fn a_chat_is_made_written_and_read_back_in_spec_122s_form() {
     assert_eq!(info.agent, A1);
     assert_eq!(msgs.len(), 2);
     assert_eq!(msgs[1].text, "A rain jacket.");
-    assert_eq!(msgs[1].at, "2027-01-15 08:00");
+    assert_eq!(msgs[1].at, "2027-01-15 08:00 +00:00");
     assert_eq!(k.chat_runs(&ana(), &c.id).await, vec![(2, RunId(7))]);
     // On disk, as spec 122 writes it, in the person's own folder.
     let file =
@@ -124,7 +140,7 @@ async fn a_chat_is_made_written_and_read_back_in_spec_122s_form() {
         "{file}"
     );
     assert!(
-        file.contains("## You · 2027-01-15 08:00\nWhat should I pack for Lisbon?"),
+        file.contains("## You · 2027-01-15 08:00 +00:00\nWhat should I pack for Lisbon?"),
         "{file}"
     );
     // The keeper's place was told of each change, so search follows.
@@ -134,6 +150,57 @@ async fn a_chat_is_made_written_and_read_back_in_spec_122s_form() {
             .iter()
             .any(|(o, p)| o == "ana" && p.iter().any(|p| p.starts_with(&c.dir)))
     );
+}
+
+#[tokio::test]
+async fn a_chat_kept_while_travelling_keeps_each_moment() {
+    // specs/124 User Story 1: a chat begun in New York and carried on in
+    // Lisbon names New York's zone once and each heading its offset; after
+    // the zone changes again, every moment reads the same.
+    let w = w().await;
+    let k = &w.kernel;
+    let a1 = AgentId(A1.into());
+    let zone = |z: &'static str| async move {
+        k.in_tx(&ana(), move |rows| {
+            Box::pin(async move {
+                crate::whereabouts::set_zone(&rows, z, crate::whereabouts::From::Page, 0).await
+            })
+        })
+        .await
+        .unwrap()
+    };
+    assert!(zone("America/New_York").await);
+    let c = k.new_chat(&ana(), &a1, false).await.unwrap();
+    k.chat_add(&ana(), &c.id, vec![said(Who::Person, "Packing")], None)
+        .await
+        .unwrap();
+    assert!(zone("Europe/Lisbon").await);
+    k.chat_add(&ana(), &c.id, vec![said(Who::Person, "Landed")], None)
+        .await
+        .unwrap();
+    let (info, before) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+    assert_eq!(info.zone, "America/New_York");
+    // 2027-01-15 08:00 UTC: 03:00 in New York, the day it began there.
+    assert!(c.dir.starts_with("chats/2027/01/2027-01-15-"), "{}", c.dir);
+    assert_eq!(before[0].at, "2027-01-15 03:00 -05:00");
+    assert_eq!(before[1].at, "2027-01-15 08:00 +00:00 Europe/Lisbon");
+    let file =
+        std::fs::read_to_string(w.folder_of("ana").join(format!("{}001.md", c.dir))).unwrap();
+    assert!(file.contains("zone: America/New_York\n"), "{file}");
+    assert!(
+        file.contains("started: 2027-01-15T03:00:00-05:00[America/New_York]"),
+        "{file}"
+    );
+    assert!(zone("Asia/Tokyo").await);
+    let (_, after) = k.open_chat(&ana(), &c.id).await.unwrap().unwrap();
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!(b.at, a.at);
+        assert_eq!(
+            at_of(&a.at, &info.zone).unwrap().secs(),
+            1_800_000_000,
+            "both were written at the test clock's 08:00 UTC"
+        );
+    }
 }
 
 #[tokio::test]

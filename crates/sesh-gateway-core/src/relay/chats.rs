@@ -90,8 +90,8 @@ async fn message_json(
     n: usize,
     m: &Message,
     run: Option<RunId>,
+    zone: &str,
 ) -> Value {
-    let tz = jiff::tz::TimeZone::get(&k.zone_of(owner).await).unwrap_or(jiff::tz::TimeZone::UTC);
     let (cards, files) = match run {
         Some(run) => (
             cards_of(k, owner, agent, run).await,
@@ -108,7 +108,7 @@ async fn message_json(
         "n": n,
         "who": who,
         "from": from,
-        "at": crate::chats::moment(&m.at, &tz),
+        "at": crate::chats::moment(&m.at, zone),
         "text": m.text,
         "cards": cards,
         "files": files.iter().map(file_json).collect::<Vec<_>>(),
@@ -163,7 +163,7 @@ pub(super) async fn open(
     let mut messages = Vec::with_capacity(msgs.len());
     for (i, m) in msgs.iter().enumerate() {
         let run = runs.iter().find(|(n, _)| *n == i + 1).map(|(_, r)| *r);
-        let mut v = message_json(k, &s.owner, &agent, i + 1, m, run).await;
+        let mut v = message_json(k, &s.owner, &agent, i + 1, m, run, &info.zone).await;
         for (_, f) in sent.iter().filter(|(n, _)| *n == i + 1) {
             if let Ok(Some(f)) = k.sent_find(&s.owner, f).await
                 && let Some(a) = v["files"].as_array_mut()

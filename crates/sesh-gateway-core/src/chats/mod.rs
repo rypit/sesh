@@ -34,12 +34,16 @@ pub struct ChatInfo {
     pub agent: String,
     pub name: String,
     pub main: bool,
-    /// When it began and last changed, as moments in UTC.
+    /// When it began and last changed, as times with their zones
+    /// (RFC 9557, specs/124).
     pub began: String,
     pub last: String,
     /// Its directory under `chats/`.
     #[serde(skip)]
     pub dir: String,
+    /// The zone its times were first written in (specs/124).
+    #[serde(skip)]
+    pub zone: String,
 }
 
 /// A new chat id: 12 random lowercase base32 characters.
@@ -57,23 +61,16 @@ pub fn plain_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// A time as a chat's heading writes it (`2026-12-25 09:14`, in `tz`).
-pub fn local(t: i64, tz: &jiff::tz::TimeZone) -> String {
-    jiff::Timestamp::from_second(t)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(tz.clone())
-        .strftime("%Y-%m-%d %H:%M")
-        .to_string()
+/// A heading's time (`2026-12-25 09:14 -05:00`, with its zone's name
+/// when it isn't the chat's `zone`), or a header's (RFC 9557), read by its
+/// own offset alone (specs/124 contracts/folder-times.md).
+pub fn at_of(text: &str, zone: &str) -> Option<sesh_core::time::At> {
+    sesh_core::time::At::parse(text).or_else(|| sesh_core::time::At::read_line(text, zone, None))
 }
 
-/// A heading's time as a moment in UTC (RFC 3339); empty for one that
-/// can't be read.
-pub fn moment(at: &str, tz: &jiff::tz::TimeZone) -> String {
-    jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", at.trim())
-        .ok()
-        .and_then(|d| d.to_zoned_datetime(tz.clone()).ok())
-        .map(|z| z.timestamp().strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
-        .unwrap_or_default()
+/// [`at_of`] as RFC 9557, for the page; empty for one that can't be read.
+pub fn moment(text: &str, zone: &str) -> String {
+    at_of(text, zone).map(|a| a.rfc9557()).unwrap_or_default()
 }
 
 /// A time in seconds as a moment in UTC (RFC 3339).
@@ -435,16 +432,16 @@ async fn dirs(cx: &crate::cx::Cx<'_>) -> Result<Vec<(String, String)>, Refusal> 
     Ok(out)
 }
 
-fn info(cx: &crate::cx::Cx<'_>, id: &str, dir: &str, chat: &Chat) -> ChatInfo {
-    let tz = cx.time_zone();
+fn info(_cx: &crate::cx::Cx<'_>, id: &str, dir: &str, chat: &Chat) -> ChatInfo {
     ChatInfo {
         id: id.into(),
         agent: chat.agents.first().cloned().unwrap_or_default(),
         name: chat.name.clone(),
         main: chat.main,
-        began: moment(&chat.started, &tz),
-        last: moment(&chat.changed, &tz),
+        began: moment(&chat.started, &chat.zone),
+        last: moment(&chat.changed, &chat.zone),
         dir: dir.into(),
+        zone: chat.zone.clone(),
     }
 }
 
@@ -517,14 +514,15 @@ async fn put(
 }
 
 async fn make(cx: &mut crate::cx::Cx<'_>, a: Args) -> Result<ChatInfo, Refusal> {
-    let tz = cx.time_zone();
-    let now = local(cx.now, &tz);
-    let day = now[..10].to_string();
+    // The chat is filed under the day it began where the person was.
+    let now = cx.at(cx.now);
+    let day = now.day().to_string();
     let dir = parts::dir(&day, &a.id);
     let chat = Chat {
         agents: vec![a.agent.clone()],
-        started: now.clone(),
-        changed: now,
+        zone: now.zone().to_string(),
+        started: now.rfc9557(),
+        changed: now.rfc9557(),
         name: if a.main {
             "Main chat".into()
         } else {
@@ -587,17 +585,20 @@ async fn add(cx: &mut crate::cx::Cx<'_>, a: Args) -> Result<usize, Refusal> {
     let Some((dir, mut chat)) = whole(cx, &a.id).await? else {
         return Err(Refusal::NotFound);
     };
-    let tz = cx.time_zone();
-    let now = local(cx.now, &tz);
+    let now = cx.at(cx.now);
+    if chat.zone.is_empty() {
+        chat.zone = now.zone().to_string();
+    }
+    let heading = now.line(&chat.zone);
     for mut m in a.messages {
-        m.at = now.clone();
+        m.at = heading.clone();
         m.text = parts::tidy(&m.text);
         if chat.name.is_empty() && m.who == parts::Who::Person && !m.text.is_empty() {
             chat.name = parts::name_from(&m.text);
         }
         chat.messages.push(m);
     }
-    chat.changed = now;
+    chat.changed = now.rfc9557();
     let n = chat.messages.len();
     let paths = put(cx, &a.id, &dir, chat, false).await?;
     follow(cx, paths).await?;

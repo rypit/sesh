@@ -761,6 +761,8 @@ impl<'a> Folder<'a> {
             })
             .collect();
         let now = self.now();
+        // The commit carries the owner's offset then (specs/124 FR-006).
+        let at = sesh_core::time::At::in_zone(now, self.w.parts().3.zone());
         let (pl, og) = (planned.clone(), origin.clone());
         let ids = k
             .in_tx(owner, move |rows| {
@@ -822,7 +824,7 @@ impl<'a> Folder<'a> {
                     .iter()
                     .map(|(p, new, _)| (p.clone(), new.clone()))
                     .collect();
-                r.commit(tip.as_deref(), &changes, &msg, now)
+                r.commit(tip.as_deref(), &changes, &msg, &at)
                     .map_err(Refusal::from)
             });
             match done {
@@ -1082,9 +1084,10 @@ async fn take_in(
             .collect();
         let d = dir.to_path_buf();
         let msg = message(Kind::Changed.said(), &Origin::OUTSIDE.words());
+        let at = k.at(owner, now).await;
         let made = blocking(move || {
             let repo = git::Repo::open(&d)?;
-            Ok(repo.commit(tip.as_deref(), &changes, &msg, now)?.0)
+            Ok(repo.commit(tip.as_deref(), &changes, &msg, &at)?.0)
         })
         .await;
         match made {
@@ -1264,9 +1267,10 @@ pub(crate) async fn recover(w: &Within<'_>) -> Result<(u64, u64), Refusal> {
         row.args = serde_json::json!({ "count": commit.len() });
         row.reason = Some("finish a change the disk holds".into());
         let d = dir.clone();
+        let at = sesh_core::time::At::in_zone(now, rows.zone());
         let step = blocking(move || {
             let repo = git::Repo::open(&d)?;
-            Ok(repo.commit(tip.as_deref(), &commit, &msg, now)?.0)
+            Ok(repo.commit(tip.as_deref(), &commit, &msg, &at)?.0)
         });
         new_tip = Some(
             k.audit

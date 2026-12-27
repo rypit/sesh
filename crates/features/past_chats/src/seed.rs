@@ -22,14 +22,15 @@ impl sesh_gateway_core::declare::Seed for ChatsSeed {
         Result<sesh_gateway_core::declare::Ids, sesh_gateway_core::cx::Refusal>,
     > {
         Box::pin(async move {
-            let tz = cx.time_zone();
-            let at = sesh_gateway_core::chats::local(cx.now, &tz);
-            let day = at[..10].to_string();
+            let now = cx.at(cx.now);
+            let day = now.day().to_string();
+            let at = now.line(now.zone());
             let id = format!("seed-{}", cx.owner.as_str());
             let chat = Chat {
                 agents: vec!["seed".into()],
-                started: at.clone(),
-                changed: at.clone(),
+                zone: now.zone().to_string(),
+                started: now.rfc9557(),
+                changed: now.rfc9557(),
                 name: format!("Seeded {mark}"),
                 main: false,
                 messages: vec![Message {

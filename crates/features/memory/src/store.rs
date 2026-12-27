@@ -207,16 +207,56 @@ fn split_stamp(rest: &str) -> Option<(&str, &str)> {
     stamp_words(from).then_some((before.trim_end(), from))
 }
 
-/// `HH:MM ` at the start of a note's entry.
+/// The time at the start of a note's entry or section: `HH:MM`, its
+/// offset (`-05:00`) and, when it isn't the note's zone, the zone's name
+/// (specs/124 contracts/folder-times.md); the time and what follows.
 fn split_time(rest: &str) -> (Option<&str>, &str) {
     let b = rest.as_bytes();
     let timed = b.len() > 5
         && b[2] == b':'
         && b[5] == b' '
         && [0, 1, 3, 4].iter().all(|i| b[*i].is_ascii_digit());
-    match timed {
-        true => (Some(&rest[..5]), &rest[6..]),
-        false => (None, rest),
+    if !timed {
+        return (None, rest);
+    }
+    let mut end = 5;
+    // The offset.
+    let off = rest.get(6..12).filter(|o| {
+        let o = o.as_bytes();
+        (o[0] == b'+' || o[0] == b'-')
+            && o[3] == b':'
+            && [1, 2, 4, 5].iter().all(|i| o[*i].is_ascii_digit())
+    });
+    if off.is_some() && rest.as_bytes().get(12).is_none_or(|c| *c == b' ') {
+        end = 12;
+        // A zone's name: `UTC` or an IANA name, which holds a `/`.
+        if let Some(word) = rest.get(13..).and_then(|r| r.split(' ').next())
+            && (word == "UTC"
+                || (word.contains('/')
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))))
+        {
+            end = 13 + word.len();
+        }
+    }
+    let after = rest.get(end..).unwrap_or("");
+    (Some(&rest[..end]), after.strip_prefix(' ').unwrap_or(after))
+}
+
+/// The zone a note's times were first written in: its header's `zone`.
+pub fn note_zone(text: &str) -> Option<String> {
+    header::read(text)
+        .ok()
+        .and_then(|h| h.get("zone").map(|z| z.trim().to_string()))
+        .filter(|z| !z.is_empty())
+}
+
+/// A note's text with a header naming `zone`, when it has none yet.
+pub fn with_note_zone(text: &str, zone: &str) -> String {
+    match header::read(text) {
+        Ok(h) if h.pairs.is_empty() => header::write(&[("zone", zone)], text),
+        _ => text.to_string(),
     }
 }
 
@@ -349,15 +389,36 @@ pub fn about_run(r: &str, title: &str, fields: &serde_json::Value) -> serde_json
     let day = note_day(&path).unwrap_or_default().to_string();
     let time = fields["minute"]
         .as_i64()
-        .map(|m| format!("{:02}:{:02}", m / 60, m % 60))
+        .map(|m| match fields["offset"].as_i64() {
+            Some(o) => format!(
+                "{:02}:{:02} {}",
+                m / 60,
+                m % 60,
+                sesh_core::time::offset_text(o as i32)
+            ),
+            None => format!("{:02}:{:02}", m / 60, m % 60),
+        })
         .unwrap_or_default();
     json!({"run": title, "day": day, "time": time, "file": file})
 }
 
-/// A section's time as minutes of the day, kept as a number so it is
-/// never a searched word.
+/// A section's offset from UTC in seconds, from its time (`08:00 -05:00`),
+/// kept as a number for the same reason.
+pub fn offset_of(time: &str) -> Option<i64> {
+    let o = time.get(6..12)?;
+    let sign = match o.as_bytes()[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (h, m) = o[1..].split_once(':')?;
+    Some(sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
+}
+
+/// A section's time as minutes of its own day (the wall clock it was
+/// written with), kept as a number so it is never a searched word.
 pub fn minute_of(time: &str) -> Option<i64> {
-    let (h, m) = time.split_once(':')?;
+    let (h, m) = time.get(..5)?.split_once(':')?;
     Some(h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?)
 }
 
@@ -752,6 +813,38 @@ pub fn list_text(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_notes_times_carry_their_offset_and_the_note_its_zone() {
+        // specs/124 contracts/folder-times.md.
+        let note = with_note_zone(
+            "- 09:14 -05:00 Packed for Lisbon (chat)\n- 14:20 +00:00 Europe/Lisbon Landed (chat)\n",
+            "America/New_York",
+        );
+        assert_eq!(note_zone(&note).as_deref(), Some("America/New_York"));
+        // A note that already names its zone keeps it.
+        assert_eq!(with_note_zone(&note, "Asia/Tokyo"), note);
+        let got = entries(FileKind::Note, &note);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].text, "Packed for Lisbon");
+        assert_eq!(got[1].text, "Landed");
+        assert_eq!(
+            split_time("09:14 -05:00 Packed"),
+            (Some("09:14 -05:00"), "Packed")
+        );
+        assert_eq!(
+            split_time("14:20 +00:00 Europe/Lisbon Landed"),
+            (Some("14:20 +00:00 Europe/Lisbon"), "Landed")
+        );
+        assert_eq!(
+            split_time("09:00 The petrel"),
+            (Some("09:00"), "The petrel")
+        );
+        assert_eq!(minute_of("14:20 +00:00 Europe/Lisbon"), Some(860));
+        assert_eq!(offset_of("09:14 -05:00"), Some(-18_000));
+        assert_eq!(offset_of("09:14"), None);
+        assert!(gateway_heading("## 08:00 -05:00 Your schedule: Bike"));
+    }
+
     use super::*;
 
     #[test]

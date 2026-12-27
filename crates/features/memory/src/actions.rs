@@ -17,6 +17,7 @@ use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sesh_core::time::At;
 use sesh_gateway_core::cards::model::words::Slot;
 use sesh_gateway_core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
 use sesh_gateway_core::declare::{Described, Shows, Words};
@@ -182,20 +183,20 @@ fn unattended(cx: &Cx<'_>) -> bool {
         && cx.run.as_ref().is_some_and(|r| r.started_by.is_some())
 }
 
-/// Today and the time now, in the household's time zone.
-pub fn today(cx: &Cx<'_>) -> (String, String) {
-    local(cx.now, &cx.time_zone())
+/// Today where the person is, and the time now in their zone
+/// (specs/124).
+pub fn today(cx: &Cx<'_>) -> (String, At) {
+    let now = cx.at(cx.now);
+    (now.day().to_string(), now)
 }
 
-/// `t` as a day and a time of day in `tz`.
-pub fn local(t: i64, tz: &jiff::tz::TimeZone) -> (String, String) {
-    let z = jiff::Timestamp::from_second(t)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(tz.clone());
-    (
-        z.strftime("%Y-%m-%d").to_string(),
-        z.strftime("%H:%M").to_string(),
-    )
+/// A note's time line for `at`: its clock and offset, with its zone's
+/// name when it isn't the note's (`old`'s header, else `at`'s own).
+fn note_time(old: Option<&str>, at: &At) -> (String, String) {
+    let zone = old
+        .and_then(store::note_zone)
+        .unwrap_or_else(|| at.zone().to_string());
+    (at.clock_line(&zone), zone)
 }
 
 /// The file an entry goes in.
@@ -461,7 +462,7 @@ async fn put_run(cx: &Cx<'_>, path: &str, s: &store::Section) -> Result<(), Refu
             kind: RUN,
             r#ref: &store::run_reference(path, &s.raw),
             title: &s.called,
-            fields: json!({ "minute": store::minute_of(&s.time) }),
+            fields: json!({ "minute": store::minute_of(&s.time), "offset": store::offset_of(&s.time) }),
             body: &s.lines,
             ttl: None,
         })
@@ -662,8 +663,9 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
                     Place::At(p) => (p.clone(), false),
                     Place::Page(k, name) => page_path(files, *k, name),
                 };
-                let line = store::line_for(kind, &text_in, &day, &time, &stamp);
                 let old = files.get(&path);
+                let (clock, note_zone) = note_time(old.map(|t| t.text.as_str()), &time);
+                let line = store::line_for(kind, &text_in, &day, &clock, &stamp);
                 if let Some(seen) = &seen {
                     let now = old.map(|t| t.version.as_str()).unwrap_or(NO_FILE_YET);
                     // The file moved on since the person was asked (an
@@ -692,6 +694,11 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
                         &near,
                         alone,
                     ),
+                };
+                // A new note names the zone its times are in.
+                let new = match kind {
+                    FileKind::Note => store::with_note_zone(&new, &note_zone),
+                    _ => new,
                 };
                 if replaced.is_none() && at_limit {
                     return Err(full(max_entries));
@@ -1446,17 +1453,19 @@ pub fn run_ended<'a>(
     e: sesh_gateway_core::declare::RunEnded,
 ) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
-        let (date, time) = local(e.at, &cx.time_zone());
+        let at = cx.at(e.at);
+        let date = at.day().to_string();
         let path = store::note_path(&date);
-        let section = ledger_section(&time, &e);
         let folder = cx.folder()?;
         let day = date.clone();
         let reads = path.clone();
         let (_, (old, new)) = folder
             .change(Kind::Logged, &[reads.as_str()], move |files| {
                 let was = files.get(&path).map(|t| t.text.clone());
+                let (clock, zone) = note_time(was.as_deref(), &at);
+                let section = ledger_section(&clock, &e);
                 let new = match was.as_deref().unwrap_or("").trim_end() {
-                    "" => section,
+                    "" => store::with_note_zone(&section, &zone),
                     kept => format!("{kept}\n\n{section}"),
                 };
                 Ok((edits(files, &path, Some(&new), &day), (was, new)))
