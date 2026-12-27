@@ -12,9 +12,10 @@ A moment and the zone it was made in (research R1).
 
 - Text form: RFC 9557, `2026-12-27T14:11:00-05:00[America/New_York]`;
   `2026-12-27T19:11:00+00:00[UTC]` for the core's own times.
-- Made only by `Kernel::at(owner)` / `cx.now()` (the owner's zone,
-  `UTC` with `given: false` when none was given) or `At::utc(ts)` for
-  the core's and the operator's own; parsed only by `At::parse`.
+- Made by `Kernel::at(owner, secs)` (the owner's zone, `UTC` when none
+  was given) or `At::utc(secs)` for the core's and the operator's own,
+  where a time is written for someone to read; read back by
+  `At::parse` (text) or `At::of(secs, zone)` (a column pair).
 - Two `At`s compare by `at` alone.
 
 Beside it, for what has no zone:
@@ -27,13 +28,17 @@ Beside it, for what has no zone:
 
 ## Database columns (research R2)
 
-Every column that holds a moment today becomes a pair:
+Every column that holds a moment keeps it as today and gets a sibling:
 
 ```text
-<name>       timestamptz          -- the moment
-<name>_zone  text                 -- '-05:00[America/New_York]'
-CHECK ((<name> IS NULL) = (<name>_zone IS NULL))
+<name>       bigint (whole seconds) or timestamptz   -- the moment, unchanged
+<name>_zone  text                                    -- '-05:00[America/New_York]'
 ```
+
+`sesh_times_zone()` fills `<name>_zone` whenever a statement sets
+`<name>` and leaves its zone unset, from `current_setting('sesh.zone')`
+(the owner's zone, set by `Conn::begin`; `UTC` without one), and
+clears it when `<name>` is set to null.
 
 The tables and columns this covers (every one, from the inventory):
 
@@ -56,7 +61,7 @@ The tables and columns this covers (every one, from the inventory):
 | `folder_changes` | `started_at`, `settled_at` |
 | `signin_methods` | `added_at`, `used_at` |
 | `signins` | `began_at`, `used_at`, `checked_at`, `ended_at` |
-| `first_links` | `made_at`, `ends_at`, `spent_at` (its CHECK becomes `ends_at = made_at + interval '24 hours'`) |
+| `first_links` | `made_at`, `ends_at`, `spent_at` |
 | `sent_files` | `added_at` |
 | `schema_steps` (`deploy/postgres/gateway.sql`) | `applied_at` |
 | `browser_sites`, `browser_chat_sites`, `browser_person_sites`, `browser_downloads` | `at` |
@@ -74,10 +79,10 @@ Days and clock times that stay as they are, with a zone beside them:
 
 | Table | Column | Becomes |
 |---|---|---|
-| `notify_prefs` | `day` | `date` plus `day_zone text` (the person's zone when the day began) |
+| `notify_prefs` | `day` | the day in the person's zone (text `YYYY-MM-DD`, as today) plus `day_zone` |
 | `notify_prefs` | `quiet_from`, `quiet_to` | unchanged `HH:MM`, read in the person's zone at the time (FR-014) |
-| `directions_asked` | `day` (UTC day number) | `date` in the person's zone, plus `day_zone` |
-| `past_chats` `chats_kept` | `started` (text day) | `started timestamptz` + `started_zone` |
+| `directions_asked` | `day` (UTC day number) | the day number in the person's zone, plus `day_zone` |
+| `past_chats` `chats_kept` | `started` (text day) | the day the chat began in its own zone, plus `started_zone` |
 | `files` | `taken`, `zone` | unchanged: `zone` null means `Floating` |
 | `schedules` | `tz` | unchanged: the schedule's zone (now the owner's when made) |
 
@@ -91,13 +96,13 @@ One row per owner, forced row-level security, read and written only by
 | `owner` | text PK | the person |
 | `zone` | text, null | IANA name; null = never given (UTC is used) |
 | `zone_from` | `page` / `operator`, null | who set it last |
-| `zone_set`, `zone_set_zone` | timestamptz + text | when |
+| `zone_set`, `zone_set_zone` | seconds + text | when |
 | `location_on` | bool, default true | the person's switch in Account |
 | `lat`, `lon` | double precision, null | the last known point, as the browser gave it |
 | `accuracy_m` | integer, null | the browser's accuracy radius |
 | `town` | text, null | from the reverse lookup |
 | `town_lat`, `town_lon` | double precision, null | the point the town was looked up for |
-| `taken`, `taken_zone` | timestamptz + text, null | when the point was taken |
+| `taken`, `taken_zone` | seconds + text, null | when the point was taken |
 
 Rules:
 

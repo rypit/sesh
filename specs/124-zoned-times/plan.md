@@ -8,8 +8,9 @@
 
 Every time sesh keeps becomes a moment with the zone it was made in: one
 type, `sesh_core::time::At` (the moment, its offset then, the zone's
-name), written as RFC 9557 text. In Postgres every time column becomes a
-`timestamptz` with a `_zone` column beside it; in the person's folder a
+name), written as RFC 9557 text. In Postgres every time column keeps
+its moment and gets a `_zone` column beside it, which the database
+fills from the owner's zone set on each transaction; in the person's folder a
 file names its zone in its header and every time on a line carries its
 offset, so the folder reads the same whatever any setting says. Each
 person gets a zone of their own, the one their browser last sent with a
@@ -33,8 +34,9 @@ build step, spec 123).
 in the workspace), oncalendar (unchanged), tokio-postgres, gix; no new
 crate.
 
-**Storage**: Postgres (core and feature schemas: `timestamptz` +
-`_zone` pairs, new `whereabouts` table); the person's folder (git, gix).
+**Storage**: Postgres (core and feature schemas: a `_zone` sibling for
+every time column, filled by one trigger; new `whereabouts` table); the
+person's folder (git, gix).
 
 **Testing**: `cargo test` (core kernel and unit tests, the conformance
 walk in `sesh-features`, principles and specs tests in `sesh-cli`),
@@ -116,10 +118,11 @@ crates/sesh-core/src/
 ├── identity.rs             # the Now: line (contracts/now-line.md)
 └── lib.rs                  # [gateway] time_zone removed and refused (R10); User loses nothing
 crates/sesh-gateway-core/src/
-├── tables.rs               # every time column → timestamptz + _zone; whereabouts (R2, R4)
+├── tables.rs               # a _zone sibling for every time column; the trigger; whereabouts (R2, R4)
+├── data.rs                 # sesh.zone set with sesh.owner in Conn::begin (R2)
 ├── whereabouts.rs          # new: the one reader and writer of whereabouts
-├── kernel/mod.rs           # Clock → Timestamp; Kernel::at(owner), Kernel::zone(owner)
-├── cx.rs                   # cx.now() → At; cx.whereabouts() for features that declare it
+├── kernel/mod.rs           # Kernel::at(owner, secs), Kernel::zone(owner)
+├── cx.rs                   # cx.at(secs), cx.zone(); cx.whereabouts() for features that declare it
 ├── chats/                  # headers and headings with offsets (R3); moment() takes no zone
 ├── folders/git.rs          # commit offsets (R13)
 ├── notify.rs               # quiet hours and the day in the person's zone (R12)

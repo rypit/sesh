@@ -7,44 +7,53 @@ lines below cite the code it was taken from (main at 32cb117).
 ## R1. How a time is held in the code
 
 - **Decision**: one type, `sesh_core::time::At`, a moment with the zone
-  it was made in: jiff's `Timestamp`, the offset in seconds at that
-  moment, and the zone's IANA name (or `UTC`). It is written and read as
-  RFC 9557 text, `2026-12-27T14:11:00-05:00[America/New_York]`, which
-  jiff's `Zoned` already prints and parses. `Clock::now()`
-  (`core/kernel/mod.rs:211-251`) returns a `jiff::Timestamp`; the moment
-  becomes an `At` only through `Kernel::at(owner)` / `cx.now()`, which
-  takes the owner's zone (R4), or `At::utc` for the core's and the
-  operator's own times (FR-002). Nothing outside `sesh_core::time`
-  builds an `At` from a bare number.
+  it was made in: the moment in whole seconds, the offset in seconds at
+  that moment, and the zone's IANA name (or `UTC`). It is written and
+  read as RFC 9557 text, `2026-12-27T14:11:00-05:00[America/New_York]`,
+  which jiff's `Zoned` prints and parses. Inside the code a moment that
+  is only compared or stored stays whole seconds, as today (`k.now()`,
+  `cx.now`): an `At` is made where a time is written into a file, a
+  card, a line to the agent or an `/api` answer, by `Kernel::at(owner,
+  secs)` (the owner's zone, `UTC` with no zone given) or `At::utc` for
+  the core's and the operator's own (FR-002), and read back from a
+  column pair or a file by `At::parse`.
 - **Rationale**: the offset kept with the moment makes the wall-clock
   time it was written with exact even after a tz database update; the
-  name lets a later time in the same row or file be compared with it;
-  RFC 9557 is the one text form that carries both and that jiff, Postgres
-  (by its offset) and a reader can all read.
+  name lets a later time in the same file be compared with it; RFC 9557
+  is the one text form that carries both. Keeping seconds where a
+  moment is only compared leaves the ~200 files that do so as they are.
 - **Alternatives**: `jiff::Zoned` everywhere (it re-derives the offset
   from today's tz database, so an old wall-clock time could shift after
-  an update); plain RFC 3339 with an offset (loses the name, so "same
-  zone as the file" can't be checked); seconds plus a zone name only
-  (the same tz-update shift as `Zoned`).
+  an update); plain RFC 3339 with an offset (loses the name); an `At`
+  in every signature (touches every comparison for no gain: the zone
+  matters only where a time is read by someone).
 
 ## R2. How a time is kept in Postgres
 
-- **Decision**: every time column becomes a pair: `<name> timestamptz`
-  (the moment) and `<name>_zone text` holding the RFC 9557 suffix
-  (`-05:00[America/New_York]`), both NOT NULL or both nullable together
-  under one CHECK. Ordering, ranges and expiry keep using the
-  `timestamptz` alone. `audit.at` gets its `at_zone`. The roles sesh's
-  gateway and CLI log in as get `SET timezone = 'UTC'`
-  (`deploy/postgres/gateway.sql`), so a text cast without a zone can't
-  depend on the image (FR-024).
-- **Rationale**: two plain columns need no custom type in
-  `tokio-postgres`, keep every existing index and comparison working
-  on the moment, and let a check over `information_schema` prove that
-  every `timestamptz` has its zone beside it (FR-025).
-- **Alternatives**: a composite type `(at, offset, zone)` (needs
-  `postgres-types`' derive and expression indexes everywhere); one RFC
-  9557 `text` column (can't be ordered or indexed without a cast, which
-  Postgres treats as only stable, so no generated column); one zone per
+- **Decision**: each time column keeps its moment as today (whole
+  seconds; `audit.at` and `schema_steps.applied_at` stay `timestamptz`)
+  and gets a sibling `<name>_zone text` holding the rest of its RFC 9557
+  form (`-05:00[America/New_York]`). The database fills it: `Conn::begin`
+  (`core/data.rs`) sets `sesh.zone` to the owner's zone (from
+  `whereabouts`, R4) in the same statement that sets `sesh.owner`; one
+  trigger function, `sesh_times_zone()`, attached to every table with a
+  `_zone` column, writes the zone of each time column that an INSERT or
+  UPDATE sets and the statement left without one, with the offset the
+  database's tz data gives for that moment. A writer that knows another
+  zone (a schedule's own, a forecast's place) writes `_zone` itself and
+  the trigger leaves it. A transaction with no owner (the core's own,
+  the sweeper, the audit log, the operator) gets `UTC`. The roles sesh
+  logs in as get `SET timezone = 'UTC'` (`deploy/postgres/gateway.sql`),
+  so a text cast without a zone can't depend on the image (FR-024).
+- **Rationale**: one place makes every zone, so no query of the ~1,100
+  that read or write a time changes and none can forget one; a check
+  over the schemas proves every time column has its sibling and every
+  such table the trigger (FR-025). A zone name is accepted for a person
+  only if both jiff and Postgres know it (R4), so the trigger can't
+  fail on one.
+- **Alternatives**: `timestamptz` pairs written by each query (every
+  bind type and every writer changes: the same result at far more
+  risk); a composite type (needs `postgres-types`' derive); one zone per
   row (two times in a row can be made either side of a zone change).
 
 ## R3. How a time is written in the person's folder
@@ -74,7 +83,8 @@ lines below cite the code it was taken from (main at 32cb117).
 - **Decision**: a core table `whereabouts`, one row per owner, under
   the same forced row-level security as every owner's row: `zone` (an
   IANA name or null for never given), `zone_from` (`page` or
-  `operator`), `zone_set` (`At`), and the last known location:
+  `operator`), `zone_set` (a time with its zone), and the last known
+  location:
   `lat`, `lon`, `accuracy_m`, `town`, `taken` (`At`), `location_on`
   (true by default). One module, `core/whereabouts.rs`, reads and
   writes it; `Kernel::zone(owner)` replaces `Kernel::zone()` and
@@ -94,7 +104,7 @@ lines below cite the code it was taken from (main at 32cb117).
 
 - **Decision**: every `/api` request carries `X-Sesh-Zone:
   <Intl.DateTimeFormat().resolvedOptions().timeZone>`. The gateway
-  checks the name against jiff's bundled tz database, and on a known
+  checks the name against jiff's bundled tz database and Postgres's, and on a known
   name that differs from the row writes it (one write, audited as a
   step with no content). The page asks `navigator.geolocation`
   (`watchPosition`, no high-accuracy flag) when it opens, unless the
@@ -223,10 +233,12 @@ lines below cite the code it was taken from (main at 32cb117).
 
 - **Decision**: three in `crates/sesh-cli/tests/principles.rs` and the
   core's tests:
-  1. `every_time_keeps_its_zone`: every `timestamptz` column in the core's
-     and the features' schemas has its `_zone` sibling; no `bigint`
-     column is named `*_at`, `*_until`, `*day` or `made`; `Slot::Time`
-     and every core type a feature gets for a time is `At`.
+  1. `every_time_keeps_its_zone`: in the core's and the features'
+     schemas every time column (a `timestamptz`, or a `bigint` named
+     `*_at`, `*_until`, `next_*`, `made`, `taken` or `expires*`) has its
+     `_zone` sibling, and every table with one has the trigger; a run
+     against the test database shows an insert in an owner's transaction
+     fills it with that owner's zone.
   2. `a_kept_time_reads_the_same_after_a_zone_change`: writes a chat
      turn, a daily note line, a schedule log line, an audit row and a
      run under one zone, changes the person's zone, reads them back: the
