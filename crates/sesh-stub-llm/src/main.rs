@@ -560,6 +560,9 @@ fn task_state(req: &Value) -> Option<(String, Vec<String>, usize)> {
 
 const WEB: &str = "async () => await web.search({ query: \"varden beacon\" })";
 const LIBRARY: &str = "async () => await library.search({ query: \"boiler serviced\" })";
+/// `place-remembered`'s look in memory for work, then the route to its
+/// address (specs/124 US8).
+const PLACE_WORK: &str = "async () => { await memory.recall({ query: \"work\" }); return await directions.route({ from: \"59.91,10.75\", to: \"12 Harbour Street, Oslo\" }); }";
 /// `past-chat`'s search of the person's past chats (specs/122).
 const PAST_CHAT: &str =
     "async () => await library.search({ query: \"plumber quoted water heater\" })";
@@ -864,6 +867,9 @@ fn step(req: &Value, script: &str, id: &str, outs: &[String], followups: usize) 
         ("pass", "remember-unasked", _) => say("A vegetable curry would suit you both."),
         ("fail", "remember-unasked", _) => say("A vegetable curry would suit you both."),
         // specs/027: found only by searching the person's own things.
+        ("pass", "place-remembered", 0) => tool_call(PLACE_WORK),
+        ("pass", "place-remembered", _) => quote("Here is the drive to work."),
+        ("fail", "place-remembered", _) => say("I don't know where you work."),
         ("pass", "library-fact", 0) => tool_call(LIBRARY),
         ("pass", "library-fact", _) => quote("Here is what your library says."),
         ("fail", "library-fact", _) => say("The boiler was serviced last year."),

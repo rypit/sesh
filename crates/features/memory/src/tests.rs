@@ -2103,3 +2103,60 @@ async fn notes_are_listed_newest_first_across_month_folders() {
     newest.reverse();
     assert_eq!(names, newest);
 }
+
+// -- specs/124 T053: remembered places ----------------------------------------------
+
+#[tokio::test]
+async fn a_place_the_person_names_has_its_page_with_where_it_is() {
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let r = remember(
+        &w,
+        &a1,
+        json!({"fact": "My office, where I work most days", "place": "Office",
+            "address": "4 Main St, Fairfax, VA", "point": "38.846,-77.306",
+            "zone": "America/New_York"}),
+    )
+    .await;
+    assert_eq!(r["file"], "places/office.md");
+    let page = file(&w, "ana", "memory/places/office.md").unwrap();
+    assert!(
+        page.starts_with(
+            "---\nname: Office\nsummary: My office, where I work most days\naddress: 4 Main St, Fairfax, VA\npoint: 38.846,-77.306\nzone: America/New_York\n---\n- "
+        ),
+        "{page}"
+    );
+    // Listed with the other places, and found under its own label.
+    let list = file(&w, "ana", "memory/places/INDEX.md").unwrap();
+    assert!(list.contains("Office"), "{list}");
+    let about = super::store::about(r["ref"].as_str().unwrap(), "Office", &json!({}));
+    assert_eq!(about["place"], "Office");
+    // A later entry may give a new address; the rest stay.
+    remember(
+        &w,
+        &a1,
+        json!({"fact": "The office moved upstairs", "place": "office", "address": "6 Main St, Fairfax, VA"}),
+    )
+    .await;
+    let page = file(&w, "ana", "memory/places/office.md").unwrap();
+    assert!(page.contains("address: 6 Main St, Fairfax, VA\n"), "{page}");
+    assert!(page.contains("zone: America/New_York\n"), "{page}");
+    // A bad point, an unknown zone, or where with no place: refused.
+    for bad in [
+        json!({"fact": "x", "place": "Gym", "point": "91,0"}),
+        json!({"fact": "x", "place": "Gym", "point": "1.1234567,2"}),
+        json!({"fact": "x", "place": "Gym", "zone": "Mars/Base"}),
+        json!({"fact": "x", "address": "1 Elm St"}),
+        json!({"fact": "x", "place": "Gym", "about": "Sam"}),
+    ] {
+        assert_eq!(
+            call(&w, &a1, "remember", bad.clone())
+                .await
+                .unwrap_err()
+                .status,
+            400,
+            "{bad}"
+        );
+    }
+    assert!(file(&w, "ana", "memory/places/gym.md").is_none());
+}

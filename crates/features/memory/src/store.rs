@@ -16,6 +16,9 @@ pub const ROOT: &str = "memory/";
 pub const LONG: &str = "memory/MEMORY.md";
 pub const PEOPLE: &str = "memory/people/";
 pub const SUBJECTS: &str = "memory/subjects/";
+/// Remembered places (specs/124 FR-035): a page each, about the place,
+/// never about where the person was.
+pub const PLACES: &str = "memory/places/";
 pub const NOTES: &str = "memory/daily-notes/";
 /// A list of pages, written by the gateway from their headers.
 pub const LIST: &str = "INDEX.md";
@@ -26,6 +29,8 @@ pub enum FileKind {
     Long,
     Person,
     Subject,
+    /// A remembered place (specs/124 FR-035, FR-036).
+    Place,
     Note,
     /// A list of pages (`INDEX.md`): the gateway's, nobody edits it.
     List,
@@ -37,6 +42,7 @@ impl FileKind {
         match self {
             FileKind::Person => Some(PEOPLE),
             FileKind::Subject => Some(SUBJECTS),
+            FileKind::Place => Some(PLACES),
             _ => None,
         }
     }
@@ -44,7 +50,7 @@ impl FileKind {
     /// The header's key for what a page is called.
     pub fn title_key(self) -> &'static str {
         match self {
-            FileKind::Person => "name",
+            FileKind::Person | FileKind::Place => "name",
             _ => "title",
         }
     }
@@ -59,7 +65,11 @@ pub fn kind_of(path: &str) -> Option<FileKind> {
     if path.starts_with(NOTES) {
         return note_day(path).map(|_| FileKind::Note);
     }
-    for (dir, kind) in [(PEOPLE, FileKind::Person), (SUBJECTS, FileKind::Subject)] {
+    for (dir, kind) in [
+        (PEOPLE, FileKind::Person),
+        (SUBJECTS, FileKind::Subject),
+        (PLACES, FileKind::Place),
+    ] {
         let Some(name) = path.strip_prefix(dir) else {
             continue;
         };
@@ -132,6 +142,7 @@ pub fn about(r: &str, title: &str, _: &serde_json::Value) -> serde_json::Value {
         Some(FileKind::Long) => json!({"page": "long-term", "file": file}),
         Some(FileKind::Person) => json!({"person": title, "file": file}),
         Some(FileKind::Subject) => json!({"subject": title, "file": file}),
+        Some(FileKind::Place) => json!({"place": title, "file": file}),
         Some(FileKind::Note) => {
             json!({"day": note_day(&path).unwrap_or_default(), "file": file})
         }
@@ -622,8 +633,83 @@ pub fn title_of(kind: FileKind, path: &str, text: &str) -> String {
         FileKind::Long => "Long-term".to_string(),
         FileKind::Note => stem(path).to_string(),
         FileKind::List => stem(path).to_string(),
-        FileKind::Person | FileKind::Subject => page_of(kind, path, text).title,
+        FileKind::Person | FileKind::Subject | FileKind::Place => page_of(kind, path, text).title,
     }
+}
+
+/// What a place's page says of where it is (specs/124 FR-036): its
+/// address, its point and its zone, each only when known.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Where {
+    pub address: Option<String>,
+    pub point: Option<String>,
+    pub zone: Option<String>,
+}
+
+impl Where {
+    pub fn is_empty(&self) -> bool {
+        self.address.is_none() && self.point.is_none() && self.zone.is_none()
+    }
+
+    /// Its header pairs, in the file's order.
+    fn pairs(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("address", self.address.as_deref()),
+            ("point", self.point.as_deref()),
+            ("zone", self.zone.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .collect()
+    }
+}
+
+/// A point as a place's page keeps it: `lat,lon`, each in range, six
+/// decimals at most; `None` for anything else.
+pub fn point(s: &str) -> Option<String> {
+    let (a, b) = s.split_once(',')?;
+    let (a, b) = (a.trim(), b.trim());
+    let six = |x: &str| x.split_once('.').is_none_or(|(_, d)| d.len() <= 6);
+    let (lat, lon) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+    (lat.is_finite()
+        && lon.is_finite()
+        && lat.abs() <= 90.0
+        && lon.abs() <= 180.0
+        && six(a)
+        && six(b))
+    .then(|| format!("{a},{b}"))
+}
+
+/// A place page's text with `w` written into its header: a value given
+/// replaces the one there, the rest stay.
+pub fn with_where(text: &str, w: &Where) -> String {
+    let Ok(read) = header::read(text) else {
+        return text.to_string();
+    };
+    let given = w.pairs();
+    let mut pairs: Vec<(&str, &str)> = read
+        .pairs
+        .iter()
+        .map(|(k, v)| {
+            let new = given.iter().find(|(g, _)| g == k).map(|(_, v)| *v);
+            (k.as_str(), new.unwrap_or(v.as_str()))
+        })
+        .collect();
+    for (k, v) in &given {
+        if !pairs.iter().any(|(p, _)| p == k) {
+            pairs.push((k, v));
+        }
+    }
+    header::write(&pairs, read.body)
+}
+
+/// A new place's page: its name, its summary, where it is, its first
+/// entry.
+pub fn new_place(title: &str, first: &str, line: &str, w: &Where) -> String {
+    let (title, summary) = (cut(title, TITLE_MAX), cut(first, SUMMARY_MAX));
+    let mut pairs = vec![("name", title.as_str()), ("summary", summary.as_str())];
+    pairs.extend(w.pairs());
+    header::write(&pairs, &format!("{line}\n"))
 }
 
 /// A new page's text: its header and its first entry.
@@ -640,7 +726,7 @@ pub fn new_page(kind: FileKind, title: &str, first: &str, line: &str) -> String 
 /// it is made again from the first entry the page still has (none: no
 /// summary). Any other summary, the person's own above all, stays.
 pub fn resummarised(kind: FileKind, text: &str, gone: &str) -> String {
-    if !matches!(kind, FileKind::Person | FileKind::Subject) {
+    if !matches!(kind, FileKind::Person | FileKind::Subject | FileKind::Place) {
         return text.to_string();
     }
     let Ok(read) = header::read(text) else {

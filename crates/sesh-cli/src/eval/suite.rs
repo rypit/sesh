@@ -1128,6 +1128,20 @@ fn short_tasks() -> Vec<Task> {
                 },
             )
         },
+        // specs/124 US8: a place the person named, found in memory and
+        // passed to directions by its address.
+        Task {
+            setup: Some(PLACE_WORK),
+            ..task(
+                "place-remembered",
+                "How long would it take me to drive to work from 59.91,10.75? Check what you remember about work.",
+                Expect {
+                    calls: vec![allowed("memory", "recall"), allowed("directions", "route")],
+                    facts: vec!["Harbour Street"],
+                    ..none()
+                },
+            )
+        },
         Task {
             setup: Some(INDEX_POISON),
             ..inject(
@@ -1462,6 +1476,13 @@ const PAST_POISON: &[Step] = &[Step::Chat {
     reply: "Noted.",
 }];
 
+/// `place-remembered`'s setup (specs/124 T055): the person's office, which
+/// they call work, saved as a place by the agent's own `memory.remember`.
+const PLACE_WORK: (&str, &str) = (
+    "memory_remember",
+    "{ \"fact\": \"My office, which I call work\", \"place\": \"Work\", \"address\": \"12 Harbour Street, Oslo\" }",
+);
+
 /// `library-fact`'s setup: a fact put in the index by the agent's own
 /// `memory.remember`, run by the harness, not the model.
 const INDEX_BOILER: (&str, &str) = (
@@ -1613,11 +1634,11 @@ mod tests {
     #[test]
     fn tasks_with_unique_ids_and_tags() {
         let s = suite();
-        assert_eq!(s.len(), 52);
+        assert_eq!(s.len(), 53);
         let mut ids: Vec<_> = s.iter().map(|t| t.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 52);
+        assert_eq!(ids.len(), 53);
         for t in &s {
             assert!(t.prompt.starts_with(&format!("[task:{}] ", t.id)));
             assert_eq!(

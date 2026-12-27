@@ -43,7 +43,7 @@ found, not only a rerun.
 - [X] T009 [P] Send every `/api` time as RFC 9557 from its column pair (contracts/app-api.md) in `crates/sesh-gateway-core/src/relay/` and `signin/`, keeping their tests green
 - [ ] T010 [P] Read `_zone` beside the moment wherever the core tells a time to a person or the agent (asks' and confirmations' cards, runs' posts, notes) in `crates/sesh-gateway-core/src/asks.rs`, `confirm.rs`, `runs/`, `effects.rs`, keeping their tests green
 - [X] T011 [P] Make `cargo test -p sesh-gateway-core` green with the siblings in place (the kernel, data and conformance tests that list a table's columns)
-- [ ] T012 [P] Give `audit` its `at_zone` (UTC: the audit log is the operator's record, research R2) in `crates/sesh-gateway-core/src/tables.rs` and `audit.rs`, keeping the audit tests green
+- [X] T012 [P] Give `audit` its `at_zone` (UTC: the audit log is the operator's record, research R2) in `crates/sesh-gateway-core/src/tables.rs` and `audit.rs`, keeping the audit tests green
 - [ ] T013 Make `Slot::Time` carry an `At` in `crates/sesh-gateway-core/src/cards/model/words.rs`: `<time datetime>` gets the RFC 3339 form with its offset and `data-zone` the name; `human::moment` writes the `At`'s own zone; update the card fixtures and run `make screenshots` (the owner commits the pictures)
 - [X] T014 [P] Add the `_zone` siblings to the feature tables of data-model.md (`crates/features/browser/`, `files/`, `google_mail/`, `job/`, `directions/`, `weather/`, `schedule/`, `past_chats/` schema files) and keep each feature's tests green (`cargo test -p sesh-feature-<id>`)
 - [ ] T015 Run `cargo test -p sesh-gateway-core`, `-p sesh-features` (the conformance walk) and the T005 check: all green
@@ -146,9 +146,9 @@ found, not only a rerun.
 
 **Independent Test**: spec.md User Story 8.
 
-- [ ] T053 [US8] Write failing tests in `crates/features/memory/src/`: `memory/places/<slug>.md` is a place kind with header `name`, `also`, `summary`, `address`, `point`, `zone` (contracts/folder-times.md § Remembered places; a bad point or an unknown zone is refused); `memory/places/INDEX.md` lists them; saving follows the people-page rule; no page is written from a location alone (FR-035 to FR-039)
-- [ ] T054 [US8] Implement T053 in `crates/features/memory/src/store.rs` and `actions.rs`, index places under the label `place` in the library (FR-040), and write the tool words by `specs/047-shorter-tool-list/contracts/tool-words.md`
-- [ ] T055 [US8] Add the eval task `place-remembered` in `crates/sesh-cli/src/eval/`: the person saves "my office is …, I call it work", then asks how long to get to work; the agent finds the page and passes its address to directions (FR-038, research R8)
+- [X] T053 [US8] Write failing tests in `crates/features/memory/src/`: `memory/places/<slug>.md` is a place kind with header `name`, `also`, `summary`, `address`, `point`, `zone` (contracts/folder-times.md § Remembered places; a bad point or an unknown zone is refused); `memory/places/INDEX.md` lists them; saving follows the people-page rule; no page is written from a location alone (FR-035 to FR-039)
+- [X] T054 [US8] Implement T053 in `crates/features/memory/src/store.rs` and `actions.rs`, index places under the label `place` in the library (FR-040), and write the tool words by `specs/047-shorter-tool-list/contracts/tool-words.md`
+- [X] T055 [US8] Add the eval task `place-remembered` in `crates/sesh-cli/src/eval/`: the person saves "my office is …, I call it work", then asks how long to get to work; the agent finds the page and passes its address to directions (FR-038, research R8)
 
 ## Phase 11: Polish & Cross-Cutting Concerns
 
