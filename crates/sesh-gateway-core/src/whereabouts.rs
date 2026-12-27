@@ -46,6 +46,30 @@ pub struct Location {
     pub taken: At,
 }
 
+/// Wider than this many metres, a place-based answer says it is
+/// approximate (specs/124 edge cases).
+pub const ROUGH_M: i32 = 1000;
+
+impl Location {
+    /// What a weather or map answer says of the location it used in place
+    /// of a place named (FR-030, FR-031): that it is where they last were,
+    /// its town, its age when over an hour, and whether it is rough. Never
+    /// the point itself, which only the outside request carries.
+    pub fn said(&self, now: i64) -> serde_json::Value {
+        let mut v = serde_json::json!({ "from": "where they last were" });
+        if let Some(t) = &self.town {
+            v["town"] = serde_json::Value::String(t.clone());
+        }
+        if let Some(ago) = sesh_core::identity::ago(now - self.taken.secs()) {
+            v["taken"] = serde_json::Value::String(ago);
+        }
+        if self.accuracy_m.is_some_and(|m| m > ROUGH_M) {
+            v["approximate"] = serde_json::Value::Bool(true);
+        }
+        v
+    }
+}
+
 /// What `whereabouts` holds for a person.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Whereabouts {
@@ -527,8 +551,74 @@ mod tests {
     }
 
     #[test]
+    fn a_used_location_says_its_age_and_roughness_and_no_point() {
+        let at = |secs| Location {
+            lat: 38.8462,
+            lon: -77.3064,
+            accuracy_m: Some(30),
+            town: Some("Fairfax".into()),
+            taken: At::utc(secs),
+        };
+        let fresh = at(1_000).said(1_000 + 600);
+        assert_eq!(fresh["town"], "Fairfax");
+        assert!(fresh.get("taken").is_none(), "under an hour: {fresh}");
+        assert!(fresh.get("approximate").is_none());
+        let old = at(1_000).said(1_000 + 3 * 3600);
+        assert_eq!(old["taken"], "3 hours ago");
+        let mut rough = at(1_000);
+        rough.accuracy_m = Some(5_000);
+        assert_eq!(rough.said(1_000)["approximate"], true);
+        assert!(!fresh.to_string().contains("38.8"), "no point: {fresh}");
+    }
+
+    #[test]
     fn a_kilometre_is_a_kilometre() {
         let d = km(38.7223, -9.1393, 38.7313, -9.1393);
         assert!((d - 1.0).abs() < 0.01, "{d}");
+    }
+}
+
+#[cfg(test)]
+mod reads {
+    use super::*;
+    use crate::cx::{Actor, Open};
+    use crate::declare::{Feature, Reaches};
+    use crate::testing::probe::PROBE;
+    use crate::testing::world::world;
+
+    static LOCATED: Feature = Feature {
+        reaches: Reaches {
+            location: true,
+            ..PROBE.reaches
+        },
+        ..PROBE
+    };
+
+    async fn location_of(k: &Kernel, f: &'static Feature, owner: &str) -> Option<Location> {
+        let o = Owner(owner.into());
+        let actor = Actor::Core { owner: o.clone() };
+        k.with_cx(Open::read(f, &o, &actor), |cx| {
+            Box::pin(async move { Ok(cx.whereabouts().await) })
+        })
+        .await
+        .unwrap()
+    }
+
+    /// specs/124 T039, FR-033: only a feature that declares the location
+    /// reads it, and only its owner's; off reads as none.
+    #[tokio::test]
+    async fn a_location_is_read_by_a_declaring_feature_for_its_owner_alone() {
+        static REG: &[&Feature] = &[&LOCATED];
+        let w = world(REG, |_| {}).await;
+        let k = &w.kernel;
+        k.keep_location(&Owner("ana".into()), 38.85, -77.31, 25.0)
+            .await
+            .unwrap();
+        let got = location_of(k, &LOCATED, "ana").await.expect("ana's");
+        assert_eq!((got.lat, got.lon), (38.85, -77.31));
+        assert_eq!(location_of(k, &PROBE, "ana").await, None, "not declared");
+        assert_eq!(location_of(k, &LOCATED, "ben").await, None, "ben has none");
+        k.clear_location(&Owner("ana".into()), false).await.unwrap();
+        assert_eq!(location_of(k, &LOCATED, "ana").await, None, "off");
     }
 }

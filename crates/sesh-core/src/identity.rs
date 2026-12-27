@@ -161,7 +161,7 @@ fn now_line(when: u64, zone: Option<&str>, town: Option<Town<'_>>) -> String {
             line.push_str(&name);
             if t.age > 3600 {
                 line.push_str(" as of ");
-                line.push_str(&ago(t.age));
+                line.push_str(&ago_words(t.age));
             }
         }
     }
@@ -185,7 +185,13 @@ fn plain(name: &str) -> String {
 }
 
 /// "3 hours ago", "2 days ago".
-fn ago(secs: u64) -> String {
+/// Over an hour ago, how long (FR-031); `None` under an hour.
+pub fn ago(secs: i64) -> Option<String> {
+    (secs > 3600).then(|| ago_words(secs as u64))
+}
+
+/// How long ago, in whole minutes, hours or days: "3 hours ago".
+pub fn ago_words(secs: u64) -> String {
     let (n, unit) = if secs < 3600 {
         (secs / 60, "minute")
     } else if secs < 2 * 86_400 {

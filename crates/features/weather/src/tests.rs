@@ -20,6 +20,10 @@ static REG: &[&Feature] = &[&WEATHER];
 /// asked for latitude 2, no units named for latitude 3, the weather now
 /// in Kelvin for latitude 4, and the days alone for latitude 5.
 fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
+    if a.path == "/reverse" {
+        let body = json!({"address": {"town": "Fairfax", "county": "Fairfax County"}});
+        return (200, body.to_string().into_bytes());
+    }
     if a.path == "/search" {
         return nominatim(a);
     }
@@ -758,4 +762,44 @@ async fn a_card_is_drawn_live_and_from_what_was_kept_when_the_service_fails() {
     // where.
     let rows = json!(w.db.audit_rows().await).to_string();
     assert!(!rows.contains("59.91") && !rows.contains("10.75"), "{rows}");
+}
+
+#[tokio::test]
+async fn with_no_place_named_a_forecast_is_for_where_they_last_were() {
+    // specs/124 FR-030, FR-031, T043: the kept point is asked for, its
+    // town said, never the point; over an hour old its age; a rough
+    // point is approximate; off asks for a place.
+    let (w, svc) = served().await;
+    let ana = sesh_gateway_core::cx::Owner("ana".into());
+    w.kernel
+        .keep_location(&ana, 38.84622, -77.30637, 25.0)
+        .await
+        .unwrap();
+    let r = forecast(&w, json!({})).await.unwrap();
+    let asked = svc.last();
+    assert_eq!(asked.path, "/v1/forecast");
+    assert_eq!(asked.param("latitude"), Some("38.8462"));
+    assert_eq!(r["location"]["town"], "Fairfax");
+    assert!(r["location"].get("taken").is_none());
+    assert!(r["location"].get("approximate").is_none());
+    assert!(!r["location"].to_string().contains("38.8"));
+    // Over an hour old: its age.
+    w.clock.forward(3 * 3600 + 60);
+    let r = forecast(&w, json!({})).await.unwrap();
+    assert_eq!(r["location"]["taken"], "3 hours ago");
+    // Rough: approximate.
+    w.kernel
+        .keep_location(&ana, 38.84622, -77.30637, 4000.0)
+        .await
+        .unwrap();
+    let r = forecast(&w, json!({})).await.unwrap();
+    assert_eq!(r["location"]["approximate"], true);
+    // Off: none, and a place is asked for.
+    w.kernel.clear_location(&ana, false).await.unwrap();
+    let e = forecast(&w, json!({})).await.unwrap_err();
+    assert_eq!(e.status, 400);
+    assert!(e.message.contains("ask them for a place"), "{}", e.message);
+    // The point never reaches the audit log.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    assert!(!rows.contains("38.84"), "{rows}");
 }

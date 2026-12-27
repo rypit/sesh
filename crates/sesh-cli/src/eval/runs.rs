@@ -100,6 +100,13 @@ pub fn play_steps(cx: &Ctx, task: &Task) -> Result<()> {
                 let (path, body) = command(path, args)?;
                 admin(cx, &path, body)?;
             }
+            Step::Location { lat, lon } => {
+                admin(
+                    cx,
+                    "/admin/test/location",
+                    json!({"owner": EVAL_USER, "lat": lat, "lon": lon}),
+                )?;
+            }
             Step::Chat { chat, said, reply } => {
                 let run = super::start_chat_in(cx.http, cx.admin_token, said, Some(chat))?.run;
                 end_chat(cx.http, cx.admin_token, run, reply)?;

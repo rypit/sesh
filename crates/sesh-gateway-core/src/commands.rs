@@ -126,6 +126,7 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/test/run", post(test_run))
         .route("/admin/test/run/end", post(test_run_end))
         .route("/admin/test/clock", post(test_clock))
+        .route("/admin/test/location", post(test_location))
         .with_state(Arc::new(admin))
 }
 
@@ -1257,6 +1258,38 @@ async fn test_clock(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Val
     Json(json!({"now": a.kernel.now()})).into_response()
 }
 
+/// A test stack's person's page sends where they are (specs/124 T045):
+/// taken as `POST /api/whereabouts` takes it, for the eval's town. Not
+/// found on any other gateway.
+async fn test_location(
+    State(a): State<Arc<Admin>>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    let owner = match test_person(&a, &h, b["owner"].as_str().unwrap_or("")).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
+    let num = |k: &str| b[k].as_f64();
+    let (Some(lat), Some(lon)) = (num("lat"), num("lon")) else {
+        return refused(Refused {
+            status: 400,
+            message: "lat and lon".into(),
+        });
+    };
+    match a
+        .kernel
+        .keep_location(&owner, lat, lon, num("accuracy").unwrap_or(20.0))
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => refused(Refused {
+            status: 409,
+            message: "not kept".into(),
+        }),
+    }
+}
+
 /// The furthest one call moves a test stack's clock.
 const WEEK: i64 = 7 * 24 * 3600;
 
@@ -1854,8 +1887,9 @@ mod tests {
             "/admin/test/run",
             "/admin/test/run/end",
             "/admin/test/clock",
+            "/admin/test/location",
         ] {
-            let body = json!({"agent": A1, "run": 1, "forward": 60});
+            let body = json!({"agent": A1, "run": 1, "forward": 60, "owner": "ana", "lat": 1.0, "lon": 1.0});
             assert_eq!(
                 post(&format!("{base}{path}"), ADMIN, body).await.0,
                 404,

@@ -4361,3 +4361,82 @@ fn every_time_keeps_its_zone() {
     )];
     assert!(zoneless_times(&fine).is_empty());
 }
+
+/// Where a person's location or zone is read or written outside
+/// `core/whereabouts.rs`, which alone holds its SQL (with the schema's own
+/// `sesh_enter`, `core/tables.rs`); changed only from the
+/// page's routes (`core/relay/`) and the operator's (`core/commands.rs`);
+/// and `cx.whereabouts()` read only by a feature that declares
+/// `location: true` (specs/124 FR-033, FR-034).
+fn whereabouts_elsewhere(srcs: &Sources) -> Vec<String> {
+    const SQL: &[&str] = &[
+        "FROM whereabouts",
+        "INTO whereabouts",
+        "UPDATE whereabouts",
+        "JOIN whereabouts",
+        "DELETE FROM whereabouts",
+    ];
+    const CHANGES: &[&str] = &[
+        ".page_zone(",
+        ".operator_zone(",
+        ".keep_location(",
+        ".clear_location(",
+        ".location_on(",
+    ];
+    let mut out = vec![];
+    for (file, code) in srcs {
+        if file == "core/whereabouts.rs" || file == "core/tables.rs" {
+            continue;
+        }
+        for s in SQL {
+            if code.contains(s) {
+                out.push(format!("`{s}` in the gateway's {file}"));
+            }
+        }
+        if !(file.starts_with("core/relay/") || file == "core/commands.rs") {
+            for c in CHANGES {
+                if code.contains(c) {
+                    out.push(format!("`{c}` in the gateway's {file}"));
+                }
+            }
+        }
+        if let Some(rest) = file.strip_prefix("features/") {
+            let id = rest.split('/').next().unwrap_or("");
+            if code.contains("cx.whereabouts()") {
+                let declared = srcs.iter().any(|(f, c)| {
+                    f == &format!("features/{id}/lib.rs") && squeezed(c).contains("location:true")
+                });
+                if !declared {
+                    out.push(format!(
+                        "the gateway's {file} reads the location but {id} doesn't declare it"
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_location_is_its_owners_alone() {
+    let srcs = sources(PROGRAM_CRATE);
+    let bad = whereabouts_elsewhere(&srcs);
+    assert!(bad.is_empty(), "{bad:#?}");
+    // The check catches each kind.
+    let planted: Sources = vec![
+        (
+            "core/notify.rs".into(),
+            "q(\"SELECT lat FROM whereabouts\")".into(),
+        ),
+        (
+            "core/runs/x.rs".into(),
+            "k.keep_location(o, 1.0, 2.0, 3.0)".into(),
+        ),
+        ("features/news/x.rs".into(), "cx.whereabouts().await".into()),
+        (
+            "features/news/lib.rs".into(),
+            "reaches: Reaches { ..NONE }".into(),
+        ),
+    ];
+    assert_eq!(whereabouts_elsewhere(&planted).len(), 3);
+}

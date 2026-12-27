@@ -705,6 +705,19 @@ impl<'a> Cx<'a> {
         sesh_core::time::At::in_zone(secs, self.zone())
     }
 
+    /// The owner's last known location, for a feature that declares
+    /// `Reaches::location` (specs/124 FR-030, FR-033): `None` for any
+    /// other feature, while location is off, or when none is kept. Read
+    /// in this context's transaction, so it is only ever its owner's;
+    /// nothing here writes it.
+    pub async fn whereabouts(&self) -> Option<super::whereabouts::Location> {
+        if !self.feature.reaches.location {
+            return None;
+        }
+        let w = super::whereabouts::read(&self.rows).await.ok()?;
+        w.location.filter(|_| w.location_on)
+    }
+
     /// The name the person knows their agent `id` by; `None` if it is not
     /// one of this owner's agents (any more).
     pub fn agent_shown(&self, id: &str) -> Option<String> {
