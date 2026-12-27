@@ -3,7 +3,7 @@
 //! another person's things answering as nothing, and a reply's events.
 
 use super::*;
-use crate::chats::files::{Message, Who as Said};
+use crate::chats::parts::{Message, Who as Said};
 use crate::cx::{AgentId, Owner};
 use crate::declare::Feature;
 use crate::seams::runtime::reply::Event;

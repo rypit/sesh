@@ -70,9 +70,6 @@ services:
       SESH_NTFY_USER: sesh-gateway
       SESH_NTFY_PASSWORD: ${SESH_EVAL_NTFY_GATEWAY_PASSWORD:-}
       SESH_GATEWAY_ADMIN_TOKEN: ${SESH_EVAL_ADMIN_TOKEN:-}
-      # specs/028: the fake Open WebUI checks no key; the gateway only
-      # needs one to be set for the eval user. A dummy, not a secret.
-      SESH_CHAT_KEY_SAM: eval
       # The converter: the fakes' own (specs/106).
       SESH_CONVERTER_URL: http://fakes:8000/fake/converter
       # The news feature's credential for the fake Miniflux: a dummy.

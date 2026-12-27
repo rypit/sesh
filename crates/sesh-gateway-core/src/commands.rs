@@ -893,8 +893,9 @@ async fn user_link(
         return refused(r);
     }
     match a.kernel.first_link(&super::cx::Owner(name)).await {
-        Ok(token) => Json(json!({"path": format!("{}{token}", super::signin::links::PATH)}))
-            .into_response(),
+        Ok(token) => {
+            Json(json!({"path": format!("{}{token}", super::signin::links::PATH)})).into_response()
+        }
         Err(e) => refused(signin_refusal(e)),
     }
 }
@@ -986,8 +987,8 @@ async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Valu
             message: "not found".into(),
         });
     };
-    // A stored chat's id, for a past chat (specs/122): the shape the
-    // relay takes from Open WebUI.
+    // A stored chat's id, for a past chat (specs/122): the shape a chat's
+    // id has in the person's folder (`chats::plain_id`).
     let chat = b["chat"].as_str();
     if chat.is_some_and(|c| {
         c.is_empty() || c.len() > 64 || !c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -1904,7 +1905,9 @@ mod tests {
         let (s, v) = post(&link, ADMIN, json!({})).await;
         assert_eq!(s, 200, "{v}");
         let path = v["path"].as_str().unwrap();
-        let token = path.strip_prefix("/first#").expect("the token in the fragment");
+        let token = path
+            .strip_prefix("/first#")
+            .expect("the token in the fragment");
         assert_eq!(w.kernel.first_link_owner(token).await.unwrap().0, "ana");
         // A newer link ends the older one.
         let (_, v2) = post(&link, ADMIN, json!({})).await;

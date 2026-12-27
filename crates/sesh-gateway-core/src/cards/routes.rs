@@ -18,8 +18,9 @@
 //!   and `/card-icons.woff2` (compiled in).
 //!
 //! Who may frame a page is said in one place, [`who_may_frame`]: a card's
-//! address names exactly the install's Open WebUI origins (none set,
-//! nothing), and every other page refuses every frame. A sandboxed frame's
+//! address names exactly the install's chat app origins (`[gateway]
+//! app_origins`; none set, nothing), and every other page refuses every
+//! frame. A sandboxed frame's
 //! calls (origin `null`) get CORS for POST and `content-type` only, never
 //! with credentials ([`framed_calls`]).
 
@@ -44,8 +45,8 @@ pub const SENDING: &str = "Sending your answer…";
 /// What the card routes serve from.
 pub struct Site {
     pub kernel: Arc<Kernel>,
-    /// The install's Open WebUI origins: the only ones that may frame a
-    /// card. Each must be a bare origin; anything else is dropped.
+    /// The install's chat app origins (`app_origins`): the only ones that
+    /// may frame a card. Each must be a bare origin; anything else is dropped.
     pub origins: Vec<String>,
     /// The operator's stylesheet, mounted read-only; none is empty.
     pub theme: Option<PathBuf>,
@@ -113,7 +114,7 @@ pub fn is_card_page(k: &Kernel, path: &str) -> bool {
 }
 
 /// Says, on every response, who may show it in a frame: a card's address
-/// names the install's Open WebUI and nobody else; anything else refuses
+/// names the install's chat app and nobody else; anything else refuses
 /// every frame. No page sets such a rule itself.
 async fn who_may_frame(State(site): State<Arc<Site>>, req: Request, next: Next) -> Response {
     let framed = is_card_page(&site.kernel, req.uri().path());

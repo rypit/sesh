@@ -10,7 +10,7 @@
 //! - `GET /health` returns 200.
 //! - The fakes (`fakes/`, ADR 0043 d26): one module for each feature,
 //!   named for it, answering what that feature's seam asks, so tests never
-//!   reach the internet; and Open WebUI's file and chat routes, the core's.
+//!   reach the internet; and the core's own seams' (the converter's, OAuth's).
 //! - `STUB_SCRIPT=pass|fail` (specs/003-model-evals/contracts/stub-script.md):
 //!   for requests whose first user message carries a `[task:<id>]` tag,
 //!   plays a fixed tool-calling conversation for that eval task. Untagged

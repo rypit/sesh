@@ -177,27 +177,6 @@ impl Runtimes {
     fn url(&self, agent: &str, path: &str) -> String {
         format!("{}{path}", self.upstream.replace("{agent}", agent))
     }
-
-    /// The runtime's model list, for Open WebUI: its status and at most
-    /// 64 KiB of its body.
-    pub async fn models(
-        &self,
-        agent: &str,
-        headers: reqwest::header::HeaderMap,
-    ) -> Result<(u16, Vec<u8>), Failed> {
-        let r = self
-            .http
-            .get(self.url(agent, "/v1/models"))
-            .headers(headers)
-            .send()
-            .await
-            .map_err(|_| Failed::Unreachable)?;
-        let status = r.status().as_u16();
-        let body = crate::outside::read(r, 64 << 10)
-            .await
-            .map_err(|_| Failed::Unreachable)?;
-        Ok((status, body))
-    }
 }
 
 /// The seam to an agent's runtime: one turn. The agent's calls during
@@ -360,7 +339,7 @@ mod tests {
         // specs/114 contracts/runtime-seam.md.
         let mut body = sse(&[
             json!({"choices": [{"index": 0, "delta": {"content": "Done "}}]}),
-            // What Open WebUI would act on is dropped, by kind.
+            // What a chat client would act on is dropped, by kind.
             json!({"event": {"type": "embeds", "data": {"embeds": ["http://x"]}}}),
             json!({"choices": [{"index": 0, "delta": {"content": "it.", "tool_calls": [{"id": "t"}]}}]}),
         ]);

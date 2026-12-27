@@ -1,7 +1,7 @@
 //! A person's chats and a reply's events (contracts/app-api.md §4, §5).
 
 use super::{Relay, field, json_body, refused, who};
-use crate::chats::files::{Message, Who};
+use crate::chats::parts::{Message, Who};
 use crate::cx::{AgentId, Owner, Refusal, RunId};
 use crate::effects::Delivery;
 use crate::kernel::Kernel;

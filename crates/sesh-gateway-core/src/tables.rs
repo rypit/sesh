@@ -450,8 +450,8 @@ CREATE TABLE file_refs (
   name       text NOT NULL,
   mime       text NOT NULL,
   size       bigint NOT NULL CHECK (size >= 0),
-  -- The person's own stored file it is, where the core keeps them
-  -- (Open WebUI's id), if it is one: what an attachment shows.
+  -- The file the person sent that it is (its id in `sent_files`, kept
+  -- by the core), if it is one: what an attachment shows.
   stored     text CHECK (stored ~ '^[0-9a-f-]{36}$'),
   created_at bigint NOT NULL,
   expires_at bigint NOT NULL

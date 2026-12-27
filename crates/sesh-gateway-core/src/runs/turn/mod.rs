@@ -15,8 +15,8 @@
 //!   reply lost, once, however the turn went;
 //! - [`Turn::end`] ends a chat's run from its record.
 //!
-//! What stays with its caller: the relay's are Open WebUI's (who is
-//! signed in, an ask's answer, the cards under a reply, files), the
+//! What stays with its caller: the relay's are the chat app's side (who
+//! is signed in, an ask's answer, the cards under a reply, files), the
 //! scheduler's a background run's (its time limit, making way for a
 //! chat, a job's list, which end its record means).
 
@@ -444,8 +444,8 @@ impl Turn {
             })
             .map(|d| crate::declare::Mark::Card(Some(d.feature)))
             .collect();
-        let m = crate::chats::files::Message {
-            who: crate::chats::files::Who::Agent(name),
+        let m = crate::chats::parts::Message {
+            who: crate::chats::parts::Who::Agent(name),
             at: String::new(),
             text: self.reply.clone(),
             marks,
@@ -459,7 +459,7 @@ impl Turn {
     /// Keeps a checked piece's text of a chat's reply, within what is
     /// kept of a message.
     fn heard_said(&mut self, piece: &Value) {
-        if !self.chat || self.reply.len() > crate::chats::files::TEXT_MAX {
+        if !self.chat || self.reply.len() > crate::chats::parts::TEXT_MAX {
             return;
         }
         self.reply.push_str(reply::answer(piece).unwrap_or(""));

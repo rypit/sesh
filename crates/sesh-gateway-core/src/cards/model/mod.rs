@@ -18,11 +18,12 @@ use axum::response::{Html, IntoResponse, Response};
 use icon::Icon;
 use words::{Clock, Host, Line, Outside, Time, Words};
 
-/// The shared style of a card (specs/035 research.md R6, R8): Open
-/// WebUI's theme variables with its own fallbacks and two-colour mixes,
-/// light and dark by `prefers-color-scheme` (which follows the frame's
-/// `color-scheme`, set by `custom.css`), its control sizes, and the
-/// blocks' classes. An operator's overrides of the variables reach it
+/// The shared style of a card (specs/035 research.md R6, R8): the chat
+/// app's theme variables (`--app-*`, [`THEME_VARS`]) with its own
+/// fallbacks and two-colour mixes, light and dark by
+/// `prefers-color-scheme` (which follows the frame's `color-scheme`, set
+/// on the frame by the chat app's page that frames the card), its control
+/// sizes, and the blocks' classes. An operator's overrides of the variables reach it
 /// unlayered; its mixes are in a layer so they lose to them.
 pub const STYLE: &str = include_str!("style.css");
 
@@ -122,7 +123,7 @@ pub struct Card {
     pub blocks: Vec<Block>,
     /// Reload the card every so many seconds while it is open.
     pub poll: Option<u16>,
-    /// Buttons a finger can hit: 36 pixels, not Open WebUI's 28 (the
+    /// Buttons a finger can hit: 36 pixels, where a row's are 34 (the
     /// memory card, specs/031 SC-005).
     pub touch: bool,
 }
@@ -1206,7 +1207,7 @@ dark:\"https://tiles.openfreemap.org/styles/dark\"}};\n{}</script>",
     }
 
     #[test]
-    fn the_style_reads_open_webuis_theme_and_stays_small() {
+    fn the_style_reads_the_chat_apps_theme_and_stays_small() {
         // L-CRD-050 (the gateway's half)
         for v in THEME_VARS {
             assert!(STYLE.contains(v), "{v} is not declared");

@@ -10,7 +10,7 @@ use super::store::{Entry, State};
 use super::{FILE_KIND, FILES};
 use serde_json::{Value, json};
 use sesh_feature_library::LIBRARY;
-use sesh_gateway_core::chats::files::{Message, Who};
+use sesh_gateway_core::chats::parts::{Message, Who};
 use sesh_gateway_core::cx::{AgentId, Owner, RunId};
 use sesh_gateway_core::declare::{Ask, Does, Feature, ToolIn};
 use sesh_gateway_core::effects::DeliveryKind;

@@ -1,5 +1,5 @@
 //! A tiny PDF for the fakes that serve one: a bank statement on the
-//! fake sites and a person's file in fake Open WebUI.
+//! fake sites, and a file a person sent as the fake converter reads it.
 
 /// A small, valid one-page PDF whose text is `text` (offsets computed).
 pub fn pdf(text: &str) -> Vec<u8> {

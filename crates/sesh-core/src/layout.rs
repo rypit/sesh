@@ -330,9 +330,9 @@ pub fn browser_service(agent: &str) -> String {
     format!("browser-{agent}")
 }
 
-/// An agent runtime's pair networks (specs/009 research.md R6; since
-/// specs/010 Open WebUI reaches the runtime only through the gateway, so
-/// there is no `-chat` network).
+/// An agent runtime's pair networks (specs/009 research.md R6; a chat
+/// reaches the runtime only through the gateway, so there is no `-chat`
+/// network).
 pub fn agent_nets(agent: &str) -> Vec<DynNet> {
     let rt = runtime_service(agent);
     let pair = |name: String, other: &str| DynNet {

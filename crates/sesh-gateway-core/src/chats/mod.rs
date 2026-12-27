@@ -1,6 +1,6 @@
 //! Each person's chats (specs/123, ADR 0117 d3): the core is the only
 //! writer and reader of `chats/` in the person's folder, in spec 122's
-//! layout ([`files`]). It makes a chat, lists, opens, names and deletes
+//! layout ([`parts`]). It makes a chat, lists, opens, names and deletes
 //! one, writes the person's message before a turn and the reply after it,
 //! and a background run's result into the agent's main chat. A turn is
 //! put together from these files and the new message alone, never from a
@@ -14,14 +14,14 @@
 //! 122); they reach the page as moments in UTC ([`moment`]).
 
 pub mod events;
-pub mod files;
+pub mod parts;
 
 use crate::cx::{Actor, AgentId, Open, Owner, Refusal, RunId};
 use crate::declare::{Feature, Words};
 use crate::kernel::Kernel;
-pub use files::ROOT;
-use files::{Chat, Message};
 use futures_util::future::BoxFuture;
+pub use parts::ROOT;
+use parts::{Chat, Message};
 
 const NOT_KEPT: Words = Words::new("This gateway keeps no chats.");
 const MAIN: Words = Words::new("An agent's main chat can't be deleted.");
@@ -191,7 +191,7 @@ impl Kernel {
     pub async fn rename_chat(&self, owner: &Owner, id: &str, name: &str) -> Result<(), Refusal> {
         let args = Args {
             id: id.into(),
-            name: files::name(name),
+            name: parts::name(name),
             person: true,
             ..Args::default()
         };
@@ -230,7 +230,7 @@ impl Kernel {
         let messages = messages
             .into_iter()
             .map(|mut m| {
-                let (text, was) = files::cut(&m.text);
+                let (text, was) = parts::cut(&m.text);
                 if was {
                     m.marks.push(crate::declare::Mark::Cut);
                 }
@@ -401,10 +401,10 @@ async fn follow(cx: &mut crate::cx::Cx<'_>, paths: Vec<String>) -> Result<(), Re
 async fn dirs(cx: &crate::cx::Cx<'_>) -> Result<Vec<(String, String)>, Refusal> {
     let mut out: Vec<(String, String)> = vec![];
     for l in cx.folder()?.list(ROOT).await? {
-        if let Some((id, day)) = files::chat_of(&l.path)
+        if let Some((id, day)) = parts::chat_of(&l.path)
             && !out.iter().any(|(i, _)| *i == id)
         {
-            out.push((id.clone(), files::dir(&day, &id)));
+            out.push((id.clone(), parts::dir(&day, &id)));
         }
     }
     Ok(out)
@@ -426,9 +426,9 @@ fn info(cx: &crate::cx::Cx<'_>, id: &str, dir: &str, chat: &Chat) -> ChatInfo {
 async fn all(cx: &mut crate::cx::Cx<'_>) -> Result<Vec<ChatInfo>, Refusal> {
     let mut out = vec![];
     for (id, dir) in dirs(cx).await? {
-        let first = cx.folder()?.read(&files::part(&dir, 1)).await?;
+        let first = cx.folder()?.read(&parts::part(&dir, 1)).await?;
         let Some(t) = first else { continue };
-        let chat = files::read_chat(std::iter::once(t.text.as_str()));
+        let chat = parts::read_chat(std::iter::once(t.text.as_str()));
         out.push(info(cx, &id, &dir, &chat));
     }
     out.sort_by(|a, b| b.main.cmp(&a.main).then_with(|| b.last.cmp(&a.last)));
@@ -446,7 +446,7 @@ async fn whole(cx: &crate::cx::Cx<'_>, id: &str) -> Result<Option<(String, Chat)
         .filter(|(p, _)| p.ends_with(".md"))
         .map(|(_, t)| t.text.as_str())
         .collect();
-    Ok(Some((dir, files::read_chat(texts.into_iter()))))
+    Ok(Some((dir, parts::read_chat(texts.into_iter()))))
 }
 
 async fn open(
@@ -467,7 +467,7 @@ async fn put(
     chat: Chat,
     person: bool,
 ) -> Result<Vec<String>, Refusal> {
-    let texts = files::write(id, &chat);
+    let texts = parts::write(id, &chat);
     let d = dir.to_string();
     let mut folder = cx.folder()?;
     if person {
@@ -478,7 +478,7 @@ async fn put(
             let mut edits: Vec<crate::folders::Edit> = texts
                 .iter()
                 .enumerate()
-                .map(|(i, t)| crate::folders::Edit::put(files::part(&d, i + 1), t.clone()))
+                .map(|(i, t)| crate::folders::Edit::put(parts::part(&d, i + 1), t.clone()))
                 .collect();
             for p in had.keys() {
                 if !edits.iter().any(|e| &e.path == p) {
@@ -495,7 +495,7 @@ async fn make(cx: &mut crate::cx::Cx<'_>, a: Args) -> Result<ChatInfo, Refusal> 
     let tz = cx.time_zone();
     let now = local(cx.now, &tz);
     let day = now[..10].to_string();
-    let dir = files::dir(&day, &a.id);
+    let dir = parts::dir(&day, &a.id);
     let chat = Chat {
         agents: vec![a.agent.clone()],
         started: now.clone(),
@@ -566,9 +566,9 @@ async fn add(cx: &mut crate::cx::Cx<'_>, a: Args) -> Result<usize, Refusal> {
     let now = local(cx.now, &tz);
     for mut m in a.messages {
         m.at = now.clone();
-        m.text = files::tidy(&m.text);
-        if chat.name.is_empty() && m.who == files::Who::Person && !m.text.is_empty() {
-            chat.name = files::name_from(&m.text);
+        m.text = parts::tidy(&m.text);
+        if chat.name.is_empty() && m.who == parts::Who::Person && !m.text.is_empty() {
+            chat.name = parts::name_from(&m.text);
         }
         chat.messages.push(m);
     }

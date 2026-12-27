@@ -880,7 +880,7 @@ async fn a_reply_is_checked_for_a_few_choices_and_any_more_say_nothing() {
 
 mod written_tests {
     use super::*;
-    use crate::chats::files::{Message, Who};
+    use crate::chats::parts::{Message, Who};
     use crate::declare::{Keeps, Place};
 
     static KEEPER: Feature = Feature {

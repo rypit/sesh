@@ -1,7 +1,7 @@
 //! The core tier for runs, their record, the scheduler, posting, effects,
 //! notices and follow-up runs (specs/037 contract §6, §7; ADR 0043 d7,
 //! d19, d20), on the test feature with a real Postgres, the runtime and
-//! Open WebUI faked. Each test names the ledger lines it checks
+//! where posts go (`Chats`) faked. Each test names the ledger lines it checks
 //! (`specs/037-features-and-core/ledger/checks.md`).
 
 use super::scheduler::{FOLLOW_UP, Reply, RunRequest, RuntimeFailed, Scheduler};
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 static REG: &[&Feature] = &[&PROBE, &PROBE_WORK];
 
-/// A world with a scheduler, its runtime and Open WebUI faked; no run in
+/// A world with a scheduler, its runtime and its chats faked; no run in
 /// progress (the world's chat runs ended).
 struct S {
     w: World,
@@ -1646,7 +1646,7 @@ async fn a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat() {
 }
 
 #[tokio::test]
-async fn while_open_webui_cant_be_reached_results_wait_in_order() {
+async fn while_a_persons_chats_cant_be_written_results_wait_in_order() {
     // L-RUN-015 (the core's half), L-OPS-050 (the core's half)
     let s = s().await;
     let w = &s.w;
@@ -1654,14 +1654,12 @@ async fn while_open_webui_cant_be_reached_results_wait_in_order() {
     due(w, "ana", "s1", A1, "schedule", "One.", None, true).await;
     s.rt.reply(A1, "first");
     s.sched.pass().await.settled().await;
-    s.chats.down.store(false, Ordering::SeqCst);
-    s.chats.key_refused.store(true, Ordering::SeqCst);
     w.db.admin("UPDATE probe_due SET state = 'due'").await;
     s.rt.reply(A1, "second");
     s.sched.pass().await.settled().await;
     assert!(s.chats.posts().is_empty());
     assert!(w.channel.sent().is_empty(), "nobody is notified meanwhile");
-    s.chats.key_refused.store(false, Ordering::SeqCst);
+    s.chats.down.store(false, Ordering::SeqCst);
     assert_eq!(s.sched.post_pending().await, 2);
     let texts: Vec<String> = s
         .chats

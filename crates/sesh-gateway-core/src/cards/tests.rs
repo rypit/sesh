@@ -71,7 +71,7 @@ async fn shown(w: &World, card: &str) -> CardLink {
 }
 
 #[tokio::test]
-async fn only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page() {
+async fn only_the_installs_chat_app_may_frame_a_card_and_nothing_frames_a_page() {
     // L-CRD-001, L-CRD-002, L-CRD-003, L-CRD-005, L-CRD-007, L-CRD-016,
     // L-CRD-018, L-CRD-053
     let w = world(REG, |_| {}).await;

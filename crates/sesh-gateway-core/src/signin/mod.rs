@@ -1,5 +1,5 @@
 //! Who is signed in to the chat app (specs/123, ADR 0117 d2): the
-//! gateway's own sign-ins, in place of Open WebUI's accounts.
+//! gateway's own sign-ins, the only accounts a person has with sesh.
 //!
 //! - A person signs in with their password (`password.rs`) or a passkey
 //!   (`passkey.rs`), or the first time with a link the operator made

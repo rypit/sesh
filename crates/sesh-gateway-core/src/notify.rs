@@ -698,11 +698,13 @@ mod tests {
         l.send(&temporary).await.unwrap();
         let m = sent.0.lock().unwrap().clone();
         assert_eq!(m[3].link, "http://chat.test");
-        assert!(
-            m.iter()
-                .all(|x| x.link.split('#').nth(1).is_none_or(|f| f.starts_with("chat="))
-                    && !x.link.contains("/c/core/"))
-        );
+        assert!(m.iter().all(|x| {
+            x.link
+                .split('#')
+                .nth(1)
+                .is_none_or(|f| f.starts_with("chat="))
+                && !x.link.contains("/c/core/")
+        }));
     }
 
     #[tokio::test]

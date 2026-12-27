@@ -21,7 +21,7 @@ mod changed;
 mod read;
 
 /// The chats' files, as the core writes them.
-pub use sesh_gateway_core::chats::files as parts;
+pub use sesh_gateway_core::chats::parts;
 #[cfg(any(test, feature = "testing"))]
 mod seed;
 #[cfg(test)]

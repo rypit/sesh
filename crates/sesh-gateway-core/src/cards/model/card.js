@@ -15,8 +15,9 @@ let last = null, digest = null, timer = null;
 // shows a site login card made for it).
 let here = base, key = secret;
 
-// Open WebUI's light or dark reaches the frame as its colour scheme; a
-// class on the page lets an operator's theme rules for `.dark` apply.
+// The chat app's light or dark reaches the frame as its colour scheme
+// (its page sets it on the frame); a class on the page lets an operator's
+// theme rules for `.dark` apply.
 const scheme = matchMedia("(prefers-color-scheme: dark)");
 const paint = () => {
   document.documentElement.classList.toggle("dark", scheme.matches);

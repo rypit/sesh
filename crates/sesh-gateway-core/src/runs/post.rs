@@ -58,9 +58,8 @@ pub struct Posted {
 pub enum PostFailed {
     /// The chat was deleted, or is not the owner's.
     Gone,
-    /// Open WebUI refused the person's key (they replaced it).
-    KeyRefused,
-    /// Open WebUI couldn't be reached.
+    /// The person's chats couldn't be read or written (their folder, or
+    /// the core's record of it): the post waits for the next pass.
     Down,
 }
 
@@ -106,8 +105,8 @@ impl Chats for InFolder {
                     .iter()
                     .map(|f| crate::declare::Mark::File(f["name"].as_str().map(str::to_string))),
             );
-            let m = crate::chats::files::Message {
-                who: crate::chats::files::Who::Post(post.called.clone()),
+            let m = crate::chats::parts::Message {
+                who: crate::chats::parts::Who::Post(post.called.clone()),
                 at: String::new(),
                 text: post.text.clone(),
                 marks,

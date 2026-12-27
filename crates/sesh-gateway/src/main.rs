@@ -45,8 +45,6 @@
 //!   `sesh up` gives (a service's admin password), read as the store's
 //!   `<FEATURE>__<NAME>` (`core::seams::secrets::Given`)
 //! - `SESH_GATEWAY_ADMIN_TOKEN`: the operator's token
-//! - `SESH_WEBUI_JWT_SECRET`: what Open WebUI signs its user header with
-//!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
 //! - `SESH_GATEWAY_TEST_FEATURES=1`: a test stack's gateway, which
 //!   serves the test-only features too (`sesh_features::TESTS`) and, on its

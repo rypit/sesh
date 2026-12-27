@@ -1,20 +1,21 @@
 //! The plain reply (specs/018 research.md R1, ADR 0025; specs/037;
 //! specs/114): what the gateway keeps of an agent runtime's reply,
-//! for Open WebUI or for itself.
+//! for the chat app or for itself.
 //!
-//! Open WebUI acts on much more than a reply's text: events (embeds,
-//! files, sources, notifications, status, message rewrites), a model
-//! switch, generated images, link annotations, Responses-API items, and
-//! tool calls, which it runs with its own tools. The runtime is untrusted,
-//! so every reply is rebuilt from an allowlist; anything else is dropped,
-//! and reported by kind (never by content) for the audit.
+//! A chat client may act on much more than a reply's text: events
+//! (embeds, files, sources, notifications, status, message rewrites), a
+//! model switch, generated images, link annotations, Responses-API items,
+//! and tool calls, which it would run with its own tools. The runtime is
+//! untrusted, so every reply is rebuilt from an allowlist; anything else
+//! is dropped, and reported by kind (never by content) for the audit.
+//! What the chat app is sent is only what is left.
 
 use serde_json::{Map, Value, json};
 
 /// A kind of content dropped from a reply, for the audit (no content).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// An Open WebUI event, by its type.
+    /// A chat client's event (`event: {type, data}`), by its type.
     Event(String),
     ToolCalls,
     ModelSwitch,
@@ -177,7 +178,7 @@ fn reduce_choice(c: &Value, inner: &str) -> (Value, Vec<Kind>) {
             }
             "finish_reason" => {
                 let r = match val.as_str() {
-                    // Open WebUI would wait for tools that never come.
+                    // A chat client would wait for tools that never come.
                     Some("tool_calls" | "function_call") => json!("stop"),
                     Some(s) => json!(s),
                     None => Value::Null,
@@ -244,7 +245,7 @@ pub fn events(ev: &[u8]) -> Vec<Event> {
             data.push(d.strip_prefix(' ').unwrap_or(d));
         } else if line.starts_with(':') {
             // A bare CR ends a line for an SSE reader: a comment is cut
-            // there, so nothing after it reaches Open WebUI unreduced.
+            // there, so nothing after it reaches the chat app unreduced.
             comments.push(line.split('\r').next().unwrap_or(""));
         }
     }
@@ -385,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn everything_open_webui_would_act_on_is_dropped_by_kind() {
+    fn everything_a_chat_client_would_act_on_is_dropped_by_kind() {
         let cases: Vec<(Value, &str)> = vec![
             (
                 json!({"event": {"type": "embeds", "data": {"embeds": ["https://evil.example/"]}}}),
@@ -427,7 +428,7 @@ mod tests {
         ];
         for (v, kind) in cases {
             let (out, kinds) = reduced(v.clone());
-            assert_eq!(out, None, "{v} must not reach Open WebUI");
+            assert_eq!(out, None, "{v} must not reach the chat app");
             assert_eq!(kinds, vec![kind], "{v}");
         }
     }

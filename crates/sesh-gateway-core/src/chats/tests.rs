@@ -1,6 +1,6 @@
 //! specs/123 T012: the core keeps the chats in the person's folder.
 
-use super::files::{Message, Who};
+use super::parts::{Message, Who};
 use super::*;
 use crate::declare::{Keeps, Place};
 use crate::testing::probe::PROBE;

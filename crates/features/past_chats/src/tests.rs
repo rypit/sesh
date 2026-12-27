@@ -4,7 +4,7 @@
 
 use super::{PAST_CHATS, parts};
 use serde_json::{Value, json};
-use sesh_gateway_core::chats::files::{Message, Who};
+use sesh_gateway_core::chats::parts::{Message, Who};
 use sesh_gateway_core::cx::{AgentId, Owner};
 use sesh_gateway_core::declare::{Feature, Mark};
 use sesh_gateway_core::kernel::{Authorised, Refused};
@@ -45,7 +45,10 @@ async fn new_chat(w: &World) -> String {
 
 /// `messages` added to chat `chat`, as the core adds a turn's.
 async fn said(w: &World, chat: &str, messages: Vec<Message>) {
-    w.kernel.chat_add(&ana(), chat, messages, None).await.unwrap();
+    w.kernel
+        .chat_add(&ana(), chat, messages, None)
+        .await
+        .unwrap();
 }
 
 /// Every file under `owner`'s `chats/`, by path, with its text.
@@ -420,10 +423,7 @@ async fn the_opening_lines_are_the_same_with_kept_chats() {
     let ask = |w: &World| {
         let w = w.kernel.clone();
         async move {
-            let started = w
-                .start_chat(&AgentId(A1.into()), None)
-                .await
-                .unwrap();
+            let started = w.start_chat(&AgentId(A1.into()), None).await.unwrap();
             let lines = w
                 .before_turn(&ana(), started.run, "what did the plumber say?", false)
                 .await;
@@ -433,7 +433,12 @@ async fn the_opening_lines_are_the_same_with_kept_chats() {
     };
     let before = ask(&w).await;
     let c = new_chat(&w).await;
-    said(&w, &c, vec![person("the plumber quoted $340"), agent("Noted.")]).await;
+    said(
+        &w,
+        &c,
+        vec![person("the plumber quoted $340"), agent("Noted.")],
+    )
+    .await;
     assert_eq!(ask(&w).await, before);
 }
 

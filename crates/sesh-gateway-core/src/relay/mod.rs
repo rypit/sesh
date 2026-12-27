@@ -26,7 +26,7 @@
 mod account;
 mod chats;
 mod events;
-mod files;
+mod sent;
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::kernel::Kernel;
@@ -121,11 +121,11 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/api/answers", post(answer))
         .route(
             "/api/files",
-            post(files::send).layer(axum::extract::DefaultBodyLimit::max(
+            post(sent::send).layer(axum::extract::DefaultBodyLimit::max(
                 crate::sent::MAX_BYTES + 64 * 1024,
             )),
         )
-        .route("/api/files/{id}", get(files::get))
+        .route("/api/files/{id}", get(sent::get))
         .layer(middleware::from_fn_with_state(relay.clone(), signed_in));
     let open = Router::new()
         .route("/api/signin/password", post(account::sign_in_password))

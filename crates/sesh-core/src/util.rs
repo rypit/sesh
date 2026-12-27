@@ -151,21 +151,13 @@ pub fn runtime_key_env(agent: &str) -> String {
     format!("SESH_RUNTIME_KEY_{}", env_part(agent))
 }
 
-/// The gateway's environment variable for a person's Open WebUI chat key
-/// (specs/022, ADR 0029): the gateway posts into that person's chats
-/// with it.
-pub fn chat_key_env(owner: &str) -> String {
-    format!("SESH_CHAT_KEY_{}", env_part(owner))
-}
-
 #[cfg(test)]
 mod env_tests {
     use super::*;
 
     #[test]
-    fn env_names_follow_the_agents_and_the_owners_names() {
+    fn env_names_follow_the_agents_names() {
         assert_eq!(env_part("ana-bot"), "ANA_BOT");
         assert_eq!(runtime_key_env("ana-bot"), "SESH_RUNTIME_KEY_ANA_BOT");
-        assert_eq!(chat_key_env("ana"), "SESH_CHAT_KEY_ANA");
     }
 }

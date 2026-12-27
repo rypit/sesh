@@ -429,7 +429,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     let last = msgs.last().unwrap();
     assert!(last.text.ends_with("Done after the yes."), "{last:?}");
     assert!(
-        matches!(last.who, crate::chats::files::Who::Post(_)),
+        matches!(last.who, crate::chats::parts::Who::Post(_)),
         "{last:?}"
     );
     let (auth, messages) = seen.lock().unwrap().asked.last().cloned().unwrap();

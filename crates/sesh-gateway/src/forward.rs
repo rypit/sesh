@@ -2,9 +2,10 @@
 //! port of a service with no way out.
 //!
 //! Docker publishes a container's port only through a non-internal
-//! network, and a non-internal network is a route to the internet. Open
-//! WebUI and Infisical need a port on the host's loopback but nothing
-//! outside, so each sits on internal networks only, and a forwarder
+//! network, and a non-internal network is a route to the internet.
+//! Infisical, the model router and ntfy need a port on the host's
+//! loopback but nothing outside (`sesh_core::layout::FORWARDERS`), so
+//! each sits on internal networks only, and a forwarder
 //! holds its port: it listens on `port` and joins every connection to
 //! the one `host:port` it was started with, byte for byte. It reads no
 //! setting, holds no secret and speaks no protocol; it is the gateway's
@@ -102,23 +103,23 @@ mod tests {
     #[test]
     fn it_takes_exactly_a_port_and_one_place() {
         assert_eq!(
-            parse(&args(&["8080", "open-webui:8080"])),
+            parse(&args(&["8080", "infisical:8080"])),
             Ok(Route {
                 port: 8080,
-                target: "open-webui:8080".into()
+                target: "infisical:8080".into()
             })
         );
         for bad in [
             &[][..],
             &["8080"][..],
-            &["8080", "open-webui:8080", "infisical:8080"][..],
-            &["0", "open-webui:8080"][..],
-            &["http", "open-webui:8080"][..],
-            &["8080", "open-webui"][..],
-            &["8080", "open-webui:0"][..],
+            &["8080", "infisical:8080", "litellm:4000"][..],
+            &["0", "infisical:8080"][..],
+            &["http", "infisical:8080"][..],
+            &["8080", "infisical"][..],
+            &["8080", "infisical:0"][..],
             &["8080", ":8080"][..],
-            &["8080", "http://open-webui:8080"][..],
-            &["8080", "open webui:8080"][..],
+            &["8080", "http://infisical:8080"][..],
+            &["8080", "secret store:8080"][..],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }

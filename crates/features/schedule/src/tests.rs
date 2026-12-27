@@ -1,7 +1,8 @@
 //! Schedules' feature tier (specs/037 contract §13; ADR 0043 d23): its own
 //! rules on a real Postgres, through the kernel as each surface reaches
 //! it, with the core's scheduler driving its runs against a faked runtime
-//! and Open WebUI. Each test names the ledger lines it checks.
+//! and faked chats (`FakeChats`, where a run's result is posted). Each
+//! test names the ledger lines it checks.
 
 use super::SCHEDULE;
 use super::source::RUN_WORDS;
@@ -20,7 +21,7 @@ static REG: &[&Feature] = &[&SCHEDULE];
 
 // -- Helpers -------------------------------------------------------------------
 
-/// A world with the core's scheduler, its runtime and Open WebUI faked,
+/// A world with the core's scheduler, its runtime and its chats faked,
 /// and no run in progress.
 struct S {
     w: World,

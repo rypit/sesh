@@ -1993,8 +1993,9 @@ impl Kernel {
     // -- The person's answer ----------------------------------------------------
 
     /// The person answers ask `id`, signed in to their chat as `by`: the
-    /// relay read `by` from Open WebUI's signed header and the account
-    /// linked to it (threat model F6). Nothing else answers an ask: an
+    /// chat app's API read `by` from the person's sign-in (`core/signin`)
+    /// and the ask from a card's one-use code (`answer_pressed`; threat
+    /// model F6). Nothing else answers an ask: an
     /// ask has no secret, and a card's link decides nothing. The answer is
     /// the person's (an `Actor::Person` of the ask's owner, who must be
     /// `by`) and audited as theirs; a yes runs the stored call at once, as

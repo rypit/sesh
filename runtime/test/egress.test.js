@@ -14,7 +14,7 @@ test("only the gateway's agent port and the router are routes out", () => {
     "http://127.0.0.1:7000/",
     "http://example.com/",
     "http://infisical:8080/",
-    "http://open-webui:8080/",
+    "http://chat-app:8080/",
     "http://169.254.169.254/latest/meta-data/",
     "not a url",
   ]) {
