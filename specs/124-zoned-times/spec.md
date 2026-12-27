@@ -69,6 +69,27 @@ done with no page open; a schedule keeps the zone it was set in; a time
 that comes from outside keeps the zone it came with, or says it came
 with none; and `[gateway] time_zone` is gone.
 
+## Clarifications
+
+### Session 2026-12-27
+
+- Q: Should times no person ever sees (a card's expiry, a sign-in's
+  last use) also keep a zone? → A: "All A" (the owner, 2:11 PM ET):
+  yes, every time sesh stores keeps a zone, and an automated check
+  catches one that doesn't (FR-001, FR-025).
+- Q: When the person travels, should their quiet hours follow where
+  they are now, or stay in the zone they were set in? → A: where they
+  are now (the same answer): quiet hours are read in the person's
+  current zone (FR-014).
+- Q: When the agent adds a calendar event with a time but no zone,
+  which zone should it use? → A: the person's zone in sesh (the same
+  answer), so "noon tomorrow" in Lisbon is noon in Lisbon (FR-019).
+- The owner, in the same message: "Also let's have the chat app
+  request location so it always has it, "current/last known location"
+  should be set and remembered by default". Folded into this spec, as
+  the other half of where the person is now (User Story 7, FR-027 to
+  FR-034).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A time kept while travelling still means the moment it was made (Priority: P1)
@@ -252,6 +273,46 @@ says which zone a bare date was read in.
 
 ---
 
+### User Story 7 - sesh knows where the person is, or last was (Priority: P2)
+
+Sam opens the chat app in Lisbon. The first time, her browser asks
+whether sesh may use her location, and she allows it. From then on,
+whenever a page of hers is open, sesh keeps her current location, and
+remembers the last one when no page is open. "What's the weather
+tomorrow?" and "find a pharmacy near me" need no place named. In
+Account she sees the location sesh has for her and when it was taken,
+and she can turn it off or clear it.
+
+**Why this priority**: the owner asked for it with this spec ("have
+the chat app request location so it always has it"); it is where the
+person is, beside what time it is for them.
+
+**Independent Test**: open the chat app with location allowed from one
+place, then close it: sesh keeps that place and its time; a background
+run and a weather question with no place use it; turning location off
+in Account clears it and the next question asks for a place.
+
+**Acceptance Scenarios**:
+
+1. **Given** a person who has not chosen, **When** they open the chat
+   app, **Then** the browser asks for their location, once.
+2. **Given** location allowed, **When** a page of theirs is open,
+   **Then** sesh keeps the latest location the browser gives, with the
+   moment and zone it was taken in.
+3. **Given** no page open, **Then** sesh uses the last location kept,
+   and says how old it is when it uses it.
+4. **Given** a weather, places or directions question with no place
+   named, **Then** it uses the person's location.
+5. **Given** the person turns location off in Account, **Then** sesh
+   clears what it kept, asks for no location again, and a question
+   that needs a place asks for one.
+6. **Given** a person who refused location in the browser, **Then**
+   sesh keeps none, asks no more, and the chat works as before.
+7. **Given** another person in the same install, or any agent but the
+   person's own, **Then** they can never read the person's location.
+
+---
+
 ### Edge Cases
 
 - A browser gives a zone name sesh doesn't know, or none: the person's
@@ -273,6 +334,13 @@ says which zone a bare date was read in.
   counts) is the person's local day in their zone at the time.
 - A person's zone changes between two background runs: the second run
   uses the new zone; nothing already written changes.
+- The browser gives a location only while a page is open and allowed;
+  sesh never wakes a device for one.
+- A location the browser marks as rough (a wide accuracy circle) is
+  kept with its accuracy, and a place-based answer says it is
+  approximate.
+- A location far older than a day is still the last known, and is used
+  only with its age said.
 - A contact's birthday or an all-day event is a calendar date, not a
   moment, and stays a date.
 - The tz database sesh carries is older than a zone's newest rule
@@ -289,10 +357,8 @@ says which zone a bare date was read in.
   the person's folder, the folder's commits, the audit log) MUST carry
   the zone it was made in: its offset from UTC and, where one is known,
   the zone's name, so that it reads as exactly one moment without any
-  setting. [NEEDS CLARIFICATION: Times only sesh itself reads, such as a
-  card's expiry, a run's lease or a sign-in's last use: carry a zone
-  like every other, or stay plain moments since no person ever sees
-  them?]
+  setting. This holds for times only sesh itself reads too (a card's
+  expiry, a run's lease, a sign-in's last use).
 - **FR-002**: A time MUST be made in the zone of the person it belongs
   to at that moment; a time that belongs to no person (the operator's
   or the core's own) MUST be made in UTC and say so.
@@ -327,9 +393,8 @@ says which zone a bare date was read in.
   feature argument or model output may.
 - **FR-013**: The agent's `Now:` line MUST give the day and time in the
   person's zone, with the zone's name and its offset.
-- **FR-014**: A person's quiet hours MUST be read in [NEEDS
-  CLARIFICATION: the zone the person is in now, or the zone they were
-  set in?].
+- **FR-014**: A person's quiet hours MUST be read in the person's zone
+  at the time, so they follow the person when they travel.
 
 **Schedules**
 
@@ -347,8 +412,7 @@ says which zone a bare date was read in.
   and told to the agent as a wall-clock time with no zone, and MUST
   NOT be read as UTC or as the person's zone.
 - **FR-019**: A calendar event the agent makes with a time and no zone
-  MUST be made in [NEEDS CLARIFICATION: the person's zone in sesh, or
-  the Google calendar's own zone as today?].
+  MUST be made in the person's zone in sesh.
 
 **The install's setting**
 
@@ -370,9 +434,38 @@ says which zone a bare date was read in.
 
 - **FR-025**: An automated check MUST fail when a table, a file sesh
   writes or a type the core hands features holds a point in time with
-  no zone, outside the list FR-001 settles.
+  no zone; a calendar date (FR-007) and a wall-clock time from outside
+  with none (FR-018) are the only kinds without one.
 - **FR-026**: An automated check MUST show that every kept time reads
   back as the same moment after the person's zone changes.
+
+**Where the person is**
+
+- **FR-027**: The chat app MUST ask the browser for the person's
+  location when it opens, unless the person has turned location off in
+  Account or refused it in the browser; location is on by default.
+- **FR-028**: While a page of the person's is open and location is
+  allowed, the gateway MUST keep the latest location the browser gives,
+  with its accuracy and the zoned time it was taken.
+- **FR-029**: sesh MUST keep only the person's last known location, [NEEDS
+  CLARIFICATION: how exact: as the browser gives it, or rounded to about
+  a hundred metres?], and no history of past locations.
+- **FR-030**: [NEEDS CLARIFICATION: who uses the location: is the agent
+  told the person's town each turn beside the time, or does it reach
+  the location only through the features that need a place?] Weather,
+  places and directions MUST use it when the person names no place.
+- **FR-031**: Whenever sesh uses a location not taken in the last
+  hour, what it says MUST give the location's age.
+- **FR-032**: The person MUST be able to see their kept location and its
+  time in Account, clear it, and turn location off; off clears it and
+  stops the page asking.
+- **FR-033**: A person's location MUST be theirs alone: no other person,
+  agent or the operator's commands may read it, it MUST NOT be written
+  to the audit log or the gateway's log, and it MUST leave sesh only in
+  a request to a weather or map service the person's question needs.
+- **FR-034**: An agent, a tool argument or model output MUST NOT set or
+  change a person's location; only their signed-in page may, and
+  clearing it from Account always works.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -385,6 +478,9 @@ says which zone a bare date was read in.
 - **Wall-clock time with no zone**: a time from outside that came with
   none; kept as given and marked as such.
 - **Calendar date**: a day with no time (a birthday, an all-day event).
+- **Last known location**: the person's latest location from their
+  browser, its accuracy and the zoned time it was taken; one per
+  person, cleared when they turn location off.
 
 ## Success Criteria *(mandatory)*
 
@@ -401,6 +497,11 @@ says which zone a bare date was read in.
   UTC or sesh says so.
 - **SC-005**: An operator never sets or is asked for a zone to install
   and run sesh.
+- **SC-006**: With location allowed, a question that needs a place and
+  names none is answered for where the person is, or last was, with
+  no question back.
+- **SC-007**: After a person turns location off, sesh holds no location
+  for them.
 
 ## Assumptions
 
@@ -412,8 +513,9 @@ says which zone a bare date was read in.
   zone.
 - The tz database sesh already carries is the one used; no new
   component is adopted.
-- A person's zone is the zone their browser reports, not a place: sesh
-  learns no location from it, and keeps only the zone's name.
+- A person's zone comes from the zone their browser reports, never from
+  their location: the two are kept apart, and turning location off
+  leaves the zone as it is.
 - A schedule changing its own zone is an ordinary change to the
   schedule, asked as any other is.
 - Showing times to the person stays spec 123's: in the browser's zone
