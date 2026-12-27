@@ -1,8 +1,6 @@
 //! Signing in and the person's account (contracts/app-api.md §2, §3).
 
-use super::{
-    CLIENT_HEADER, Relay, clear_cookie, field, json_body, refused, set_cookie, signin_refused, who,
-};
+use super::{Relay, clear_cookie, field, json_body, refused, set_cookie, signin_refused, who};
 use crate::signin::PASSWORD_MAX;
 use axum::extract::{Path, Request, State};
 use axum::http::{StatusCode, header};
@@ -19,17 +17,6 @@ fn signed(token: &str) -> Response {
         .into_response()
 }
 
-/// The client's address, as the chat app's server gave it.
-fn client(req: &Request) -> String {
-    req.headers()
-        .get(CLIENT_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .chars()
-        .take(64)
-        .collect()
-}
-
 /// A passkey ceremony's options, as the page hands them to the browser.
 fn options(o: Result<serde_json::Value, crate::signin::Refused>) -> Response {
     match o {
@@ -40,7 +27,6 @@ fn options(o: Result<serde_json::Value, crate::signin::Refused>) -> Response {
 
 /// `POST /api/signin/password` `{user, password, device}`.
 pub(super) async fn sign_in_password(State(r): State<Arc<Relay>>, req: Request) -> Response {
-    let client = client(&req);
     let Some(b) = json_body(req).await else {
         return refused(StatusCode::BAD_REQUEST, "body");
     };
@@ -53,7 +39,7 @@ pub(super) async fn sign_in_password(State(r): State<Arc<Relay>>, req: Request) 
     let device = field(&b, "device", 400).unwrap_or("");
     match r
         .kernel
-        .sign_in_password(user.trim(), password, &client, device)
+        .sign_in_password(user.trim(), password, device)
         .await
     {
         Ok(t) => signed(&t),
@@ -63,13 +49,12 @@ pub(super) async fn sign_in_password(State(r): State<Arc<Relay>>, req: Request) 
 
 /// `POST /api/signin/passkey/begin`: request options for a discoverable
 /// passkey.
-pub(super) async fn passkey_begin(State(r): State<Arc<Relay>>, req: Request) -> Response {
-    options(r.kernel.passkey_signin_begin(&client(&req)).await)
+pub(super) async fn passkey_begin(State(r): State<Arc<Relay>>) -> Response {
+    options(r.kernel.passkey_signin_begin().await)
 }
 
 /// `POST /api/signin/passkey/finish` `{assertion, device}`.
 pub(super) async fn passkey_finish(State(r): State<Arc<Relay>>, req: Request) -> Response {
-    let client = client(&req);
     let Some(b) = json_body(req).await else {
         return refused(StatusCode::BAD_REQUEST, "body");
     };
@@ -77,11 +62,7 @@ pub(super) async fn passkey_finish(State(r): State<Arc<Relay>>, req: Request) ->
         return refused(StatusCode::BAD_REQUEST, "body");
     };
     let device = field(&b, "device", 400).unwrap_or("");
-    match r
-        .kernel
-        .passkey_signin_finish(assertion, &client, device)
-        .await
-    {
+    match r.kernel.passkey_signin_finish(assertion, device).await {
         Ok(t) => signed(&t),
         Err(e) => signin_refused(e),
     }

@@ -54,8 +54,7 @@ impl T {
         let mut r = http()
             .request(m, format!("{}{path}", self.base))
             .header("origin", APP)
-            .header(PAGE_HEADER, "1")
-            .header(CLIENT_HEADER, "203.0.113.9");
+            .header(PAGE_HEADER, "1");
         if let Some(c) = cookie {
             r = r.header("cookie", format!("{COOKIE}={c}"));
         }
@@ -1033,7 +1032,6 @@ async fn a_same_origin_read_with_no_origin_header_is_the_pages() {
     let get = |site: Option<&'static str>, page: bool| {
         let mut r = http()
             .get(format!("{}/api/me", t.base))
-            .header(CLIENT_HEADER, "203.0.113.9")
             .header("cookie", format!("{COOKIE}={c}"));
         if let Some(s) = site {
             r = r.header("sec-fetch-site", s);

@@ -4,7 +4,7 @@
 //! A sign-in compares in constant time, hashes even for a user name
 //! that doesn't exist, and answers alike for any wrong part.
 
-use super::{PASSWORD_MAX, PASSWORD_MIN, Refused, SignedIn, slow_keys};
+use super::{PASSWORD_MAX, PASSWORD_MIN, Refused, SignedIn, slow_key};
 use crate::audit::{Outcome as Logged, Who};
 use crate::cx::Owner;
 use crate::data::Scope;
@@ -69,18 +69,17 @@ impl Kernel {
 }
 
 impl Kernel {
-    /// Signs `user` in with `password` from `client`; the new sign-in's
-    /// token. Wrong and unknown answer alike, after the same work;
-    /// while the name or the client is slowed, nothing is checked.
+    /// Signs `user` in with `password`; the new sign-in's token. Wrong
+    /// and unknown answer alike, after the same work; while the name is
+    /// slowed, nothing is checked.
     pub async fn sign_in_password(
         &self,
         user: &str,
         password: &str,
-        client: &str,
         device: &str,
     ) -> Result<String, Refused> {
         let now = self.now();
-        let keys = slow_keys(user, client);
+        let keys = vec![slow_key(user)];
         let wait = self.signins.wait(&keys, now);
         if wait > 0 {
             self.signin_refused(None, "password", "slowed").await;
@@ -161,7 +160,7 @@ impl Kernel {
                 .map(|r| r.get::<_, String>("hash"))
         };
         // The current password is guessed no faster than at sign-in.
-        let keys = vec![format!("u:{}", s.owner.as_str())];
+        let keys = vec![slow_key(s.owner.as_str())];
         let wait = self.signins.wait(&keys, now);
         if wait > 0 && current.is_some() {
             self.signin_refused(Some(&s.owner), "set-password", "slowed")

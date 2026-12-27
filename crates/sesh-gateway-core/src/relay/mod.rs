@@ -48,8 +48,6 @@ use std::time::Duration;
 pub const COOKIE: &str = "__Host-sesh";
 /// The header only the chat app's own page sends.
 pub const PAGE_HEADER: &str = "x-sesh-page";
-/// The client's address, as the chat app's server saw it.
-pub const CLIENT_HEADER: &str = "x-sesh-client";
 /// The most bytes of a JSON body.
 pub const BODY_MAX: usize = 64 * 1024;
 

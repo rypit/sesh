@@ -5,15 +5,14 @@
 //! (a fixed table a test checks against the folder), and forwards every
 //! request under `/api/`, and the operator's stylesheet, to the gateway's
 //! chat listener, so the page, its sign-in and its API are one origin. It
-//! reads no setting, holds no secret and keeps nothing. The client's
-//! address goes on in `X-Sesh-Client` (for the sign-in's slow-down), and
-//! any such header the client sent is dropped.
+//! reads no setting, holds no secret and keeps nothing. A request goes on
+//! as it came, with no address added: nothing is slowed by address
+//! (FR-010).
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
@@ -49,9 +48,6 @@ pub static FILES: &[File] = files![
     "manifest.webmanifest",
     "style.css",
 ];
-
-/// The header that carries the client's address to the gateway.
-pub const CLIENT: &str = "x-sesh-client";
 
 /// How long a request waits to reach the gateway.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -141,11 +137,7 @@ pub async fn serve(listener: tokio::net::TcpListener, route: Route) -> std::io::
         client,
     });
     let app = axum::Router::new().fallback(handle).with_state(site);
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
+    axum::serve(listener, app.into_make_service()).await
 }
 
 /// The headers every answer carries, the page's and the API's alike.
@@ -163,14 +155,10 @@ fn page_headers(site: &Site, h: &mut HeaderMap) {
     );
 }
 
-async fn handle(
-    State(site): State<std::sync::Arc<Site>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    req: Request,
-) -> Response {
+async fn handle(State(site): State<std::sync::Arc<Site>>, req: Request) -> Response {
     let path = req.uri().path();
     let mut resp = if path.starts_with("/api/") || path == "/theme.css" {
-        forward(&site, peer, req).await
+        forward(&site, req).await
     } else {
         file(&req)
     };
@@ -244,11 +232,10 @@ fn hop(name: &HeaderName) -> bool {
             | "upgrade"
             | "host"
             | "content-length"
-            | CLIENT
     )
 }
 
-async fn forward(site: &Site, peer: SocketAddr, req: Request) -> Response {
+async fn forward(site: &Site, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let pq = parts
         .uri
@@ -261,9 +248,6 @@ async fn forward(site: &Site, peer: SocketAddr, req: Request) -> Response {
         if !hop(k) {
             headers.append(k.clone(), v.clone());
         }
-    }
-    if let Ok(v) = HeaderValue::from_str(&peer.ip().to_string()) {
-        headers.insert(HeaderName::from_static(CLIENT), v);
     }
     let sent = site
         .client
@@ -496,7 +480,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_paths_go_to_the_gateway_with_the_peer_and_no_forged_client() {
+    async fn api_paths_go_to_the_gateway_as_they_came_with_no_address_added() {
         // A stand-in for the gateway's chat listener: says back what came.
         let gw = axum::Router::new().fallback(any(|req: axum::extract::Request| async move {
             let (parts, body) = req.into_parts();
@@ -523,7 +507,6 @@ mod tests {
         let base = start(at.to_string()).await;
         let r = client()
             .post(format!("{base}/api/x?q=1"))
-            .header("x-sesh-client", "10.9.9.9")
             .header("origin", "http://127.0.0.1:31337")
             .header("cookie", "__Host-sesh=abc")
             .header("x-sesh-page", "1")
@@ -536,7 +519,8 @@ mod tests {
         let v: serde_json::Value = r.json().await.unwrap();
         assert_eq!(v["method"], "POST");
         assert_eq!(v["path"], "/api/x?q=1");
-        assert_eq!(v["client"], serde_json::json!(["127.0.0.1"]));
+        // Nothing is slowed by address (FR-010), so none goes on.
+        assert_eq!(v["client"], serde_json::json!([]));
         assert_eq!(v["origin"], "http://127.0.0.1:31337");
         assert_eq!(v["cookie"], "__Host-sesh=abc");
         assert_eq!(v["page"], "1");

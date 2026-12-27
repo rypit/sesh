@@ -53,10 +53,15 @@ anyway); a CSRF token in the page (equivalent with more state).
 
 **Decision**: passwords hashed with Argon2id (`argon2` crate, RustCrypto,
 pure Rust; m=19 MiB, t=2, p=1, OWASP's minimum), at least 12 characters,
-compared in constant time. Failed sign-ins are slowed per user name and
-per address (a delay doubling from 1 s to 60 s after five failures,
-reset on success), counted in the audit as `signin-failed` with no
-password. Passkeys through `webauthn-rs` (the Kanidm project's,
+compared in constant time. Failed sign-ins are slowed per user name (a
+delay doubling from 1 s to 60 s after five failures, reset on success),
+a passkey's once its credential names its owner, counted in the audit as
+`signin-failed` with no password. Nothing is slowed by network address
+(the owner's answer, 2026-12-27): behind `tailscale serve` everyone
+reaches the chat app from one address, so one person's wrong tries would
+slow every other person, and a name known to someone would let them slow
+that person's passkey too. At most four Argon2 checks run at once, so
+tries on many names can't exhaust the host's memory. Passkeys through `webauthn-rs` (the Kanidm project's,
 the most used Rust WebAuthn library): registration and authentication
 ceremonies with the relying party id set to the host of the first https
 origin in `[gateway] app_origins` (or `localhost` on the host), user
@@ -71,7 +76,10 @@ the contract (contracts/app-api.md §2) is the same either way.
 
 **Alternatives considered**: bcrypt (weaker against GPUs); building
 WebAuthn by hand (CBOR and attestation parsing: not to be written
-ourselves).
+ourselves); slowing by address as well (one
+person's mistakes slow everyone behind the same proxy); taking each
+person's address from Tailscale's forwarded header (a header sesh would
+have to trust, and keep anyone else from setting).
 
 ## R4. First sign-in links
 
@@ -199,9 +207,9 @@ no-cache` and an `ETag`, and these headers on every response:
 style-src 'self'; img-src 'self' data: blob:; connect-src 'self';
 frame-src <approvals origin>; frame-ancestors 'none'; base-uri 'none';
 form-action 'self'`, `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: no-referrer`. It forwards `/api/` to the gateway with
-the client's address in `X-Sesh-Client` (for the sign-in slow-down) and
-strips any such header the client sent.
+`Referrer-Policy: no-referrer`. It forwards `/api/` to the gateway as
+it came: nothing is slowed by address (R3), so no client address goes
+on.
 
 **Rationale**: no build step (choice 1) and one binary; the CSP is what
 keeps a reply from loading anything (FR-006).

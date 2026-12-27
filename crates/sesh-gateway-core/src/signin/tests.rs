@@ -108,7 +108,7 @@ async fn a_password_signs_in_and_the_token_is_kept_only_as_its_hash() {
     with_password(&w, "ana", PW).await;
     let t = w
         .kernel
-        .sign_in_password("ana", PW, "10.0.0.1", "Ana's phone")
+        .sign_in_password("ana", PW, "Ana's phone")
         .await
         .unwrap();
     assert!(plain_token(&t) && t.len() == 43, "256 bits: {t}");
@@ -140,7 +140,7 @@ async fn a_wrong_name_or_password_answers_alike_and_is_audited_without_it() {
         ("", PW),
     ] {
         assert_eq!(
-            w.kernel.sign_in_password(user, pw, "c1", "d").await,
+            w.kernel.sign_in_password(user, pw, "d").await,
             Err(Refused::Wrong),
             "{user}"
         );
@@ -163,38 +163,33 @@ async fn a_wrong_name_or_password_answers_alike_and_is_audited_without_it() {
 }
 
 #[tokio::test]
-async fn failures_slow_the_name_and_the_client_and_a_success_clears_them() {
+async fn failures_slow_the_name_alone_and_a_success_clears_it() {
+    // FR-010 (the owner's answer, 2026-12-27): nothing is slowed by
+    // network address, since everyone behind one proxy shares one.
     let w = w().await;
     with_password(&w, "ana", PW).await;
+    with_password(&w, "ben", PW).await;
     let k = &w.kernel;
     for _ in 0..FREE_FAILURES {
         assert_eq!(
-            k.sign_in_password("ana", "wrong password", "c1", "d").await,
+            k.sign_in_password("ana", "wrong password", "d").await,
             Err(Refused::Wrong)
         );
     }
     // Now slowed: even the right password isn't checked.
     assert_eq!(
-        k.sign_in_password("ana", PW, "c1", "d").await,
+        k.sign_in_password("ana", PW, "d").await,
         Err(Refused::Slowed(1))
     );
-    // The name is slowed from another client too, and the client for
-    // another name.
-    assert!(matches!(
-        k.sign_in_password("ana", PW, "c2", "d").await,
-        Err(Refused::Slowed(_))
-    ));
-    assert!(matches!(
-        k.sign_in_password("ben", PW, "c1", "d").await,
-        Err(Refused::Slowed(_))
-    ));
+    // Another person signs in as ever.
+    assert!(k.sign_in_password("ben", PW, "d").await.is_ok());
     w.clock.set(START + 2);
     assert_eq!(
-        k.sign_in_password("ana", "wrong again", "c1", "d").await,
+        k.sign_in_password("ana", "wrong again", "d").await,
         Err(Refused::Wrong)
     );
     assert_eq!(
-        k.sign_in_password("ana", PW, "c1", "d").await,
+        k.sign_in_password("ana", PW, "d").await,
         Err(Refused::Slowed(2)),
         "each next wait doubles"
     );
@@ -202,13 +197,13 @@ async fn failures_slow_the_name_and_the_client_and_a_success_clears_them() {
     assert_eq!(Slowed::delay(6), 2);
     assert_eq!(Slowed::delay(20), LONGEST_WAIT_SECS);
     w.clock.set(START + 10);
-    assert!(k.sign_in_password("ana", PW, "c1", "d").await.is_ok());
+    assert!(k.sign_in_password("ana", PW, "d").await.is_ok());
     // Cleared: one more failure doesn't slow.
     assert_eq!(
-        k.sign_in_password("ana", "wrong password", "c1", "d").await,
+        k.sign_in_password("ana", "wrong password", "d").await,
         Err(Refused::Wrong)
     );
-    assert!(k.sign_in_password("ana", PW, "c1", "d").await.is_ok());
+    assert!(k.sign_in_password("ana", PW, "d").await.is_ok());
 }
 
 #[tokio::test]
@@ -216,7 +211,7 @@ async fn a_sign_in_lasts_thirty_days_from_its_last_use() {
     let w = w().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let t = k.sign_in_password("ana", PW, "c", "d").await.unwrap();
+    let t = k.sign_in_password("ana", PW, "d").await.unwrap();
     // Used on day 29: it lasts another thirty.
     w.clock.set(START + 29 * 86_400);
     assert!(k.signed_in(&t).await.is_some());
@@ -234,7 +229,7 @@ async fn a_use_is_written_at_most_once_a_minute() {
     let w = w().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let t = k.sign_in_password("ana", PW, "c", "d").await.unwrap();
+    let t = k.sign_in_password("ana", PW, "d").await.unwrap();
     let used = || async {
         w.db.admin_rows("SELECT used_at FROM signins").await[0].get::<_, i64>("used_at")
     };
@@ -252,10 +247,10 @@ async fn signing_out_ends_one_and_signing_out_elsewhere_ends_the_rest() {
     with_password(&w, "ana", PW).await;
     with_password(&w, "ben", PW).await;
     let k = &w.kernel;
-    let phone = k.sign_in_password("ana", PW, "c", "phone").await.unwrap();
-    let laptop = k.sign_in_password("ana", PW, "c", "laptop").await.unwrap();
-    let tablet = k.sign_in_password("ana", PW, "c", "tablet").await.unwrap();
-    let bens = k.sign_in_password("ben", PW, "c", "ben").await.unwrap();
+    let phone = k.sign_in_password("ana", PW, "phone").await.unwrap();
+    let laptop = k.sign_in_password("ana", PW, "laptop").await.unwrap();
+    let tablet = k.sign_in_password("ana", PW, "tablet").await.unwrap();
+    let bens = k.sign_in_password("ben", PW, "ben").await.unwrap();
     let s = k.signed_in(&phone).await.unwrap();
     let listed = k.signins_of(&s).await.unwrap();
     assert_eq!(listed.len(), 3, "ana's alone");
@@ -274,7 +269,7 @@ async fn a_user_removed_from_the_users_file_is_signed_out_at_their_next_request(
     let w = w().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let t = k.sign_in_password("ana", PW, "c", "d").await.unwrap();
+    let t = k.sign_in_password("ana", PW, "d").await.unwrap();
     w.dir.change(|_, u| u.users.retain(|u| u.name != "ana"));
     assert!(k.signed_in(&t).await.is_none());
     let ended = w.db.admin_rows("SELECT ended_at FROM signins").await;
@@ -286,8 +281,8 @@ async fn a_new_password_needs_the_old_or_a_fresh_check_and_ends_the_others() {
     let w = w().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let here = k.sign_in_password("ana", PW, "c", "here").await.unwrap();
-    let there = k.sign_in_password("ana", PW, "c", "there").await.unwrap();
+    let here = k.sign_in_password("ana", PW, "here").await.unwrap();
+    let there = k.sign_in_password("ana", PW, "there").await.unwrap();
     let s = k.signed_in(&here).await.unwrap();
     assert_eq!(
         k.set_password(&s, Some("not it"), "a new long password")
@@ -303,9 +298,9 @@ async fn a_new_password_needs_the_old_or_a_fresh_check_and_ends_the_others() {
         .unwrap();
     assert!(k.signed_in(&there).await.is_none(), "the others end");
     assert!(k.signed_in(&here).await.is_some());
-    assert!(k.sign_in_password("ana", PW, "c", "d").await.is_err());
+    assert!(k.sign_in_password("ana", PW, "d").await.is_err());
     assert!(
-        k.sign_in_password("ana", "a new long password", "c", "d")
+        k.sign_in_password("ana", "a new long password", "d")
             .await
             .is_ok()
     );
@@ -346,7 +341,7 @@ async fn a_first_link_works_once_for_a_day_and_a_newer_one_replaces_it() {
         k.first_password(&link, PW, "phone").await,
         Err(Refused::Link)
     );
-    assert!(k.sign_in_password("ana", PW, "c", "d").await.is_ok());
+    assert!(k.sign_in_password("ana", PW, "d").await.is_ok());
     // Past its day.
     let late = k.first_link(&ana()).await.unwrap();
     w.clock.set(START + links::LASTS_SECS + 1);
@@ -407,10 +402,10 @@ async fn first_passkey(k: &Kernel, owner: &str) -> (Passkey, String) {
     (p, t)
 }
 
-/// A passkey sign-in with `p` from client `c`.
-async fn passkey_sign_in(k: &Kernel, p: &mut Passkey, c: &str) -> Result<String, Refused> {
-    let options = k.passkey_signin_begin(c).await?;
-    k.passkey_signin_finish(&p.get(&options), c, "Mac").await
+/// A passkey sign-in with `p`.
+async fn passkey_sign_in(k: &Kernel, p: &mut Passkey) -> Result<String, Refused> {
+    let options = k.passkey_signin_begin().await?;
+    k.passkey_signin_finish(&p.get(&options), "Mac").await
 }
 
 #[test]
@@ -472,7 +467,7 @@ async fn a_first_link_makes_a_passkey_that_signs_in_with_no_user_name() {
         Some(Refused::Link)
     );
     // Signing in names no one: the passkey does.
-    let options = k.passkey_signin_begin("c1").await.unwrap();
+    let options = k.passkey_signin_begin().await.unwrap();
     assert_eq!(options["rpId"], "chat.test");
     assert_eq!(options["userVerification"], "required");
     assert!(
@@ -483,7 +478,7 @@ async fn a_first_link_makes_a_passkey_that_signs_in_with_no_user_name() {
         "{options}"
     );
     let t = k
-        .passkey_signin_finish(&p.get(&options), "c1", "Mac")
+        .passkey_signin_finish(&p.get(&options), "Mac")
         .await
         .unwrap();
     let s = k.signed_in(&t).await.unwrap();
@@ -537,36 +532,36 @@ async fn a_replayed_assertion_or_a_counter_that_did_not_move_is_refused() {
         k.first_passkey_finish(&again, &made, "iPhone").await,
         Err(Refused::Wrong)
     );
-    let options = k.passkey_signin_begin("c1").await.unwrap();
+    let options = k.passkey_signin_begin().await.unwrap();
     let answer = p.get(&options);
-    k.passkey_signin_finish(&answer, "c1", "Mac").await.unwrap();
+    k.passkey_signin_finish(&answer, "Mac").await.unwrap();
     assert_eq!(
-        k.passkey_signin_finish(&answer, "c1", "Mac").await,
+        k.passkey_signin_finish(&answer, "Mac").await,
         Err(Refused::Wrong),
         "a replay finds no challenge"
     );
     // Kept at 6 now. A cloned authenticator: a new challenge, the
     // counter not moved on.
     p.counter = Some(6);
-    assert_eq!(passkey_sign_in(k, &mut p, "c1").await.err(), None, "7");
+    assert_eq!(passkey_sign_in(k, &mut p).await.err(), None, "7");
     p.counter = Some(6);
     assert_eq!(
-        passkey_sign_in(k, &mut p, "c1").await,
+        passkey_sign_in(k, &mut p).await,
         Err(Refused::Wrong),
         "7 again"
     );
     p.counter = Some(9);
-    assert!(passkey_sign_in(k, &mut p, "c1").await.is_ok(), "10");
+    assert!(passkey_sign_in(k, &mut p).await.is_ok(), "10");
     // Two uses of one counter at once sign in once.
-    let o1 = k.passkey_signin_begin("c1").await.unwrap();
-    let o2 = k.passkey_signin_begin("c1").await.unwrap();
+    let o1 = k.passkey_signin_begin().await.unwrap();
+    let o2 = k.passkey_signin_begin().await.unwrap();
     p.counter = Some(10);
     let a1 = p.get(&o1);
     p.counter = Some(10);
     let a2 = p.get(&o2);
     let (r1, r2) = tokio::join!(
-        k.passkey_signin_finish(&a1, "c1", "a"),
-        k.passkey_signin_finish(&a2, "c1", "b")
+        k.passkey_signin_finish(&a1, "a"),
+        k.passkey_signin_finish(&a2, "b")
     );
     assert_eq!(
         [r1.is_ok(), r2.is_ok()].iter().filter(|x| **x).count(),
@@ -586,22 +581,13 @@ async fn another_persons_passkey_signs_in_as_its_owner_only() {
     // signature are not ana's.
     let ana_id = ana_key.id.clone();
     let ben_id = std::mem::replace(&mut ben_key.id, ana_id);
-    assert_eq!(
-        passkey_sign_in(k, &mut ben_key, "c1").await,
-        Err(Refused::Wrong)
-    );
+    assert_eq!(passkey_sign_in(k, &mut ben_key).await, Err(Refused::Wrong));
     // Ana's credential id and ana's user handle, signed by ben's key.
     ben_key.user = ana_key.user.clone();
-    assert_eq!(
-        passkey_sign_in(k, &mut ben_key, "c1").await,
-        Err(Refused::Wrong)
-    );
+    assert_eq!(passkey_sign_in(k, &mut ben_key).await, Err(Refused::Wrong));
     // Ben's own passkey, naming ana's user handle.
     ben_key.id = ben_id;
-    assert_eq!(
-        passkey_sign_in(k, &mut ben_key, "c1").await,
-        Err(Refused::Wrong)
-    );
+    assert_eq!(passkey_sign_in(k, &mut ben_key).await, Err(Refused::Wrong));
     // Ben's as it is: ben.
     let (mut ben_key2, _) = (ben_key, ());
     let ben_user = {
@@ -612,37 +598,34 @@ async fn another_persons_passkey_signs_in_as_its_owner_only() {
         B64.decode(rows[0].get::<_, String>("u")).unwrap()
     };
     ben_key2.user = ben_user;
-    let t = passkey_sign_in(k, &mut ben_key2, "c2").await.unwrap();
+    let t = passkey_sign_in(k, &mut ben_key2).await.unwrap();
     assert_eq!(k.signed_in(&t).await.unwrap().owner, Owner("ben".into()));
 }
 
 #[tokio::test]
-async fn an_unknown_passkey_answers_as_a_wrong_password_and_is_slowed() {
+async fn an_unknown_passkey_answers_as_a_wrong_password_and_slows_nobody() {
     let w = pw().await;
     let k = &w.kernel;
-    first_passkey(k, "ana").await;
+    let (mut ana_key, _) = first_passkey(k, "ana").await;
     let mut stranger = Passkey::new(APP);
     stranger.user = vec![7; 16];
     for _ in 0..FREE_FAILURES {
-        assert_eq!(
-            passkey_sign_in(k, &mut stranger, "c9").await,
-            Err(Refused::Wrong)
-        );
+        assert_eq!(passkey_sign_in(k, &mut stranger).await, Err(Refused::Wrong));
     }
-    // Slowed by client, before any options are given.
-    assert_eq!(k.passkey_signin_begin("c9").await, Err(Refused::Slowed(1)));
-    assert!(k.passkey_signin_begin("c8").await.is_ok());
-    // A body that is no passkey's answer at all counts too.
-    w.clock.set(START + 120);
+    // It names nobody, so nobody is slowed (FR-010): ana's own passkey
+    // still signs ana in at once.
+    assert!(passkey_sign_in(k, &mut ana_key).await.is_ok());
+    // A body that is no passkey's answer at all is refused alike.
     for bad in [json!({}), json!({"response": "x"}), json!("text")] {
         assert_eq!(
-            k.passkey_signin_finish(&bad, "c7", "d").await,
+            k.passkey_signin_finish(&bad, "d").await,
             Err(Refused::Wrong)
         );
     }
     let audit =
         w.db.admin_rows(
-            "SELECT owner, reason FROM audit WHERE feature = 'signin' AND action = 'passkey'",
+            "SELECT owner, reason FROM audit WHERE feature = 'signin' AND action = 'passkey' \
+             AND owner IS NULL",
         )
         .await;
     assert_eq!(audit.len(), FREE_FAILURES as usize + 3);
@@ -675,9 +658,9 @@ async fn a_passkey_without_user_verification_is_refused() {
         .await
         .unwrap();
     p.verified = false;
-    assert_eq!(passkey_sign_in(k, &mut p, "c1").await, Err(Refused::Wrong));
+    assert_eq!(passkey_sign_in(k, &mut p).await, Err(Refused::Wrong));
     p.verified = true;
-    assert!(passkey_sign_in(k, &mut p, "c1").await.is_ok());
+    assert!(passkey_sign_in(k, &mut p).await.is_ok());
 }
 
 #[tokio::test]
@@ -704,12 +687,12 @@ async fn a_wrong_origin_or_relying_party_is_refused() {
     }
     let (mut p, _) = first_passkey(k, "ana").await;
     p.origin = "https://evil.test".into();
-    assert_eq!(passkey_sign_in(k, &mut p, "c1").await, Err(Refused::Wrong));
+    assert_eq!(passkey_sign_in(k, &mut p).await, Err(Refused::Wrong));
     p.origin = APP.into();
     p.rp = Some("evil.test".into());
-    assert_eq!(passkey_sign_in(k, &mut p, "c1").await, Err(Refused::Wrong));
+    assert_eq!(passkey_sign_in(k, &mut p).await, Err(Refused::Wrong));
     p.rp = None;
-    assert!(passkey_sign_in(k, &mut p, "c1").await.is_ok());
+    assert!(passkey_sign_in(k, &mut p).await.is_ok());
 }
 
 #[tokio::test]
@@ -717,7 +700,7 @@ async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
     let w = pw().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let t = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let t = k.sign_in_password("ana", PW, "Mac").await.unwrap();
     let s = k.signed_in(&t).await.unwrap();
     let options = k.add_passkey_begin(&s).await.unwrap();
     assert_eq!(options["user"]["name"], "ana");
@@ -731,7 +714,7 @@ async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
         m.iter()
             .any(|x| x["kind"] == "passkey" && x["device"] == "MacBook")
     );
-    assert!(passkey_sign_in(k, &mut p, "c").await.is_ok());
+    assert!(passkey_sign_in(k, &mut p).await.is_ok());
     // A second passkey keeps the person's user handle and leaves out the
     // first.
     let options = k.add_passkey_begin(&s).await.unwrap();
@@ -761,7 +744,7 @@ async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
         Err(Refused::Wrong)
     );
     // A sign-in's challenge makes no passkey.
-    let o = k.passkey_signin_begin("c").await.unwrap();
+    let o = k.passkey_signin_begin().await.unwrap();
     let mut q = Passkey::new(APP);
     let mut made = q.create(&json!({"user": {"id": B64.encode([1u8; 16])}, "rp": {"id": "chat.test"}, "challenge": o["challenge"]}));
     made["id"] = json!(B64.encode(&q.id));
@@ -781,7 +764,7 @@ async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
         Err(Refused::Fresh)
     );
     // A passkey sign-in is that check.
-    let t = passkey_sign_in(k, &mut p, "c").await.unwrap();
+    let t = passkey_sign_in(k, &mut p).await.unwrap();
     let s = k.signed_in(&t).await.unwrap();
     assert!(k.add_passkey_begin(&s).await.is_ok());
 }
@@ -792,7 +775,7 @@ async fn removing_a_method_needs_a_fresh_check_and_never_takes_the_last() {
     let w = pw().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let t = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let t = k.sign_in_password("ana", PW, "Mac").await.unwrap();
     let s = k.signed_in(&t).await.unwrap();
     let only = k.methods(&ana()).await.unwrap();
     assert_eq!(only.len(), 1);
@@ -826,7 +809,7 @@ async fn removing_a_method_needs_a_fresh_check_and_never_takes_the_last() {
     w.clock.set(START + FRESH_SECS + 1);
     let stale = k.signed_in(&t).await.unwrap();
     assert_eq!(k.remove_method(&stale, &pw_id).await, Err(Refused::Fresh));
-    let t = passkey_sign_in(k, &mut p, "c").await.unwrap();
+    let t = passkey_sign_in(k, &mut p).await.unwrap();
     let s = k.signed_in(&t).await.unwrap();
     k.remove_method(&s, &pw_id).await.unwrap();
     assert_eq!(k.remove_method(&s, &key_id).await, Err(Refused::Last));
@@ -847,15 +830,15 @@ async fn only_a_few_password_hashes_run_at_once_and_the_rest_are_slowed() {
         .try_acquire_many(password::ARGON_AT_ONCE as u32)
         .unwrap();
     assert_eq!(
-        k.sign_in_password("ana", PW, "c1", "Mac").await,
+        k.sign_in_password("ana", PW, "Mac").await,
         Err(Refused::Slowed(1))
     );
     assert_eq!(
-        k.sign_in_password("nobody", PW, "c2", "Mac").await,
+        k.sign_in_password("nobody", PW, "Mac").await,
         Err(Refused::Slowed(1))
     );
     drop(held);
-    assert!(k.sign_in_password("ana", PW, "c1", "Mac").await.is_ok());
+    assert!(k.sign_in_password("ana", PW, "Mac").await.is_ok());
 }
 
 #[tokio::test]
@@ -864,7 +847,7 @@ async fn guessing_the_current_password_on_a_change_is_slowed() {
     let w = pw().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let t = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let t = k.sign_in_password("ana", PW, "Mac").await.unwrap();
     let s = k.signed_in(&t).await.unwrap();
     for _ in 0..FREE_FAILURES {
         assert_eq!(
@@ -894,7 +877,7 @@ async fn a_first_link_ends_every_sign_in_the_person_had() {
     let w = pw().await;
     with_password(&w, "ana", PW).await;
     let k = &w.kernel;
-    let old = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let old = k.sign_in_password("ana", PW, "Mac").await.unwrap();
     let link = k.first_link(&ana()).await.unwrap();
     let new = k
         .first_password(&link, "another long passphrase", "iPhone")
@@ -923,19 +906,17 @@ async fn a_flood_of_passkey_sign_ins_doesnt_shut_out_a_new_one() {
     let k = &w.kernel;
     let link = k.first_link(&ana()).await.unwrap();
     let made = k.first_passkey_begin(&link).await.unwrap();
-    for i in 0..passkey::CEREMONIES_MAX {
-        k.passkey_signin_begin(&format!("c{}", i % 7))
-            .await
-            .unwrap();
+    for _ in 0..passkey::CEREMONIES_MAX {
+        k.passkey_signin_begin().await.unwrap();
     }
-    let options = k.passkey_signin_begin("c-late").await.unwrap();
+    let options = k.passkey_signin_begin().await.unwrap();
     // The first link's ceremony still waits, and the newest sign-in's.
     let mut p = Passkey::new(APP);
     k.first_passkey_finish(&link, &p.create(&made), "iPhone")
         .await
         .unwrap();
     assert!(
-        k.passkey_signin_finish(&p.get(&options), "c-late", "Mac")
+        k.passkey_signin_finish(&p.get(&options), "Mac")
             .await
             .is_ok()
     );

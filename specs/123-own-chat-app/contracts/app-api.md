@@ -1,8 +1,7 @@
 # Contract: the chat app's API (`/api`)
 
 The page calls these on its own origin; the chat app's server forwards
-`/api/` to the gateway's chat listener unchanged but for the client's
-address (research R1, R9). Bodies are JSON unless said; times are RFC
+`/api/` to the gateway's chat listener unchanged (research R1, R9). Bodies are JSON unless said; times are RFC
 3339 in UTC.
 
 ## 1. Every request

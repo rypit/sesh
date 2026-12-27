@@ -108,6 +108,12 @@ browser's.
 - Q: Should the person be able to edit their last message, or ask for a
   new reply, in the first version? → A: "Leave both out for now" (the
   owner, 11:49 PM ET) (FR-020a, Assumptions).
+- Q: Should failed sign-ins also be slowed by network address, when
+  everyone behind `tailscale serve` reaches the chat app from one
+  address? → A: "Drop the address counter" (the owner, 2026-12-27
+  12:37 PM ET). Failed sign-ins are slowed per user name only, and a
+  passkey's once its owner is known; the limit of four password checks
+  at once stays (FR-010, Edge Cases).
 
 The security and UX checklists' review (2026-12-27) found limits the
 requirements left as "a set time" and one gap; each is now stated from
@@ -500,9 +506,9 @@ Open WebUI service, table, pin or seam.
   one chat turn at a time, specs/117).
 - A background result arrives while the person types in the main chat:
   it is added above their unsent words, which are kept.
-- Many wrong passwords: further tries for that user name, and from that
-  address, slow down, and the operator can see it; a correct password
-  after a pause still works.
+- Many wrong passwords: further tries for that user name slow down, and
+  the operator can see it; another person signing in from the same
+  address is not slowed; a correct password after a pause still works.
 - A person who forgets their password, or loses the phone that held
   their only passkey: they sign in with the other, or the operator gives
   a new first sign-in link.
@@ -556,10 +562,13 @@ Open WebUI service, table, pin or seam.
 - **FR-009**: A password, a sign-in's token and a first link's token
   MUST never be kept, logged, audited or shown in a form that can be
   read back.
-- **FR-010**: After five failed sign-ins, further tries for that user
-  name and from that address MUST wait, the wait doubling from 1 second
-  to 60 seconds and ending at a success; each failure MUST be counted
-  where the operator can see it, with no password in any record.
+- **FR-010**: After five failed sign-ins for a user name, further tries
+  for that user name MUST wait, the wait doubling from 1 second to 60
+  seconds and ending at a success; a passkey's failure counts toward its
+  owner's once its credential is known; nothing is slowed by network
+  address, since everyone behind one proxy shares one; each failure
+  MUST be counted where the operator can see it, with no password in
+  any record.
 - **FR-011**: `sesh user add` MUST print a first sign-in link for the
   new user, good once, for 24 hours, its token in the part of the
   address no server or proxy logs; the operator MUST be able to get a

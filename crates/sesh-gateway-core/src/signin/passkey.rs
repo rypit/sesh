@@ -22,9 +22,10 @@
 //! - **Refusals are alike**: an unknown credential, another person's, a
 //!   bad signature, a missing user verification, a wrong origin or
 //!   relying party and a spent challenge all answer [`Refused::Wrong`],
-//!   count toward the same slow-down as a wrong password (by client
-//!   address, and by the owner once the credential is known), and are
-//!   audited as `signin-failed` with no content.
+//!   count toward the same slow-down as a wrong password once the
+//!   credential names its owner (by user name, never by network
+//!   address: FR-010), and are audited as `signin-failed` with no
+//!   content.
 //! - **What is kept** in `signin_methods.credential`: the user handle
 //!   (a UUID, base64url) and `webauthn-rs`'s own `Passkey` (the
 //!   credential's id, the public key, the counter and flags); the
@@ -223,11 +224,7 @@ impl Kernel {
 
     /// `POST /api/signin/passkey/begin`: request options for a
     /// discoverable passkey, its challenge kept here.
-    pub async fn passkey_signin_begin(&self, client: &str) -> Result<Value, Refused> {
-        let wait = self.signins.wait(&[client_key(client)], self.now());
-        if wait > 0 {
-            return Err(Refused::Slowed(wait));
-        }
+    pub async fn passkey_signin_begin(&self) -> Result<Value, Refused> {
         let rp = relying(self.passkey_origins()?)?;
         let (rcr, state) = rp
             .start_discoverable_authentication()
@@ -245,16 +242,11 @@ impl Kernel {
     pub async fn passkey_signin_finish(
         &self,
         assertion: &Value,
-        client: &str,
         device: &str,
     ) -> Result<String, Refused> {
         let now = self.now();
-        let mut keys = vec![client_key(client)];
-        let wait = self.signins.wait(&keys, now);
-        if wait > 0 {
-            self.signin_refused(None, "passkey", "slowed").await;
-            return Err(Refused::Slowed(wait));
-        }
+        // Its owner's key, once the credential names them.
+        let mut keys = vec![];
         let found = self.passkey_check(assertion, &mut keys).await;
         let (owner, method, before, after) = match found {
             Ok(f) => f,
@@ -617,13 +609,7 @@ impl Kernel {
     }
 }
 
-/// The key a passkey sign-in is slowed by before its owner is known:
-/// the client's, as a password's is.
-fn client_key(client: &str) -> String {
-    format!("c:{client}")
-}
-
 /// The key of the passkey's owner, as a password's user name is.
 fn owner_key(owner: &Owner) -> String {
-    format!("u:{}", owner.as_str())
+    super::slow_key(owner.as_str())
 }

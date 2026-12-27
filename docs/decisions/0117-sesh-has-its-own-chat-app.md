@@ -46,7 +46,9 @@ installable web app, and voice later.
    others, and when the user is removed. Every `/api` request but
    sign-in carries the cookie, an `Origin` in `[gateway] app_origins`
    and `X-Sesh-Page: 1`, or is refused before anything else (R2, R3,
-   R4). Failed sign-ins are slowed per user name and per address.
+   R4). Failed sign-ins are slowed per user name, never by network
+   address: behind `tailscale serve` everyone shares one, so one
+   person's mistakes would slow every other (the owner, 2026-12-27).
 3. **The core keeps the chats.** `core/chats/` is the only writer and
    reader of `chats/` in the person's folder, in spec 122's layout, with
    a chat's name and whether it is the agent's main chat in its header.

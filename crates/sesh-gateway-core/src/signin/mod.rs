@@ -178,9 +178,10 @@ impl Slowed {
     }
 }
 
-/// The keys a password sign-in is slowed by.
-pub(crate) fn slow_keys(user: &str, client: &str) -> Vec<String> {
-    vec![format!("u:{user}"), format!("c:{client}")]
+/// The key a sign-in is slowed by: its user name, never a network
+/// address, which everyone behind one proxy shares (FR-010).
+pub(crate) fn slow_key(user: &str) -> String {
+    format!("u:{user}")
 }
 
 impl Kernel {

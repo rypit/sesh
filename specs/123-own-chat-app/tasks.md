@@ -182,3 +182,9 @@ WebUI is gone. Validate with quickstart steps 1 to 4.
 Then US5 (results), US6 (files), US7 (typing and thinking), US8 (times
 and swipe), US9 (layouts, install), US10 (account), each with its own
 tests green before the next.
+
+## Phase 15: Convergence
+
+- [X] T061 Slow failed sign-ins by user name only, never by network address: a password's by its user name, a passkey's by its owner once its credential is known; first change `crates/sesh-gateway-core/src/signin/tests.rs` so another person's tries from the same client are not slowed per FR-010 (contradicts)
+- [X] T062 Stop sending and reading the client's address: the chat app's server forwards `/api/` with no `X-Sesh-Client`, and `core/relay/account.rs` and `signin/` take no client; first change the test in `crates/sesh-gateway/src/app.rs` per plan: research R9 (contradicts)
+- [X] T063 Say in ADR 0117 and SECURITY.md that failed sign-ins are slowed per user name only per FR-010 (contradicts)
