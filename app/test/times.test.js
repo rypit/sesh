@@ -2,7 +2,7 @@
 // clock style (research R12).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveZone, settings, clock, dayName, group, shortDate, usedWhen, dragOffset } from "../js/times.js";
+import { moment, resolveZone, settings, clock, dayName, group, shortDate, usedWhen, dragOffset } from "../js/times.js";
 
 const sp = (s) => s.replace(/[\u202f\u00a0]/g, " ");
 const AT = "2026-12-27T19:05:00Z";
@@ -71,4 +71,12 @@ test("a drag shows the times up to 64 pixels, leftward only", () => {
   assert.equal(dragOffset(30), 30);
   assert.equal(dragOffset(200), 64);
   assert.equal(dragOffset(NaN), 0);
+});
+
+test("an RFC 9557 time reads as its moment, its zone named only", () => {
+  // specs/124: the gateway sends the offset and the zone it was made in.
+  const z = moment("2026-12-27T14:05:00-05:00[America/New_York]");
+  assert.equal(z.toISOString(), "2026-12-27T19:05:00.000Z");
+  assert.equal(sp(clock("2026-12-27T14:05:00-05:00[America/New_York]", { ...LIS, ...GB })), "19:05");
+  assert.equal(moment("2026-12-27T14:05:00-05:00[Bad"), null);
 });

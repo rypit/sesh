@@ -250,11 +250,16 @@ impl Kernel {
         if room <= 0 {
             return Ok(vec![]);
         }
+        // The ids are picked once, in a CTE: a subquery under `IN` may be
+        // scanned again while the rows it found change, and claim more
+        // than `room` (seen once each row's update ran a trigger).
         let found = rows
             .query(
-                "UPDATE deferred SET state = 'running', tries = tries + 1, claimed_at = $3 WHERE id IN ( \
+                "WITH picked AS MATERIALIZED ( \
                    SELECT id FROM deferred WHERE feature = $1 AND kind = $2 AND state = 'waiting' \
                    AND next_at <= $3 ORDER BY next_at, id LIMIT $4 FOR UPDATE SKIP LOCKED) \
+                 UPDATE deferred SET state = 'running', tries = tries + 1, claimed_at = $3 \
+                 WHERE id IN (SELECT id FROM picked) \
                  RETURNING id, owner, item, tries",
                 &[&f.id, &k.kind, &now, &room],
             )

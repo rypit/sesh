@@ -118,6 +118,10 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/version", get(version))
         .route("/admin/users/{name}/link", post(user_link))
         .route("/admin/users/{name}/signin", get(user_signin))
+        .route(
+            "/admin/users/{name}/zone",
+            get(user_zone).post(user_zone_set),
+        )
         .route("/admin/credentials/{feature}/{name}", post(rotate))
         .route("/admin/test/chat", post(test_chat))
         .route("/admin/test/chat/end", post(test_chat_end))
@@ -917,6 +921,58 @@ async fn user_signin(
     match a.kernel.methods(&super::cx::Owner(name)).await {
         Ok(m) => Json(json!({"methods": m})).into_response(),
         Err(e) => refused(signin_refusal(e)),
+    }
+}
+
+/// `GET /admin/users/<name>/zone`: the person's zone and where it came
+/// from (`browser`, `operator`, or none given), never their location
+/// (specs/124 contracts/cli.md).
+async fn user_zone(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    if a.kernel.directory.user(&name).is_none() {
+        return refused(signin_refusal(super::signin::Refused::NotFound));
+    }
+    match a.kernel.whereabouts_of(&super::cx::Owner(name)).await {
+        Ok(w) => Json(json!({
+            "zone": w.zone,
+            "from": w.zone_from.map(|f| match f {
+                super::whereabouts::From::Page => "browser",
+                super::whereabouts::From::Operator => "operator",
+            }),
+        }))
+        .into_response(),
+        Err(_) => refused(signin_refusal(super::signin::Refused::Down)),
+    }
+}
+
+/// `POST /admin/users/<name>/zone` with `{zone}`: the operator's `sesh
+/// user set --zone`; an unknown name is refused (specs/124 T031).
+async fn user_zone_set(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    if a.kernel.directory.user(&name).is_none() {
+        return refused(signin_refusal(super::signin::Refused::NotFound));
+    }
+    let zone = b["zone"].as_str().unwrap_or_default();
+    match a.kernel.operator_zone(&super::cx::Owner(name), zone).await {
+        Ok(changed) => Json(json!({"zone": zone, "changed": changed})).into_response(),
+        Err(super::whereabouts::Refused::Bad) => refused(Refused {
+            status: 400,
+            message: "not a time zone this gateway knows (an IANA name, like Europe/Oslo)".into(),
+        }),
+        Err(_) => refused(signin_refusal(super::signin::Refused::Down)),
     }
 }
 

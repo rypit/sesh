@@ -19,6 +19,24 @@ export function useFetch(f) {
   fetcher = f;
 }
 
+// The browser's zone, sent with every request but signing in, so the
+// person's zone in sesh is where they are (specs/124 contracts/app-api.md
+// §1). An IANA name, or nothing when the browser gives none.
+let zoneOf = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+};
+/** For tests: the zone the page says it is in. */
+export function useZone(f) {
+  zoneOf = f;
+}
+
+/** Whether `path` signs in, which carries no zone: nobody is known yet. */
+export const signsIn = (path) => path.startsWith("/api/signin/") || path.startsWith("/api/first/");
+
 async function body(res) {
   const type = res.headers?.get?.("content-type") || "";
   if (!type.includes("json")) return null;
@@ -36,6 +54,8 @@ async function body(res) {
 export async function call(method, path, payload, { signal, raw = false } = {}) {
   if (typeof path !== "string" || !path.startsWith("/api/")) throw new Error("not an /api path");
   const headers = { "X-Sesh-Page": "1" };
+  const zone = signsIn(path) ? "" : zoneOf();
+  if (zone && /^[A-Za-z0-9_+\-/]{1,64}$/.test(zone)) headers["X-Sesh-Zone"] = zone;
   let b;
   if (payload instanceof FormData) b = payload;
   else if (payload !== undefined) {
@@ -58,6 +78,7 @@ export async function call(method, path, payload, { signal, raw = false } = {}) 
 export const get = (path, o) => call("GET", path, undefined, o);
 export const post = (path, payload, o) => call("POST", path, payload ?? {}, o);
 export const patch = (path, payload, o) => call("PATCH", path, payload, o);
+export const put = (path, payload, o) => call("PUT", path, payload, o);
 export const del = (path, o) => call("DELETE", path, undefined, o);
 
 /** A path segment from an id the gateway gave. */

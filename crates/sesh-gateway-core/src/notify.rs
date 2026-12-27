@@ -83,9 +83,8 @@ impl NotifySettings {
     }
 }
 
-fn zone(name: Option<&str>) -> jiff::tz::TimeZone {
-    name.and_then(|z| jiff::tz::TimeZone::get(z).ok())
-        .unwrap_or(jiff::tz::TimeZone::UTC)
+fn zone(name: &str) -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::get(name).unwrap_or(jiff::tz::TimeZone::UTC)
 }
 
 /// When `set`'s quiet hours end, if `now` is inside them: both times are
@@ -131,13 +130,15 @@ pub struct Limited {
     publish: Arc<dyn Publish>,
     directory: Arc<dyn Directory>,
     clock: Clock,
-    zone: Option<String>,
     links: Links,
 }
 
 /// A person's row as read.
 struct Prefs {
     set: NotifySettings,
+    /// The person's zone now, where quiet hours and the day are read
+    /// (specs/124 FR-014).
+    zone: String,
     day: String,
     sent_today: i32,
     held: Vec<String>,
@@ -149,7 +150,6 @@ impl Limited {
         publish: Arc<dyn Publish>,
         directory: Arc<dyn Directory>,
         clock: Clock,
-        zone: Option<String>,
         links: Links,
     ) -> Limited {
         Limited {
@@ -157,7 +157,6 @@ impl Limited {
             publish,
             directory,
             clock,
-            zone,
             links,
         }
     }
@@ -255,9 +254,11 @@ impl Limited {
                 &[],
             )
             .await?;
+        let zone = tx.rows().zone().to_string();
         tx.commit().await?;
         Ok(match r {
             Some(r) => Prefs {
+                zone,
                 set: NotifySettings {
                     quiet_from: r.get("quiet_from"),
                     quiet_to: r.get("quiet_to"),
@@ -269,6 +270,7 @@ impl Limited {
                 held: r.get("held"),
             },
             None => Prefs {
+                zone,
                 set: NotifySettings::default(),
                 day: String::new(),
                 sent_today: 0,
@@ -289,8 +291,10 @@ impl Limited {
         let tx = conn.begin(Scope::owner(owner.as_str())?).await?;
         tx.rows()
             .execute(
-                "INSERT INTO notify_prefs (owner, day, sent_today, held) VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT (owner) DO UPDATE SET day = $2, sent_today = $3, held = $4",
+                "INSERT INTO notify_prefs (owner, day, zone, sent_today, held) \
+                 VALUES ($1, $2, current_setting('sesh.zone'), $3, $4) \
+                 ON CONFLICT (owner) DO UPDATE SET day = $2, zone = current_setting('sesh.zone'), \
+                 sent_today = $3, held = $4",
                 &[&owner.0, &day, &sent, &held],
             )
             .await?;
@@ -305,8 +309,8 @@ impl Limited {
         let (kind, mut m) = self.words(n);
         m.topic = user.topic;
         let now = self.clock.now();
-        let tz = zone(self.zone.as_deref());
         let p = self.prefs(owner).await.map_err(|_| NotifyDown)?;
+        let tz = zone(&p.zone);
         let result = kind == "posted";
         if result && !p.set.results_on {
             return Ok(());
@@ -359,13 +363,13 @@ impl Limited {
         .await
         .unwrap_or_default();
         let now = self.clock.now();
-        let tz = zone(self.zone.as_deref());
         let mut told = 0;
         for name in waiting {
             let owner = Owner(name);
             let Ok(p) = self.prefs(&owner).await else {
                 continue;
             };
+            let tz = zone(&p.zone);
             if quiet_until(&p.set, now, &tz).is_some() || p.held.is_empty() {
                 continue;
             }
@@ -592,6 +596,8 @@ mod tests {
         }
     }
 
+    /// The notifier, with each test person's zone Oslo's (specs/124:
+    /// quiet hours are read in the person's zone).
     fn limited(w: &World) -> (Limited, Arc<Sent>) {
         let sent = Arc::new(Sent::default());
         let l = Limited::new(
@@ -599,12 +605,19 @@ mod tests {
             sent.clone(),
             w.dir.clone(),
             w.clock.clone(),
-            Some("Europe/Oslo".into()),
             Links {
                 chats_base: "http://chat.test".into(),
             },
         );
         (l, sent)
+    }
+
+    async fn in_oslo(w: &World) {
+        w.db.admin(
+            "INSERT INTO whereabouts (owner, zone, zone_from, zone_set) VALUES \
+             ('ana', 'Europe/Oslo', 'operator', 0), ('ben', 'Europe/Oslo', 'operator', 0)",
+        )
+        .await;
     }
 
     fn ask(owner: &str) -> Notification {
@@ -632,6 +645,7 @@ mod tests {
         // L-RUN-017 (a schedule the person let notify them in quiet hours),
         // L-RUN-018
         let w = world(REG, |_| {}).await;
+        in_oslo(&w).await;
         let (l, sent) = limited(&w);
         let quiet = NotifySettings {
             quiet_from: "22:00".into(),
@@ -663,10 +677,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quiet_hours_are_each_persons_in_their_own_zone_and_follow_it() {
+        // specs/124 FR-014, T029: the same hours, two zones; a move
+        // changes when they fall, and the day's count is that zone's day.
+        let w = world(REG, |_| {}).await;
+        w.db.admin(
+            "INSERT INTO whereabouts (owner, zone, zone_from, zone_set) VALUES \
+             ('ana', 'Europe/Oslo', 'operator', 0), ('ben', 'America/New_York', 'operator', 0)",
+        )
+        .await;
+        let (l, sent) = limited(&w);
+        let quiet = NotifySettings {
+            quiet_from: "22:00".into(),
+            quiet_to: "07:00".into(),
+            ..NotifySettings::default()
+        };
+        for who in ["ana", "ben"] {
+            w.kernel
+                .set_notify_settings(&w.person(who), quiet.clone())
+                .await
+                .unwrap();
+        }
+        // 23:00 in Oslo is 17:00 in New York: Ana's waits, Ben's goes.
+        w.clock.set(START + 14 * 3600);
+        l.send(&posted("ana")).await.unwrap();
+        l.send(&posted("ben")).await.unwrap();
+        let topics: Vec<String> = sent
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| m.topic.clone())
+            .collect();
+        assert_eq!(topics, ["topic-ben"]);
+        let day: Vec<(String, String)> =
+            w.db.admin_rows("SELECT day, zone FROM notify_prefs WHERE owner = 'ben'")
+                .await
+                .iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
+        assert_eq!(day[0].1, "America/New_York");
+        // Ana moves to New York: the same moment is no longer quiet.
+        w.db.admin("UPDATE whereabouts SET zone = 'America/New_York' WHERE owner = 'ana'")
+            .await;
+        l.send(&posted("ana")).await.unwrap();
+        assert_eq!(sent.0.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn every_word_is_the_cores_and_an_asks_link_opens_its_chat_with_no_secret() {
         // L-CNT-007, L-CNT-017, L-APR-020, L-ISO-025, L-APR-034 (the
         // link); threat model F6: the alert opens the chat, never the card
         let w = world(REG, |_| {}).await;
+        in_oslo(&w).await;
         let (l, sent) = limited(&w);
         l.send(&ask("ana")).await.unwrap();
         l.send(&posted("ana")).await.unwrap();
@@ -712,6 +775,7 @@ mod tests {
         // L-RUN-017 (the core's half), L-CNT-018, L-RUN-018 (each person's
         // own)
         let w = world(REG, |_| {}).await;
+        in_oslo(&w).await;
         let (l, sent) = limited(&w);
         let quiet = NotifySettings {
             quiet_from: "22:00".into(),
@@ -772,6 +836,7 @@ mod tests {
     async fn the_results_switch_and_the_daily_limit_silence_results_only() {
         // L-RUN-018
         let w = world(REG, |_| {}).await;
+        in_oslo(&w).await;
         let (l, sent) = limited(&w);
         let one = NotifySettings {
             daily_max: 1,
@@ -874,7 +939,7 @@ mod tests {
 
     #[test]
     fn quiet_hours_are_local_and_may_run_past_midnight() {
-        let tz = zone(Some("Europe/Oslo"));
+        let tz = zone("Europe/Oslo");
         let s = NotifySettings {
             quiet_from: "22:00".into(),
             quiet_to: "07:00".into(),

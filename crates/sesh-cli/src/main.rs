@@ -270,6 +270,9 @@ enum UserCommand {
         dates: Option<sesh_core::Dates>,
         #[arg(long)]
         no_dates: bool,
+        /// Their time zone, an IANA name (Europe/Oslo), until their browser sends one.
+        #[arg(long)]
+        zone: Option<String>,
     },
     /// Remove a user who owns no agents.
     Remove { name: String },
@@ -661,15 +664,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     no_units,
                     dates,
                     no_dates,
-                } => vec![user::set(
-                    &dir,
-                    &name,
-                    &user::Settings {
+                    zone,
+                } => {
+                    let settings = user::Settings {
                         language: user::option(language, no_language),
                         units: user::option(units, no_units),
                         dates: user::option(dates, no_dates),
-                    },
-                )?],
+                    };
+                    let mut lines = vec![];
+                    if let Some(z) = &zone {
+                        lines.push(user::set_zone(&dir, &http, &name, z)?);
+                    }
+                    if zone.is_none() || settings != user::Settings::default() {
+                        lines.push(user::set(&dir, &name, &settings)?);
+                    }
+                    lines
+                }
                 UserCommand::Remove { name } => vec![user::remove(&dir, &name)?],
                 UserCommand::List => user::list(&dir, &http)?,
             };

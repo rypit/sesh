@@ -128,7 +128,6 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         runs_at_once: s.schedules.runs_at_once as usize,
         calls: i64::from(s.sitting.calls),
         hand_over: i64::from(s.sitting.hand_over),
-        zone: s.time_zone.clone(),
         search: s.search.clone(),
         ref_ttl_secs: s.ref_ttl_secs as i64,
         login_card_secs: s.form_ttl_secs as i64,
@@ -315,7 +314,6 @@ async fn main() -> anyhow::Result<()> {
         publish.clone(),
         directory.clone(),
         clock.clone(),
-        s.time_zone.clone(),
         Links {
             chats_base: s.app_origin().unwrap_or_default().to_string(),
         },

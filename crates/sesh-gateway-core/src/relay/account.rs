@@ -190,7 +190,7 @@ pub(super) async fn me(State(r): State<Arc<Relay>>, req: Request) -> Response {
         "methods": methods,
         "signins": signins
             .into_iter()
-            .map(|l| json!({"current": l.current, "device": l.device, "used_at": crate::chats::moment_of(l.used_at)}))
+            .map(|l| json!({"current": l.current, "device": l.device, "used_at": crate::chats::moment_of(l.used_at, l.used_at_zone.as_deref())}))
             .collect::<Vec<_>>(),
         "https_origin": https,
         // The zone sesh uses for them, and whether one was given

@@ -25,11 +25,13 @@ CREATE UNIQUE INDEX directions_shown_once_a_run
     WHERE run IS NOT NULL;
 CREATE INDEX directions_shown_by_age ON directions_shown (owner, made_at);
 
--- How many routes a person asked for in a day (UTC), for the day's
--- limit. No place is kept. Days before yesterday are removed.
+-- How many routes a person asked for in a day (their day, in their zone
+-- then: days since 1970-01-01, and the zone in day_zone; specs/124), for
+-- the day's limit. No place is kept. Days before yesterday are removed.
 CREATE TABLE directions_asked (
     owner  text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
     day    bigint NOT NULL,
+    day_zone text,
     n      int NOT NULL CHECK (n >= 0),
     PRIMARY KEY (owner, day)
 );

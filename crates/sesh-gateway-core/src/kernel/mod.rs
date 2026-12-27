@@ -101,8 +101,6 @@ pub struct Settings {
     /// sitting (specs/093 FR-007, FR-033).
     pub calls: i64,
     pub hand_over: i64,
-    /// The household's time zone (an IANA name), for the identity block.
-    pub zone: Option<String>,
     /// How often a deferred item is tried before it is marked stuck.
     pub deferred_tries: i32,
     /// The first retry's wait; each next one waits twice as long.
@@ -180,7 +178,6 @@ impl Default for Settings {
             look_again: super::runs::slot::LOOK_AGAIN,
             calls: 10,
             hand_over: 6,
-            zone: None,
             deferred_tries: 5,
             deferred_backoff_secs: 30,
             deferred_lease_secs: 1800,

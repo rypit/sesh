@@ -73,12 +73,14 @@ pub fn moment(text: &str, zone: &str) -> String {
     at_of(text, zone).map(|a| a.rfc9557()).unwrap_or_default()
 }
 
-/// A time in seconds as a moment in UTC (RFC 3339).
-pub fn moment_of(t: i64) -> String {
-    jiff::Timestamp::from_second(t)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .strftime("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
+/// A stored time and its zone column as `/api` sends it (specs/124
+/// contracts/app-api.md): RFC 9557, `2026-12-27T14:05:00-05:00[America/New_York]`;
+/// UTC's when no zone was kept.
+pub fn moment_of(secs: i64, zone_col: Option<&str>) -> String {
+    zone_col
+        .and_then(|z| sesh_core::time::At::of(secs, z))
+        .unwrap_or_else(|| sesh_core::time::At::utc(secs))
+        .rfc9557()
 }
 
 /// The work of one call, in the keeper's context as the core.
