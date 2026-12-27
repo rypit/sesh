@@ -23,6 +23,6 @@
 
 - [x] Written through speckit.
 - [x] Mechanisms first: storage is specs/119's; this spec adds only an until day to the stamp, a weight to search and a kind of run.
-- [x] A background run writes only the day's note and its state: a dream writes nothing; the person's tick makes each change.
-- [x] Open WebUI stays the chat.
+- [x] A background run writes only the day's note and its state, with one exception the owner chose (2026-12-26, "Update without asking"): a dream writes page entries itself; the person's tick makes every other change.
+- [x] The chat is sesh's own chat app (specs/123, chosen 2026-12-26; being built): a dream's card is a background run's post in the person's main chat, its notification held through quiet hours.
 - [x] No word "taint"; the project name is lowercase.

@@ -229,3 +229,21 @@ note and its state holds: a dream writes nothing.
   on main a forget leaves the words in kept chats and chat search, so
   specs/119 SC-004 ("in no search result") no longer holds since
   specs/122. A spec of its own; told to the owner.
+
+## Re-run 2026-12-27 (bench case, chat app)
+
+- **bench-dream's expectation** (medium, stale since 2026-12-26):
+  contracts/bench.md still expected nothing changed in the folder. Now
+  its page entries are written and listed in the dream file, the rest
+  on the card.
+- **Requirements checklist** (low, stale): it said Open WebUI stays the
+  chat and that a dream writes nothing. Now: sesh's own chat app
+  (specs/123, on its branch, not on main as of 3295bd6) and the page
+  exception the owner chose.
+- **specs/123 against this spec** (read on its branch at 820c6b8):
+  chats stay the files specs/122 keeps in the folder, so a dream's chat
+  reads hold; a background run's result is written into the main chat
+  and rings through ntfy (its FR-029, FR-030), so FR-026 now names
+  where the card goes; times show in the browser's zone, and until days
+  are dates in the owner's zone, so they hold. Spec 124 (zones kept on
+  stored times) may change the stamp; to check when it is written.

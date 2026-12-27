@@ -566,7 +566,8 @@ beside main's run.
   `dream_max_tasks` (3) jobs and schedules; later calls are refused in
   the run.
 - **FR-026**: When the dream ends, its list MUST become one card (none if
-  it listed nothing), every row unticked, each with its reason as the
+  it listed nothing), posted as a background run's result in the
+  person's main chat with that agent (specs/123 FR-029), every row unticked, each with its reason as the
   agent's words and, for a long-term entry, sesh's fixed words that the agent worked it out and the person
   never said it. The card MUST never ring in quiet hours, whatever ask
   came before it that night, and MUST ring once when they end, or at
