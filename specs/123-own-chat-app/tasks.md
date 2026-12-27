@@ -111,8 +111,8 @@ found, not only a rerun.
 - [X] T038 [US11] Delete `crates/sesh-cli/src/webui.rs`, `crates/sesh-cli/src/webui/`, `crates/sesh-cli/src/doctor/webui.rs`, `crates/sesh-gateway-core/src/seams/webui.rs`, `crates/sesh-gateway-core/src/seams/webui/`, `crates/sesh-stub-llm/src/fakes/webui.rs`, `deploy/webui/`; remove `refs::Shelf` and its uses
 - [X] T039 [US11] Remove the Open WebUI secrets from `crates/sesh-cli/src/secrets.rs` (`SECRETS`), `init.rs`, `secret_cmd.rs`, `backup.rs`; its rows from `crates/sesh-cli/src/minimum_versions.rs`; its rule from `.github/dependabot.yml`; the sync, chat keys and admin sign-in from `crates/sesh-cli/src/up/`; update their tests
 - [X] T040 [US11] Write failing doctor tests for contracts/cli.md (`chat-app` answers with its CSP; `app-origins` warns without an https origin; `/api` refuses with no sign-in), then implement them in `crates/sesh-cli/src/doctor/`
-- [ ] T041 [US11] Rewrite the stack groups that drove Open WebUI (`crates/sesh-cli/tests/stack/support.rs`, `household.rs`, `strict.rs`, `lifecycle.rs`, `inference.rs`, `files_corpus.rs`) to sign in through a first link and drive `/api`; run each group
-- [ ] T042 [US11] Change the eval (`crates/sesh-cli/src/eval/mod.rs`) to sign its user in through a first link and drive `/api` in place of the fake Open WebUI; run `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` and `STUB_SCRIPT=fail`
+- [X] T041 [US11] Rewrite the stack groups that drove Open WebUI (`crates/sesh-cli/tests/stack/support.rs`, `household.rs`, `strict.rs`, `lifecycle.rs`, `inference.rs`, `files_corpus.rs`) to sign in through a first link and drive `/api`; run each group
+- [X] T042 [US11] Change the eval (`crates/sesh-cli/src/eval/mod.rs`) to sign its user in through a first link and drive `/api` in place of the fake Open WebUI; run `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` and `STUB_SCRIPT=fail`
 
 ## Phase 8: User Story 5 - Background results land in the main chat (Priority: P2)
 
@@ -151,7 +151,7 @@ found, not only a rerun.
 - [X] T057 [P] Update `README.md` (quickstart at `http://127.0.0.1:31337`, the phone steps with `tailscale serve` for 31337 and 7002, `app_origins`), `AGENTS.md` (map, hard rules naming Open WebUI, the stack list), `docs/architecture/solutions-architecture.md`, `docs/architecture/diagram.jsx` and `docs/architecture.svg` (kept identical)
 - [ ] T058 [P] Run the pinned `rust-security-review` skill (`python3 -I scripts/pinned-skills.py fetch rust-security-review`) over `crates/sesh-gateway-core/src/signin/`, `relay/` and `crates/sesh-gateway/src/app.rs`, and fix what it finds with a failing test first
 - [ ] T059 Run quickstart.md on the stub stack, steps 1 to 4 and 6
-- [ ] T060 Run `make check` and every stack group touched; open the pull request with ADR 0117 and the constitution's amendment called out; keep going until every check is green on the latest commit, also after a merge with main
+- [X] T060 Run `make check` and every stack group touched; open the pull request with ADR 0117 and the constitution's amendment called out; keep going until every check is green on the latest commit, also after a merge with main
 
 ## Dependencies & Execution Order
 
