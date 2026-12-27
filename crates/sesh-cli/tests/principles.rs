@@ -4227,3 +4227,137 @@ fn naming_the_old_chat_is_found_outside_what_is_allowed() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Every time keeps its zone (specs/124 research R2, R14; ADR 0118)
+
+/// A column that holds a moment: a `timestamptz`, or whole seconds under
+/// a time's name.
+fn is_time(name: &str, ty: &str) -> bool {
+    ty == "timestamptz"
+        || (ty == "bigint"
+            && (name.ends_with("_at")
+                || name.ends_with("_until")
+                || matches!(name, "at" | "taken" | "zone_set" | "made")
+                || name.starts_with("expires")))
+}
+
+/// Each `CREATE TABLE` in `sql`, as (table, [(column, type)]).
+fn sql_tables(sql: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let mut out = vec![];
+    let mut rest = sql;
+    while let Some(i) = rest.find("CREATE TABLE ") {
+        rest = &rest[i + "CREATE TABLE ".len()..];
+        let head = rest.trim_start_matches("IF NOT EXISTS ");
+        let name: String = head
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let Some(open) = head.find('(') else { break };
+        // The table's body: up to its closing `);` at the start of a line.
+        let body_start = &head[open + 1..];
+        let end = body_start.find("\n);").unwrap_or(body_start.len());
+        let mut cols = vec![];
+        for line in body_start[..end].lines() {
+            let line = line.split("--").next().unwrap_or("").trim();
+            let mut words = line.split_whitespace();
+            let (Some(col), Some(ty)) = (words.next(), words.next()) else {
+                continue;
+            };
+            if col
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                && !matches!(
+                    col,
+                    "primary" | "unique" | "check" | "foreign" | "constraint"
+                )
+            {
+                cols.push((col.to_string(), ty.trim_end_matches(',').to_lowercase()));
+            }
+        }
+        out.push((name, cols));
+        rest = &body_start[end..];
+    }
+    out
+}
+
+/// Time columns with no `_zone` beside them, as `file: table.column`.
+fn zoneless_times(files: &[(String, String)]) -> Vec<String> {
+    let mut out = vec![];
+    for (file, sql) in files {
+        for (table, cols) in sql_tables(sql) {
+            for (col, ty) in &cols {
+                if is_time(col, ty) && !cols.iter().any(|(c, _)| *c == format!("{col}_zone")) {
+                    out.push(format!("{file}: {table}.{col}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every schema sesh applies: the core's, each feature's, and the
+/// bootstrap's.
+fn schema_files() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let mut files = vec![];
+    let core =
+        std::fs::read_to_string(root.join("crates/sesh-gateway-core/src/tables.rs")).unwrap();
+    files.push(("core/tables.rs".to_string(), core));
+    files.push((
+        "deploy/postgres/gateway.sql".to_string(),
+        std::fs::read_to_string(root.join("deploy/postgres/gateway.sql")).unwrap(),
+    ));
+    for e in std::fs::read_dir(root.join("crates/features"))
+        .unwrap()
+        .flatten()
+    {
+        let p = e.path().join("src/schema.sql");
+        if let Ok(sql) = std::fs::read_to_string(&p) {
+            files.push((
+                format!("features/{}/schema.sql", e.file_name().to_string_lossy()),
+                sql,
+            ));
+        }
+    }
+    files
+}
+
+#[test]
+fn every_time_keeps_its_zone() {
+    let files = schema_files();
+    assert!(files.len() > 5, "the schemas were not found");
+    let bad = zoneless_times(&files);
+    assert!(
+        bad.is_empty(),
+        "times with no zone beside them (specs/124 FR-025): {bad:#?}"
+    );
+    // The core fills each zone: its function, its trigger on the audit
+    // log, and the trigger every owner's table gets with its policy.
+    let core = &files[0].1;
+    assert!(core.contains("FUNCTION sesh_times_zone()"));
+    assert!(core.contains("ON audit\n  FOR EACH ROW EXECUTE FUNCTION sesh_times_zone()"));
+    let data = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../sesh-gateway-core/src/data.rs"),
+    )
+    .unwrap();
+    assert!(
+        data.contains("EXECUTE FUNCTION sesh_times_zone()"),
+        "owner_policy_sql no longer puts the zone's trigger on an owner's table"
+    );
+    // The check catches a time with no zone.
+    let planted = vec![(
+        "x.sql".to_string(),
+        "CREATE TABLE t (\n  owner text,\n  made_at bigint NOT NULL,\n  seen timestamptz\n);"
+            .to_string(),
+    )];
+    assert_eq!(
+        zoneless_times(&planted),
+        ["x.sql: t.made_at", "x.sql: t.seen"]
+    );
+    let fine = vec![(
+        "x.sql".to_string(),
+        "CREATE TABLE t (\n  made_at bigint,\n  made_at_zone text\n);".to_string(),
+    )];
+    assert!(zoneless_times(&fine).is_empty());
+}

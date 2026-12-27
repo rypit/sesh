@@ -39,6 +39,8 @@ DO $$ BEGIN
   END IF;
 END $$;
 ALTER ROLE sesh_gateway PASSWORD :'gateway_pw';
+-- A time cast with no zone is read in UTC, whatever the image says (specs/124).
+ALTER ROLE sesh_gateway SET timezone = 'UTC';
 
 -- The gateway's second login, for the core's sweeps across every owner
 -- (specs/086, ADR 0082): the only role the owner policy lets see every
@@ -50,6 +52,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 ALTER ROLE sesh_sweeper LOGIN PASSWORD :'sweeper_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE sesh_sweeper SET timezone = 'UTC';
 GRANT sesh_gateway TO sesh_sweeper;
 
 -- Only a database's own login may connect to it (and the superuser).
@@ -81,7 +84,8 @@ CREATE TABLE IF NOT EXISTS schema_steps (
   n           int NOT NULL CHECK (n > 0),
   sesh        text NOT NULL,
   applied_at  timestamptz NOT NULL DEFAULT now(),
-  applied_at_zone text,
+  -- The operator's own record: UTC (specs/124).
+  applied_at_zone text NOT NULL DEFAULT '+00:00[UTC]',
   PRIMARY KEY (part, n)
 );
 REVOKE ALL ON schema_steps FROM PUBLIC;

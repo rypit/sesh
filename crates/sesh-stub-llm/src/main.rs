@@ -2555,7 +2555,7 @@ mod tests {
         // specs/024 T033.
         let block = "You are sesh, a personal assistant running in sesh. You work for sam, and only for sam.\nA personal assistant for sam.\n\nThis is a live chat with sam.";
         // The time opens the turn, as the runtime gives it (specs/104).
-        let now = "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).";
+        let now = "Now: Tuesday 1 December 2026, 13:05 (UTC; no zone given yet).";
         let ask = |id: &str, script: &str, tools: &[&str]| {
             let mut msgs = vec![
                 json!({"role": "system", "content": block}),
@@ -2654,7 +2654,7 @@ mod tests {
             ..agent
         };
         let run = block(&named, &ana, Kind::Away(sesh_core::identity::AWAY));
-        let at = sesh_core::identity::now(1_796_130_300, None);
+        let at = sesh_core::identity::now(1_796_130_300, None, None);
         let r = runtime_request(json!([
             {"role": "system", "content": format!("{run}\n\nThis is a scheduled request your owner set up")},
             {"role": "user", "content": format!("{at}\n\n[agent:whoami] say who you are")}]));
