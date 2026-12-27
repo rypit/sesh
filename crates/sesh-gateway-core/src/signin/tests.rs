@@ -377,3 +377,410 @@ async fn two_uses_of_one_link_at_once_sign_in_once() {
     let n = w.db.admin_rows("SELECT * FROM signins").await.len();
     assert_eq!(n, 1);
 }
+
+// ---------- passkeys (T017) ----------
+
+use authenticator::Passkey;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use serde_json::Value;
+
+const APP: &str = "https://chat.test";
+
+async fn pw() -> World {
+    world(REG, |s| {
+        s.app_origins = vec!["http://127.0.0.1:31337".into(), APP.into()];
+    })
+    .await
+}
+
+/// `owner` with a passkey made through their first link: the passkey
+/// and the sign-in's token.
+async fn first_passkey(k: &Kernel, owner: &str) -> (Passkey, String) {
+    let link = k.first_link(&Owner(owner.into())).await.unwrap();
+    let options = k.first_passkey_begin(&link).await.unwrap();
+    let mut p = Passkey::new(APP);
+    let t = k
+        .first_passkey_finish(&link, &p.create(&options), "iPhone")
+        .await
+        .unwrap();
+    (p, t)
+}
+
+/// A passkey sign-in with `p` from client `c`.
+async fn passkey_sign_in(k: &Kernel, p: &mut Passkey, c: &str) -> Result<String, Refused> {
+    let options = k.passkey_signin_begin(c).await?;
+    k.passkey_signin_finish(&p.get(&options), c, "Mac").await
+}
+
+#[test]
+fn the_relying_party_is_the_first_https_origins_host() {
+    let o = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        passkey::relying_party(&o(&[
+            "http://127.0.0.1:31337",
+            "https://Chat.Example.ts.net:8443",
+            "https://other.test"
+        ])),
+        "chat.example.ts.net"
+    );
+    assert_eq!(passkey::relying_party(&o(&[])), "localhost");
+    assert_eq!(
+        passkey::relying_party(&o(&["http://127.0.0.1:31337"])),
+        "localhost"
+    );
+    assert_eq!(
+        passkey::relying_party(&o(&["https://192.0.2.7"])),
+        "localhost",
+        "an address is no relying party"
+    );
+}
+
+#[tokio::test]
+async fn a_first_link_makes_a_passkey_that_signs_in_with_no_user_name() {
+    let w = pw().await;
+    let k = &w.kernel;
+    let link = k.first_link(&ana()).await.unwrap();
+    let options = k.first_passkey_begin(&link).await.unwrap();
+    // Discoverable, with the person verified, for this relying party.
+    assert_eq!(options["rp"]["id"], "chat.test");
+    assert_eq!(options["user"]["name"], "ana");
+    let sel = &options["authenticatorSelection"];
+    assert_eq!(sel["residentKey"], "required");
+    assert_eq!(sel["userVerification"], "required");
+    assert_eq!(
+        B64.decode(options["user"]["id"].as_str().unwrap())
+            .unwrap()
+            .len(),
+        64
+    );
+    let mut p = Passkey::new(APP);
+    let t = k
+        .first_passkey_finish(&link, &p.create(&options), "iPhone")
+        .await
+        .unwrap();
+    assert_eq!(k.signed_in(&t).await.unwrap().owner, ana());
+    assert_eq!(k.first_link_owner(&link).await, Err(Refused::Link), "spent");
+    let m = k.methods(&ana()).await.unwrap();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0]["kind"], "passkey");
+    assert_eq!(m[0]["device"], "iPhone");
+    // The spent link makes no second passkey.
+    assert_eq!(
+        k.first_passkey_begin(&link).await.err(),
+        Some(Refused::Link)
+    );
+    // Signing in names no one: the passkey does.
+    let options = k.passkey_signin_begin("c1").await.unwrap();
+    assert_eq!(options["rpId"], "chat.test");
+    assert_eq!(options["userVerification"], "required");
+    assert!(
+        options
+            .get("allowCredentials")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "{options}"
+    );
+    let t = k
+        .passkey_signin_finish(&p.get(&options), "c1", "Mac")
+        .await
+        .unwrap();
+    let s = k.signed_in(&t).await.unwrap();
+    assert_eq!((s.owner, s.device.as_str()), (ana(), "Mac"));
+    assert_eq!(s.checked_at, START, "a passkey is a fresh check");
+    let m = k.methods(&ana()).await.unwrap();
+    assert!(m[0]["used_at"].is_string());
+    // What is kept and audited holds no challenge and no credential.
+    let kept =
+        w.db.admin_rows("SELECT credential::text AS c, cred_id FROM signin_methods")
+            .await;
+    let c: String = kept[0].get("c");
+    assert!(!c.contains(options["challenge"].as_str().unwrap()));
+    assert_eq!(kept[0].get::<_, String>("cred_id"), B64.encode(&p.id));
+    let audit =
+        w.db.admin_rows(
+            "SELECT action, args_summary::text AS a, coalesce(reason, '') AS r FROM audit \
+             WHERE feature = 'signin'",
+        )
+        .await;
+    let actions: Vec<String> = audit.iter().map(|r| r.get("action")).collect();
+    assert!(
+        actions.contains(&"first-passkey".to_string()),
+        "{actions:?}"
+    );
+    assert!(actions.contains(&"passkey".to_string()), "{actions:?}");
+    let id = B64.encode(&p.id);
+    for r in &audit {
+        let a: String = r.get("a");
+        let why: String = r.get("r");
+        assert!(!a.contains(&id) && !why.contains(&id));
+        assert!(!a.contains(options["challenge"].as_str().unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn a_replayed_assertion_or_a_counter_that_did_not_move_is_refused() {
+    let w = pw().await;
+    let k = &w.kernel;
+    let link = k.first_link(&ana()).await.unwrap();
+    let options = k.first_passkey_begin(&link).await.unwrap();
+    let mut p = Passkey::new(APP);
+    p.counter = Some(4);
+    let made = p.create(&options);
+    k.first_passkey_finish(&link, &made, "iPhone")
+        .await
+        .unwrap();
+    // The same creation again: its challenge is spent.
+    let again = k.first_link(&ana()).await.unwrap();
+    assert_eq!(
+        k.first_passkey_finish(&again, &made, "iPhone").await,
+        Err(Refused::Wrong)
+    );
+    let options = k.passkey_signin_begin("c1").await.unwrap();
+    let answer = p.get(&options);
+    k.passkey_signin_finish(&answer, "c1", "Mac").await.unwrap();
+    assert_eq!(
+        k.passkey_signin_finish(&answer, "c1", "Mac").await,
+        Err(Refused::Wrong),
+        "a replay finds no challenge"
+    );
+    // Kept at 6 now. A cloned authenticator: a new challenge, the
+    // counter not moved on.
+    p.counter = Some(6);
+    assert_eq!(passkey_sign_in(k, &mut p, "c1").await.err(), None, "7");
+    p.counter = Some(6);
+    assert_eq!(
+        passkey_sign_in(k, &mut p, "c1").await,
+        Err(Refused::Wrong),
+        "7 again"
+    );
+    p.counter = Some(9);
+    assert!(passkey_sign_in(k, &mut p, "c1").await.is_ok(), "10");
+    // Two uses of one counter at once sign in once.
+    let o1 = k.passkey_signin_begin("c1").await.unwrap();
+    let o2 = k.passkey_signin_begin("c1").await.unwrap();
+    p.counter = Some(10);
+    let a1 = p.get(&o1);
+    p.counter = Some(10);
+    let a2 = p.get(&o2);
+    let (r1, r2) = tokio::join!(
+        k.passkey_signin_finish(&a1, "c1", "a"),
+        k.passkey_signin_finish(&a2, "c1", "b")
+    );
+    assert_eq!(
+        [r1.is_ok(), r2.is_ok()].iter().filter(|x| **x).count(),
+        1,
+        "{r1:?} {r2:?}"
+    );
+    assert_eq!(k.passkeys.len(), 0, "each ceremony used once");
+}
+
+#[tokio::test]
+async fn another_persons_passkey_signs_in_as_its_owner_only() {
+    let w = pw().await;
+    let k = &w.kernel;
+    let (ana_key, _) = first_passkey(k, "ana").await;
+    let (mut ben_key, _) = first_passkey(k, "ben").await;
+    // Ben's key under ana's credential id: the user handle and the
+    // signature are not ana's.
+    let ana_id = ana_key.id.clone();
+    let ben_id = std::mem::replace(&mut ben_key.id, ana_id);
+    assert_eq!(
+        passkey_sign_in(k, &mut ben_key, "c1").await,
+        Err(Refused::Wrong)
+    );
+    // Ana's credential id and ana's user handle, signed by ben's key.
+    ben_key.user = ana_key.user.clone();
+    assert_eq!(
+        passkey_sign_in(k, &mut ben_key, "c1").await,
+        Err(Refused::Wrong)
+    );
+    // Ben's own passkey, naming ana's user handle.
+    ben_key.id = ben_id;
+    assert_eq!(
+        passkey_sign_in(k, &mut ben_key, "c1").await,
+        Err(Refused::Wrong)
+    );
+    // Ben's as it is: ben.
+    let (mut ben_key2, _) = (ben_key, ());
+    let ben_user = {
+        let rows = w
+            .db
+            .admin_rows("SELECT credential->>'user' AS u FROM signin_methods WHERE owner = 'ben'")
+            .await;
+        B64.decode(rows[0].get::<_, String>("u")).unwrap()
+    };
+    ben_key2.user = ben_user;
+    let t = passkey_sign_in(k, &mut ben_key2, "c2").await.unwrap();
+    assert_eq!(k.signed_in(&t).await.unwrap().owner, Owner("ben".into()));
+}
+
+#[tokio::test]
+async fn an_unknown_passkey_answers_as_a_wrong_password_and_is_slowed() {
+    let w = pw().await;
+    let k = &w.kernel;
+    first_passkey(k, "ana").await;
+    let mut stranger = Passkey::new(APP);
+    stranger.user = vec![7; 64];
+    for _ in 0..FREE_FAILURES {
+        assert_eq!(
+            passkey_sign_in(k, &mut stranger, "c9").await,
+            Err(Refused::Wrong)
+        );
+    }
+    // Slowed by client, before any options are given.
+    assert_eq!(k.passkey_signin_begin("c9").await, Err(Refused::Slowed(1)));
+    assert!(k.passkey_signin_begin("c8").await.is_ok());
+    // A body that is no passkey's answer at all counts too.
+    w.clock.set(START + 120);
+    for bad in [json!({}), json!({"response": "x"}), json!("text")] {
+        assert_eq!(
+            k.passkey_signin_finish(&bad, "c7", "d").await,
+            Err(Refused::Wrong)
+        );
+    }
+    let audit =
+        w.db.admin_rows(
+            "SELECT owner, reason FROM audit WHERE feature = 'signin' AND action = 'passkey'",
+        )
+        .await;
+    assert_eq!(audit.len(), FREE_FAILURES as usize + 3);
+    for r in &audit {
+        assert_eq!(r.get::<_, Option<String>>("owner"), None);
+        assert_eq!(
+            r.get::<_, Option<String>>("reason").as_deref(),
+            Some("signin-failed")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_without_user_verification_is_refused() {
+    let w = pw().await;
+    let k = &w.kernel;
+    let link = k.first_link(&ana()).await.unwrap();
+    let options = k.first_passkey_begin(&link).await.unwrap();
+    let mut p = Passkey::new(APP);
+    p.verified = false;
+    assert_eq!(
+        k.first_passkey_finish(&link, &p.create(&options), "d")
+            .await,
+        Err(Refused::Wrong)
+    );
+    assert_eq!(k.first_link_owner(&link).await, Ok(ana()), "not spent");
+    let options = k.first_passkey_begin(&link).await.unwrap();
+    p.verified = true;
+    k.first_passkey_finish(&link, &p.create(&options), "d")
+        .await
+        .unwrap();
+    p.verified = false;
+    assert_eq!(passkey_sign_in(k, &mut p, "c1").await, Err(Refused::Wrong));
+    p.verified = true;
+    assert!(passkey_sign_in(k, &mut p, "c1").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_wrong_origin_or_relying_party_is_refused() {
+    let w = pw().await;
+    let k = &w.kernel;
+    let link = k.first_link(&ana()).await.unwrap();
+    for (origin, rp) in [
+        ("https://evil.test", None),
+        ("https://chat.test.evil.test", None),
+        ("https://chat.test:444", None),
+        (APP, Some("evil.test")),
+        (APP, Some("test")),
+    ] {
+        let options = k.first_passkey_begin(&link).await.unwrap();
+        let mut p = Passkey::new(origin);
+        p.rp = rp.map(str::to_string);
+        assert_eq!(
+            k.first_passkey_finish(&link, &p.create(&options), "d")
+                .await,
+            Err(Refused::Wrong),
+            "{origin} {rp:?}"
+        );
+    }
+    let (mut p, _) = first_passkey(k, "ana").await;
+    p.origin = "https://evil.test".into();
+    assert_eq!(passkey_sign_in(k, &mut p, "c1").await, Err(Refused::Wrong));
+    p.origin = APP.into();
+    p.rp = Some("evil.test".into());
+    assert_eq!(passkey_sign_in(k, &mut p, "c1").await, Err(Refused::Wrong));
+    p.rp = None;
+    assert!(passkey_sign_in(k, &mut p, "c1").await.is_ok());
+}
+
+#[tokio::test]
+async fn adding_a_passkey_needs_a_fresh_check_and_a_ceremony_of_its_own() {
+    let w = pw().await;
+    with_password(&w, "ana", PW).await;
+    let k = &w.kernel;
+    let t = k.sign_in_password("ana", PW, "c", "Mac").await.unwrap();
+    let s = k.signed_in(&t).await.unwrap();
+    let options = k.add_passkey_begin(&s).await.unwrap();
+    assert_eq!(options["user"]["name"], "ana");
+    let mut p = Passkey::new(APP);
+    k.add_passkey_finish(&s, &p.create(&options), "MacBook")
+        .await
+        .unwrap();
+    let m = k.methods(&ana()).await.unwrap();
+    assert_eq!(m.len(), 2);
+    assert!(
+        m.iter()
+            .any(|x| x["kind"] == "passkey" && x["device"] == "MacBook")
+    );
+    assert!(passkey_sign_in(k, &mut p, "c").await.is_ok());
+    // A second passkey keeps the person's user handle and leaves out the
+    // first.
+    let options = k.add_passkey_begin(&s).await.unwrap();
+    assert_eq!(
+        B64.decode(options["user"]["id"].as_str().unwrap()).unwrap(),
+        p.user
+    );
+    let excluded: Vec<&str> = options["excludeCredentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(excluded, vec![B64.encode(&p.id).as_str()]);
+    // The same passkey again is kept once.
+    assert_eq!(
+        k.add_passkey_finish(&s, &p.create(&options), "again").await,
+        Err(Refused::Wrong)
+    );
+    // Another person's ceremony doesn't add to ana: ben's first link's
+    // options, answered to ana's Account.
+    let ben_link = k.first_link(&Owner("ben".into())).await.unwrap();
+    let theirs = k.first_passkey_begin(&ben_link).await.unwrap();
+    assert_eq!(
+        k.add_passkey_finish(&s, &Passkey::new(APP).create(&theirs), "x")
+            .await,
+        Err(Refused::Wrong)
+    );
+    // A sign-in's challenge makes no passkey.
+    let o = k.passkey_signin_begin("c").await.unwrap();
+    let mut q = Passkey::new(APP);
+    let mut made = q.create(&json!({"user": {"id": B64.encode([1u8; 64])}, "rp": {"id": "chat.test"}, "challenge": o["challenge"]}));
+    made["id"] = json!(B64.encode(&q.id));
+    assert_eq!(
+        k.add_passkey_finish(&s, &made, "x").await,
+        Err(Refused::Wrong)
+    );
+    assert_eq!(k.methods(&ana()).await.unwrap().len(), 2);
+    // Past ten minutes: a fresh check first, at either step.
+    let begun = k.add_passkey_begin(&s).await.unwrap();
+    w.clock.set(START + FRESH_SECS + 1);
+    let s = k.signed_in(&t).await.unwrap();
+    assert_eq!(k.add_passkey_begin(&s).await, Err(Refused::Fresh));
+    assert_eq!(
+        k.add_passkey_finish(&s, &Passkey::new(APP).create(&begun), "x")
+            .await,
+        Err(Refused::Fresh)
+    );
+    // A passkey sign-in is that check.
+    let t = passkey_sign_in(k, &mut p, "c").await.unwrap();
+    let s = k.signed_in(&t).await.unwrap();
+    assert!(k.add_passkey_begin(&s).await.is_ok());
+}

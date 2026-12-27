@@ -19,16 +19,28 @@ fn signed(token: &str) -> Response {
         .into_response()
 }
 
-/// `POST /api/signin/password` `{user, password, device}`.
-pub(super) async fn sign_in_password(State(r): State<Arc<Relay>>, req: Request) -> Response {
-    let client = req
-        .headers()
+/// The client's address, as the chat app's server gave it.
+fn client(req: &Request) -> String {
+    req.headers()
         .get(CLIENT_HEADER)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .chars()
         .take(64)
-        .collect::<String>();
+        .collect()
+}
+
+/// A passkey ceremony's options, as the page hands them to the browser.
+fn options(o: Result<serde_json::Value, crate::signin::Refused>) -> Response {
+    match o {
+        Ok(v) => axum::Json(v).into_response(),
+        Err(e) => signin_refused(e),
+    }
+}
+
+/// `POST /api/signin/password` `{user, password, device}`.
+pub(super) async fn sign_in_password(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    let client = client(&req);
     let Some(b) = json_body(req).await else {
         return refused(StatusCode::BAD_REQUEST, "body");
     };
@@ -42,6 +54,32 @@ pub(super) async fn sign_in_password(State(r): State<Arc<Relay>>, req: Request) 
     match r
         .kernel
         .sign_in_password(user.trim(), password, &client, device)
+        .await
+    {
+        Ok(t) => signed(&t),
+        Err(e) => signin_refused(e),
+    }
+}
+
+/// `POST /api/signin/passkey/begin`: request options for a discoverable
+/// passkey.
+pub(super) async fn passkey_begin(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    options(r.kernel.passkey_signin_begin(&client(&req)).await)
+}
+
+/// `POST /api/signin/passkey/finish` `{assertion, device}`.
+pub(super) async fn passkey_finish(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    let client = client(&req);
+    let Some(b) = json_body(req).await else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let Some(assertion) = b.get("assertion").filter(|a| a.is_object()) else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let device = field(&b, "device", 400).unwrap_or("");
+    match r
+        .kernel
+        .passkey_signin_finish(assertion, &client, device)
         .await
     {
         Ok(t) => signed(&t),
@@ -74,6 +112,38 @@ pub(super) async fn first_password(State(r): State<Arc<Relay>>, req: Request) ->
     };
     let device = field(&b, "device", 400).unwrap_or("");
     match r.kernel.first_password(token, password, device).await {
+        Ok(t) => signed(&t),
+        Err(e) => signin_refused(e),
+    }
+}
+
+/// `POST /api/first/passkey/begin` `{token}`: creation options for the
+/// link's owner.
+pub(super) async fn first_passkey_begin(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    let Some(b) = json_body(req).await else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let token = field(&b, "token", 128).unwrap_or("");
+    options(r.kernel.first_passkey_begin(token).await)
+}
+
+/// `POST /api/first/passkey/finish` `{token, attestation, device}`.
+pub(super) async fn first_passkey_finish(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    let Some(b) = json_body(req).await else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let (Some(token), Some(attestation)) = (
+        field(&b, "token", 128),
+        b.get("attestation").filter(|a| a.is_object()),
+    ) else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let device = field(&b, "device", 400).unwrap_or("");
+    match r
+        .kernel
+        .first_passkey_finish(token, attestation, device)
+        .await
+    {
         Ok(t) => signed(&t),
         Err(e) => signin_refused(e),
     }
@@ -158,6 +228,33 @@ pub(super) async fn set_password(State(r): State<Arc<Relay>>, req: Request) -> R
     };
     let current = field(&b, "current", PASSWORD_MAX * 4);
     match r.kernel.set_password(&s, current, new).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => signin_refused(e),
+    }
+}
+
+/// `POST /api/methods/passkey/begin`: creation options for a new passkey,
+/// with a check in the last ten minutes.
+pub(super) async fn add_passkey_begin(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    let Some(s) = who(&req) else {
+        return refused(StatusCode::FORBIDDEN, "signin");
+    };
+    options(r.kernel.add_passkey_begin(&s).await)
+}
+
+/// `POST /api/methods/passkey/finish` `{attestation, device}`.
+pub(super) async fn add_passkey_finish(State(r): State<Arc<Relay>>, req: Request) -> Response {
+    let Some(s) = who(&req) else {
+        return refused(StatusCode::FORBIDDEN, "signin");
+    };
+    let Some(b) = json_body(req).await else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let Some(attestation) = b.get("attestation").filter(|a| a.is_object()) else {
+        return refused(StatusCode::BAD_REQUEST, "body");
+    };
+    let device = field(&b, "device", 400).unwrap_or("");
+    match r.kernel.add_passkey_finish(&s, attestation, device).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => signin_refused(e),
     }

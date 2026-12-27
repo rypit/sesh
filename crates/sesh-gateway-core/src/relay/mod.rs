@@ -109,6 +109,14 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/api/signout/others", post(account::sign_out_others))
         .route("/api/me", get(account::me))
         .route("/api/methods/password", post(account::set_password))
+        .route(
+            "/api/methods/passkey/begin",
+            post(account::add_passkey_begin),
+        )
+        .route(
+            "/api/methods/passkey/finish",
+            post(account::add_passkey_finish),
+        )
         .route("/api/methods/{id}", delete(account::remove_method))
         .route("/api/chats", get(chats::list).post(chats::make))
         .route(
@@ -129,8 +137,18 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .layer(middleware::from_fn_with_state(relay.clone(), signed_in));
     let open = Router::new()
         .route("/api/signin/password", post(account::sign_in_password))
+        .route("/api/signin/passkey/begin", post(account::passkey_begin))
+        .route("/api/signin/passkey/finish", post(account::passkey_finish))
         .route("/api/first/check", post(account::first_check))
-        .route("/api/first/password", post(account::first_password));
+        .route("/api/first/password", post(account::first_password))
+        .route(
+            "/api/first/passkey/begin",
+            post(account::first_passkey_begin),
+        )
+        .route(
+            "/api/first/passkey/finish",
+            post(account::first_passkey_finish),
+        );
     Router::new()
         .merge(signed)
         .merge(open)

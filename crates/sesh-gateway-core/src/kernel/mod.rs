@@ -437,6 +437,8 @@ pub struct Kernel {
     pub(crate) places: Arc<super::runs::slot::Places>,
     /// Failed sign-ins to the chat app, slowed (`core/signin`).
     pub(crate) signins: super::signin::Slowed,
+    /// The passkey ceremonies waiting for the browser (specs/123).
+    pub(crate) passkeys: super::signin::passkey::Ceremonies,
     /// Each person's chat events, for their signed-in pages
     /// (`core/chats/events.rs`).
     pub chat_events: super::chats::events::Hub,
@@ -693,6 +695,7 @@ impl Kernel {
             slots: Slots::default(),
             reads: Default::default(),
             signins: Default::default(),
+            passkeys: Default::default(),
             chat_events: Default::default(),
         }
     }

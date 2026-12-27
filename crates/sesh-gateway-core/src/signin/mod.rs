@@ -11,11 +11,14 @@
 //!   its next use once its owner is no longer in the users file.
 //! - A change to how a person signs in needs a check of theirs (a
 //!   password or a passkey) within [`FRESH_SECS`].
-//! - Failed password sign-ins are slowed per user name and per client
-//!   address ([`Slowed`]): after five, each next wait doubles from 1 s to
-//!   60 s, and a success clears them. Each failure is audited as
-//!   `signin-failed`, with no password and no user name.
+//! - Failed sign-ins are slowed per user name and per client address
+//!   ([`Slowed`]): after five, each next wait doubles from 1 s to 60 s,
+//!   and a success clears them. A passkey's count by client, and by its
+//!   owner once the credential is known. Each failure is audited as
+//!   `signin-failed`, with no password, credential or user name.
 
+#[cfg(test)]
+pub(crate) mod authenticator;
 pub mod links;
 pub mod passkey;
 pub mod password;

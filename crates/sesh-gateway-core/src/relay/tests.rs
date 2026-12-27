@@ -720,3 +720,137 @@ async fn a_file_is_kept_once_as_the_owners_and_fetched_by_them_alone() {
     let (_, v) = t.get(&format!("/api/chats/{chat}"), &c).await;
     assert_eq!(v["messages"][0]["files"][0]["name"], "note.txt");
 }
+
+/// The sign-in's token a response's cookie carries.
+fn cookie_of(r: &reqwest::Response) -> String {
+    let set = r.headers()["set-cookie"].to_str().unwrap();
+    assert!(set.starts_with(&format!("{COOKIE}=")), "{set}");
+    assert!(set.contains("HttpOnly") && set.contains("Secure") && set.contains("SameSite=Strict"));
+    set.split(';')
+        .next()
+        .unwrap()
+        .split_once('=')
+        .unwrap()
+        .1
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_passkey_is_made_from_a_first_link_signs_in_and_is_added_in_account() {
+    use crate::signin::authenticator::Passkey;
+    let t = t().await;
+    let post = reqwest::Method::POST;
+    // The first link's passkey spends the link and signs in.
+    let link = t.w.kernel.first_link(&ana()).await.unwrap();
+    let (s, o) = t
+        .post("/api/first/passkey/begin", None, json!({"token": link}))
+        .await;
+    assert_eq!(s, 200, "{o}");
+    assert_eq!(o["rp"]["id"], "chat.test");
+    let mut p = Passkey::new(APP);
+    let r = t
+        .req(post.clone(), "/api/first/passkey/finish", None)
+        .json(&json!({"token": link, "attestation": p.create(&o), "device": "iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let first = cookie_of(&r);
+    let (s, me) = t.get("/api/me", &first).await;
+    assert_eq!((s, me["user"].as_str()), (200, Some("ana")));
+    assert_eq!(me["methods"][0]["kind"], "passkey");
+    let (s, v) = t
+        .post("/api/first/passkey/begin", None, json!({"token": link}))
+        .await;
+    assert_eq!((s, v), (410, json!({"error": "link"})), "spent");
+    // Signing in with it names no one.
+    let (s, o) = t.post("/api/signin/passkey/begin", None, json!({})).await;
+    assert_eq!(s, 200, "{o}");
+    assert_eq!(o["userVerification"], "required");
+    let r = t
+        .req(post.clone(), "/api/signin/passkey/finish", None)
+        .json(&json!({"assertion": p.get(&o), "device": "Mac"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let c = cookie_of(&r);
+    let (_, me) = t.get("/api/me", &c).await;
+    assert_eq!(me["user"], "ana");
+    // An unknown passkey answers as a wrong password; no answer is 400.
+    let (_, o) = t.post("/api/signin/passkey/begin", None, json!({})).await;
+    let mut stranger = Passkey::new(APP);
+    stranger.user = vec![3; 64];
+    let (s, v) = t
+        .post(
+            "/api/signin/passkey/finish",
+            None,
+            json!({"assertion": stranger.get(&o), "device": "x"}),
+        )
+        .await;
+    assert_eq!((s, v), (401, json!({"error": "signin"})));
+    let (s, _) = t
+        .post("/api/signin/passkey/finish", None, json!({"device": "x"}))
+        .await;
+    assert_eq!(s, 400);
+    // From another site: refused before anything.
+    let r = http()
+        .post(format!("{}/api/signin/passkey/begin", t.base))
+        .header("origin", "https://evil.test")
+        .header(PAGE_HEADER, "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    // Account: a second passkey, with a fresh check.
+    let (s, _) = t.post("/api/methods/passkey/begin", None, json!({})).await;
+    assert_eq!(s, 403, "signed in only");
+    let (s, o) = t
+        .post("/api/methods/passkey/begin", Some(&c), json!({}))
+        .await;
+    assert_eq!(s, 200, "{o}");
+    assert_eq!(o["excludeCredentials"].as_array().unwrap().len(), 1);
+    let mut laptop = Passkey::new(APP);
+    let (s, v) = t
+        .post(
+            "/api/methods/passkey/finish",
+            Some(&c),
+            json!({"attestation": laptop.create(&o), "device": "MacBook"}),
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let (_, me) = t.get("/api/me", &c).await;
+    assert_eq!(me["methods"].as_array().unwrap().len(), 2);
+    // Past ten minutes: 401 fresh, at begin and at finish.
+    let (_, begun) = t
+        .post("/api/methods/passkey/begin", Some(&c), json!({}))
+        .await;
+    t.w.clock
+        .set(crate::testing::world::START + crate::signin::FRESH_SECS + 1);
+    let (s, v) = t
+        .post("/api/methods/passkey/begin", Some(&c), json!({}))
+        .await;
+    assert_eq!((s, v), (401, json!({"error": "fresh"})));
+    let (s, v) = t
+        .post(
+            "/api/methods/passkey/finish",
+            Some(&c),
+            json!({"attestation": Passkey::new(APP).create(&begun), "device": "x"}),
+        )
+        .await;
+    assert_eq!((s, v), (401, json!({"error": "fresh"})));
+    // The laptop's passkey signs in, and that sign-in is fresh.
+    let (_, o) = t.post("/api/signin/passkey/begin", None, json!({})).await;
+    let r = t
+        .req(post, "/api/signin/passkey/finish", None)
+        .json(&json!({"assertion": laptop.get(&o), "device": "MacBook"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let fresh = cookie_of(&r);
+    let (s, _) = t
+        .post("/api/methods/passkey/begin", Some(&fresh), json!({}))
+        .await;
+    assert_eq!(s, 200);
+}

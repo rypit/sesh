@@ -86,6 +86,13 @@ clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 # specs/123 (ADR 0117): the chat app's passwords, as Argon2id hashes.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+# specs/123 (ADR 0117, research R3): passkeys, the gateway as the
+# relying party. Pure Rust (webauthn-rs links OpenSSL): `bin` keeps a
+# credential, `serde_relaxed` reads the browser's JSON as browsers send it.
+webauthn_rp = { version = "0.3", default-features = false, features = ["bin", "serde_relaxed"] }
+# The passkey tests' software authenticator signs with the P-256 crate
+# webauthn_rp verifies with.
+p256-signer = { package = "p256", version = "0.13", default-features = false, features = ["ecdsa"] }
 serde = { version = "1", features = ["derive"] }
 # specs/037: an action's arguments are a Rust type, its JSON Schema
 # derived from it. Already in the tree through rmcp.

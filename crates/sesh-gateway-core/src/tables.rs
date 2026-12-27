@@ -595,7 +595,7 @@ CREATE TABLE signin_methods (
   kind      text NOT NULL CHECK (kind IN ('password', 'passkey')),
   hash      text CHECK (hash IS NULL OR hash LIKE '$argon2id$%'),
   credential jsonb,
-  cred_id   text CHECK (cred_id IS NULL OR cred_id ~ '^[A-Za-z0-9_-]{16,1400}$'),
+  cred_id   text CHECK (cred_id IS NULL OR (cred_id ~ '^[A-Za-z0-9_-]+$' AND char_length(cred_id) BETWEEN 16 AND 1400)),
   device    text NOT NULL DEFAULT '' CHECK (char_length(device) <= 60),
   added_at  bigint NOT NULL,
   used_at   bigint,
