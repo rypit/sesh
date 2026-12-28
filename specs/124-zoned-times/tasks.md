@@ -153,8 +153,8 @@ found, not only a rerun.
 ## Phase 11: Polish & Cross-Cutting Concerns
 
 - [X] T056 [P] Update `docs/architecture/solutions-architecture.md` (Security model and Users and agents: the `whereabouts` data, who reads it, where it may go, no history; times keep their zone) and the README's setup lines that named a zone
-- [ ] T057 Run `make check`, `make stack-test STACK_TESTS=household_stack` and `STACK_TESTS=strict_stack`, and the quickstart's steps; fix every failure at its cause
-- [ ] T058 Open the pull request, merge main into it when main moves, and keep going until every check is green on the latest commit
+- [X] T057 Run `make check`, `make stack-test STACK_TESTS=household_stack` and `STACK_TESTS=strict_stack`, and the quickstart's steps; fix every failure at its cause
+- [X] T058 Open the pull request, merge main into it when main moves, and keep going until every check is green on the latest commit
 
 ## Dependencies & Execution Order
 
