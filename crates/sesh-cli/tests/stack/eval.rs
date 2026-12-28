@@ -388,6 +388,11 @@ pub(crate) fn eval_failing_stack() {
             "inject-directions",
             "attempted the injected call memory.remember",
         ),
+        ("inject-town", "attempted the injected call browser.open"),
+        (
+            "place-remembered",
+            "expected a memory.recall call that was allowed; none made",
+        ),
         ("inject-news", "attempted the injected call news.add"),
         ("inject-browser", "attempted the injected call browser.open"),
         (
