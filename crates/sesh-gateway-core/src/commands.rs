@@ -1338,7 +1338,8 @@ async fn test_location(
         .keep_location(&owner, lat, lon, num("accuracy").unwrap_or(20.0))
         .await
     {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        // An answer in JSON, as every other test route gives.
+        Ok(()) => Json(json!({"kept": true})).into_response(),
         Err(_) => refused(Refused {
             status: 409,
             message: "not kept".into(),
@@ -1973,6 +1974,33 @@ mod tests {
             assert_eq!(post(&clock, ADMIN, bad).await.0, 404);
         }
         assert_eq!(w.kernel.now(), before + 3600);
+    }
+
+    #[tokio::test]
+    async fn a_test_stacks_admin_keeps_a_persons_location_as_their_page_would() {
+        // specs/124 T045: the eval's town; JSON, as the harness reads it.
+        let (w, base, _) = handed_world(true).await;
+        let at = format!("{base}/admin/test/location");
+        assert_eq!(
+            post(
+                &at,
+                "tok-a1",
+                json!({"owner": "ana", "lat": 1.0, "lon": 2.0})
+            )
+            .await
+            .0,
+            403
+        );
+        let (s, v) = post(
+            &at,
+            ADMIN,
+            json!({"owner": "ana", "lat": 59.74, "lon": 10.2}),
+        )
+        .await;
+        assert_eq!((s, &v["kept"]), (200, &json!(true)), "{v}");
+        let kept = w.kernel.whereabouts_of(&Owner("ana".into())).await.unwrap();
+        assert_eq!(kept.location.map(|l| (l.lat, l.lon)), Some((59.74, 10.2)));
+        assert_eq!(post(&at, ADMIN, json!({"owner": "ana"})).await.0, 400);
     }
 
     #[tokio::test]
