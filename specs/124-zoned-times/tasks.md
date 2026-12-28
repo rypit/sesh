@@ -46,7 +46,7 @@ found, not only a rerun.
 - [X] T012 [P] Give `audit` its `at_zone` (UTC: the audit log is the operator's record, research R2) in `crates/sesh-gateway-core/src/tables.rs` and `audit.rs`, keeping the audit tests green
 - [X] T013 Make `Slot::Time` carry an `At` in `crates/sesh-gateway-core/src/cards/model/words.rs`: `<time datetime>` gets the RFC 3339 form with its offset and `data-zone` the name; `human::moment` writes the `At`'s own zone; update the card fixtures and run `make screenshots` (the owner commits the pictures)
 - [X] T014 [P] Add the `_zone` siblings to the feature tables of data-model.md (`crates/features/browser/`, `files/`, `google_mail/`, `job/`, `directions/`, `weather/`, `schedule/`, `past_chats/` schema files) and keep each feature's tests green (`cargo test -p sesh-feature-<id>`)
-- [ ] T015 Run `cargo test -p sesh-gateway-core`, `-p sesh-features` (the conformance walk) and the T005 check: all green
+- [X] T015 Run `cargo test -p sesh-gateway-core`, `-p sesh-features` (the conformance walk) and the T005 check: all green
 
 **Checkpoint**: every stored time has its zone beside it; nothing yet gives a person a zone but UTC.
 
