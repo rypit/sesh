@@ -1360,7 +1360,7 @@ async fn a_photos_facts_are_kept_and_its_place_is_never_shown() {
     assert_eq!(gps["pixels"], "640 × 480");
     assert_eq!(
         by("local.jpg")["taken"],
-        "2026-06-12T07:15:00 (local time, no zone)"
+        "2026-06-12T07:15:00 (no zone given)"
     );
     let letter = by("letter.docx");
     assert_eq!(letter["created"], "2026-01-02T10:00:00+01:00");

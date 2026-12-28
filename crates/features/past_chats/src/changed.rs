@@ -68,11 +68,16 @@ async fn follow(cx: &mut Cx<'_>, chat: &str, day: &str) -> Result<(), Refusal> {
     } else {
         (before + 1..=kept.messages.len()).collect()
     };
-    sync_index(cx, chat, &kept.messages, &new, before).await
+    sync_index(cx, chat, &kept.zone, &kept.messages, &new, before).await
 }
 
 /// The index's view of one message: its kind, title and fields.
-fn item(chat: &str, n: usize, m: &Message) -> (String, &'static str, String, serde_json::Value) {
+fn item(
+    chat: &str,
+    zone: &str,
+    n: usize,
+    m: &Message,
+) -> (String, &'static str, String, serde_json::Value) {
     let kind = match m.who {
         Who::Post(_) => POST,
         _ => CHAT,
@@ -83,15 +88,21 @@ fn item(chat: &str, n: usize, m: &Message) -> (String, &'static str, String, ser
         Who::Post(c) => (c.clone(), String::new()),
     };
     let day = m.at.get(..10).unwrap_or(&m.at).to_string();
+    // The moment as RFC 9557, from the heading's offset and the chat's
+    // zone (specs/124 T020); the heading as it is when it doesn't read.
+    let at = match sesh_gateway_core::chats::moment(&m.at, zone) {
+        a if a.is_empty() => m.at.clone(),
+        a => a,
+    };
     (
         reference(chat, n),
         kind,
         format!("{name}, {day}"),
         match &m.who {
             Who::Post(called) => {
-                json!({"who": m.who.word(), "agent": agent, "at": m.at, "called": called})
+                json!({"who": m.who.word(), "agent": agent, "at": at, "called": called})
             }
-            _ => json!({"who": m.who.word(), "agent": agent, "at": m.at}),
+            _ => json!({"who": m.who.word(), "agent": agent, "at": at}),
         },
     )
 }
@@ -101,6 +112,7 @@ fn item(chat: &str, n: usize, m: &Message) -> (String, &'static str, String, ser
 pub async fn sync_index(
     cx: &Cx<'_>,
     chat: &str,
+    zone: &str,
     messages: &[Message],
     changed: &[usize],
     before: usize,
@@ -109,7 +121,7 @@ pub async fn sync_index(
         let Some(m) = messages.get(n - 1) else {
             continue;
         };
-        let (r, kind, title, fields) = item(chat, n, m);
+        let (r, kind, title, fields) = item(chat, zone, n, m);
         let other = if kind == CHAT { POST } else { CHAT };
         cx.index.remove(other, &r).await?;
         let mut body = m.text.clone();

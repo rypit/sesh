@@ -76,10 +76,36 @@ impl When {
         let Ok(after) = jiff::Timestamp::from_second(from) else {
             return vec![];
         };
-        match self.event.upcoming(after, tz) {
+        let found: Vec<i64> = match self.event.upcoming(after, tz) {
             Ok(it) => it.take(n).map(|t| t.as_second()).collect(),
             Err(_) => vec![],
+        };
+        if !found.is_empty() {
+            return found;
         }
+        // A one-off whose clock time the zone skips that day runs at the
+        // first moment after the gap (specs/124 FR-041); a repeating line
+        // keeps systemd's rule and skips it.
+        match self.moved(tz) {
+            Some(t) if t > from => vec![t],
+            _ => vec![],
+        }
+    }
+
+    /// A one-off's time when its clock time never happens in `tz` (the
+    /// hour skipped when clocks go forward): the first moment after the
+    /// gap. `None` for a repeating line, or one whose time happens.
+    pub fn moved(&self, tz: &TimeZone) -> Option<i64> {
+        let line = self.line();
+        let mut parts = line.split(' ');
+        let (date, time) = (parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let date = date.parse::<jiff::civil::Date>().ok()?;
+        let time = time.parse::<jiff::civil::Time>().ok()?;
+        let (at, moved) = sesh_core::time::At::from_wall(date.to_datetime(time), tz.iana_name()?)?;
+        moved.then_some(at.secs())
     }
 
     /// The first time strictly after `from`, if there is one.
@@ -432,6 +458,36 @@ mod tests {
         }
         // The operator's shorter interval lets a closer one through.
         assert_eq!(checked(&When::parse("*:0/10").unwrap(), 10), Ok(()));
+    }
+
+    #[test]
+    fn a_one_off_in_the_skipped_hour_runs_after_it_and_a_daily_one_skips() {
+        // specs/124 FR-041: 8 March 2026, 02:30 never happens in New York.
+        let ny = tz("America/New_York");
+        let w = When::parse("2026-03-08 02:30").unwrap();
+        let from = 1_772_900_000; // 7 March 2026
+        let next = w.upcoming(from, &ny, 3);
+        assert_eq!(next.len(), 1);
+        let at = sesh_core::time::At::in_zone(next[0], "America/New_York");
+        assert_eq!(
+            at.wall().strftime("%Y-%m-%d %H:%M").to_string(),
+            "2026-03-08 03:00"
+        );
+        assert_eq!(w.moved(&ny), Some(next[0]));
+        // An ordinary one-off isn't moved; a daily line skips that day.
+        assert_eq!(When::parse("2026-03-08 04:30").unwrap().moved(&ny), None);
+        let daily = When::parse("02:30").unwrap();
+        assert_eq!(daily.moved(&ny), None);
+        let days: Vec<String> = daily
+            .upcoming(from, &ny, 3)
+            .iter()
+            .map(|t| {
+                sesh_core::time::At::in_zone(*t, "America/New_York")
+                    .day()
+                    .to_string()
+            })
+            .collect();
+        assert!(!days.contains(&"2026-03-08".to_string()), "{days:?}");
     }
 
     #[test]

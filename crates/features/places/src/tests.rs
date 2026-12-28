@@ -446,3 +446,24 @@ fn a_distance_is_the_great_circles_in_the_units_named_by_its_field() {
         ])
     );
 }
+
+#[tokio::test]
+async fn with_no_place_named_nearby_is_around_where_they_last_were() {
+    // specs/124 FR-030, FR-031, T043.
+    let (w, svc) = served().await;
+    let ana = sesh_gateway_core::cx::Owner("ana".into());
+    let e = act(&w, "nearby", json!({"kind": "cafe"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 400);
+    assert!(e.message.contains("ask them for a place"), "{}", e.message);
+    w.kernel
+        .keep_location(&ana, 60.0, 10.0, 3000.0)
+        .await
+        .unwrap();
+    let r = act(&w, "nearby", json!({"kind": "cafe"})).await.unwrap();
+    assert_eq!(svc.last().param("viewbox"), Some(BOX_2_KM));
+    assert_eq!(r["around"]["from"], "where they last were");
+    assert_eq!(r["around"]["approximate"], true);
+    assert!(r["around"].get("latitude").is_none(), "no point said");
+}

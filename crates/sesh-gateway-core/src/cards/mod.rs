@@ -570,7 +570,7 @@ impl Kernel {
             _ => self.feature_card(o).await,
         };
         let card = match card {
-            Ok(c) => c.at(self.clock_of(&o.owner)),
+            Ok(c) => c.at(self.clock_of(&o.owner).await),
             Err(why) => {
                 e.outcome = Logged::Failed;
                 e.reason = Some("card not drawn".into());
@@ -587,16 +587,16 @@ impl Kernel {
         Ok(card)
     }
 
-    /// What a card's times are read against for `owner`: now, the
-    /// household's time zone (none if it isn't set or isn't one) and how
+    /// What a card's times are read against for `owner`: now, their zone
+    /// (specs/124; none when they gave none, so a time says UTC) and how
     /// the person writes dates.
-    pub(crate) fn clock_of(&self, owner: &Owner) -> model::words::Clock {
+    pub(crate) async fn clock_of(&self, owner: &Owner) -> model::words::Clock {
+        let zone = self.zone_of(owner).await;
         model::words::Clock::new(
             self.now(),
-            self.settings
-                .zone
-                .as_deref()
-                .and_then(|z| jiff::tz::TimeZone::get(z).ok()),
+            (zone != sesh_core::time::UTC)
+                .then(|| jiff::tz::TimeZone::get(&zone).ok())
+                .flatten(),
             self.directory
                 .user(owner.as_str())
                 .and_then(|u| u.dates)

@@ -9,6 +9,7 @@
 CREATE TABLE google_mail_drafts (
     id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
-    at    bigint NOT NULL
+    at    bigint NOT NULL,
+    at_zone text
 );
 CREATE INDEX google_mail_drafts_owner_at ON google_mail_drafts (owner, at);

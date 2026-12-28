@@ -165,8 +165,33 @@ fn num(s: &str) -> Option<i64> {
 }
 
 /// RFC 3339 is ASCII-only, so anything else is refused first: every byte
-/// index below is then a char boundary and slicing can't panic.
+/// index below is then a char boundary and slicing can't panic. A time
+/// with no offset, or a bare date, is read as UTC here; [`parsed`] says
+/// which it was.
 fn parse_rfc3339(s: &str) -> Option<i64> {
+    parsed(s).map(|(t, _)| t)
+}
+
+/// What a feed's time says: its seconds read as UTC, and whether it
+/// named its offset (specs/124 FR-018): one that named none is a wall
+/// time of no known zone (`Floating`), never UTC's.
+pub fn parsed(s: &str) -> Option<(i64, bool)> {
+    let t = parse_wall(s)?;
+    let b = s.as_bytes();
+    let rest = s.get(16..).unwrap_or("");
+    let rest = rest
+        .strip_prefix(':')
+        .and_then(|r| r.get(2..))
+        .map(|r| {
+            r.strip_prefix('.')
+                .map_or(r, |r| r.trim_start_matches(|c: char| c.is_ascii_digit()))
+        })
+        .unwrap_or(rest);
+    let named = b.len() > 10 && !rest.is_empty();
+    Some((t, named))
+}
+
+fn parse_wall(s: &str) -> Option<i64> {
     if !s.is_ascii() {
         return None;
     }
@@ -216,6 +241,22 @@ pub fn parse_date(s: &str) -> Option<i64> {
     parse_rfc3339(s.trim())
 }
 
+/// `since` as the agent gave it: a date, or a time with no offset, is the
+/// person's, read in their zone `zone` (specs/124 FR-019); a time with an
+/// offset is that moment.
+pub fn parse_since(s: &str, zone: &str) -> Option<i64> {
+    let s = s.trim();
+    let (t, named) = parsed(s)?;
+    if named {
+        return Some(t);
+    }
+    let wall = jiff::Timestamp::from_second(t)
+        .ok()?
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .datetime();
+    sesh_core::time::At::from_wall(wall, zone).map(|(a, _)| a.secs())
+}
+
 /// An entry's link, if it is an http(s) address and nothing else.
 fn link_of(e: &Value) -> String {
     let l = e["url"].as_str().unwrap_or("").trim();
@@ -248,12 +289,18 @@ pub fn latest_items(entries: &[Value], since: Option<i64>, limit: usize) -> (Vec
             more = true;
             break;
         }
-        let v = json!({
+        let published = cut(e["published_at"].as_str().unwrap_or(""), 64);
+        let mut v = json!({
             "title": clean(e["title"].as_str().unwrap_or(""), TITLE_CAP),
             "link": link_of(e),
-            "published": cut(e["published_at"].as_str().unwrap_or(""), 64),
+            "published": published,
             "summary": clean(e["content"].as_str().unwrap_or(""), SUMMARY_CAP),
         });
+        // A time the feed gave with no offset is its own wall clock, of
+        // no zone sesh knows: said so, never taken as UTC (FR-018).
+        if parsed(published.trim()).is_some_and(|(_, named)| !named) && published.len() > 10 {
+            v["published_zone"] = json!("none given");
+        }
         let len = v.to_string().len();
         if size + len > RESULT_CAP {
             more = true;

@@ -80,7 +80,7 @@ async fn handed(cx: &Cx<'_>, l: &Limits, s: &Schedule, def: &Def) -> Result<Stri
         .await?
         .map(|t| t.text)
         .unwrap_or_default();
-    let lines: Vec<String> = log
+    let lines: Vec<String> = log_body(&log)
         .lines()
         .filter(|l| !l.trim().is_empty())
         .take(l.log_handed)
@@ -307,6 +307,14 @@ async fn due(cx: &mut Cx<'_>, now: i64) -> Result<Vec<Due>, Refusal> {
 
 /// Writes one line at the top of `s`'s log, as the core's own: when, how
 /// it went, whether the person was told, and the run's note.
+/// A log's lines, after the header that names its zone (specs/124).
+pub fn log_body(text: &str) -> &str {
+    match header::read(text) {
+        Ok(h) => h.body,
+        Err(_) => text,
+    }
+}
+
 async fn log(cx: &Cx<'_>, s: &Schedule, how: &str, told: Option<bool>) -> Result<(), Refusal> {
     log_note(cx, s, how, told, "").await
 }
@@ -318,13 +326,9 @@ async fn log_note(
     told: Option<bool>,
     note: &str,
 ) -> Result<(), Refusal> {
-    let when = jiff::Timestamp::from_second(cx.now)
-        .map(|t| {
-            t.to_zoned_datetime(cx.time_zone())
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string()
-        })
-        .unwrap_or_default();
+    // In the schedule's own zone, with its offset (specs/124 FR-021): a
+    // line reads back as the moment it was, wherever the person is now.
+    let when = sesh_core::time::At::in_zone(cx.now, &s.tz).line(&s.tz);
     let mut line = format!("- {when} {how}");
     if let Some(t) = told {
         line.push_str(if t { " · told" } else { " · not told" });
@@ -335,12 +339,18 @@ async fn log_note(
         line.push_str(&format!(" · \"{n}\""));
     }
     let path = format!("{}log.md", s.dir());
+    let tz = s.tz.clone();
     cx.folder()?
         .update(&path, Kind::Logged, move |old| {
+            let old = old.unwrap_or_default();
+            // The file names its zone, the schedule's, in its header.
+            let (zone, body) = match header::read(old) {
+                Ok(h) => (h.get("zone").unwrap_or(&tz).to_string(), h.body.to_string()),
+                Err(_) => (tz.clone(), old.to_string()),
+            };
             let mut out = line;
             out.push('\n');
-            for l in old
-                .unwrap_or_default()
+            for l in body
                 .lines()
                 .filter(|l| !l.trim().is_empty())
                 .take(LOG_MAX - 1)
@@ -348,7 +358,7 @@ async fn log_note(
                 out.push_str(l);
                 out.push('\n');
             }
-            Ok(Some(out))
+            Ok(Some(header::write(&[("zone", &zone)], &out)))
         })
         .await?;
     super::search::sync(cx, &s.dir()).await?;

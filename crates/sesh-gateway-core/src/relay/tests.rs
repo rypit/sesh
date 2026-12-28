@@ -1064,3 +1064,159 @@ async fn a_same_origin_read_with_no_origin_header_is_the_pages() {
         .unwrap();
     assert_eq!(r.status(), 403);
 }
+
+/// specs/124 T023, T024: the page's zone becomes its owner's, unknown
+/// ones change nothing, the audit names no zone, another person keeps
+/// theirs; `/api/me` says the zone and whether one was given.
+#[tokio::test]
+async fn the_pages_zone_becomes_the_persons_and_nobody_elses() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let ben = t.signed_in("ben").await;
+    let (s, me) = t.get("/api/me", &c).await;
+    assert_eq!(s, 200);
+    assert_eq!(me["zone"], "UTC");
+    assert_eq!(me["zone_given"], false);
+
+    let with = |cookie: &str, zone: &str| {
+        t.req(reqwest::Method::GET, "/api/me", Some(cookie))
+            .header(ZONE_HEADER, zone)
+            .send()
+    };
+    let r = with(&c, "America/New_York").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let me: Value = r.json().await.unwrap();
+    assert_eq!(me["zone"], "America/New_York");
+    assert_eq!(me["zone_given"], true);
+    assert_eq!(me["zone_from"], "page");
+    // The same zone again writes nothing more.
+    with(&c, "America/New_York").await.unwrap();
+    // An unknown one changes nothing.
+    with(&c, "Mars/Olympus_Mons").await.unwrap();
+    let (_, me) = t.get("/api/me", &c).await;
+    assert_eq!(me["zone"], "America/New_York");
+    // Ben's is still his own.
+    let (_, me) = t.get("/api/me", &ben).await;
+    assert_eq!(me["zone"], "UTC");
+    assert_eq!(me["zone_given"], false);
+
+    let rows: Vec<Value> =
+        t.w.db
+            .audit_rows()
+            .await
+            .into_iter()
+            .filter(|r| r["feature"] == "whereabouts")
+            .collect();
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter()
+            .all(|r| r["owner"] == "ana" && r["action"] == "zone_set")
+    );
+    let allowed = rows.iter().filter(|r| r["outcome"] == "allowed").count();
+    assert_eq!(allowed, 1, "one change, so one allowed step: {rows:?}");
+    for r in &rows {
+        assert!(
+            !r.to_string().contains("New_York"),
+            "the audit names no zone"
+        );
+    }
+}
+
+/// specs/124 T055 (§2): a location is kept, cleared and switched by its
+/// owner alone; a bad point and a point while off are refused and keep
+/// nothing.
+#[tokio::test]
+async fn a_location_is_kept_cleared_and_switched_by_its_owner() {
+    let t = t().await;
+    let c = t.signed_in("ana").await;
+    let ben = t.signed_in("ben").await;
+    let (s, w) = t.get("/api/whereabouts", &c).await;
+    assert_eq!(s, 200);
+    assert_eq!(w["location_on"], true);
+    assert!(w["location"].is_null());
+
+    let (s, _) = t
+        .post(
+            "/api/whereabouts",
+            Some(&c),
+            json!({"lat": 38.8462, "lon": -77.3064, "accuracy": 30.0}),
+        )
+        .await;
+    assert_eq!(s, 204);
+    let (_, w) = t.get("/api/whereabouts", &c).await;
+    assert_eq!(w["location"]["lat"], 38.8462);
+    assert!(w["location"]["taken"].as_str().unwrap().contains('['));
+    let (_, w) = t.get("/api/whereabouts", &ben).await;
+    assert!(w["location"].is_null(), "ben sees no one's location");
+
+    let (s, _) = t
+        .post(
+            "/api/whereabouts",
+            Some(&c),
+            json!({"lat": 91.0, "lon": 0.0, "accuracy": 10.0}),
+        )
+        .await;
+    assert_eq!(s, 400);
+
+    let r = t
+        .req(
+            reqwest::Method::PUT,
+            "/api/whereabouts/location_on",
+            Some(&c),
+        )
+        .json(&json!({"on": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let (_, w) = t.get("/api/whereabouts", &c).await;
+    assert_eq!(w["location_on"], false);
+    assert!(w["location"].is_null(), "off clears in the same step");
+    let (s, _) = t
+        .post(
+            "/api/whereabouts",
+            Some(&c),
+            json!({"lat": 38.8, "lon": -77.3, "accuracy": 30.0}),
+        )
+        .await;
+    assert_eq!(s, 409);
+
+    let r = t
+        .req(
+            reqwest::Method::PUT,
+            "/api/whereabouts/location_on",
+            Some(&c),
+        )
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    t.post(
+        "/api/whereabouts",
+        Some(&c),
+        json!({"lat": 38.8, "lon": -77.3, "accuracy": 30.0}),
+    )
+    .await;
+    let r = t
+        .req(
+            reqwest::Method::DELETE,
+            "/api/whereabouts/location",
+            Some(&c),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let (_, w) = t.get("/api/whereabouts", &c).await;
+    assert!(w["location"].is_null());
+    assert_eq!(w["location_on"], true, "Clear leaves the switch on");
+
+    // Not signed in: refused.
+    let r = t
+        .req(reqwest::Method::GET, "/api/whereabouts", None)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+}

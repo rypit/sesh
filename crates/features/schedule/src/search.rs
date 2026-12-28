@@ -155,7 +155,11 @@ fn wanted(files: &Files) -> BTreeMap<String, Want> {
                 },
             );
         } else if in_dir(LOG_FILE) {
-            for line in t.text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            for line in super::source::log_body(&t.text)
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+            {
                 out.insert(
                     format!("{path}:{}", &paths::digest(line)[..12]),
                     Want {

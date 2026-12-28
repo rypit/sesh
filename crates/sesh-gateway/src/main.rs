@@ -128,7 +128,6 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         runs_at_once: s.schedules.runs_at_once as usize,
         calls: i64::from(s.sitting.calls),
         hand_over: i64::from(s.sitting.hand_over),
-        zone: s.time_zone.clone(),
         search: s.search.clone(),
         ref_ttl_secs: s.ref_ttl_secs as i64,
         login_card_secs: s.form_ttl_secs as i64,
@@ -285,7 +284,12 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::proxy::run(route).await?;
         return Ok(());
     }
-    tracing_subscriber::fmt().with_target(false).init();
+    // The log is the operator's: each line's time is UTC's, ending in `Z`
+    // (specs/124 contracts/cli.md).
+    tracing_subscriber::fmt()
+        .with_timer(tracing_subscriber::fmt::time::SystemTime)
+        .with_target(false)
+        .init();
     let s = settings()?;
     let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) else {
         anyhow::bail!("SESH_AUDIT_DATABASE_URL must name the gateway's Postgres database");
@@ -315,7 +319,6 @@ async fn main() -> anyhow::Result<()> {
         publish.clone(),
         directory.clone(),
         clock.clone(),
-        s.time_zone.clone(),
         Links {
             chats_base: s.app_origin().unwrap_or_default().to_string(),
         },

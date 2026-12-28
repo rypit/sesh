@@ -2016,6 +2016,74 @@ async fn a_yes_writes_the_file_with_the_households_zone_and_approves_its_version
 }
 
 #[tokio::test]
+async fn a_schedule_keeps_the_zone_it_was_made_in_after_the_person_moves() {
+    // specs/124 T033, FR-021, FR-022: a new schedule takes the person's
+    // zone then; their move changes neither its zone nor its times; the
+    // ending day ends at 23:59:59 in that zone; its words name it.
+    let w = world(REG, |_| {}).await;
+    let ana = sesh_gateway_core::cx::Owner("ana".into());
+    assert!(
+        w.kernel
+            .operator_zone(&ana, "America/New_York")
+            .await
+            .unwrap()
+    );
+    let args = json!({
+        "title": "Pool hours",
+        "each_time": "Read the pool's hours page.",
+        "when": ["07:00"],
+        "ends": "2027-03-01",
+    });
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 1), "schedule", "propose", args)
+        .await
+        .unwrap();
+    let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("America/New_York"),
+        "the card names its zone: {html}"
+    );
+    w.press(&card, "yes", json!({"choice_0": "main"}))
+        .await
+        .unwrap();
+    let text = file(&w, "ana", "schedules/pool-hours/schedule.md").unwrap();
+    assert!(text.contains("tz: America/New_York\n"), "{text}");
+    async fn row(w: &World) -> (String, i64, Option<i64>) {
+        let r = &w
+            .db
+            .admin_rows("SELECT tz, ends_at, next_run_at FROM schedules")
+            .await[0];
+        (r.get("tz"), r.get("ends_at"), r.get("next_run_at"))
+    }
+    let (tz, ends, next) = row(&w).await;
+    assert_eq!(tz, "America/New_York");
+    // 1 March 2027, 23:59:59 in New York (EST, UTC-5).
+    let want = jiff::civil::date(2027, 3, 1)
+        .at(23, 59, 59, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::get("America/New_York").unwrap())
+        .unwrap()
+        .timestamp()
+        .as_second();
+    assert_eq!(ends, want);
+    // Its next run is 07:00 in New York.
+    let next = next.expect("a next run");
+    let at = sesh_core::time::At::in_zone(next, "America/New_York");
+    assert_eq!(at.wall().strftime("%H:%M").to_string(), "07:00");
+    // The person moves to Lisbon: the schedule's zone and times stay.
+    assert!(w.kernel.operator_zone(&ana, "Europe/Lisbon").await.unwrap());
+    assert_eq!(row(&w).await, (tz, ends, Some(next)));
+    let shown = w
+        .kernel
+        .act(&w.agent("a1", 2), "schedule", "list", json!({}))
+        .await
+        .unwrap();
+    let said = shown.result.to_string();
+    assert!(said.contains("07:00 -05:00 America/New_York"), "{said}");
+}
+
+#[tokio::test]
 async fn a_change_asks_with_the_lines_that_differ_and_writes_only_the_file_it_showed() {
     // T040, FR-027: the yes counts only for the file as the person saw it.
     let w = world(REG, |_| {}).await;
@@ -2290,8 +2358,10 @@ async fn done_keeps_the_state_and_each_outcome_writes_its_log_line() {
         Some("06:10\n")
     );
     let log = file(w, "ana", &format!("{dir}log.md")).unwrap();
+    // specs/124: the log names the schedule's zone, and each line its offset.
     assert!(
-        log.starts_with("- ") && log.contains(" nothing changed · not told · \"same as before\""),
+        log.starts_with("---\nzone: UTC\n---\n- ")
+            && log.contains(" +00:00 nothing changed · not told · \"same as before\""),
         "{log}"
     );
     // Over the cap: refused, and the old state stands; the outcome still
@@ -2366,7 +2436,7 @@ async fn done_keeps_the_state_and_each_outcome_writes_its_log_line() {
     s.rt.then(A1, fails());
     s.sched.pass().await.settled().await;
     let log = file(w, "ana", &format!("{dir}log.md")).unwrap();
-    let lines: Vec<&str> = log.lines().collect();
+    let lines: Vec<&str> = log.lines().filter(|l| l.starts_with("- ")).collect();
     assert!(lines[0].ends_with(" failed"), "{log}");
     assert!(lines[1].contains(" finished · told"), "{log}");
     assert!(log.contains(" could not check · told"), "{log}");
@@ -2541,7 +2611,11 @@ async fn ending_files_the_directory_away_and_a_one_off_runs_once() {
     // The person forgets a line of a log.
     let filed5 = col(w, &five, "folder").await.unwrap();
     let log = file(w, "ana", &format!("schedules/{filed5}/log.md")).unwrap();
-    let line = log.lines().next().unwrap().to_string();
+    let line = log
+        .lines()
+        .find(|l| l.starts_with("- "))
+        .unwrap()
+        .to_string();
     let mark = super::actions::mark(&line);
     let card = w
         .card("ana", "schedule", "list", Some(&five), Some(A1))

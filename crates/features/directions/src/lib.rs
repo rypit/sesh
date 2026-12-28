@@ -113,6 +113,8 @@ distance, minutes (no traffic), steps.",
     },
     reaches: Reaches {
         outside: &[client::OSRM, geocode::NOMINATIM],
+        // Where they last were, when they name no start (specs/124 FR-030).
+        location: true,
         ..Reaches::NONE
     },
     keeps: Keeps {
@@ -165,9 +167,9 @@ pub struct Route {
     /// Address, place or `lat,lon` (`38.86,-77.29`).
     #[schemars(length(min = 1, max = 200))]
     pub to: String,
-    /// Where they start, the same way, else their home from your memories.
+    /// Where they start, the same way; where they are now if left out.
     #[schemars(length(min = 1, max = 200))]
-    pub from: String,
+    pub from: Option<String>,
     /// drive if left out.
     pub mode: Option<Mode>,
     /// The household's if left out.
@@ -203,6 +205,9 @@ const OUT_OF_RANGE: Words = Words::new(
 );
 const ENOUGH: Words = Words::new(
     "You have asked for as many routes today as this household allows; nothing was asked.",
+);
+const NOWHERE: Words = Words::new(
+    "Where they are isn't known (location is off or none was taken); ask where they start.",
 );
 const NO_WAZE: Words = Words::new("Waze only drives; this route is on foot.");
 /// The most steps the agent's result carries.
@@ -246,7 +251,19 @@ fn route<'a>(cx: &'a mut Cx<'_>, args: Route) -> BoxFuture<'a, Result<Outcome, R
             return Err(Refusal::Invalid(ENOUGH));
         }
         let (to, to_name) = place(cx, &args.to).await?;
-        let (from, from_name) = place(cx, &args.from).await?;
+        let mut here = None;
+        let (from, from_name) = match args.from.as_deref() {
+            Some(f) => place(cx, f).await?,
+            None => {
+                let l = cx.whereabouts().await.ok_or(Refusal::Invalid(NOWHERE))?;
+                here = Some(l.said(cx.now));
+                let name = l
+                    .town
+                    .clone()
+                    .unwrap_or_else(|| "where they last were".into());
+                ((l.lat, l.lon), name)
+            }
+        };
         let mode = args.mode.unwrap_or(Mode::Drive);
         let imperial = match args.units {
             Some(Units::Imperial) => true,
@@ -295,6 +312,9 @@ fn route<'a>(cx: &'a mut Cx<'_>, args: Route) -> BoxFuture<'a, Result<Outcome, R
         result["steps"] = Value::Array(std::mem::take(&mut steps));
         if found.steps.len() > STEPS_SAID {
             result["more_steps"] = json!(found.steps.len() - STEPS_SAID);
+        }
+        if let Some(h) = here {
+            result["location"] = h;
         }
         result["source"] = json!("OSRM, OpenStreetMap");
         // A card only when the agent asks for one, which it does when the

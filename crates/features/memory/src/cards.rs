@@ -88,6 +88,7 @@ pub fn memory(s: &Listed) -> Card {
     for (title, kind) in [
         ("People", FileKind::Person),
         ("Subjects", FileKind::Subject),
+        ("Places", FileKind::Place),
     ] {
         let rows = of(kind);
         if !rows.is_empty() {

@@ -11,6 +11,7 @@ import { mountSignin, resetSignin, startFirst } from "./signin.js";
 import * as chat from "./chat.js";
 import * as list from "./list.js";
 import * as account from "./account.js";
+import * as whereabouts from "./whereabouts.js";
 
 const SCREENS = ["signin", "first", "https", "app", "account"];
 const THEME = "sesh-theme";
@@ -86,6 +87,7 @@ function signedOut() {
   app.open = null;
   app.unread.clear();
   events?.abort();
+  whereabouts.stop();
   chat.reset();
   resetSignin();
   if (location.hash) history.replaceState(null, "", location.pathname === "/first" ? "/" : location.pathname);
@@ -102,6 +104,9 @@ async function enter() {
   app.signedIn = true;
   await route();
   listen();
+  // Where they are, unless they turned it off (specs/124 §4).
+  const w = await get("/api/whereabouts");
+  if (w.ok) whereabouts.start(w.data);
 }
 
 async function route() {

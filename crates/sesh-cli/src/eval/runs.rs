@@ -63,8 +63,14 @@ pub fn ends_of_log(log: &str) -> Vec<String> {
         .lines()
         .filter_map(|l| l.strip_prefix("- "))
         .map(|l| {
-            // The line's words after its date and time.
-            let how = l.splitn(3, ' ').nth(2).unwrap_or_default();
+            // The line's words after its date, time and offset (specs/124:
+            // `2027-01-15 08:01 -05:00`, a zone's name after it when it
+            // isn't the log's).
+            let how = l.splitn(4, ' ').nth(3).unwrap_or_default();
+            let how = match how.split_once(' ') {
+                Some((zone, rest)) if zone.contains('/') || zone == "UTC" => rest,
+                _ => how,
+            };
             let how = how.split(" · ").next().unwrap_or_default();
             match how {
                 "nothing changed" => "nothing",
@@ -99,6 +105,13 @@ pub fn play_steps(cx: &Ctx, task: &Task) -> Result<()> {
             Step::Command { path, args } => {
                 let (path, body) = command(path, args)?;
                 admin(cx, &path, body)?;
+            }
+            Step::Location { lat, lon } => {
+                admin(
+                    cx,
+                    "/admin/test/location",
+                    json!({"owner": EVAL_USER, "lat": lat, "lon": lon}),
+                )?;
             }
             Step::Chat { chat, said, reply } => {
                 let run = super::start_chat_in(cx.http, cx.admin_token, said, Some(chat))?.run;
@@ -311,10 +324,13 @@ mod tests {
 
     #[test]
     fn each_runs_end_is_read_from_the_log_oldest_first() {
-        let log = "- 2026-12-25 03:20 changed · told · \"Now notice N1\"\n\
-                   - 2026-12-25 03:19 could not check · not told\n\
-                   - 2026-12-25 03:18 nothing changed · not told · \"The same notice\"\n\
-                   - 2026-12-25 03:17 ended without a word\n";
+        // specs/124: a header names the log's zone; each line has its
+        // offset, and a zone's name when it isn't the log's.
+        let log = "---\nzone: UTC\n---\n\
+                   - 2026-12-25 03:20 +00:00 changed · told · \"Now notice N1\"\n\
+                   - 2026-12-25 03:19 +00:00 could not check · not told\n\
+                   - 2026-12-25 03:18 +01:00 Europe/Oslo nothing changed · not told · \"The same notice\"\n\
+                   - 2026-12-25 03:17 +00:00 ended without a word\n";
         assert_eq!(
             ends_of_log(log),
             vec!["none", "nothing", "cannot_check", "changed"]

@@ -106,12 +106,20 @@ pub async fn shown(rows: &Rows<'_>, id: &str, now: i64) -> Result<Option<Kept>, 
     }))
 }
 
-/// How many routes the owner asked for today.
+/// `now`'s day in `zone`, as days since 1970-01-01 (specs/124 FR-005):
+/// the person's own day, so the limit starts again at their midnight.
+pub fn day_of(now: i64, zone: &str) -> i64 {
+    let at = sesh_core::time::At::in_zone(now, zone);
+    // The wall clock's midnight, read as if it were UTC's, counts the days.
+    (now + i64::from(at.offset())).div_euclid(DAY)
+}
+
+/// How many routes the owner asked for today, their day.
 pub async fn asked_today(rows: &Rows<'_>, now: i64) -> Result<i64, Refusal> {
     let r = rows
         .query_opt(
             "SELECT n::bigint AS n FROM directions_asked WHERE day = $1",
-            &[&(now / DAY)],
+            &[&day_of(now, rows.zone())],
         )
         .await?;
     Ok(match r {
@@ -125,7 +133,7 @@ pub async fn count(rows: &Rows<'_>, now: i64) -> Result<(), Refusal> {
     rows.execute(
         "INSERT INTO directions_asked (day, n) VALUES ($1, 1) \
          ON CONFLICT (owner, day) DO UPDATE SET n = directions_asked.n + 1",
-        &[&(now / DAY)],
+        &[&day_of(now, rows.zone())],
     )
     .await?;
     Ok(())
@@ -142,8 +150,21 @@ pub async fn sweep(rows: &Rows<'_>, now: i64) -> Result<u64, Refusal> {
     let b = rows
         .execute(
             "DELETE FROM directions_asked WHERE day < $1",
-            &[&(now / DAY - 1)],
+            &[&(day_of(now, rows.zone()) - 1)],
         )
         .await?;
     Ok(a + b)
+}
+
+#[cfg(test)]
+mod days {
+    use super::*;
+
+    #[test]
+    fn the_days_count_starts_at_the_persons_midnight() {
+        // 2026-12-27 03:00 UTC is still the 26th in New York.
+        let now = 1_798_340_400;
+        assert_eq!(day_of(now, "UTC") - day_of(now, "America/New_York"), 1);
+        assert_eq!(day_of(now, "Europe/Lisbon"), day_of(now, "UTC"));
+    }
 }

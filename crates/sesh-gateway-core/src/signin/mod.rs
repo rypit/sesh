@@ -101,6 +101,8 @@ pub struct Listed {
     pub current: bool,
     pub device: String,
     pub used_at: i64,
+    /// Its zone, as kept beside it (specs/124).
+    pub used_at_zone: Option<String>,
 }
 
 /// A new token: 256 random bits, as the browser keeps it.
@@ -349,7 +351,8 @@ impl Kernel {
         let rows = tx
             .rows()
             .query(
-                "SELECT id, kind, device, added_at, used_at FROM signin_methods ORDER BY added_at",
+                "SELECT id, kind, device, added_at, added_at_zone, used_at, used_at_zone \
+                 FROM signin_methods ORDER BY added_at",
                 &[],
             )
             .await?;
@@ -360,8 +363,13 @@ impl Kernel {
                     "id": r.get::<_, String>("id"),
                     "kind": r.get::<_, String>("kind"),
                     "device": r.get::<_, String>("device"),
-                    "added_at": crate::chats::moment_of(r.get("added_at")),
-                    "used_at": r.get::<_, Option<i64>>("used_at").map(crate::chats::moment_of),
+                    "added_at": crate::chats::moment_of(
+                        r.get("added_at"),
+                        r.get::<_, Option<&str>>("added_at_zone"),
+                    ),
+                    "used_at": r.get::<_, Option<i64>>("used_at").map(|u| {
+                        crate::chats::moment_of(u, r.get::<_, Option<&str>>("used_at_zone"))
+                    }),
                 })
             })
             .collect())
@@ -416,7 +424,7 @@ impl Kernel {
         let rows = tx
             .rows()
             .query(
-                "SELECT token_hash, device, used_at FROM signins \
+                "SELECT token_hash, device, used_at, used_at_zone FROM signins \
                  WHERE ended_at IS NULL AND used_at >= $1 ORDER BY used_at DESC",
                 &[&since],
             )
@@ -427,6 +435,7 @@ impl Kernel {
                 current: r.get::<_, String>("token_hash") == s.id,
                 device: r.get("device"),
                 used_at: r.get("used_at"),
+                used_at_zone: r.get("used_at_zone"),
             })
             .collect())
     }

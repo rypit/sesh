@@ -915,3 +915,49 @@ async fn invitees_are_shown_and_those_not_in_contacts_are_marked() {
     );
     assert!(row(&html, "Not in your contacts").is_none(), "{html}");
 }
+
+#[tokio::test]
+async fn a_time_with_no_zone_named_is_sent_in_the_persons_zone_and_a_whole_day_stays_a_date() {
+    // specs/124 FR-007, FR-019, T048, T050.
+    let c = served().await;
+    // None given in sesh: the calendar's own applies, so none is sent.
+    c.act(
+        A1,
+        "events",
+        json!({"from": "2026-04-30T00:00", "to": "2026-05-01T00:00"}),
+    )
+    .await
+    .unwrap();
+    assert!(c.sent("list_events").get("timeZone").is_none());
+    c.w.kernel
+        .operator_zone(&Owner("ana".into()), "Europe/Lisbon")
+        .await
+        .unwrap();
+    c.act(
+        A1,
+        "events",
+        json!({"from": "2026-04-30T00:00", "to": "2026-05-01T00:00"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(c.sent("list_events")["timeZone"], "Europe/Lisbon");
+    // One named is kept.
+    c.act(
+        A1,
+        "events",
+        json!({"from": "2026-04-30T00:00", "to": "2026-05-01T00:00", "zone": "Europe/Zurich"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(c.sent("list_events")["timeZone"], "Europe/Zurich");
+    // An all-day event is its days, with no zone: never a moment.
+    let all_day = json!({"title": "Holiday", "start": "2026-05-04T00:00", "end": "2026-05-05T00:00", "all_day": true});
+    assert_eq!(c.approved("add", all_day).await, "done");
+    let sent = c.sent("create_event");
+    assert_eq!(sent["allDay"], true);
+    assert!(sent.get("timeZone").is_none(), "{sent}");
+    // A timed one with no zone is the person's.
+    let timed = json!({"title": "Call", "start": "2026-05-04T12:00", "end": "2026-05-04T12:30"});
+    assert_eq!(c.approved("add", timed).await, "done");
+    assert_eq!(c.sent("create_event")["timeZone"], "Europe/Lisbon");
+}

@@ -11,6 +11,7 @@ CREATE TABLE browser_sites (
     owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
     host  text NOT NULL CHECK (char_length(host) BETWEEN 1 AND 253),
     at    bigint NOT NULL,
+    at_zone text,
     PRIMARY KEY (owner, host)
 );
 
@@ -23,6 +24,7 @@ CREATE TABLE browser_chat_sites (
     chat  text NOT NULL CHECK (char_length(chat) BETWEEN 1 AND 300),
     host  text NOT NULL CHECK (char_length(host) BETWEEN 1 AND 253),
     at    bigint NOT NULL,
+    at_zone text,
     PRIMARY KEY (owner, chat, host)
 );
 
@@ -35,6 +37,7 @@ CREATE TABLE browser_person_sites (
     agent uuid NOT NULL,
     host  text NOT NULL CHECK (char_length(host) BETWEEN 1 AND 253),
     at    bigint NOT NULL,
+    at_zone text,
     PRIMARY KEY (owner, agent, host)
 );
 
@@ -51,6 +54,7 @@ CREATE TABLE browser_downloads (
     size  bigint NOT NULL CHECK (size BETWEEN 0 AND 26214400),
     bytes bytea NOT NULL,
     at    bigint NOT NULL,
+    at_zone text,
     PRIMARY KEY (owner, key)
 );
 CREATE INDEX browser_downloads_by_agent ON browser_downloads (owner, agent, at);

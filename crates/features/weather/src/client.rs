@@ -219,7 +219,42 @@ pub fn days_of(body: &Value, lat: f64, lon: f64, units: Units) -> Value {
             })
         })
         .collect();
-    json!({"latitude": lat, "longitude": lon, "units": n.word, "days": days})
+    let mut v = json!({"latitude": lat, "longitude": lon, "units": n.word, "days": days});
+    // The place's own zone and offset, which its days and hours are in
+    // (specs/124 FR-017): a forecast for Lisbon read from New York is
+    // still Lisbon's hours.
+    if let Some((zone, offset)) = zone_of(body) {
+        v["zone"] = Value::String(zone);
+        v["utc_offset"] = Value::String(sesh_core::time::offset_text(offset));
+    }
+    v
+}
+
+/// The zone Open-Meteo says the place is in and its offset now, when the
+/// name is a zone this gateway knows.
+pub fn zone_of(body: &Value) -> Option<(String, i32)> {
+    let zone = body["timezone"]
+        .as_str()
+        .filter(|z| sesh_core::time::known_zone(z))?;
+    let offset = body["utc_offset_seconds"].as_i64().unwrap_or(0);
+    Some((zone.to_string(), i32::try_from(offset).ok()?))
+}
+
+/// A time of the place's (`2026-12-18T14:00`) as an RFC 9557 moment in
+/// its zone (`2026-12-18T14:00:00+01:00[Europe/Oslo]`); as it came when
+/// the zone isn't known or the time doesn't read.
+fn in_place(t: &str, zone: Option<&str>) -> String {
+    let Some(zone) = zone else {
+        return t.to_string();
+    };
+    match t
+        .parse::<jiff::civil::DateTime>()
+        .ok()
+        .and_then(|w| sesh_core::time::At::from_wall(w, zone))
+    {
+        Some((at, _)) => at.rfc9557(),
+        None => t.to_string(),
+    }
 }
 
 /// The weather now, for the agent: its temperature and what it feels
@@ -271,7 +306,9 @@ pub struct Now {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AnHour {
-    /// The place's own time: `2026-12-18T14:00`.
+    /// The place's own time, in its zone when Open-Meteo named it:
+    /// `2026-12-18T14:00:00+01:00[Europe/Oslo]` (specs/124), else
+    /// `2026-12-18T14:00`. Its hour is at characters 11 and 12 either way.
     pub time: String,
     pub temperature: Option<f64>,
     pub code: Option<i64>,
@@ -320,6 +357,7 @@ pub fn shown_of(body: &Value, units: Units) -> Shown {
         day: c["is_day"].as_i64() != Some(0),
     });
     let h = &body["hourly"];
+    let zone = zone_of(body).map(|(z, _)| z);
     let wet_ok = body["hourly_units"]["precipitation_probability"] == "%";
     let hours = h["time"]
         .as_array()
@@ -329,7 +367,7 @@ pub fn shown_of(body: &Value, units: Units) -> Shown {
         .take(HOURS)
         .enumerate()
         .map(|(i, t)| AnHour {
-            time: stamp(t),
+            time: in_place(&stamp(t), zone.as_deref()),
             temperature: h["temperature_2m"][i].as_f64(),
             code: h["weather_code"][i].as_i64(),
             wet: wet_ok

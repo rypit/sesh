@@ -421,6 +421,30 @@ fn dates_and_names_are_read_as_they_should_be() {
         parse_date("2026-11-27T01:00:00.5+01:00"),
         Some(1_795_737_600)
     );
+    // specs/124 FR-018, FR-019: whether a time named its offset; a
+    // `since` with none is the person's own, read in their zone.
+    assert_eq!(
+        client::parsed("2026-11-27T01:00:00Z"),
+        Some((1_795_741_200, true))
+    );
+    assert_eq!(
+        client::parsed("2026-11-27T01:00:00"),
+        Some((1_795_741_200, false))
+    );
+    assert_eq!(client::parsed("2026-11-27"), Some((1_795_737_600, false)));
+    assert_eq!(
+        client::parse_since("2026-11-27", "America/New_York"),
+        Some(1_795_737_600 + 5 * 3600)
+    );
+    assert_eq!(
+        client::parse_since("2026-11-27T01:00:00Z", "America/New_York"),
+        Some(1_795_741_200)
+    );
+    let floating = json!({"title": "t", "published_at": "2026-11-27T09:00:00", "content": ""});
+    let named = json!({"title": "t", "published_at": "2026-11-27T09:00:00Z", "content": ""});
+    let (items, _) = latest_items(&[floating, named], None, 10);
+    assert_eq!(items[0]["published_zone"], "none given");
+    assert!(items[1].get("published_zone").is_none());
     let n = |u: &str| default_name(&check_url(u).unwrap());
     assert_eq!(n("https://www.example.org/rss"), "example");
     assert_eq!(n("https://news.example.org/rss"), "news");

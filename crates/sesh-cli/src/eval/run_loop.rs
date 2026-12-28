@@ -194,7 +194,7 @@ impl Handed {
 
 /// The line with the time an eval's chat is told: [`EVAL_NOW`], in UTC.
 pub fn eval_now() -> String {
-    sesh_core::identity::now(EVAL_NOW, None)
+    sesh_core::identity::now(EVAL_NOW, None, None)
 }
 
 /// A user turn as the runtime hands it to the model (specs/071, specs/104
@@ -779,7 +779,7 @@ mod tests {
                 &[Some(eval_now().as_str()), Some("NOTES")],
                 "[task:what-day] go"
             ),
-            "Now: Tuesday 1 December 2026, 13:05 (UTC; no time zone is set).\n\nNOTES\n\n[task:what-day] go"
+            "Now: Tuesday 1 December 2026, 13:05 (UTC; no zone given yet).\n\nNOTES\n\n[task:what-day] go"
         );
         assert_eq!(opened(&[None, None], "hi"), "hi");
         assert!(!system_prompt("Use search and describe.").contains("Now: "));

@@ -122,6 +122,7 @@ pub(crate) fn strict_stack() {
     the_browser_and_news_keep_to_public_addresses(&s, &sam);
     every_network_path_is_the_layouts(&s);
     every_database_login_is_its_services(&s);
+    the_gateways_logins_read_times_in_utc(&s);
     every_redis_is_its_clients(&s, &ENV);
     rotations(&s, &sam, &ENV);
     s.step("L-SEC-032", "nothing sesh printed holds a secret value");
@@ -685,6 +686,16 @@ fn published_on_loopback(s: &Stack, service: &str, port: &str) -> bool {
         a.iter()
             .all(|x| x["HostIp"].as_str().is_some_and(|h| h.starts_with("127.")))
     })
+}
+
+/// specs/124 T052: the gateway's logins read and write times in UTC
+/// whatever the host's zone; a person's zone is set per transaction.
+fn the_gateways_logins_read_times_in_utc(s: &Stack) {
+    for role in ["sesh_gateway", "sesh_sweeper"] {
+        let (ok, out) = s.psql_as(role, "gateway", "SHOW timezone");
+        assert!(ok, "{role} can't read its zone: {out}");
+        assert_eq!(out.trim(), "UTC", "{role}'s session zone");
+    }
 }
 
 fn every_database_login_is_its_services(s: &Stack) {

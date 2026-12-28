@@ -2,7 +2,7 @@
 // when a sign-in is needed (contracts/app-api.md §1).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { call, post, bus, useFetch, stream } from "../js/api.js";
+import { call, post, bus, useFetch, useZone, stream } from "../js/api.js";
 
 const answer = (status, data, type = "application/json") =>
   new Response(data === undefined ? null : typeof data === "string" ? data : JSON.stringify(data), { status, headers: { "content-type": type } });
@@ -21,6 +21,26 @@ test("every request carries the page's header, same-origin credentials and a JSO
   await call("GET", "/api/me");
   assert.equal(seen[1][1].headers["X-Sesh-Page"], "1");
   assert.equal(seen[1][1].body, undefined);
+});
+
+test("every request but signing in carries the browser's zone", async () => {
+  // specs/124 T032, contracts/app-api.md §1.
+  const seen = [];
+  useFetch(async (url, init) => { seen.push([url, init.headers]); return answer(200, {}); });
+  useZone(() => "America/New_York");
+  await call("GET", "/api/me");
+  await post("/api/chats", { agent: "robin" });
+  await post("/api/signin/password", { user: "ana" });
+  await post("/api/first/check", { token: "t" });
+  assert.deepEqual(seen.map(([, h]) => h["X-Sesh-Zone"]), ["America/New_York", "America/New_York", undefined, undefined]);
+  // None given, or not a zone's name: no header.
+  useZone(() => "");
+  await call("GET", "/api/me");
+  useZone(() => "Bad\nZone: x");
+  await call("GET", "/api/me");
+  assert.equal(seen[4][1]["X-Sesh-Zone"], undefined);
+  assert.equal(seen[5][1]["X-Sesh-Zone"], undefined);
+  useZone(() => "Europe/Lisbon");
 });
 
 test("only /api paths are called", async () => {

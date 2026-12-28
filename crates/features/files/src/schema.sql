@@ -44,9 +44,11 @@ CREATE TABLE files (
     lon         double precision CHECK (lon BETWEEN -180 AND 180),
     author      text CHECK (char_length(author) <= 120),
     created_at  bigint NOT NULL,
+    created_at_zone text,
     -- The order files came in, within one second too.
     seq         bigint GENERATED ALWAYS AS IDENTITY,
     read_at     bigint,
+    read_at_zone text,
     UNIQUE (owner, stored)
 );
 CREATE INDEX files_by_owner ON files (owner, created_at, seq);
@@ -57,6 +59,7 @@ CREATE TABLE files_uses (
     id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
     run   bigint NOT NULL,
-    at    bigint NOT NULL
+    at    bigint NOT NULL,
+    at_zone text
 );
 CREATE INDEX files_uses_by_run ON files_uses (run);

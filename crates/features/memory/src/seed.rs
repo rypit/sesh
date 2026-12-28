@@ -28,14 +28,16 @@ impl sesh_gateway_core::declare::Seed for MemorySeed {
                 FileKind::Note,
                 &format!("Seeded entry {mark}"),
                 &date,
-                &time,
+                &time.clock_line(time.zone()),
                 &folder.stamp(),
             );
             let (p, l) = (path.clone(), line.clone());
+            let zone = time.zone().to_string();
             folder
                 .change(Kind::Changed, &[path.as_str()], move |files| {
                     let old = files.get(&p).map(|t| t.text.as_str()).unwrap_or("");
-                    let new = store::with_entry(FileKind::Note, old, &l);
+                    let new =
+                        store::with_note_zone(&store::with_entry(FileKind::Note, old, &l), &zone);
                     Ok((vec![Edit::put(p, new)], ()))
                 })
                 .await?;

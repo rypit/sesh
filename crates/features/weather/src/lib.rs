@@ -94,6 +94,8 @@ each day's date, max/min, precipitation, summary.",
             client::OPEN_METEO,
             sesh_gateway_core::seams::geocode::NOMINATIM,
         ],
+        // Where they last were, when they name no place (specs/124 FR-030).
+        location: true,
         ..Reaches::NONE
     },
     keeps: Keeps {
@@ -135,7 +137,7 @@ pub enum Units {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forecast {
-    /// Address, town or postcode, else their home from your memories.
+    /// Address, town or postcode; where they are now if left out.
     #[schemars(length(min = 1, max = 200))]
     pub place: Option<String>,
     /// With longitude, in place of `place`.
@@ -154,16 +156,25 @@ pub struct Forecast {
 
 const WHERE: Words =
     Words::new("Give a place, or both latitude and longitude, not both; nothing was asked.");
+const NOWHERE: Words = Words::new(
+    "Where they are isn't known (location is off or none was taken); ask them for a place.",
+);
 
 fn forecast<'a>(cx: &'a mut Cx<'_>, args: Forecast) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let place = args.place.as_deref().map(str::trim);
+        let mut here = None;
         let (lat, lon, found) = match (place, args.latitude, args.longitude) {
             (Some(p), None, None) if !p.is_empty() => {
                 let f = client::locate(cx, p).await?;
                 (f.latitude, f.longitude, Some(f.name))
             }
             (None, Some(lat), Some(lon)) => (lat, lon, None),
+            (None, None, None) => {
+                let l = cx.whereabouts().await.ok_or(Refusal::Invalid(NOWHERE))?;
+                here = Some(l.said(cx.now));
+                (l.lat, l.lon, l.town.clone())
+            }
             _ => return Err(Refusal::Invalid(WHERE)),
         };
         let days = args.days.unwrap_or(3);
@@ -176,6 +187,9 @@ fn forecast<'a>(cx: &'a mut Cx<'_>, args: Forecast) -> BoxFuture<'a, Result<Outc
         if let Some(name) = found {
             result["place"] = Value::String(name.clone());
             shown.place = Some(name);
+        }
+        if let Some(h) = here {
+            result["location"] = h;
         }
         // A card only when the agent asks for one, which it does when the
         // person asked about the weather (specs/097 FR-001): a forecast

@@ -8,6 +8,7 @@ use std::path::Path;
 
 pub mod identity;
 pub mod layout;
+pub mod time;
 pub mod util;
 
 pub const AGENTS_FILE: &str = "agents.toml";
@@ -878,7 +879,6 @@ mod tests {
         let s = GatewaySettings::default();
         let d = &s.schedules;
         assert_eq!(d.run_secs, 300);
-        assert_eq!(s.time_zone, None, "unset means UTC, and the doctor warns");
         assert!(s.validate().is_ok());
         let partial: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(
@@ -886,25 +886,22 @@ mod tests {
             ScheduleSettings::default(),
             "unset keys get the defaults"
         );
-        let zoned = GatewaySettings {
-            time_zone: Some("Europe/Oslo".into()),
-            ..GatewaySettings::default()
-        };
-        assert!(zoned.validate().is_ok());
+        // specs/124 FR-024: a file that still names the household's zone
+        // is refused, saying where zones come from now.
+        let zoned: GatewaySettings = toml::from_str("time_zone = \"Europe/Oslo\"").unwrap();
+        let e = zoned.validate().unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "`[gateway] time_zone` is gone: each person's zone comes from their browser (specs/124)"
+        );
+        assert!(!toml::to_string(&zoned).unwrap().contains("time_zone"));
         let sched = |f: fn(&mut ScheduleSettings)| {
             let mut g = GatewaySettings::default();
             f(&mut g.schedules);
             g
         };
-        for bad in [
-            GatewaySettings {
-                time_zone: Some("Mars/Olympus".into()),
-                ..GatewaySettings::default()
-            },
-            sched(|s| s.run_secs = 5),
-        ] {
-            assert!(bad.validate().is_err(), "{bad:?}");
-        }
+        let bad = sched(|s| s.run_secs = 5);
+        assert!(bad.validate().is_err(), "{bad:?}");
     }
 
     #[test]
@@ -1070,10 +1067,11 @@ pub struct GatewaySettings {
     /// The calls of one sitting (specs/093 FR-055).
     #[serde(default)]
     pub sitting: SittingSettings,
-    /// The household's time zone, an IANA name, for schedules' times of
-    /// day (specs/022 research R8). Unset means UTC.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_zone: Option<String>,
+    /// The household's time zone, gone (specs/124): each person's zone
+    /// comes from their browser. Read only to refuse a file that still
+    /// names it with words that say so ([`GatewaySettings::validate`]).
+    #[serde(default, rename = "time_zone", skip_serializing)]
+    pub gone_time_zone: Option<toml::Value>,
     /// Limits on an agent's display name and persona (specs/024).
     #[serde(default)]
     pub identity: IdentitySettings,
@@ -1533,7 +1531,7 @@ impl Default for GatewaySettings {
             audit: AuditSettings::default(),
             schedules: ScheduleSettings::default(),
             sitting: SittingSettings::default(),
-            time_zone: None,
+            gone_time_zone: None,
             identity: IdentitySettings::default(),
             own_addresses: vec![],
         }
@@ -1633,11 +1631,9 @@ impl GatewaySettings {
         if !(1..=AGENT_NAME_MAX).contains(&i.name_max_chars) {
             bail!("gateway.identity.name_max_chars must be 1-{AGENT_NAME_MAX}");
         }
-        if let Some(z) = &self.time_zone
-            && jiff::tz::TimeZone::get(z).is_err()
-        {
+        if self.gone_time_zone.is_some() {
             bail!(
-                "gateway.time_zone {z:?} is not a known time zone (an IANA name, like Europe/Oslo)"
+                "`[gateway] time_zone` is gone: each person's zone comes from their browser (specs/124)"
             );
         }
         Ok(())

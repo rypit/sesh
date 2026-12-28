@@ -79,6 +79,8 @@ found) and up to 10 places, each's name, coordinates and distance_km or distance
     },
     reaches: Reaches {
         outside: &[sesh_gateway_core::seams::geocode::NOMINATIM],
+        // Where they last were, when they name no place (specs/124 FR-030).
+        location: true,
         ..Reaches::NONE
     },
     ..Feature::NONE
@@ -100,7 +102,7 @@ pub struct Nearby {
     /// One kind of place, a lowercase word: cafe, pharmacy, fast_food.
     #[schemars(length(min = 1, max = 50))]
     pub kind: String,
-    /// Address, town or postcode, else their home from your memories.
+    /// Address, town or postcode; where they are now if left out.
     #[schemars(length(min = 1, max = 200))]
     pub place: Option<String>,
     /// With longitude, in place of `place`.
@@ -155,6 +157,9 @@ const BAD_KIND: Words =
     Words::new("A kind of place is one lowercase word, like cafe or fast_food; nothing was asked.");
 const WHERE: Words =
     Words::new("Give a place, or both latitude and longitude, not both; nothing was asked.");
+const NOWHERE: Words = Words::new(
+    "Where they are isn't known (location is off or none was taken); ask them for a place.",
+);
 
 fn geocode<'a>(cx: &'a mut Cx<'_>, args: Geocode) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move { Ok(Outcome::result(client::geocode(cx, &args.query).await?)) })
@@ -173,18 +178,28 @@ fn nearby<'a>(cx: &'a mut Cx<'_>, args: Nearby) -> BoxFuture<'a, Result<Outcome,
         });
         let radius_km = args.radius.map_or(RADIUS_KM, |r| r * units.km());
         let place = args.place.as_deref().map(str::trim);
+        let mut here = None;
         let (at, found) = match (place, args.latitude, args.longitude) {
             (Some(p), None, None) if !p.is_empty() => {
                 let (at, name) = client::locate(cx, p).await?;
                 (at, Some(name))
             }
             (None, Some(lat), Some(lon)) => ((lat, lon), None),
+            (None, None, None) => {
+                let l = cx.whereabouts().await.ok_or(Refusal::Invalid(NOWHERE))?;
+                here = Some(l.said(cx.now));
+                ((l.lat, l.lon), None)
+            }
             _ => return Err(Refusal::Invalid(WHERE)),
         };
         let places = client::nearby(cx, &args.kind, at, radius_km, units).await?;
         let mut around = json!({"latitude": at.0, "longitude": at.1});
         if let Some(name) = found {
             around["name"] = Value::String(name);
+        }
+        if let Some(h) = here {
+            // Where they last were: said, not its point (FR-030).
+            around = h;
         }
         Ok(Outcome::result(json!({"around": around, "places": places})))
     })
