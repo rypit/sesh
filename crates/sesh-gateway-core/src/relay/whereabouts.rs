@@ -28,7 +28,7 @@ pub(super) async fn read(State(r): State<Arc<Relay>>, req: Request) -> Response 
             "zone": w.zone,
             "zone_given": w.zone_from.is_some(),
             "zone_from": w.zone_from.map(|f| match f {
-                crate::whereabouts::From::Page => "browser",
+                crate::whereabouts::From::Page => "page",
                 crate::whereabouts::From::Operator => "operator",
             }),
             "location_on": w.location_on,

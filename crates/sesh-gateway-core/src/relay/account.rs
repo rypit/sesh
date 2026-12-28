@@ -198,7 +198,7 @@ pub(super) async fn me(State(r): State<Arc<Relay>>, req: Request) -> Response {
         "zone": w.as_ref().map(|w| w.zone.clone()).unwrap_or_else(|| "UTC".into()),
         "zone_given": w.as_ref().is_some_and(|w| w.zone_from.is_some()),
         "zone_from": w.as_ref().and_then(|w| w.zone_from).map(|f| match f {
-            crate::whereabouts::From::Page => "browser",
+            crate::whereabouts::From::Page => "page",
             crate::whereabouts::From::Operator => "operator",
         }),
     }))

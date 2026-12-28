@@ -344,7 +344,7 @@ async fn log_note(
         .update(&path, Kind::Logged, move |old| {
             let old = old.unwrap_or_default();
             // The file names its zone, the schedule's, in its header.
-            let (zone, body) = match header::read(&old) {
+            let (zone, body) = match header::read(old) {
                 Ok(h) => (h.get("zone").unwrap_or(&tz).to_string(), h.body.to_string()),
                 Err(_) => (tz.clone(), old.to_string()),
             };

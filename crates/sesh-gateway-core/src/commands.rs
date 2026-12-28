@@ -942,7 +942,7 @@ async fn user_zone(
         Ok(w) => Json(json!({
             "zone": w.zone,
             "from": w.zone_from.map(|f| match f {
-                super::whereabouts::From::Page => "browser",
+                super::whereabouts::From::Page => "page",
                 super::whereabouts::From::Operator => "operator",
             }),
         }))

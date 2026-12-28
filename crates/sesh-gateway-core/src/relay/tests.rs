@@ -1088,7 +1088,7 @@ async fn the_pages_zone_becomes_the_persons_and_nobody_elses() {
     let me: Value = r.json().await.unwrap();
     assert_eq!(me["zone"], "America/New_York");
     assert_eq!(me["zone_given"], true);
-    assert_eq!(me["zone_from"], "browser");
+    assert_eq!(me["zone_from"], "page");
     // The same zone again writes nothing more.
     with(&c, "America/New_York").await.unwrap();
     // An unknown one changes nothing.

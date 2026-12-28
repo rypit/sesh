@@ -900,9 +900,8 @@ mod tests {
             f(&mut g.schedules);
             g
         };
-        for bad in [sched(|s| s.run_secs = 5)] {
-            assert!(bad.validate().is_err(), "{bad:?}");
-        }
+        let bad = sched(|s| s.run_secs = 5);
+        assert!(bad.validate().is_err(), "{bad:?}");
     }
 
     #[test]

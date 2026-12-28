@@ -214,6 +214,7 @@ pub fn list(dir: &Path, http: &dyn Http) -> Result<Vec<String>> {
 /// `Europe/Oslo (operator)`, or `none given (UTC)`.
 fn zone_text(body: &serde_json::Value) -> String {
     match (body["zone"].as_str(), body["from"].as_str()) {
+        (Some(z), Some("page")) => format!("{z} (browser)"),
         (Some(z), Some(from)) => format!("{z} ({from})"),
         _ => "none given (UTC)".to_string(),
     }
@@ -388,7 +389,7 @@ mod tests {
             if method == "GET" && url.ends_with("/zone") {
                 let who = url.rsplit('/').nth(1).unwrap_or("");
                 return match who {
-                    "ana" => (200, json!({"zone": "America/New_York", "from": "browser"})),
+                    "ana" => (200, json!({"zone": "America/New_York", "from": "page"})),
                     "ben" => (200, json!({"zone": "Europe/Oslo", "from": "operator"})),
                     "cy" => (200, json!({"zone": "UTC", "from": null})),
                     _ => (404, json!({"message": "no such user"})),
