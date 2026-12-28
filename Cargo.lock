@@ -4731,9 +4731,11 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "hmac",
+ "jiff 1.1.1",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sesh-core",
  "sesh-gateway-core",
  "sha2",
  "tokio",

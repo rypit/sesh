@@ -101,6 +101,7 @@ pub static SCHEMA: Schema = Schema {
         "chat_runs",
         "sent_files",
         "chat_files",
+        "whereabouts",
     ],
     grants: &[
         Rights {
@@ -154,13 +155,94 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE chat_runs"),
         Rights::all("TABLE sent_files"),
         Rights::all("TABLE chat_files"),
+        Rights::all("TABLE whereabouts"),
     ],
 };
 
-const SQL: &str = r#"
+/// What fills the zone beside every kept time (specs/124 research R2,
+/// ADR 0118): `sesh_enter` sets `sesh.owner` and `sesh.zone` (the owner's
+/// zone from `whereabouts`, UTC with none) at the start of an owner's
+/// transaction; `sesh_times_zone()`, the trigger on every table with a
+/// `_zone` column, writes the zone of each time a statement sets and
+/// leaves without one, with the offset this database's tz data gives for
+/// that moment, and clears it when the time is cleared. With no owner the
+/// zone is UTC. A test database defines these too
+/// ([`crate::testing`]).
+pub const ZONES_SQL: &str = zones_sql!();
+
+macro_rules! zones_sql {
+    () => {
+        r#"
+CREATE OR REPLACE FUNCTION sesh_zone_of(t timestamptz, z text) RETURNS text
+  LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN o.s < 0 THEN '-' ELSE '+' END
+      || lpad((abs(o.s) / 3600)::text, 2, '0') || ':'
+      || lpad(((abs(o.s) % 3600) / 60)::text, 2, '0') || '[' || z || ']'
+  FROM (SELECT extract(epoch FROM (t AT TIME ZONE z) - (t AT TIME ZONE 'UTC'))::int AS s) o
+$$;
+
+CREATE OR REPLACE FUNCTION sesh_enter(who text) RETURNS text
+  LANGUAGE plpgsql AS $$
+DECLARE z text;
+BEGIN
+  PERFORM set_config('sesh.owner', who, true);
+  IF to_regclass('whereabouts') IS NOT NULL THEN
+    EXECUTE 'SELECT zone FROM whereabouts WHERE owner = $1' INTO z USING who;
+  END IF;
+  z := COALESCE(z, 'UTC');
+  PERFORM set_config('sesh.zone', z, true);
+  RETURN z;
+END $$;
+
+CREATE OR REPLACE FUNCTION sesh_times_zone() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+DECLARE
+  n jsonb := to_jsonb(NEW);
+  o jsonb := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) ELSE '{}'::jsonb END;
+  z text := COALESCE(NULLIF(current_setting('sesh.zone', true), ''), 'UTC');
+  patch jsonb := '{}'::jsonb;
+  k text;
+  base text;
+  v jsonb;
+  t timestamptz;
+BEGIN
+  FOR k IN SELECT jsonb_object_keys(n) LOOP
+    CONTINUE WHEN right(k, 5) <> '_zone' OR length(k) < 6;
+    base := left(k, -5);
+    CONTINUE WHEN NOT n ? base;
+    v := n -> base;
+    IF TG_OP = 'UPDATE' THEN
+      CONTINUE WHEN v IS NOT DISTINCT FROM o -> base;
+      CONTINUE WHEN (n -> k) IS DISTINCT FROM (o -> k);
+    ELSE
+      CONTINUE WHEN jsonb_typeof(n -> k) = 'string';
+    END IF;
+    IF jsonb_typeof(v) = 'null' THEN
+      patch := patch || jsonb_build_object(k, NULL);
+      CONTINUE;
+    END IF;
+    t := CASE WHEN jsonb_typeof(v) = 'number'
+              THEN to_timestamp((v #>> '{}')::double precision)
+              ELSE (v #>> '{}')::timestamptz END;
+    patch := patch || jsonb_build_object(k, sesh_zone_of(t, z));
+  END LOOP;
+  IF patch <> '{}'::jsonb THEN
+    NEW := jsonb_populate_record(NEW, patch);
+  END IF;
+  RETURN NEW;
+END $$;
+"#
+    };
+}
+use zones_sql;
+
+const SQL: &str = concat!(
+    zones_sql!(),
+    r#"
 CREATE TABLE audit (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at           timestamptz NOT NULL DEFAULT now(),
+  at_zone text,
   actor        text NOT NULL CHECK (actor IN ('agent', 'person', 'operator', 'core')),
   agent        uuid,
   owner        text,
@@ -205,15 +287,20 @@ CREATE TABLE asks (
   action        text NOT NULL,
   identity      text NOT NULL,
   created_at    bigint NOT NULL,
+  created_at_zone text,
   expires_at    bigint NOT NULL,
+  expires_at_zone text,
   state         text NOT NULL CHECK (state IN ('pending', 'running', 'done', 'denied', 'expired')),
   reason        text,
   decided_at    bigint,
+  decided_at_zone text,
   args          jsonb,
   outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown', 'waiting')),
   result        jsonb,
   hold_until    bigint,
+  hold_until_zone text,
   delivered_at  bigint,
+  delivered_at_zone text,
   -- What the person chose with their yes (an ask's choices): never content.
   chosen        jsonb,
   -- A mark of what the ask was about when it was made (`cx.see`): a
@@ -235,10 +322,14 @@ CREATE TABLE standing_rules (
   scope           jsonb NOT NULL,
   effect          text NOT NULL CHECK (effect IN ('allow', 'deny')),
   expires_at      bigint,
+  expires_at_zone text,
   created_at      bigint NOT NULL,
+  created_at_zone text,
   created_by      text NOT NULL CHECK (created_by IN ('person', 'operator')),
   revoked_at      bigint,
-  last_matched_at bigint
+  revoked_at_zone text,
+  last_matched_at bigint,
+  last_matched_at_zone text
 );
 REVOKE ALL ON standing_rules FROM PUBLIC;
 
@@ -263,11 +354,15 @@ CREATE TABLE runs (
   waiting_on  text,
   why         text,
   queued_at   bigint NOT NULL,
+  queued_at_zone text,
   started_at  bigint,
+  started_at_zone text,
   ended_at    bigint,
+  ended_at_zone text,
   post        boolean NOT NULL DEFAULT false,
   result      text,
   posted_at   bigint,
+  posted_at_zone text,
   posted_chat text,
   -- The person let its result notify them in quiet hours (a schedule's
   -- own choice): never content.
@@ -293,6 +388,7 @@ CREATE TABLE run_entries (
   owner    text NOT NULL,
   run      bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
   at       bigint NOT NULL,
+  at_zone text,
   feature  text NOT NULL,
   action   text NOT NULL,
   does     text NOT NULL CHECK (does IN ('read', 'change')),
@@ -319,6 +415,7 @@ CREATE TABLE run_calls (
   owner   text NOT NULL,
   run     bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
   at      bigint NOT NULL,
+  at_zone text,
   feature text NOT NULL,
   action  text NOT NULL,
   reads   boolean NOT NULL,
@@ -350,7 +447,9 @@ CREATE TABLE operations (
   made       text CHECK (made IS NULL OR char_length(made) <= 200),
   told       boolean NOT NULL DEFAULT false,
   started_at bigint NOT NULL,
-  ended_at   bigint
+  started_at_zone text,
+  ended_at   bigint,
+  ended_at_zone text
 );
 CREATE INDEX operations_unknown ON operations (owner, feature, action, digest)
   WHERE state = 'unknown';
@@ -377,7 +476,9 @@ CREATE TABLE list_rows (
   state    text NOT NULL CHECK (state IN
     ('listed', 'made', 'skipped', 'failed', 'refused', 'unticked', 'declined', 'expired')),
   at       bigint NOT NULL,
+  at_zone text,
   ended_at bigint,
+  ended_at_zone text,
   UNIQUE (run, digest)
 );
 CREATE INDEX list_rows_ask ON list_rows (ask, place);
@@ -391,12 +492,15 @@ CREATE TABLE deferred (
   kind     text NOT NULL,
   item     text NOT NULL CHECK (item ~ '^[A-Za-z0-9_.:-]{1,128}$'),
   added_at bigint NOT NULL,
+  added_at_zone text,
   tries    int NOT NULL DEFAULT 0,
   next_at  bigint NOT NULL,
+  next_at_zone text,
   state    text NOT NULL CHECK (state IN ('waiting', 'running', 'stuck')),
   -- When it was last marked running: past its lease it is due again
   -- (specs/102 FR-005).
   claimed_at bigint,
+  claimed_at_zone text,
   UNIQUE (owner, feature, kind, item)
 );
 CREATE INDEX deferred_due ON deferred (feature, kind, state, next_at);
@@ -411,9 +515,12 @@ CREATE TABLE card_grants (
   agent         uuid,
   secret_sha256 text NOT NULL,
   created_at    bigint NOT NULL,
+  created_at_zone text,
   expires_at    bigint NOT NULL,
+  expires_at_zone text,
   one_use       boolean NOT NULL DEFAULT false,
   used_at       bigint,
+  used_at_zone text,
   -- A live view's larger window: the one grant that takes over (ADR 0077).
   control       boolean NOT NULL DEFAULT false,
   -- The grant whose button opened this card, if one did.
@@ -454,7 +561,9 @@ CREATE TABLE file_refs (
   -- by the core), if it is one: what an attachment shows.
   stored     text CHECK (stored ~ '^[0-9a-f-]{36}$'),
   created_at bigint NOT NULL,
-  expires_at bigint NOT NULL
+  created_at_zone text,
+  expires_at bigint NOT NULL,
+  expires_at_zone text
 );
 CREATE INDEX file_refs_expires ON file_refs (expires_at);
 REVOKE ALL ON file_refs FROM PUBLIC;
@@ -469,7 +578,9 @@ CREATE TABLE index_items (
   fields      jsonb NOT NULL DEFAULT '{}',
   cut         boolean NOT NULL DEFAULT false,
   expires_at  bigint,
+  expires_at_zone text,
   updated_at  bigint NOT NULL,
+  updated_at_zone text,
   UNIQUE (owner, kind, ref)
 );
 CREATE INDEX index_items_expires ON index_items (expires_at) WHERE expires_at IS NOT NULL;
@@ -502,7 +613,9 @@ CREATE TABLE notes (
   card      text CHECK (card IS NULL OR card ~ '^[A-Za-z0-9_.:/-]{1,255}$'),
   notify    boolean NOT NULL DEFAULT false,
   made_at   bigint NOT NULL,
+  made_at_zone text,
   posted_at bigint,
+  posted_at_zone text,
   CHECK (posted_at IS NULL OR text IS NULL)
 );
 CREATE INDEX notes_waiting ON notes (id) WHERE posted_at IS NULL;
@@ -515,6 +628,8 @@ CREATE TABLE notify_prefs (
   daily_max   int NOT NULL DEFAULT 10 CHECK (daily_max BETWEEN 0 AND 1000),
   results_on  boolean NOT NULL DEFAULT true,
   day         text NOT NULL DEFAULT '',
+  -- The zone `day` was counted in (specs/124): the person's then.
+  zone        text NOT NULL DEFAULT 'UTC',
   sent_today  int NOT NULL DEFAULT 0,
   held        text[] NOT NULL DEFAULT '{}',
   CHECK ((quiet_from = '') = (quiet_to = ''))
@@ -526,6 +641,7 @@ CREATE TABLE site_logins (
   feature   text NOT NULL,
   host      text NOT NULL CHECK (length(host) BETWEEN 1 AND 253),
   saved_at  bigint NOT NULL,
+  saved_at_zone text,
   saved_by  text NOT NULL CHECK (saved_by IN ('person', 'operator')),
   PRIMARY KEY (owner, feature, host)
 );
@@ -547,8 +663,11 @@ CREATE TABLE confirmations (
   status      text NOT NULL CHECK (status IN ('pending', 'allowed', 'denied', 'expired')),
   outcome     text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed')),
   created_at  bigint NOT NULL,
+  created_at_zone text,
   expires_at  bigint NOT NULL,
+  expires_at_zone text,
   answered_at bigint,
+  answered_at_zone text,
   -- The service's opaque state is kept only while it waits: for the
   -- person's answer, or, for a read they allowed, for the agent's next
   -- same call, which carries it.
@@ -580,7 +699,9 @@ CREATE TABLE folder_changes (
   run          bigint,
   state        text NOT NULL CHECK (state IN ('started', 'settled', 'failed')),
   started_at   bigint NOT NULL,
-  settled_at   bigint
+  started_at_zone text,
+  settled_at   bigint,
+  settled_at_zone text
 );
 CREATE INDEX folder_changes_path ON folder_changes (owner, path_digest, id DESC)
   WHERE state = 'settled';
@@ -598,7 +719,9 @@ CREATE TABLE signin_methods (
   cred_id   text CHECK (cred_id IS NULL OR (cred_id ~ '^[A-Za-z0-9_-]+$' AND char_length(cred_id) BETWEEN 16 AND 1400)),
   device    text NOT NULL DEFAULT '' CHECK (char_length(device) <= 60),
   added_at  bigint NOT NULL,
+  added_at_zone text,
   used_at   bigint,
+  used_at_zone text,
   CHECK ((kind = 'password') = (hash IS NOT NULL)),
   CHECK ((kind = 'passkey') = (credential IS NOT NULL AND cred_id IS NOT NULL))
 );
@@ -611,9 +734,13 @@ CREATE TABLE signins (
   owner      text NOT NULL,
   device     text NOT NULL DEFAULT '' CHECK (char_length(device) <= 60),
   began_at   bigint NOT NULL,
+  began_at_zone text,
   used_at    bigint NOT NULL,
+  used_at_zone text,
   checked_at bigint NOT NULL,
-  ended_at   bigint
+  checked_at_zone text,
+  ended_at   bigint,
+  ended_at_zone text
 );
 CREATE INDEX signins_owner ON signins (owner) WHERE ended_at IS NULL;
 REVOKE ALL ON signins FROM PUBLIC;
@@ -622,8 +749,11 @@ CREATE TABLE first_links (
   token_hash text PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
   owner      text NOT NULL,
   made_at    bigint NOT NULL,
+  made_at_zone text,
   ends_at    bigint NOT NULL,
+  ends_at_zone text,
   spent_at   bigint,
+  spent_at_zone text,
   CHECK (ends_at = made_at + 86400)
 );
 REVOKE ALL ON first_links FROM PUBLIC;
@@ -644,6 +774,7 @@ CREATE TABLE sent_files (
   mime     text NOT NULL CHECK (char_length(mime) BETWEEN 1 AND 100),
   size     bigint NOT NULL CHECK (size >= 0),
   added_at bigint NOT NULL,
+  added_at_zone text,
   PRIMARY KEY (owner, id)
 );
 REVOKE ALL ON sent_files FROM PUBLIC;
@@ -656,4 +787,32 @@ CREATE TABLE chat_files (
   PRIMARY KEY (owner, chat, n, file)
 );
 REVOKE ALL ON chat_files FROM PUBLIC;
-"#;
+
+CREATE TABLE whereabouts (
+  owner          text PRIMARY KEY,
+  -- The person's zone: an IANA name both the gateway and this database
+  -- know; null until one is given (UTC is used).
+  zone           text,
+  zone_from      text CHECK (zone_from IN ('page', 'operator')),
+  zone_set       bigint,
+  zone_set_zone  text,
+  -- Their last known location, on by default; one point, no history.
+  location_on    boolean NOT NULL DEFAULT true,
+  lat            double precision CHECK (lat BETWEEN -90 AND 90),
+  lon            double precision CHECK (lon BETWEEN -180 AND 180),
+  accuracy_m     integer CHECK (accuracy_m >= 0),
+  town           text CHECK (char_length(town) <= 200),
+  town_lat       double precision,
+  town_lon       double precision,
+  taken          bigint,
+  taken_zone     text,
+  CHECK ((zone IS NULL) = (zone_from IS NULL)),
+  CHECK ((lat IS NULL) = (lon IS NULL) AND (lat IS NULL) = (taken IS NULL)),
+  CHECK (location_on OR (lat IS NULL AND town IS NULL AND accuracy_m IS NULL))
+);
+REVOKE ALL ON whereabouts FROM PUBLIC;
+
+CREATE TRIGGER sesh_zone BEFORE INSERT OR UPDATE ON audit
+  FOR EACH ROW EXECUTE FUNCTION sesh_times_zone();
+"#
+);

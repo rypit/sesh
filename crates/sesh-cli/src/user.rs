@@ -190,14 +190,60 @@ pub fn list(dir: &Path, http: &dyn Http) -> Result<Vec<String>> {
         } else {
             "unknown".to_string()
         };
+        // Their zone and where it came from, never a location (specs/124).
+        let zone = if up {
+            let url = format!("{}/users/{}/zone", admin::admin_url(), u.name);
+            match http.get(&url, token.as_deref()) {
+                Ok(r) if r.status == 200 => zone_text(&r.body),
+                _ => "unknown".to_string(),
+            }
+        } else {
+            "unknown".to_string()
+        };
         out.push(format!(
-            "{}  {}  sign-in: {signin}{}",
+            "{}  {}  sign-in: {signin}  zone: {zone}{}",
             u.name,
             u.topic,
             settings_text(u)
         ));
     }
     Ok(out)
+}
+
+/// A person's zone as the list shows it: `America/New_York (browser)`,
+/// `Europe/Oslo (operator)`, or `none given (UTC)`.
+fn zone_text(body: &serde_json::Value) -> String {
+    match (body["zone"].as_str(), body["from"].as_str()) {
+        (Some(z), Some("page")) => format!("{z} (browser)"),
+        (Some(z), Some(from)) => format!("{z} ({from})"),
+        _ => "none given (UTC)".to_string(),
+    }
+}
+
+/// Sets a person's zone through the gateway (specs/124 contracts/cli.md):
+/// an IANA name it knows; the next request from their browser replaces
+/// it.
+pub fn set_zone(dir: &Path, http: &dyn Http, name: &str, zone: &str) -> Result<String> {
+    if !sesh_core::time::known_zone(zone) {
+        bail!("{zone:?} is not a time zone (an IANA name, like Europe/Oslo)");
+    }
+    if !load(dir)?.users.iter().any(|u| u.name == name) {
+        bail!("no user named {name}");
+    }
+    let token = admin::admin_token(dir).map_err(|_| anyhow::anyhow!(admin::UNREACHABLE))?;
+    let url = format!("{}/users/{name}/zone", admin::admin_url());
+    let r = http
+        .post(&url, Some(&token), &json!({"zone": zone}))
+        .map_err(|_| anyhow::anyhow!(admin::UNREACHABLE))?;
+    match r.status {
+        200 => Ok(format!(
+            "{name}'s zone is {zone}, until their browser sends another."
+        )),
+        400 => bail!("the gateway doesn't know the zone {zone}"),
+        404 => bail!("the gateway doesn't know {name} yet; run `sesh up`"),
+        401 | 403 => bail!("the gateway refused the admin token; run `sesh up`"),
+        s => bail!("the gateway answered {s}"),
+    }
 }
 
 /// How a user signs in, from the admin port's `methods`: `password`,
@@ -338,6 +384,20 @@ mod tests {
                     None => (404, json!({"message": "no such user"})),
                 };
             }
+            // specs/124: Ana's zone came from her browser, Ben's from the
+            // operator, Cy gave none.
+            if method == "GET" && url.ends_with("/zone") {
+                let who = url.rsplit('/').nth(1).unwrap_or("");
+                return match who {
+                    "ana" => (200, json!({"zone": "America/New_York", "from": "page"})),
+                    "ben" => (200, json!({"zone": "Europe/Oslo", "from": "operator"})),
+                    "cy" => (200, json!({"zone": "UTC", "from": null})),
+                    _ => (404, json!({"message": "no such user"})),
+                };
+            }
+            if method == "POST" && url.ends_with("/admin/users/ana/zone") {
+                return (200, json!({"changed": true}));
+            }
             (404, json!({"message": "no such user"}))
         })
     }
@@ -422,16 +482,53 @@ mod tests {
         let http = gateway(json!({"ana": [pw, pk], "ben": [pk, pk], "cy": []}));
         let l = list(&d, &http).unwrap();
         assert!(
-            l[0].starts_with("ana  sesh-ana-") && l[0].ends_with("sign-in: password, passkey"),
+            l[0].starts_with("ana  sesh-ana-")
+                && l[0].ends_with("sign-in: password, passkey  zone: America/New_York (browser)"),
             "{l:?}"
         );
-        assert!(l[1].ends_with("sign-in: passkey ×2"), "{l:?}");
-        assert!(l[2].ends_with("sign-in: not yet"), "{l:?}");
-        assert!(l[3].ends_with("sign-in: unknown"), "{l:?}");
+        assert!(
+            l[1].ends_with("sign-in: passkey ×2  zone: Europe/Oslo (operator)"),
+            "{l:?}"
+        );
+        assert!(
+            l[2].ends_with("sign-in: not yet  zone: none given (UTC)"),
+            "{l:?}"
+        );
+        assert!(l[3].ends_with("sign-in: unknown  zone: unknown"), "{l:?}");
         // The stack down: unknown for all, asked once.
         let l = list(&d, &DownHttp).unwrap();
-        assert!(l.iter().all(|x| x.ends_with("sign-in: unknown")), "{l:?}");
+        assert!(
+            l.iter()
+                .all(|x| x.ends_with("sign-in: unknown  zone: unknown")),
+            "{l:?}"
+        );
         assert_eq!(signin_text(&json!({"methods": [pw]})), "password");
+    }
+
+    #[test]
+    fn a_zone_is_set_through_the_gateway_and_an_unknown_one_is_refused() {
+        // specs/124 T031, contracts/cli.md.
+        let d = installed("zone");
+        add_record(&d, "ana").unwrap();
+        let http = gateway(json!({}));
+        let said = set_zone(&d, &http, "ana", "Europe/Lisbon").unwrap();
+        assert_eq!(
+            said,
+            "ana's zone is Europe/Lisbon, until their browser sends another."
+        );
+        let e = set_zone(&d, &http, "ana", "Mars/Olympus")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not a time zone"), "{e}");
+        let e = set_zone(&d, &http, "zed", "Europe/Lisbon")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no user named zed"), "{e}");
+        let before =
+            std::fs::read_to_string(gateway_dir(&d).join("users.toml")).unwrap_or_default();
+        set_zone(&d, &http, "ana", "Europe/Lisbon").unwrap();
+        let after = std::fs::read_to_string(gateway_dir(&d).join("users.toml")).unwrap_or_default();
+        assert_eq!(before, after, "the users file holds no zone");
     }
 
     #[test]

@@ -232,6 +232,10 @@ pub async fn fresh() -> (tokio_postgres::Client, String) {
     let db = data::connect_admin(on_db.as_str())
         .await
         .unwrap_or_else(|e| unreachable(e));
+    // What fills each time's zone (specs/124), as the core's schema has it.
+    db.batch_execute(crate::tables::ZONES_SQL)
+        .await
+        .unwrap_or_else(|e| panic!("the zone functions: {e:?}"));
     (db, url_for(&admin, ROLE, ROLE_PASSWORD, &name))
 }
 

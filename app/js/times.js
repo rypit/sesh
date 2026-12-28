@@ -1,9 +1,10 @@
 // times.js: the gateway's moments in the browser's zone (specs/123,
 // research R12), and the swipe that shows each message's time.
 //
-// The gateway sends every time as an RFC 3339 moment in UTC; the page
-// writes it with Intl.DateTimeFormat in the browser's own zone and clock
-// style. A browser that gives no zone gets UTC, and Account says so.
+// The gateway sends every time as an RFC 9557 moment, its offset and its
+// zone (`2026-12-27T14:05:00-05:00[America/New_York]`, specs/124); the
+// page reads the moment and writes it with Intl.DateTimeFormat in the
+// browser's own zone and clock style. A browser that gives no zone gets UTC, and Account says so.
 // Every function takes `o` ({zone, locale}) so tests can pick both.
 
 /** The browser's zone if it names a real one, otherwise UTC. */
@@ -27,9 +28,10 @@ export function settings(o) {
 
 const opts = (o) => ({ zone: resolveZone(o?.zone ?? current.zone).zone, locale: o?.locale ?? current.locale });
 
-function moment(iso) {
+/** An RFC 3339 or RFC 9557 time's moment; its `[Zone]` names, not moves, it. */
+export function moment(iso) {
   if (typeof iso !== "string" && !(iso instanceof Date)) return null;
-  const d = new Date(iso);
+  const d = new Date(typeof iso === "string" ? iso.replace(/\[[^\]]*\]$/, "") : iso);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 

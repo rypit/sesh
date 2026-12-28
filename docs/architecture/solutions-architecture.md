@@ -214,6 +214,27 @@ and the audit log.
 - The model never passes a user or scope. The gateway derives it from
   the token.
 
+**Where a person is (specs/124, ADR 0118)**
+
+- Each person has one zone and, while they allow it, one last known
+  location: the `whereabouts` row the gateway keeps under the owner
+  policy. Only their signed-in page sets them (`X-Sesh-Zone` on every
+  request, `/api/whereabouts`), and the operator's `sesh user set
+  --zone` sets the zone alone; no agent, tool argument or model output
+  can.
+- The location is one point with its accuracy, time and town, and no
+  history. It is read only by a feature that declares it (weather,
+  places, directions: `cx.whereabouts()`), only for its owner, and
+  leaves sesh only in that feature's request to its map or weather
+  service, or in the one lookup that names its town. It is never
+  audited, logged or written to the person's folder; Account clears it
+  and turns it off.
+- Every stored time keeps its zone: a column's `<name>_zone` sibling,
+  which one trigger fills from the owner's zone in the transaction, and
+  in the folder a `zone:` header and an offset on each line. A move
+  rewrites nothing. The audit log and the operator's commands are in
+  UTC and say so.
+
 **Tools, and scripts by grant (ADR 0044)**
 
 - An agent's tools are MCP tools, one per action of its features
@@ -610,7 +631,10 @@ Household: no shared agent, account, memory, document, feed or topic.
   step names its tools to the runtime, which offers only those. It
   enforces nothing. `sesh agent
   set` renames an agent and gives it a persona; `sesh user set` says
-  where a person lives, their reply language, units and date order.
+  where a person lives, their reply language, units and date order,
+  and with `--zone` their zone until their browser sends one. The time
+  line names their zone and offset, and the town of their last known
+  location with its age when older than an hour (specs/124).
 - **Chat:** each user signs in to the chat app with sign-ins the
   gateway keeps (ADR 0117): a first sign-in link from `sesh user add` or
   `sesh user link` (24 hours, one use), then a password or a passkey. A

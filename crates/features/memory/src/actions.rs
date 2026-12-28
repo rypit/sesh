@@ -17,6 +17,7 @@ use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sesh_core::time::At;
 use sesh_gateway_core::cards::model::words::Slot;
 use sesh_gateway_core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
 use sesh_gateway_core::declare::{Described, Shows, Words};
@@ -43,6 +44,18 @@ pub struct Remember {
     /// A subject it belongs to: it goes on that page.
     #[schemars(length(min = 1, max = 60))]
     pub subject: Option<String>,
+    /// A place the person named and calls by this name: it goes on that place's page.
+    #[schemars(length(min = 1, max = 60))]
+    pub place: Option<String>,
+    /// With place: its street address, as the person gave it.
+    #[schemars(length(min = 1, max = 200))]
+    pub address: Option<String>,
+    /// With place: lat,lon, as a map gave it.
+    #[schemars(length(min = 3, max = 40))]
+    pub point: Option<String>,
+    /// With place: its time zone, an IANA name.
+    #[schemars(length(min = 1, max = 64))]
+    pub zone: Option<String>,
     /// A lasting fact, preference or commitment to have before you on every turn. The person is asked.
     #[serde(default)]
     pub lasting: bool,
@@ -133,8 +146,15 @@ fn too_long(l: &Limits) -> Refusal {
 }
 
 const ONE_PLACE: Words = Words::new(
-    "Give at most one of about, subject and lasting: an entry goes in one file. Nothing was saved.",
+    "Give at most one of about, subject, place and lasting: an entry goes in one file. Nothing was saved.",
 );
+const WHERE_ONLY: Words = Words::new(
+    "address, point and zone describe a place: give them with place. Nothing was saved.",
+);
+const BAD_POINT: Words =
+    Words::new("point is lat,lon, like 38.8462,-77.3064, six decimals at most. Nothing was saved.");
+const BAD_ZONE: Words =
+    Words::new("zone must be a time zone like Europe/Lisbon. Nothing was saved.");
 const NO_NAME: Words = Words::new("That name has no letters or digits; nothing was saved.");
 const MOVED_ON: Words = Words::new(
     "The file changed after the person was asked, so nothing was changed. Make the call again to ask them from the file as it stands.",
@@ -182,20 +202,20 @@ fn unattended(cx: &Cx<'_>) -> bool {
         && cx.run.as_ref().is_some_and(|r| r.started_by.is_some())
 }
 
-/// Today and the time now, in the household's time zone.
-pub fn today(cx: &Cx<'_>) -> (String, String) {
-    local(cx.now, &cx.time_zone())
+/// Today where the person is, and the time now in their zone
+/// (specs/124).
+pub fn today(cx: &Cx<'_>) -> (String, At) {
+    let now = cx.at(cx.now);
+    (now.day().to_string(), now)
 }
 
-/// `t` as a day and a time of day in `tz`.
-pub fn local(t: i64, tz: &jiff::tz::TimeZone) -> (String, String) {
-    let z = jiff::Timestamp::from_second(t)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(tz.clone());
-    (
-        z.strftime("%Y-%m-%d").to_string(),
-        z.strftime("%H:%M").to_string(),
-    )
+/// A note's time line for `at`: its clock and offset, with its zone's
+/// name when it isn't the note's (`old`'s header, else `at`'s own).
+fn note_time(old: Option<&str>, at: &At) -> (String, String) {
+    let zone = old
+        .and_then(store::note_zone)
+        .unwrap_or_else(|| at.zone().to_string());
+    (at.clock_line(&zone), zone)
 }
 
 /// The file an entry goes in.
@@ -234,9 +254,38 @@ fn named(s: &str) -> Result<String, Refusal> {
     Ok(name)
 }
 
+/// What `args` say of where a place is, checked (specs/124 FR-036).
+fn where_of(args: &Remember) -> Result<store::Where, Refusal> {
+    let w = store::Where {
+        address: args
+            .address
+            .as_deref()
+            .map(|a| header::one_line(a).chars().take(200).collect::<String>())
+            .filter(|a| !a.trim().is_empty()),
+        point: match args.point.as_deref() {
+            Some(p) => Some(store::point(p).ok_or(Refusal::Invalid(BAD_POINT))?),
+            None => None,
+        },
+        zone: match args.zone.as_deref().map(str::trim) {
+            Some(z) if sesh_core::time::known_zone(z) => Some(z.to_string()),
+            Some(_) => return Err(Refusal::Invalid(BAD_ZONE)),
+            None => None,
+        },
+    };
+    if args.place.is_none() && !w.is_empty() {
+        return Err(Refusal::Invalid(WHERE_ONLY));
+    }
+    Ok(w)
+}
+
 /// Where `args` put an entry, for this caller.
 fn place(cx: &Cx<'_>, args: &Remember) -> Result<Place, Refusal> {
-    let given = [args.about.is_some(), args.subject.is_some(), args.lasting];
+    let given = [
+        args.about.is_some(),
+        args.subject.is_some(),
+        args.place.is_some(),
+        args.lasting,
+    ];
     if given.iter().filter(|g| **g).count() > 1 {
         return Err(Refusal::Invalid(ONE_PLACE));
     }
@@ -244,12 +293,15 @@ fn place(cx: &Cx<'_>, args: &Remember) -> Result<Place, Refusal> {
     if unattended(cx) {
         return Ok(note);
     }
-    Ok(match (&args.about, &args.subject, args.lasting) {
-        (Some(n), _, _) => Place::Page(FileKind::Person, named(n)?),
-        (_, Some(n), _) => Place::Page(FileKind::Subject, named(n)?),
-        (_, _, true) => Place::At(store::LONG.to_string()),
-        _ => note,
-    })
+    Ok(
+        match (&args.about, &args.subject, &args.place, args.lasting) {
+            (Some(n), ..) => Place::Page(FileKind::Person, named(n)?),
+            (_, Some(n), ..) => Place::Page(FileKind::Subject, named(n)?),
+            (_, _, Some(n), _) => Place::Page(FileKind::Place, named(n)?),
+            (.., true) => Place::At(store::LONG.to_string()),
+            _ => note,
+        },
+    )
 }
 
 // -- Search ------------------------------------------------------------------------
@@ -461,7 +513,7 @@ async fn put_run(cx: &Cx<'_>, path: &str, s: &store::Section) -> Result<(), Refu
             kind: RUN,
             r#ref: &store::run_reference(path, &s.raw),
             title: &s.called,
-            fields: json!({ "minute": store::minute_of(&s.time) }),
+            fields: json!({ "minute": store::minute_of(&s.time), "offset": store::offset_of(&s.time) }),
             body: &s.lines,
             ttl: None,
         })
@@ -494,7 +546,7 @@ async fn sync_other(cx: &Cx<'_>, path: &str, new: Option<&str>) -> Result<(), Re
 /// whose names would only add a passage to every entry.
 fn search_title(kind: FileKind, path: &str, text: &str) -> String {
     match kind {
-        FileKind::Person | FileKind::Subject => store::title_of(kind, path, text),
+        FileKind::Person | FileKind::Subject | FileKind::Place => store::title_of(kind, path, text),
         _ => String::new(),
     }
 }
@@ -627,10 +679,15 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
         if text.is_empty() || text.chars().count() > l.max_chars {
             return Err(too_long(&l));
         }
+        let where_ = where_of(&args)?;
         let place = place(cx, &args)?;
         let kind = place.kind();
         let alone = unattended(cx);
-        let noted_only = alone && (args.about.is_some() || args.subject.is_some() || args.lasting);
+        let noted_only = alone
+            && (args.about.is_some()
+                || args.subject.is_some()
+                || args.place.is_some()
+                || args.lasting);
         // A change to the long-term file is the stored call of the
         // person's yes, for the file as they were shown it.
         let seen = match kind {
@@ -662,8 +719,9 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
                     Place::At(p) => (p.clone(), false),
                     Place::Page(k, name) => page_path(files, *k, name),
                 };
-                let line = store::line_for(kind, &text_in, &day, &time, &stamp);
                 let old = files.get(&path);
+                let (clock, note_zone) = note_time(old.map(|t| t.text.as_str()), &time);
+                let line = store::line_for(kind, &text_in, &day, &clock, &stamp);
                 if let Some(seen) = &seen {
                     let now = old.map(|t| t.version.as_str()).unwrap_or(NO_FILE_YET);
                     // The file moved on since the person was asked (an
@@ -680,6 +738,9 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
                     }
                 }
                 let (new, replaced) = match (old, &place) {
+                    (None, Place::Page(FileKind::Place, name)) if new_page => {
+                        (store::new_place(name, &text_in, &line, &where_), None)
+                    }
                     (None, Place::Page(k, name)) if new_page => {
                         (store::new_page(*k, name, &text_in, &line), None)
                     }
@@ -692,6 +753,13 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
                         &near,
                         alone,
                     ),
+                };
+                // A new note names the zone its times are in; a place's
+                // page keeps where it is.
+                let new = match kind {
+                    FileKind::Note => store::with_note_zone(&new, &note_zone),
+                    FileKind::Place if !where_.is_empty() => store::with_where(&new, &where_),
+                    _ => new,
                 };
                 if replaced.is_none() && at_limit {
                     return Err(full(max_entries));
@@ -1170,7 +1238,8 @@ pub async fn files(cx: &Cx<'_>) -> Result<Vec<FileRow>, Refusal> {
         FileKind::Long => 0,
         FileKind::Person => 1,
         FileKind::Subject => 2,
-        _ => 3,
+        FileKind::Place => 3,
+        _ => 4,
     };
     rows.sort_by(|a, b| {
         order(a.kind).cmp(&order(b.kind)).then(match a.kind {
@@ -1307,7 +1376,7 @@ pub fn changed<'a>(cx: &'a mut Cx<'_>, paths: Vec<String>) -> BoxFuture<'a, Resu
     Box::pin(async move {
         reindex_all(cx).await?;
         let day = today(cx).0;
-        for kind in [FileKind::Person, FileKind::Subject] {
+        for kind in [FileKind::Person, FileKind::Subject, FileKind::Place] {
             let Some(dir) = kind.dir() else { continue };
             let mine: Vec<String> = paths
                 .iter()
@@ -1382,7 +1451,11 @@ pub fn before_turn<'a>(
             }
         }
         let mut room = l.lists_chars;
-        for (dir, head) in [(store::PEOPLE, "People"), (store::SUBJECTS, "Subjects")] {
+        for (dir, head) in [
+            (store::PEOPLE, "People"),
+            (store::SUBJECTS, "Subjects"),
+            (store::PLACES, "Places"),
+        ] {
             let list = format!("{dir}{}", store::LIST);
             let Some(list) = folder.read(&list).await? else {
                 continue;
@@ -1446,17 +1519,19 @@ pub fn run_ended<'a>(
     e: sesh_gateway_core::declare::RunEnded,
 ) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
-        let (date, time) = local(e.at, &cx.time_zone());
+        let at = cx.at(e.at);
+        let date = at.day().to_string();
         let path = store::note_path(&date);
-        let section = ledger_section(&time, &e);
         let folder = cx.folder()?;
         let day = date.clone();
         let reads = path.clone();
         let (_, (old, new)) = folder
             .change(Kind::Logged, &[reads.as_str()], move |files| {
                 let was = files.get(&path).map(|t| t.text.clone());
+                let (clock, zone) = note_time(was.as_deref(), &at);
+                let section = ledger_section(&clock, &e);
                 let new = match was.as_deref().unwrap_or("").trim_end() {
-                    "" => section,
+                    "" => store::with_note_zone(&section, &zone),
                     kept => format!("{kept}\n\n{section}"),
                 };
                 Ok((edits(files, &path, Some(&new), &day), (was, new)))

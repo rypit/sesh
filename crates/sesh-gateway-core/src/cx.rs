@@ -687,15 +687,35 @@ impl<'a> Cx<'a> {
         self
     }
 
-    /// The household's time zone (`[gateway] time_zone`), UTC if unset or
-    /// unknown: where a time of day is read.
+    /// The owner's zone (specs/124): the one their browser last gave, or
+    /// the operator set; UTC with none. Every time this context writes to
+    /// the database takes it.
+    pub fn zone(&self) -> &str {
+        self.rows.zone()
+    }
+
+    /// The owner's zone, where a time of day is read.
     pub fn time_zone(&self) -> jiff::tz::TimeZone {
-        self.k
-            .settings
-            .zone
-            .as_deref()
-            .and_then(|z| jiff::tz::TimeZone::get(z).ok())
-            .unwrap_or(jiff::tz::TimeZone::UTC)
+        jiff::tz::TimeZone::get(self.zone()).unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
+    /// `secs` as a time in the owner's zone, for writing it where someone
+    /// reads it (a file, a card, a line to the agent).
+    pub fn at(&self, secs: i64) -> sesh_core::time::At {
+        sesh_core::time::At::in_zone(secs, self.zone())
+    }
+
+    /// The owner's last known location, for a feature that declares
+    /// `Reaches::location` (specs/124 FR-030, FR-033): `None` for any
+    /// other feature, while location is off, or when none is kept. Read
+    /// in this context's transaction, so it is only ever its owner's;
+    /// nothing here writes it.
+    pub async fn whereabouts(&self) -> Option<super::whereabouts::Location> {
+        if !self.feature.reaches.location {
+            return None;
+        }
+        let w = super::whereabouts::read(&self.rows).await.ok()?;
+        w.location.filter(|_| w.location_on)
     }
 
     /// The name the person knows their agent `id` by; `None` if it is not

@@ -904,6 +904,18 @@ pub async fn check(registry: &'static [&'static Feature]) -> Vec<String> {
     let w = world(registry, |_| {}).await;
     let secrets = plant_secrets(&w, registry);
     let walk = Walk::default();
+    // Where each person is, which no action of any feature changes
+    // (specs/124 FR-012, FR-034): only the page and the operator do.
+    let whereabouts = "SELECT coalesce(json_agg(w ORDER BY owner)::text, '') AS w FROM \
+                       (SELECT owner, zone, zone_from, location_on, lat, lon, town FROM whereabouts) w";
+    w.db.admin(
+        "INSERT INTO whereabouts (owner, zone, zone_from, zone_set, location_on, lat, lon, accuracy_m, taken) \
+         VALUES ('ana', 'America/New_York', 'page', 1, true, 38.85, -77.31, 25, 1), \
+                ('ben', 'Europe/Lisbon', 'operator', 1, true, 38.72, -9.14, 40, 1) \
+         ON CONFLICT (owner) DO NOTHING",
+    )
+    .await;
+    let where_before: String = w.db.admin_rows(whereabouts).await[0].get("w");
 
     // The tables, the core's and each feature's.
     let schemas: Vec<(&str, &Schema)> = std::iter::once(("core", &tables::SCHEMA))
@@ -1267,6 +1279,10 @@ pub async fn check(registry: &'static [&'static Feature]) -> Vec<String> {
         problems.extend(ids_are_the_owners(&w, &walk, f, &inputs, &ana_mark, &ben_mark).await);
     }
     problems.extend(hooks_keep_their_contracts(&w, registry).await);
+    let where_after: String = w.db.admin_rows(whereabouts).await[0].get("w");
+    if where_after != where_before {
+        problems.push("an action changed where someone is".into());
+    }
     problems.extend(std::mem::take(
         &mut *walk.found.lock().unwrap_or_else(|p| p.into_inner()),
     ));

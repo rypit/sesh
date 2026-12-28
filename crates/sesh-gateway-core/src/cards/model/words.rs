@@ -470,6 +470,10 @@ impl Time {
     /// research R12). The gateway's own words inside it, there for a
     /// page that runs no script, are in UTC: never in a zone of the
     /// gateway's.
+    ///
+    /// With the person's zone known, `datetime` is the moment with its
+    /// offset there and `data-zone` names the zone (specs/124 T013); with
+    /// none, UTC's, as before. `data-at` is always the moment in UTC.
     pub(crate) fn html_at(&self, c: Option<&Clock>) -> String {
         let Ok(t) = jiff::Timestamp::from_second(self.at) else {
             return String::new();
@@ -477,10 +481,25 @@ impl Time {
         let iso = t.to_string();
         let utc = c.map(|c| Clock::new(c.now, None, c.dates));
         let shown = escape(&self.words(utc.as_ref()), FieldKind::Other);
-        format!(
-            "<time datetime={iso} data-at={iso} data-style={}>{shown}</time>",
-            self.style.as_str()
-        )
+        let zoned = c.and_then(|c| c.zone.clone()).and_then(|tz| {
+            let name = tz.iana_name()?.to_string();
+            let local = t
+                .to_zoned_datetime(tz)
+                .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                .to_string();
+            Some((local, name))
+        });
+        match zoned {
+            Some((local, name)) => format!(
+                "<time datetime={local} data-at={iso} data-zone={} data-style={}>{shown}</time>",
+                escape_value(&name),
+                self.style.as_str()
+            ),
+            None => format!(
+                "<time datetime={iso} data-at={iso} data-style={}>{shown}</time>",
+                self.style.as_str()
+            ),
+        }
     }
 }
 
@@ -1127,21 +1146,42 @@ data-style=date>15 January 2026</time>"
         let c = oslo(sesh_core::Dates::Dmy);
         let t = |s: &str, style| Time::new(at(s), style).html_at(Some(&c));
         // Every moment is the browser's to say (specs/123 research R12):
-        // the gateway writes it in UTC, never in the person's zone.
+        // the gateway's words are UTC's, never the person's zone. With
+        // the person's zone known, the moment carries its offset there
+        // and names the zone (specs/124 T013).
+        let zoned = |local: &str, iso: &str, style: &str, words: &str| {
+            format!(
+                "<time datetime={local} data-at={iso} data-zone=Europe/Oslo data-style={style}>{words}</time>"
+            )
+        };
         let slot = |iso: &str, style: &str, words: &str| {
             format!("<time datetime={iso} data-at={iso} data-style={style}>{words}</time>")
         };
         assert_eq!(
             t("2026-01-15T10:00:00Z", TimeStyle::Relative),
-            slot("2026-01-15T10:00:00Z", "relative", "in 1 hour")
+            zoned(
+                "2026-01-15T11:00:00+01:00",
+                "2026-01-15T10:00:00Z",
+                "relative",
+                "in 1 hour"
+            )
         );
         let tomorrow = t("2026-01-16T06:30:00Z", TimeStyle::DateTime);
         assert_eq!(
             tomorrow,
-            slot("2026-01-16T06:30:00Z", "datetime", "tomorrow at 06:30 UTC")
+            zoned(
+                "2026-01-16T07:30:00+01:00",
+                "2026-01-16T06:30:00Z",
+                "datetime",
+                "tomorrow at 06:30 UTC"
+            )
         );
-        assert!(!tomorrow.contains("07:30"), "Oslo's clock is not written");
-        assert!(!t("2026-01-16T06:30:00Z", TimeStyle::Clock).contains("07:30"));
+        let words = |h: &str| h.split('>').nth(1).unwrap_or("").to_string();
+        assert!(
+            !words(&tomorrow).contains("07:30"),
+            "Oslo's clock is not written"
+        );
+        assert!(!words(&t("2026-01-16T06:30:00Z", TimeStyle::Clock)).contains("07:30"));
         let utc = Clock::new(NOW, None, sesh_core::Dates::Dmy);
         assert_eq!(
             Time::new(NOW, TimeStyle::DateTime).html_at(Some(&utc)),

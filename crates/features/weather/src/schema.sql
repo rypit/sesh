@@ -16,7 +16,8 @@ CREATE TABLE weather_shown (
     imperial  boolean NOT NULL,
     days      int NOT NULL CHECK (days BETWEEN 1 AND 16),
     shown     jsonb NOT NULL,
-    made_at   bigint NOT NULL
+    made_at   bigint NOT NULL,
+    made_at_zone text
 );
 CREATE UNIQUE INDEX weather_shown_once_a_run
     ON weather_shown (owner, run, latitude, longitude, imperial, days) WHERE run IS NOT NULL;

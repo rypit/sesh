@@ -132,6 +132,18 @@ impl Turns {
             .before_turn(&run.owner, run.id, &message, attached)
             .await
             .unwrap_or_default();
+        // The person's zone and town (specs/124 contracts/now-line.md).
+        let (zone, town) = crate::whereabouts::for_now_line(k, &run.owner).await;
+        let at = k.now().max(0);
+        let now = sesh_core::identity::now(
+            at as u64,
+            zone.as_deref(),
+            town.as_ref()
+                .map(|(name, taken)| sesh_core::identity::Town {
+                    name,
+                    age: (at - taken).max(0) as u64,
+                }),
+        );
         let mut request = RunRequest {
             run: run.id,
             owner: run.owner.clone(),
@@ -139,7 +151,7 @@ impl Turns {
             identity: sesh_core::identity::block(&agent, &user, kind),
             // The time apart from the block, so the block reads the
             // same all day (specs/104 FR-007).
-            now: sesh_core::identity::now(k.now().max(0) as u64, k.settings.zone.as_deref()),
+            now,
             words: Words::new(""),
             request: String::new(),
             so_far: String::new(),

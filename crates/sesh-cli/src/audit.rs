@@ -68,7 +68,15 @@ fn time_sql(t: &str) -> Result<String> {
     if !(date && rest_ok) || t.len() > 35 || (t.len() > 10 && b[10] != b'T') {
         return Err(bad());
     }
-    Ok(format!("'{t}'::timestamptz"))
+    // A date, or a time with no zone, is UTC's: the audit log is the
+    // operator's record, in UTC (specs/124 contracts/cli.md), whatever
+    // the database session's zone.
+    let zoned = t.len() > 10 && (t.ends_with('Z') || t[11..].contains(['+', '-']));
+    Ok(match (t.len(), zoned) {
+        (10, _) => format!("'{t}T00:00:00Z'::timestamptz"),
+        (_, false) => format!("'{t}Z'::timestamptz"),
+        _ => format!("'{t}'::timestamptz"),
+    })
 }
 
 /// The query for `f`, newest first, as one JSON array.
@@ -179,8 +187,9 @@ pub fn lines(rows: &[Value]) -> Vec<String> {
     if rows.is_empty() {
         return vec!["no audit rows match".into()];
     }
-    rows.iter()
-        .map(|r| {
+    // Every time below is UTC's, as its `Z` says (specs/124).
+    std::iter::once("times in UTC".to_string())
+        .chain(rows.iter().map(|r| {
             let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
             let call = match (s("feature"), s("action")) {
                 (c, _) if c.is_empty() => "-".to_string(),
@@ -197,7 +206,7 @@ pub fn lines(rows: &[Value]) -> Vec<String> {
                 r if r.is_empty() => line,
                 r => format!("{line}  {r}"),
             }
-        })
+        }))
         .collect()
 }
 
@@ -397,7 +406,8 @@ mod tests {
             .unwrap();
             assert!(q.contains(&format!("agent = '{id}'")), "{r}: {q}");
         }
-        assert!(q.contains("'2026-11-30'::timestamptz"));
+        // specs/124: a date with no zone is UTC's midnight.
+        assert!(q.contains("'2026-11-30T00:00:00Z'::timestamptz"));
         let q = query(&d, &filter()).unwrap();
         assert!(!q.contains("WHERE"));
     }
@@ -412,6 +422,7 @@ mod tests {
         assert_eq!(
             lines(&r),
             vec![
+                "times in UTC",
                 "2026-11-30T08:00:00Z  anabot  web.search  refused  reply too large",
                 "2026-11-30T07:00:00Z  operator  -  allowed  retention",
             ]

@@ -103,6 +103,10 @@ impl Message {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chat {
     pub agents: Vec<String>,
+    /// The zone its times were first written in (its header's `zone:`);
+    /// a heading in another names its own (specs/124).
+    pub zone: String,
+    /// When it began and last changed, RFC 9557.
     pub started: String,
     pub changed: String,
     /// What the chat is called: its first words, or the person's name
@@ -175,7 +179,8 @@ pub fn tidy(text: &str) -> String {
         .to_string()
 }
 
-/// A chat's directory: by the day it started (`yyyy-mm-dd`) and its id.
+/// A chat's directory: by the day it started where the person was
+/// (`yyyy-mm-dd`) and its id.
 pub fn dir(started: &str, chat: &str) -> String {
     let (y, m) = (&started[..4], &started[5..7]);
     format!("{ROOT}{y}/{m}/{started}-{chat}/")
@@ -283,6 +288,7 @@ pub fn write(id: &str, chat: &Chat) -> Vec<String> {
             let mut pairs: Vec<(&str, &str)> = vec![("chat", id), ("first", &first)];
             if i == 0 {
                 pairs.push(("agents", &agents));
+                pairs.push(("zone", &chat.zone));
                 pairs.push(("started", &chat.started));
                 pairs.push(("changed", &chat.changed));
                 if !shown.is_empty() {
@@ -374,6 +380,7 @@ pub fn read_chat<'a>(parts: impl Iterator<Item = &'a str>) -> Chat {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+            chat.zone = get("zone");
             chat.started = get("started");
             chat.changed = get("changed");
             chat.name = get("name");
@@ -391,7 +398,7 @@ mod tests {
     fn msg(who: Who, text: &str, marks: Vec<Mark>) -> Message {
         Message {
             who,
-            at: "2026-12-25 09:14".into(),
+            at: "2026-12-25 09:14 -05:00".into(),
             text: text.into(),
             marks,
         }
@@ -404,8 +411,9 @@ mod tests {
         for name in [YOU, POST, &format!("{POST}: Your schedule")] {
             let chat = Chat {
                 agents: vec!["a1".into()],
-                started: "2026-12-25 09:14".into(),
-                changed: "2026-12-25 09:14".into(),
+                zone: "America/New_York".into(),
+                started: "2026-12-25T09:14:00-05:00[America/New_York]".into(),
+                changed: "2026-12-25T09:14:00-05:00[America/New_York]".into(),
                 name: String::new(),
                 main: false,
                 messages: vec![msg(Who::Agent(name.to_string()), "hello", vec![])],
@@ -423,8 +431,9 @@ mod tests {
     fn a_part_reads_back_to_what_it_was_written_from() {
         let chat = Chat {
             agents: vec!["a1".into()],
-            started: "2026-12-25 09:14".into(),
-            changed: "2026-12-25 09:20".into(),
+            zone: "America/New_York".into(),
+            started: "2026-12-25T09:14:00-05:00[America/New_York]".into(),
+            changed: "2026-12-25T09:20:00-05:00[America/New_York]".into(),
             name: "The plumber's quote".into(),
             main: true,
             messages: vec![

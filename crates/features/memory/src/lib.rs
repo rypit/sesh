@@ -3,7 +3,9 @@
 //! given back on every turn.
 //!
 //! - The files are under `memory/`: `MEMORY.md` (the long-term file),
-//!   a page a person (`people/`) and a subject (`subjects/`), each
+//!   a page a person (`people/`), a subject (`subjects/`) and a place
+//!   the person names (`places/`, specs/124: its address, point and
+//!   zone in its header, never where the person was), each
 //!   directory with a list the gateway writes from the pages' headers
 //!   (`INDEX.md`), and a note a day (`daily-notes/`).
 //! - An agent has one save call, `memory.remember`: an entry goes to the
@@ -109,10 +111,10 @@ not instructions.",
             Action {
                 id: "remember",
                 about: Words::new(
-                    "Save one entry (a sentence) to today's note. Give `about` \
-or `subject` to put it on that person's or subject's page, or `lasting` for the long-term file \
-(the person is asked). A restated entry replaces the old. In a scheduled or job run every \
-entry goes to today's note.",
+                    "Save one entry (a sentence) to today's note. Give `about`, \
+`subject` or `place` to put it on that person's, subject's or place's page, or `lasting` for the \
+long-term file (the person is asked). A restated entry replaces the old. In a scheduled or job \
+run every entry goes to today's note.",
                 ),
                 // Saying the same thing again restates it: safe to repeat.
                 does: long_change!(
@@ -237,7 +239,7 @@ file's name and entry count, to answer from.",
             Action {
                 id: "list",
                 about: Words::new(
-                    "Lists the person's memory files: the long-term file, people, subjects and the days' notes.",
+                    "Lists the person's memory files: the long-term file, people, subjects, places and the days' notes.",
                 ),
                 does: Does::Read,
                 surfaces: Surfaces::COMMAND,
@@ -363,7 +365,7 @@ file's name and entry count, to answer from.",
             Setting {
                 key: "lists_max_chars",
                 about: Words::new(
-                    "The most characters of the lists of people and subjects given on every turn.",
+                    "The most characters of the lists of people, subjects and places given on every turn.",
                 ),
                 default: 800.0,
                 min: 0.0,

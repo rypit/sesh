@@ -3,15 +3,17 @@
 
 import { del, get, post, seg } from "./api.js";
 import { el } from "./markdown.js";
-import { settings, shortDate, usedWhen } from "./times.js";
+import { shortDate, usedWhen } from "./times.js";
 import { attestationJSON, creationOptions, deviceName, handheld, passwordProblem } from "./signin.js";
 import { icon } from "./chat.js";
 import { ask } from "./list.js";
+import * as whereabouts from "./whereabouts.js";
 
 let A = null;
 const $ = (id) => document.getElementById(id);
 const d = () => document;
 let editing = false;
+let where = null;
 
 function say(words) {
   $("account-err").textContent = words || "";
@@ -112,8 +114,8 @@ function draw() {
   $("add-passkey").closest(".rowi").hidden = !globalThis.PublicKeyCredential;
 
   for (const b of $("theme").querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.theme === A.theme()));
-  const z = settings();
-  $("zone").textContent = z.given ? `Times show in ${z.zone}, this browser's time zone.` : "This browser gives no time zone, so times show in UTC.";
+  $("zone").textContent = zoneWords(me);
+  drawWhere(now);
 
   const signins = Array.isArray(me.signins) ? me.signins : [];
   $("signins").replaceChildren(...signins.map((s) => el(d(), "div", { class: "rowi" }, el(d(), "span", { class: "tile" }, icon(handheld(s.device) ? "phone" : "device")),
@@ -126,11 +128,50 @@ function draw() {
   $("signout-others").disabled = !others;
 }
 
+/** The zone sesh uses for them, and where it came from (specs/124 §3). */
+export function zoneWords(me) {
+  if (!me?.zone_given) return "None given yet, so sesh uses UTC.";
+  const from = me.zone_from === "operator" ? "set by whoever runs sesh" : "from this browser";
+  return `${me.zone}, ${from}.`;
+}
+
+/** The kept location as Account says it (FR-032): one of four states. */
+export function whereWords(w, refused, now) {
+  switch (whereabouts.stateOf(w, refused)) {
+    case "off": return "Off. sesh keeps no location.";
+    case "refused": return "This browser said no. Allow location for this site to use it.";
+    case "none": return "On. No location taken yet.";
+    default: {
+      const l = w.location;
+      const parts = [l.town ? `Near ${l.town}` : "Kept"];
+      const age = when(l.taken, now);
+      if (age) parts.push(age);
+      if (l.accuracy_m) parts.push(`within ${l.accuracy_m} m`);
+      return parts.join(" · ");
+    }
+  }
+}
+
+function drawWhere(now) {
+  const refused = whereabouts.browserRefused();
+  $("where").textContent = where ? whereWords(where, refused, now) : "";
+  const on = where?.location_on !== false;
+  for (const b of $("where-on").querySelectorAll("button")) b.setAttribute("aria-checked", String((b.dataset.on === "true") === on));
+  $("where-clear").hidden = !where?.location;
+}
+
+async function readWhere() {
+  const r = await get("/api/whereabouts");
+  if (r.ok) where = r.data;
+  drawWhere(new Date());
+}
+
 async function show_() {
   const r = await get("/api/me");
   if (!r.ok) { if (r.status !== 403) say("Account can't be read right now."); return; }
   A.me = r.data;
   draw();
+  readWhere();
 }
 
 /** Shows Account with what /api/me says now. */
@@ -148,6 +189,18 @@ export function mount(app) {
   $("add-passkey").addEventListener("click", addPasskey);
   for (const b of $("theme").querySelectorAll("button")) b.addEventListener("click", () => { A.setTheme(b.dataset.theme); draw(); });
   $("signout").addEventListener("click", () => A.signOut());
+  for (const b of $("where-on").querySelectorAll("button")) b.addEventListener("click", async () => {
+    const on = b.dataset.on === "true";
+    const r = await whereabouts.turn(on);
+    if (!r.ok) { if (r.status !== 403) say("That didn't change. Try again."); return; }
+    await readWhere();
+    if (on) whereabouts.start(where);
+  });
+  $("where-clear").addEventListener("click", async () => {
+    const r = await whereabouts.clear();
+    if (!r.ok && r.status !== 403) say("That didn't clear. Try again.");
+    await readWhere();
+  });
   $("signout-others").addEventListener("click", async () => {
     const r = await post("/api/signout/others");
     if (r.ok) { await show_(); $("others").textContent = "Every other device was signed out."; }

@@ -1,6 +1,6 @@
 # 0113. Each person has a folder, and its files are the truth of what sesh remembers and of its schedules
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0118
 - **Date**: 2026-12-24
 - **Feature**: specs/119-folder-first
 - **Supersedes / Amends**: amends ADR 0102 (the gateway's volume is

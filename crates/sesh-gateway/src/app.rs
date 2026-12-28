@@ -45,6 +45,7 @@ pub static FILES: &[File] = files![
     "js/signin.js",
     "js/stream.js",
     "js/times.js",
+    "js/whereabouts.js",
     "manifest.webmanifest",
     "style.css",
 ];

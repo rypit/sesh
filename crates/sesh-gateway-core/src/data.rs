@@ -294,14 +294,20 @@ impl Conn {
             _ => return Err(Error::of(ErrorKind::Name)),
         };
         let tx = self.client().transaction().await.map_err(Error::from_pg)?;
+        let mut zone = sesh_core::time::UTC.to_string();
         if let Some(owner) = &owner {
-            tx.execute("SELECT set_config('sesh.owner', $1, true)", &[owner])
+            // The owner, and their zone for every time this transaction
+            // writes (specs/124 research R2).
+            zone = tx
+                .query_one("SELECT sesh_enter($1)", &[owner])
                 .await
-                .map_err(Error::from_pg)?;
+                .map_err(Error::from_pg)?
+                .get(0);
         }
         Ok(Tx {
             tx,
             owner,
+            zone,
             changed: std::sync::atomic::AtomicBool::new(false),
             woken: std::sync::Mutex::default(),
         })
@@ -406,6 +412,8 @@ impl Scope {
 pub struct Tx<'c> {
     tx: Transaction<'c>,
     owner: Option<String>,
+    /// The owner's zone when it began (UTC for none, or all owners).
+    zone: String,
     /// A statement that writes has run in it (contract §4: no model or
     /// outside call while a handler holds rows it has changed).
     changed: std::sync::atomic::AtomicBool,
@@ -420,6 +428,7 @@ impl<'c> Tx<'c> {
         Rows {
             tx: &self.tx,
             owner: self.owner.as_deref(),
+            zone: &self.zone,
             changed: &self.changed,
             woken: &self.woken,
         }
@@ -448,6 +457,7 @@ impl<'c> Tx<'c> {
 pub struct Rows<'a> {
     tx: &'a Transaction<'a>,
     owner: Option<&'a str>,
+    zone: &'a str,
     changed: &'a std::sync::atomic::AtomicBool,
     woken: &'a std::sync::Mutex<Vec<Arc<tokio::sync::Notify>>>,
 }
@@ -466,6 +476,12 @@ impl Rows<'_> {
     /// The owner the transaction is bound to; `None` for all owners.
     pub fn owner(&self) -> Option<&str> {
         self.owner
+    }
+
+    /// The owner's zone when the transaction began: the zone every time
+    /// it writes takes (specs/124); UTC with none given, or all owners.
+    pub fn zone(&self) -> &str {
+        self.zone
     }
 
     /// Whether a statement that may write has run in this transaction.
@@ -706,7 +722,15 @@ pub fn owner_policy_sql(table: &str) -> Result<String, Error> {
          DROP POLICY IF EXISTS sesh_owner ON {table};\n\
          CREATE POLICY sesh_owner ON {table} FOR ALL\n  \
          USING ({c})\n  \
-         WITH CHECK ({c});\n",
+         WITH CHECK ({c});\n\
+         DO $$ BEGIN\n  \
+         IF to_regproc('sesh_times_zone') IS NOT NULL AND EXISTS (\n    \
+         SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()\n    \
+         AND table_name = '{table}' AND column_name LIKE '%\\_zone' AND length(column_name) > 5) THEN\n    \
+         DROP TRIGGER IF EXISTS sesh_zone ON {table};\n    \
+         CREATE TRIGGER sesh_zone BEFORE INSERT OR UPDATE ON {table}\n      \
+         FOR EACH ROW EXECUTE FUNCTION sesh_times_zone();\n  \
+         END IF;\nEND $$;\n",
         c = owner_condition()
     ))
 }
@@ -862,6 +886,110 @@ mod tests {
             .get(0);
         assert_eq!(n, 0);
         assert!(Scope::owner("").is_err());
+    }
+
+    const TIMES: &str = "CREATE TABLE whereabouts (owner text PRIMARY KEY, zone text);
+    CREATE TABLE times (
+        owner text NOT NULL,
+        id int NOT NULL,
+        made_at bigint,
+        made_at_zone text,
+        PRIMARY KEY (owner, id)
+    );";
+
+    async fn zone_of(rows: &Rows<'_>, id: i32) -> Option<String> {
+        rows.query_one("SELECT made_at_zone FROM times WHERE id = $1", &[&id])
+            .await
+            .unwrap()
+            .get(0)
+    }
+
+    #[tokio::test]
+    async fn each_time_gets_the_zone_of_its_owner() {
+        // specs/124 research R2: the database fills each time's zone from
+        // the owner's, set when their transaction begins.
+        let pool = testing::database(TIMES, &["whereabouts", "times"]).await;
+        let mut c = pool.conn().await.unwrap();
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        tx.rows()
+            .execute(
+                "INSERT INTO whereabouts VALUES ('ana', 'America/New_York')",
+                &[],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        // 2026-12-27 19:11 UTC.
+        let t: i64 = 1_798_398_660;
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let rows = tx.rows();
+        rows.execute(
+            "INSERT INTO times (owner, id, made_at) VALUES ('ana', 1, $1)",
+            &[&t],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            zone_of(&rows, 1).await.as_deref(),
+            Some("-05:00[America/New_York]")
+        );
+        // A writer's own zone is kept.
+        rows.execute(
+            "INSERT INTO times VALUES ('ana', 2, $1, '+09:00[Asia/Tokyo]')",
+            &[&t],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            zone_of(&rows, 2).await.as_deref(),
+            Some("+09:00[Asia/Tokyo]")
+        );
+        // A time set again gets the zone again; a cleared one loses it.
+        rows.execute("UPDATE times SET made_at = $1 WHERE id = 2", &[&(t + 1)])
+            .await
+            .unwrap();
+        assert_eq!(
+            zone_of(&rows, 2).await.as_deref(),
+            Some("-05:00[America/New_York]")
+        );
+        rows.execute("UPDATE times SET made_at = NULL WHERE id = 1", &[])
+            .await
+            .unwrap();
+        assert_eq!(zone_of(&rows, 1).await, None);
+        // A statement that changes nothing of a time leaves its zone.
+        rows.execute(
+            "UPDATE times SET made_at_zone = '+01:00[Europe/Paris]' WHERE id = 2",
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            zone_of(&rows, 2).await.as_deref(),
+            Some("+01:00[Europe/Paris]")
+        );
+        tx.commit().await.unwrap();
+
+        // Someone who gave no zone: UTC.
+        let tx = c.begin(Scope::owner("ben").unwrap()).await.unwrap();
+        let rows = tx.rows();
+        rows.execute(
+            "INSERT INTO times (owner, id, made_at) VALUES ('ben', 3, $1)",
+            &[&t],
+        )
+        .await
+        .unwrap();
+        assert_eq!(zone_of(&rows, 3).await.as_deref(), Some("+00:00[UTC]"));
+        tx.commit().await.unwrap();
+
+        // Every owner's sweep is no one's: UTC.
+        let mut s = pool.sweep().await.unwrap();
+        let tx = s.begin(Scope::all_owners()).await.unwrap();
+        tx.rows()
+            .execute("UPDATE times SET made_at = $1 WHERE id = 2", &[&(t + 2)])
+            .await
+            .unwrap();
+        assert_eq!(zone_of(&tx.rows(), 2).await.as_deref(), Some("+00:00[UTC]"));
     }
 
     #[tokio::test]

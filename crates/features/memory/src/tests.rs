@@ -68,9 +68,15 @@ async fn remember(w: &World, who: &Authorised, args: Value) -> Value {
     call(w, who, "remember", args).await.unwrap()
 }
 
-/// The day and the time now, as memory writes them.
+/// A day's note's header: the zone its times were first written in
+/// (specs/124), UTC for the test world's people, who gave none.
+const NOTE_HEAD: &str = "---\nzone: UTC\n---\n";
+
+/// The day and the time now, as memory writes them (in UTC: the test
+/// world's people gave no zone).
 fn today(w: &World) -> (String, String) {
-    super::actions::local(w.clock.now(), &jiff::tz::TimeZone::UTC)
+    let at = sesh_core::time::At::utc(w.clock.now());
+    (at.day().to_string(), at.clock_line("UTC"))
 }
 
 fn note_path(w: &World) -> String {
@@ -233,7 +239,10 @@ async fn an_entry_with_no_place_goes_to_todays_note_with_its_time() {
         super::store::short(&super::store::note_path(&day)).to_string()
     );
     let note = file(&w, "ana", &note_path(&w)).unwrap();
-    assert_eq!(note, format!("- {time} The ferry leaves at noon (chat)\n"));
+    assert_eq!(
+        note,
+        format!("{NOTE_HEAD}- {time} The ferry leaves at noon (chat)\n")
+    );
     assert_eq!(files(&w, "ana"), vec![note_path(&w)]);
     assert_eq!(
         changes(&w, "ana").await,
@@ -757,18 +766,19 @@ async fn read_gives_a_window_of_a_memory_file_and_only_memorys_place() {
     }
     let name = super::store::short(&super::store::note_path(&today(&w).0)).to_string();
     let r = call(&w, &a1, "read", json!({"file": name})).await.unwrap();
+    // Three header lines name the note's zone (specs/124), then 70 entries.
     assert_eq!(
         (r["from"].as_i64(), r["total"].as_i64()),
-        (Some(1), Some(70))
+        (Some(1), Some(73))
     );
     assert_eq!(r["lines"].as_array().unwrap().len(), 60);
     assert_eq!(r["lines"][0]["n"], 1);
-    let r = call(&w, &a1, "read", json!({"file": name, "from": 61}))
+    let r = call(&w, &a1, "read", json!({"file": name, "from": 64}))
         .await
         .unwrap();
     let lines = r["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 10);
-    assert_eq!(lines[9]["n"], 70);
+    assert_eq!(lines[9]["n"], 73);
     assert!(
         lines[9]["text"]
             .as_str()
@@ -818,7 +828,13 @@ async fn two_saves_at_once_to_one_file_both_land() {
         note.contains("First of two at once") && note.contains("Second of two at once"),
         "{note}"
     );
-    assert_eq!(note.lines().count(), 2);
+    assert_eq!(
+        note.strip_prefix(NOTE_HEAD)
+            .unwrap_or(&note)
+            .lines()
+            .count(),
+        2
+    );
     assert_eq!(indexed(&w, "ana").await.len(), 2);
 }
 
@@ -1696,7 +1712,7 @@ async fn a_background_run_that_ended_is_a_section_of_the_days_note_in_the_gatewa
     assert_eq!(
         note,
         format!(
-            "- {time} The post came at ten (chat)\n\n\
+            "{NOTE_HEAD}- {time} The post came at ten (chat)\n\n\
              ## {time} Your schedule: Bike repair check\n\
              - Something changed; you were told. (sesh)\n\
              - Sent: made. (sesh)\n\
@@ -2086,4 +2102,61 @@ async fn notes_are_listed_newest_first_across_month_folders() {
     let mut newest: Vec<String> = days.iter().map(|d| d.to_string()).collect();
     newest.reverse();
     assert_eq!(names, newest);
+}
+
+// -- specs/124 T053: remembered places ----------------------------------------------
+
+#[tokio::test]
+async fn a_place_the_person_names_has_its_page_with_where_it_is() {
+    let w = world(REG, |_| {}).await;
+    let a1 = w.agent("a1", 1);
+    let r = remember(
+        &w,
+        &a1,
+        json!({"fact": "My office, where I work most days", "place": "Office",
+            "address": "4 Main St, Fairfax, VA", "point": "38.846,-77.306",
+            "zone": "America/New_York"}),
+    )
+    .await;
+    assert_eq!(r["file"], "places/office.md");
+    let page = file(&w, "ana", "memory/places/office.md").unwrap();
+    assert!(
+        page.starts_with(
+            "---\nname: Office\nsummary: My office, where I work most days\naddress: 4 Main St, Fairfax, VA\npoint: 38.846,-77.306\nzone: America/New_York\n---\n- "
+        ),
+        "{page}"
+    );
+    // Listed with the other places, and found under its own label.
+    let list = file(&w, "ana", "memory/places/INDEX.md").unwrap();
+    assert!(list.contains("Office"), "{list}");
+    let about = super::store::about(r["ref"].as_str().unwrap(), "Office", &json!({}));
+    assert_eq!(about["place"], "Office");
+    // A later entry may give a new address; the rest stay.
+    remember(
+        &w,
+        &a1,
+        json!({"fact": "The office moved upstairs", "place": "office", "address": "6 Main St, Fairfax, VA"}),
+    )
+    .await;
+    let page = file(&w, "ana", "memory/places/office.md").unwrap();
+    assert!(page.contains("address: 6 Main St, Fairfax, VA\n"), "{page}");
+    assert!(page.contains("zone: America/New_York\n"), "{page}");
+    // A bad point, an unknown zone, or where with no place: refused.
+    for bad in [
+        json!({"fact": "x", "place": "Gym", "point": "91,0"}),
+        json!({"fact": "x", "place": "Gym", "point": "1.1234567,2"}),
+        json!({"fact": "x", "place": "Gym", "zone": "Mars/Base"}),
+        json!({"fact": "x", "address": "1 Elm St"}),
+        json!({"fact": "x", "place": "Gym", "about": "Sam"}),
+    ] {
+        assert_eq!(
+            call(&w, &a1, "remember", bad.clone())
+                .await
+                .unwrap_err()
+                .status,
+            400,
+            "{bad}"
+        );
+    }
+    assert!(file(&w, "ana", "memory/places/gym.md").is_none());
 }

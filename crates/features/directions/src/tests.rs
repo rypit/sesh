@@ -18,6 +18,10 @@ static REG: &[&Feature] = &[&DIRECTIONS];
 /// latitude 0, an error for one at latitude 1; a road named with an
 /// instruction for a start at latitude 2.
 fn osrm(a: &Asked) -> (u16, Vec<u8>) {
+    if a.path == "/reverse" {
+        let body = json!({"address": {"city": "Fairfax"}});
+        return (200, body.to_string().into_bytes());
+    }
     if a.path == "/search" {
         return nominatim(a);
     }
@@ -566,4 +570,39 @@ fn under_a_place_is_its_street_address_or_nothing() {
         under("Riverside Library, 120, Oak Avenue, Springfield, United States"),
         "<p class=under><bdi dir=auto>120 Oak Avenue</bdi> · from <bdi dir=auto>Union Station</bdi></p>"
     );
+}
+
+#[tokio::test]
+async fn with_no_start_named_a_route_starts_where_they_last_were() {
+    // specs/124 FR-030, FR-031, T043.
+    let (w, svc) = served().await;
+    let ana = sesh_gateway_core::cx::Owner("ana".into());
+    // None kept yet: a start is asked for, nothing sent.
+    let n = svc.seen().len();
+    let e = route(&w, json!({"to": "Riverside Library"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 400);
+    assert!(e.message.contains("ask where they start"), "{}", e.message);
+    assert!(svc.seen()[n..].iter().all(|a| a.path == "/search"));
+    w.kernel
+        .keep_location(&ana, 38.846, -77.306, 20.0)
+        .await
+        .unwrap();
+    let r = route(&w, json!({"to": "Riverside Library"})).await.unwrap();
+    assert_eq!(r["from"], "Fairfax");
+    assert_eq!(r["location"]["town"], "Fairfax");
+    let asked = svc.last();
+    assert!(asked.path.contains("-77.306"), "{}", asked.path);
+    // Ben has none of Ana's.
+    let o = w
+        .kernel
+        .act(
+            &w.agent("b1", 2),
+            "directions",
+            "route",
+            json!({"to": "Riverside Library"}),
+        )
+        .await;
+    assert_eq!(o.unwrap_err().status, 400);
 }

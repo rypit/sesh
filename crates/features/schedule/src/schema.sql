@@ -40,14 +40,18 @@ CREATE TABLE schedules (
     ended_by       text NOT NULL DEFAULT ''
                    CHECK (ended_by IN ('', 'person', 'operator', 'date', 'once')),
     next_run_at    bigint,
+    next_run_at_zone text,
     -- When the scheduler was first told the time `next_run_at` is due.
     offered_at     bigint,
+    offered_at_zone text,
     ends_at        bigint NOT NULL,
+    ends_at_zone text,
     period_secs    bigint NOT NULL CHECK (period_secs > 0),
     extend_offered boolean NOT NULL DEFAULT false,
     failures       int NOT NULL DEFAULT 0,
     skipped        int NOT NULL DEFAULT 0,
     last_run_at    bigint,
+    last_run_at_zone text,
     last_end       text,
     -- The operator asked for a run now, whatever the time.
     run_now        boolean NOT NULL DEFAULT false,
@@ -60,7 +64,9 @@ CREATE TABLE schedules (
     unread_told    boolean NOT NULL DEFAULT false,
     -- When a run said it is finished.
     finished_at    bigint,
+    finished_at_zone text,
     created_at     bigint NOT NULL,
+    created_at_zone text,
     CHECK (state IN ('cancelled', 'ended') OR ended_by = '')
 );
 CREATE INDEX schedules_by_owner ON schedules (owner, created_at);

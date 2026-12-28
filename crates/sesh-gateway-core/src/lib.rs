@@ -65,3 +65,4 @@ pub mod takes;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod text;
+pub mod whereabouts;

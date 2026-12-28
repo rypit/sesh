@@ -94,6 +94,10 @@ pub struct Reaches {
     /// container's address and its screen, which the core's live view
     /// shows (`cx.session`; `core/sessions.rs`).
     pub session: Option<&'static Session>,
+    /// It reads the person's last known location when they name no place
+    /// (`cx.whereabouts()`; specs/124 FR-030, FR-033): the only features
+    /// that may.
+    pub location: bool,
 }
 
 /// What a feature keeps.
@@ -174,6 +178,7 @@ impl Reaches {
         credentials: &[],
         purposes: &[],
         session: None,
+        location: false,
     };
 }
 
@@ -1615,7 +1620,8 @@ mod tests {
                 "first_links",
                 "chat_runs",
                 "sent_files",
-                "chat_files"
+                "chat_files",
+                "whereabouts"
             ])
         );
     }

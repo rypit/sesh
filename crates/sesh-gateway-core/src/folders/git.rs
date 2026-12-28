@@ -72,13 +72,14 @@ pub fn is_version(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn signature(at: i64) -> gix::actor::Signature {
+/// sesh's signature at `at`, with the owner's offset then (specs/124).
+fn signature(at: i64, offset: i32) -> gix::actor::Signature {
     gix::actor::Signature {
         name: "sesh".into(),
         email: "sesh".into(),
         time: gix::date::Time {
             seconds: at,
-            offset: 0,
+            offset,
         },
     }
 }
@@ -219,7 +220,7 @@ impl Repo {
         expected: Option<&str>,
         changes: &[(String, Option<Vec<u8>>)],
         message: &str,
-        at: i64,
+        at: &sesh_core::time::At,
     ) -> Result<(String, Vec<(String, String)>), GitError> {
         let parent = expected.map(id).transpose()?;
         let mut files = match parent {
@@ -250,13 +251,13 @@ impl Repo {
         tree: ObjectId,
         parent: Option<ObjectId>,
         message: &str,
-        at: i64,
+        at: &sesh_core::time::At,
     ) -> Result<ObjectId, GitError> {
         let commit = gix::objs::Commit {
             tree,
             parents: parent.into_iter().collect(),
-            author: signature(at),
-            committer: signature(at),
+            author: signature(at.secs(), at.offset()),
+            committer: signature(at.secs(), at.offset()),
             encoding: None,
             message: message.into(),
             extra_headers: vec![],
@@ -372,7 +373,7 @@ pub(crate) mod tests {
             tip,
             &[(path.to_string(), Some(text.as_bytes().to_vec()))],
             WORDS,
-            at,
+            &sesh_core::time::At::utc(at),
         )
         .unwrap()
         .0
@@ -462,12 +463,30 @@ pub(crate) mod tests {
                 Some(&t3),
                 &[("memory/a.md".into(), None)],
                 "removed, from you",
-                400,
+                &sesh_core::time::At::utc(400),
             )
             .unwrap();
         assert_eq!(r.files().unwrap().len(), 1);
         assert_eq!(r.versions("memory/a.md").unwrap().len(), 2);
         assert_eq!(r.tip().unwrap(), Some(t4));
+    }
+
+    #[test]
+    fn a_commit_carries_the_owners_offset() {
+        // specs/124 FR-006.
+        let d = Dir::new();
+        let r = Repo::open(&d.0).unwrap();
+        let (tip, _) = r
+            .commit(
+                None,
+                &[("x.md".into(), Some(b"x".to_vec()))],
+                WORDS,
+                &sesh_core::time::At::in_zone(1_798_398_660, "America/New_York"),
+            )
+            .unwrap();
+        let c = r.repo.find_commit(id(&tip).unwrap()).unwrap();
+        let t = c.time().unwrap();
+        assert_eq!((t.seconds, t.offset), (1_798_398_660, -18_000));
     }
 
     #[test]
@@ -480,10 +499,15 @@ pub(crate) mod tests {
             Some(&t1),
             &[("memory/a.md".into(), Some(b"three\n".to_vec()))],
             WORDS,
-            300,
+            &sesh_core::time::At::utc(300),
         );
         assert_eq!(late, Err(GitError::Moved));
-        let first = r.commit(None, &[("x.md".into(), Some(b"x".to_vec()))], WORDS, 1);
+        let first = r.commit(
+            None,
+            &[("x.md".into(), Some(b"x".to_vec()))],
+            WORDS,
+            &sesh_core::time::At::utc(1),
+        );
         assert_eq!(first, Err(GitError::Moved));
     }
 

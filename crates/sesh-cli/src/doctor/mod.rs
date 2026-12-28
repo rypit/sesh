@@ -325,14 +325,19 @@ pub const UNFINISHED_MINUTES: u32 = 10;
 /// Warns about a change recorded as attempted with no outcome after
 /// `UNFINISHED_MINUTES`: the gateway stopped between its two rows, or
 /// couldn't write the second (ADR 0020). Its outcome is unknown.
-fn unfinished_check(compose: &dyn Compose) -> Check {
-    const ID: &str = "audit-unfinished";
-    let sql = format!(
-        "SELECT coalesce(a.agent, a.actor) || ' ' || coalesce(a.feature, '?') || '.' || coalesce(a.action, '?') || ' at ' || to_char(a.at, 'YYYY-MM-DD HH24:MI') \
+/// The unfinished check's query: each time UTC's, with its `Z` (specs/124).
+fn unfinished_sql() -> String {
+    format!(
+        "SELECT coalesce(a.agent, a.actor) || ' ' || coalesce(a.feature, '?') || '.' || coalesce(a.action, '?') || ' at ' || to_char(a.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"') \
          FROM audit a WHERE a.outcome = 'attempted' AND a.at < now() - interval '{UNFINISHED_MINUTES} minutes' \
          AND NOT EXISTS (SELECT 1 FROM audit o WHERE o.call_id = a.call_id AND o.outcome <> 'attempted') \
          ORDER BY a.at DESC LIMIT 20;"
-    );
+    )
+}
+
+fn unfinished_check(compose: &dyn Compose) -> Check {
+    const ID: &str = "audit-unfinished";
+    let sql = unfinished_sql();
     match compose.exec_sql("gateway", &sql) {
         Ok(out) if out.trim().is_empty() => {
             Check::pass(ID, "every recorded change has its outcome")
@@ -843,9 +848,13 @@ mod tests {
             &FakeTailscale(None),
         );
         assert_eq!(status(&checks, "audit-unfinished"), Status::Pass);
+        // specs/124: the time is UTC's, and says so.
+        assert!(
+            super::unfinished_sql().contains("AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"'")
+        );
         stack.sql_by_query.borrow_mut().push((
             "outcome = 'attempted'".into(),
-            "alice feeds.add at 2026-11-29 10:00\n".into(),
+            "alice feeds.add at 2026-11-29T10:00Z\n".into(),
         ));
         let checks = run(
             &c,

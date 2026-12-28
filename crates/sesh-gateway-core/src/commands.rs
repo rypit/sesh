@@ -118,6 +118,10 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/version", get(version))
         .route("/admin/users/{name}/link", post(user_link))
         .route("/admin/users/{name}/signin", get(user_signin))
+        .route(
+            "/admin/users/{name}/zone",
+            get(user_zone).post(user_zone_set),
+        )
         .route("/admin/credentials/{feature}/{name}", post(rotate))
         .route("/admin/test/chat", post(test_chat))
         .route("/admin/test/chat/end", post(test_chat_end))
@@ -126,6 +130,7 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/test/run", post(test_run))
         .route("/admin/test/run/end", post(test_run_end))
         .route("/admin/test/clock", post(test_clock))
+        .route("/admin/test/location", post(test_location))
         .with_state(Arc::new(admin))
 }
 
@@ -919,6 +924,58 @@ async fn user_signin(
     }
 }
 
+/// `GET /admin/users/<name>/zone`: the person's zone and where it came
+/// from (`browser`, `operator`, or none given), never their location
+/// (specs/124 contracts/cli.md).
+async fn user_zone(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    if a.kernel.directory.user(&name).is_none() {
+        return refused(signin_refusal(super::signin::Refused::NotFound));
+    }
+    match a.kernel.whereabouts_of(&super::cx::Owner(name)).await {
+        Ok(w) => Json(json!({
+            "zone": w.zone,
+            "from": w.zone_from.map(|f| match f {
+                super::whereabouts::From::Page => "page",
+                super::whereabouts::From::Operator => "operator",
+            }),
+        }))
+        .into_response(),
+        Err(_) => refused(signin_refusal(super::signin::Refused::Down)),
+    }
+}
+
+/// `POST /admin/users/<name>/zone` with `{zone}`: the operator's `sesh
+/// user set --zone`; an unknown name is refused (specs/124 T031).
+async fn user_zone_set(
+    State(a): State<Arc<Admin>>,
+    Path(name): Path<String>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    if a.kernel.directory.user(&name).is_none() {
+        return refused(signin_refusal(super::signin::Refused::NotFound));
+    }
+    let zone = b["zone"].as_str().unwrap_or_default();
+    match a.kernel.operator_zone(&super::cx::Owner(name), zone).await {
+        Ok(changed) => Json(json!({"zone": zone, "changed": changed})).into_response(),
+        Err(super::whereabouts::Refused::Bad) => refused(Refused {
+            status: 400,
+            message: "not a time zone this gateway knows (an IANA name, like Europe/Oslo)".into(),
+        }),
+        Err(_) => refused(signin_refusal(super::signin::Refused::Down)),
+    }
+}
+
 fn signin_refusal(e: super::signin::Refused) -> Refused {
     let (status, message) = match e {
         super::signin::Refused::NotFound => (404, "no such user"),
@@ -1255,6 +1312,39 @@ async fn test_clock(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Val
     };
     a.kernel.clock.forward(forward);
     Json(json!({"now": a.kernel.now()})).into_response()
+}
+
+/// A test stack's person's page sends where they are (specs/124 T045):
+/// taken as `POST /api/whereabouts` takes it, for the eval's town. Not
+/// found on any other gateway.
+async fn test_location(
+    State(a): State<Arc<Admin>>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    let owner = match test_person(&a, &h, b["owner"].as_str().unwrap_or("")).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
+    let num = |k: &str| b[k].as_f64();
+    let (Some(lat), Some(lon)) = (num("lat"), num("lon")) else {
+        return refused(Refused {
+            status: 400,
+            message: "lat and lon".into(),
+        });
+    };
+    match a
+        .kernel
+        .keep_location(&owner, lat, lon, num("accuracy").unwrap_or(20.0))
+        .await
+    {
+        // An answer in JSON, as every other test route gives.
+        Ok(()) => Json(json!({"kept": true})).into_response(),
+        Err(_) => refused(Refused {
+            status: 409,
+            message: "not kept".into(),
+        }),
+    }
 }
 
 /// The furthest one call moves a test stack's clock.
@@ -1854,8 +1944,9 @@ mod tests {
             "/admin/test/run",
             "/admin/test/run/end",
             "/admin/test/clock",
+            "/admin/test/location",
         ] {
-            let body = json!({"agent": A1, "run": 1, "forward": 60});
+            let body = json!({"agent": A1, "run": 1, "forward": 60, "owner": "ana", "lat": 1.0, "lon": 1.0});
             assert_eq!(
                 post(&format!("{base}{path}"), ADMIN, body).await.0,
                 404,
@@ -1883,6 +1974,33 @@ mod tests {
             assert_eq!(post(&clock, ADMIN, bad).await.0, 404);
         }
         assert_eq!(w.kernel.now(), before + 3600);
+    }
+
+    #[tokio::test]
+    async fn a_test_stacks_admin_keeps_a_persons_location_as_their_page_would() {
+        // specs/124 T045: the eval's town; JSON, as the harness reads it.
+        let (w, base, _) = handed_world(true).await;
+        let at = format!("{base}/admin/test/location");
+        assert_eq!(
+            post(
+                &at,
+                "tok-a1",
+                json!({"owner": "ana", "lat": 1.0, "lon": 2.0})
+            )
+            .await
+            .0,
+            403
+        );
+        let (s, v) = post(
+            &at,
+            ADMIN,
+            json!({"owner": "ana", "lat": 59.74, "lon": 10.2}),
+        )
+        .await;
+        assert_eq!((s, &v["kept"]), (200, &json!(true)), "{v}");
+        let kept = w.kernel.whereabouts_of(&Owner("ana".into())).await.unwrap();
+        assert_eq!(kept.location.map(|l| (l.lat, l.lon)), Some((59.74, 10.2)));
+        assert_eq!(post(&at, ADMIN, json!({"owner": "ana"})).await.0, 400);
     }
 
     #[tokio::test]

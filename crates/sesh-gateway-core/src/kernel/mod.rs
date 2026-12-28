@@ -101,8 +101,6 @@ pub struct Settings {
     /// sitting (specs/093 FR-007, FR-033).
     pub calls: i64,
     pub hand_over: i64,
-    /// The household's time zone (an IANA name), for the identity block.
-    pub zone: Option<String>,
     /// How often a deferred item is tried before it is marked stuck.
     pub deferred_tries: i32,
     /// The first retry's wait; each next one waits twice as long.
@@ -180,7 +178,6 @@ impl Default for Settings {
             look_again: super::runs::slot::LOOK_AGAIN,
             calls: 10,
             hand_over: 6,
-            zone: None,
             deferred_tries: 5,
             deferred_backoff_secs: 30,
             deferred_lease_secs: 1800,
@@ -437,6 +434,9 @@ pub struct Kernel {
     pub(crate) places: Arc<super::runs::slot::Places>,
     /// Failed sign-ins to the chat app, slowed (`core/signin`).
     pub(crate) signins: super::signin::Slowed,
+    /// The zone each person's page last sent, so a request that sends the
+    /// same writes nothing (`core/whereabouts.rs`).
+    pub(crate) zones_seen: std::sync::Mutex<std::collections::HashMap<String, String>>,
     /// The passkey ceremonies waiting for the browser (specs/123).
     pub(crate) passkeys: super::signin::passkey::Ceremonies,
     /// Password hashes running now: each holds 19 MiB, so only
@@ -699,6 +699,7 @@ impl Kernel {
             slots: Slots::default(),
             reads: Default::default(),
             signins: Default::default(),
+            zones_seen: Default::default(),
             passkeys: Default::default(),
             argon: tokio::sync::Semaphore::new(super::signin::password::ARGON_AT_ONCE),
             chat_events: Default::default(),
@@ -715,13 +716,15 @@ impl Kernel {
         self.clock.now()
     }
 
-    /// The household's time zone (`[gateway] time_zone`), UTC if none.
-    pub fn zone(&self) -> jiff::tz::TimeZone {
-        self.settings
-            .zone
-            .as_deref()
-            .and_then(|z| jiff::tz::TimeZone::get(z).ok())
-            .unwrap_or(jiff::tz::TimeZone::UTC)
+    /// `owner`'s zone (specs/124): the one their browser last gave, or the
+    /// operator set; UTC with none, or when it can't be read.
+    pub async fn zone_of(&self, owner: &crate::cx::Owner) -> String {
+        super::whereabouts::zone_of(self, owner).await
+    }
+
+    /// `secs` as a time in `owner`'s zone.
+    pub async fn at(&self, owner: &crate::cx::Owner, secs: i64) -> sesh_core::time::At {
+        sesh_core::time::At::in_zone(secs, &self.zone_of(owner).await)
     }
 
     /// The agents of `owner`, from the agents file.
