@@ -63,6 +63,15 @@ the spec right after this one (127), by the owner's answer below.
   spec holds the session, its card, stopping and starting again, and
   leaves the browser at one page (Assumptions; FR-021).
 
+- Settled while planning, by the thread and not the owner's words
+  (each is the plan's pick, open to his correction): a card that can't
+  start again because the browser is busy says only that it is in use
+  right now, without naming the other work (User Story 3, scenario 7);
+  a change the person approves after its turn has ended (a held
+  submit) runs with no card of its own, and the turn that follows it
+  gets one (Edge Cases); a session the person started again says
+  "nobody is driving" until they take over.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Each card shows its own session, and an ended one shows where it ended (Priority: P1)
@@ -201,9 +210,8 @@ card shows the new last picture.
    words that the page can't be opened, and nothing is opened.
 7. **Given** an agent whose browser is in use by another session,
    **When** the person presses "Start again" on an older card,
-   **Then** the card says the browser is in use and by what (a chat or
-   a background run, by its name), and the live session is not
-   disturbed.
+   **Then** the card says the agent's browser is in use right now, and
+   the live session is not disturbed.
 8. **Given** a session that ended with no site (it never opened a
    page), **When** its card is shown, **Then** it offers no "Start
    again".
@@ -216,8 +224,11 @@ card shows the new last picture.
 ### Edge Cases
 
 - The gateway restarts while a session is live: the session is ended
-  as "ended when sesh restarted", with the last picture sesh had kept,
-  or none.
+  as "ended when sesh restarted", with no picture.
+- The person approves a held change (a form's submit) after its turn
+  has ended: the change runs on the page with no card of its own; the
+  turn that follows the answer starts a session with a card, which
+  shows what the change led to.
 - The browser itself stops or its connection drops mid-session: the
   session ends the same way, and the agent's call fails as it does
   today.
