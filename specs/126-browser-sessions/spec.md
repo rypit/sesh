@@ -70,7 +70,9 @@ the spec right after this one (127), by the owner's answer below.
   a change the person approves after its turn has ended (a held
   submit) runs with no card of its own, and the turn that follows it
   gets one (Edge Cases); a session the person started again says
-  "nobody is driving" until they take over.
+  "nobody is driving" until they take over, and counts as watched
+  while its card or its larger window is open on any device of the
+  person's (FR-015).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -330,7 +332,8 @@ card shows the new last picture.
   check, the same outbound check).
 - **FR-015**: A session started again is the person's: no agent call
   drives it. It MUST end when the person stops it, when nobody has
-  watched it for ten minutes, or when the agent next uses the page it
+  watched it for ten minutes (no card and no larger window of it open
+  on any device of theirs), or when the agent next uses the page it
   is on (which starts a new session, on the page as the person left
   it).
 - **FR-016**: A site the person was on in a session they started again
