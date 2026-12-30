@@ -357,7 +357,7 @@ async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, R
         (false, None) => Some("a file was kept".to_string()),
         (true, p) => p,
     };
-    let o = Outcome::with(snap, vec![cx.session().opened()?]);
+    let o = Outcome::with(snap, cx.session().opened()?.into_iter().collect());
     Ok(match made {
         Some(m) => o.made(m),
         None => o,
@@ -1012,7 +1012,10 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         let Some(stored) = cx.secrets.login(LOGIN, &host).await? else {
             return Ok(Outcome::with(
                 json!({"ok": false}),
-                vec![opened, Effect::NeedCredential(host)],
+                opened
+                    .into_iter()
+                    .chain([Effect::NeedCredential(host)])
+                    .collect(),
             ));
         };
         let fill = |n: u64, text: String| {

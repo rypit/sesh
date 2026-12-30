@@ -29,7 +29,7 @@ found, not only a rerun.
 ## Phase 1: Setup
 
 - [ ] T001 Start the tests' Postgres (`make test-db`) and run `cargo test -p sesh-gateway-core sessions::` and `cargo test -p sesh-feature-browser` on the branch's base to know the starting point
-- [ ] T002 Write ADR 0119 "A browser session is a record with an end" in `docs/decisions/0119-a-browser-session-is-a-record-with-an-end.md` (names specs/126; decisions R2 to R9 and R12 of research.md; the kept picture, site and address as new household data in the gateway's store: who may read them, that an agent never does, when they go; amends ADR 0014 d3 and ADR 0077 d2 (the live grant names its session), ADR 0043 d12 (the screen seam's three calls), ADR 0050 d6 (the small card may show an ended session's site as a checked host name); says ADR 0050 d3 and ADR 0111 d8 stand until spec 127; alternatives from research.md) and add it to `docs/decisions/README.md`; mark each amended ADR's status line
+- [X] T002 Write ADR 0119 "A browser session is a record with an end" in `docs/decisions/0119-a-browser-session-is-a-record-with-an-end.md` (names specs/126; decisions R2 to R9 and R12 of research.md; the kept picture, site and address as new household data in the gateway's store: who may read them, that an agent never does, when they go; amends ADR 0014 d3 and ADR 0077 d2 (the live grant names its session), ADR 0043 d12 (the screen seam's three calls), ADR 0050 d6 (the small card may show an ended session's site as a checked host name); says ADR 0050 d3 and ADR 0111 d8 stand until spec 127; alternatives from research.md) and add it to `docs/decisions/README.md`; mark each amended ADR's status line
 
 ## Phase 2: Foundational (blocking)
 

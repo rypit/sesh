@@ -420,7 +420,7 @@ impl Kernel {
                 let host = super::cards::model::words::Host::new(&d.key)?;
                 self.login_link(owner, &d.feature, &host, agent).await
             }
-            DeliveryKind::Session => self.live_link(owner, agent, &d.feature).await,
+            DeliveryKind::Session => self.live_link(owner, agent, &d.feature, &d.key).await,
             DeliveryKind::Connect => self.connect_link(owner, &d.feature, agent).await,
             DeliveryKind::Confirm => {
                 let c = self.confirmation(owner, &d.key).await.ok().flatten()?;

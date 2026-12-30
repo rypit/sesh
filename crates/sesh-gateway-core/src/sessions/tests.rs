@@ -108,7 +108,7 @@ fn drive<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Ref
         s.wait().await?;
         Ok(Outcome::with(
             json!({"at": s.at()?, "egress": s.egress()?, "refused": s.refused()}),
-            vec![s.opened()?],
+            s.opened()?.into_iter().collect(),
         ))
     })
 }
@@ -350,11 +350,50 @@ async fn live_link(w: &World) -> CardLink {
         .iter()
         .find(|d| d.kind == effects::DeliveryKind::Session)
         .expect("the session was delivered");
-    assert_eq!((d.feature.as_str(), d.key.as_str()), ("bench", A1));
+    // The delivery names the session (specs/126), never the agent.
+    assert_eq!(d.feature, "bench");
+    assert!(d.key.len() == 32 && d.key != A1, "{}", d.key);
     w.kernel
         .card_address(&ana(), Some(&AgentId(A1.into())), d)
         .await
         .expect("the live view")
+}
+
+/// The live view of the session `owner`'s `run` started.
+async fn link_of(w: &World, owner: &str, agent: &str, run: i64) -> CardLink {
+    let d = w.kernel.deliveries(&Owner(owner.into()), RunId(run)).await;
+    let d = d
+        .iter()
+        .find(|d| d.kind == effects::DeliveryKind::Session)
+        .expect("the session was delivered");
+    w.kernel
+        .card_address(&Owner(owner.into()), Some(&AgentId(agent.into())), d)
+        .await
+        .expect("the live view")
+}
+
+/// A card's state as its page asks for it: the status and the answer.
+async fn state_of(base: &str, link: &CardLink) -> (u16, Value) {
+    let r = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("http://{base}{}/state", link.path))
+        .json(&json!({"secret": link.secret}))
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+}
+
+/// What a live grant is about, by its id (the last part of its path).
+async fn about_of(w: &World, link: &CardLink) -> String {
+    let id = link.path.rsplit('/').next().unwrap().to_string();
+    w.db.admin_rows(&format!(
+        "SELECT about FROM card_grants WHERE id = '{id}'"
+    ))
+    .await[0]
+        .get(0)
 }
 
 use crate::cards::CardLink;
@@ -452,7 +491,8 @@ async fn the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant() {
         .await;
     assert_eq!(rows[0].get::<_, String>(0), "ana");
     assert_eq!(rows[0].get::<_, String>(1), A1);
-    assert_eq!(rows[0].get::<_, String>(2), "bench");
+    let session = kept(&w).await[0].0.clone();
+    assert_eq!(rows[0].get::<_, String>(2), format!("bench/{session}"));
     assert_eq!(rows[0].get::<_, i64>(3), START + 1800);
     w.clock.set(START + 1700);
     assert_eq!(state(&link.secret).await.unwrap().status(), 200);
@@ -1155,4 +1195,146 @@ async fn a_live_grant_slides_with_use_but_not_past_its_cap() {
     assert_eq!(until, cap, "the slide stops at the cap");
     assert_eq!(state(cap).await.unwrap().status(), 403);
     assert_eq!(LIVE_MAX_SECS, 12 * 3600);
+}
+
+// ---------------------------------------------------------------------------
+// A session is a record with an end (specs/126, ADR 0119)
+
+/// The sessions kept, oldest run first: id, owner, agent, feature, run,
+/// chat, state, why.
+#[allow(clippy::type_complexity)]
+async fn kept(
+    w: &World,
+) -> Vec<(
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    String,
+    Option<String>,
+)> {
+    w.db.admin_rows(
+        "SELECT id, owner, agent::text, feature, run, chat, state, why FROM sessions \
+         ORDER BY run, started_at, id",
+    )
+    .await
+    .iter()
+    .map(|r| {
+        (
+            r.get(0),
+            r.get(1),
+            r.get(2),
+            r.get(3),
+            r.get(4),
+            r.get(5),
+            r.get(6),
+            r.get(7),
+        )
+    })
+    .collect()
+}
+
+/// The session deliveries of `owner`'s `run`.
+async fn session_keys(w: &World, owner: &str, run: i64) -> Vec<String> {
+    w.kernel
+        .deliveries(&Owner(owner.into()), RunId(run))
+        .await
+        .into_iter()
+        .filter(|d| d.kind == effects::DeliveryKind::Session)
+        .map(|d| d.key)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_runs_first_use_starts_one_session_and_its_card_names_it() {
+    // specs/126 FR-001, FR-006 (ADR 0119 d1, d2)
+    let w = bench().await;
+    drive_in(&w, A1, 1).await.unwrap();
+    drive_in(&w, A1, 1).await.unwrap();
+    let rows = kept(&w).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (id, owner, agent, feature, run, chat, state, why) = rows[0].clone();
+    assert_eq!(
+        (owner.as_str(), agent.as_str(), feature.as_str(), run),
+        ("ana", A1, "bench", 1)
+    );
+    assert_eq!(chat.as_deref(), Some("chat-a1-1"));
+    assert_eq!((state.as_str(), why), ("live", None));
+    assert!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    // The run's one delivery names the session, never the agent.
+    assert_eq!(session_keys(&w, "ana", 1).await, vec![id.clone()]);
+    // Another run's first call, the first run over, starts a second.
+    end_run(&w, "ana", 1).await;
+    drive_in(&w, A1, 2).await.unwrap();
+    let rows = kept(&w).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!((rows[1].4, rows[1].6.as_str()), (2, "live"));
+    assert_ne!(rows[1].0, id);
+    assert_eq!(session_keys(&w, "ana", 2).await, vec![rows[1].0.clone()]);
+    assert_eq!(session_keys(&w, "ana", 1).await, vec![id]);
+    // Another owner reads none of them.
+    let seen = w
+        .kernel
+        .in_tx(&Owner("ben".into()), |rows| {
+            Box::pin(async move {
+                rows.query("SELECT id FROM sessions", &[])
+                    .await
+                    .map(|r| r.len())
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(seen, 0);
+}
+
+#[tokio::test]
+async fn a_cards_grant_names_its_session_and_opens_no_other() {
+    // specs/126 FR-006, FR-011 (ADR 0119 d2): a live view's grant is
+    // about one session, read under the grant's owner.
+    let w = bench().await;
+    let base = serve(&w).await;
+    drive_in(&w, A1, 1).await.unwrap();
+    let first = link_of(&w, "ana", A1, 1).await;
+    end_run(&w, "ana", 1).await;
+    drive_in(&w, A1, 2).await.unwrap();
+    let second = link_of(&w, "ana", A1, 2).await;
+    let rows = kept(&w).await;
+    assert_eq!(about_of(&w, &first).await, format!("bench/{}", rows[0].0));
+    assert_eq!(about_of(&w, &second).await, format!("bench/{}", rows[1].0));
+    assert_eq!(state_of(&base, &first).await.0, 200);
+    assert_eq!(state_of(&base, &second).await.0, 200);
+    // The larger window's grant is about the same session.
+    let window = control_link(&base, &second).await;
+    assert_eq!(about_of(&w, &window).await, format!("bench/{}", rows[1].0));
+    // A grant that names no session, another owner's session, or an
+    // agent that isn't its owner's: ended, for the card and the socket.
+    let none = "0".repeat(32);
+    let theirs = rows[1].0.clone();
+    for (owner, agent, about) in [
+        ("ana", A1, format!("bench/{none}")),
+        ("ana", A1, "bench".to_string()),
+        ("ben", B1, format!("bench/{theirs}")),
+        ("ana", B1, format!("bench/{theirs}")),
+    ] {
+        let bad = w
+            .kernel
+            .grant_card(
+                &Owner(owner.into()),
+                CORE,
+                LIVE,
+                Some(&about),
+                Some(&AgentId(agent.into())),
+                600,
+                false,
+            )
+            .await
+            .unwrap();
+        let (status, said) = state_of(&base, &bad).await;
+        assert_eq!(status, 404, "{owner} {agent} {about}: {said}");
+        assert_eq!(said["message"], "This live view has ended.");
+        let mut ws = socket(&base, &bad, &bad.secret, false).await;
+        assert_eq!(next_text(&mut ws).await["type"], "error", "{about}");
+    }
 }

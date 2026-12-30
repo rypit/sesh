@@ -1,6 +1,6 @@
 # 0014. The gateway in the chat path, for a live browser view inside Open WebUI
 
-- **Status**: Accepted; amended by 0117
+- **Status**: Accepted; amended by 0117, 0119 (d3: a live view's grant names its session)
 - **Date**: 2026-11-28
 - **Feature**: specs/010-browser
 - **Amended by**: ADR 0043 (decisions 6, 12, 13: the live window is the browser session's own surface, added through the kernel's hooks rather than by a relay that knows the browser; when the person takes over, the agent is given a notice that they did, never what they did); ADR 0050 (what the larger window passes on: an address bar, the pointer, keys with modifiers, editing commands; the gateway sends where the pointer is beside the pictures, and the live view draws it)

@@ -64,6 +64,13 @@
 //!   bytes on the gateway's volume beside the features' own (`core/sent.rs`).
 //! - `chat_files` (specs/123) says which sent files came with a person's
 //!   message, by the chat's id and the message's number.
+//! - `sessions` (specs/126, ADR 0119) holds each use of an agent's
+//!   session by one run (`core/sessions/life.rs`, the only module that
+//!   reads or writes it): whose, which feature's, the run and chat,
+//!   whether it is live or ended, and once ended when, why, the site it
+//!   was on, the address to start it again from and whether its last
+//!   picture is kept (the picture itself is on the gateway's volume).
+//!   The address is never shown, logged, audited or given to an agent.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -102,6 +109,7 @@ pub static SCHEMA: Schema = Schema {
         "sent_files",
         "chat_files",
         "whereabouts",
+        "sessions",
     ],
     grants: &[
         Rights {
@@ -156,6 +164,13 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE sent_files"),
         Rights::all("TABLE chat_files"),
         Rights::all("TABLE whereabouts"),
+        Rights {
+            on: "TABLE sessions",
+            // What a session is (its owner, agent, feature, run, chat
+            // and start) never changes.
+            rights: "SELECT, INSERT, UPDATE (state, why, persons, ended_at, site, address, \
+                     picture), DELETE",
+        },
     ],
 };
 
@@ -811,6 +826,38 @@ CREATE TABLE whereabouts (
   CHECK (location_on OR (lat IS NULL AND town IS NULL AND accuracy_m IS NULL))
 );
 REVOKE ALL ON whereabouts FROM PUBLIC;
+
+CREATE TABLE sessions (
+  id         text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+  owner      text NOT NULL,
+  agent      uuid NOT NULL,
+  feature    text NOT NULL CHECK (char_length(feature) BETWEEN 1 AND 64),
+  -- The run that started it, and that run's chat if it has one. No
+  -- foreign key: the row goes with its run only after its picture.
+  run        bigint NOT NULL,
+  chat       text CHECK (chat IS NULL OR char_length(chat) <= 64),
+  state      text NOT NULL CHECK (state IN ('live', 'ended')),
+  why        text CHECK (why IN ('finished', 'stopped', 'unwatched', 'restarted', 'lost')),
+  -- Live because the person started it again: no run holds it.
+  persons    boolean NOT NULL DEFAULT false,
+  started_at bigint NOT NULL,
+  started_at_zone text,
+  ended_at   bigint,
+  ended_at_zone text,
+  -- Where it was when it ended: the host, and the address to start it
+  -- again from (never shown, logged, audited or given to an agent).
+  site       text CHECK (site IS NULL OR char_length(site) BETWEEN 1 AND 253),
+  address    text CHECK (address IS NULL OR (char_length(address) BETWEEN 1 AND 2048
+                                             AND address ~ '^https?:')),
+  -- Whether its last picture is kept, on the gateway's volume.
+  picture    boolean NOT NULL DEFAULT false,
+  CHECK ((state = 'live') = (why IS NULL)),
+  CHECK ((state = 'live') = (ended_at IS NULL))
+);
+CREATE INDEX sessions_by_run ON sessions (owner, run);
+CREATE INDEX sessions_by_chat ON sessions (owner, chat) WHERE chat IS NOT NULL;
+CREATE INDEX sessions_pictures ON sessions (owner, ended_at) WHERE picture;
+REVOKE ALL ON sessions FROM PUBLIC;
 
 CREATE TRIGGER sesh_zone BEFORE INSERT OR UPDATE ON audit
   FOR EACH ROW EXECUTE FUNCTION sesh_times_zone();

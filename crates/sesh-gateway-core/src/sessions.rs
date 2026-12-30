@@ -24,6 +24,20 @@
 //!   control grant of its own that the card's "Open" issues, good for one
 //!   window (ADR 0077); both reach `…/ws`, which wants the grant's secret
 //!   first and takes control from the grant, never from the window.
+//! - Each use of a session by one run is a record with an end
+//!   (specs/126, ADR 0119; `life`, the one module that reads and writes
+//!   `sessions`): started where a run takes the session
+//!   ([`SessionHandle::wait`]), named by everything a live view shows
+//!   (the effect, the delivery's key, the grant, the socket), and ended
+//!   by one function, [`Kernel::session_end`], when its run is over,
+//!   other work takes the session, the person stops it, its screen has
+//!   nothing open, or the gateway starts again. At its end the core asks
+//!   the screen for the session as it is ([`Screen::last`]) and keeps
+//!   its last picture (on the gateway's volume), its site and the
+//!   address to start it again from. The card is drawn from the record:
+//!   live with "Stop", or ended with the kept picture and "Start
+//!   again", which makes it the person's own until they stop it, nobody
+//!   watches it, or the agent takes the session again.
 //! - A session is one run's at a time (specs/117 FR-015, ADR 0111): an
 //!   agent may have several runs in progress, and the run that last
 //!   used its session keeps it while that run is in progress. Another
@@ -62,6 +76,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, broadcast};
+
+pub mod life;
+use life::{Kept, Left, Why};
 
 /// A session a feature opens for an agent.
 pub struct Session {
@@ -104,6 +121,74 @@ pub trait Screen: Sync {
     fn handed_back<'a>(&'a self, _at: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
+    /// The session at `at` as it is now, taken now (never an earlier
+    /// picture): asked once as a session ends (specs/126, ADR 0119 d4).
+    /// None if nothing is open there, or the feature keeps nothing.
+    fn last<'a>(&'a self, _at: &'a str) -> BoxFuture<'a, Option<Last>> {
+        Box::pin(async { None })
+    }
+    /// The session at `at` is put away, because the person stopped it:
+    /// what it showed is no longer open, and what it was allowed to
+    /// send ends.
+    fn close<'a>(&'a self, _at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+    /// The person asks for `address` again in the session at `at` (the
+    /// address a session of theirs ended on). Checked as an address the
+    /// person typed; refused in the feature's words, for the person.
+    fn again<'a>(&'a self, _at: &'a str, _address: &'a str) -> BoxFuture<'a, Result<(), Words>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A session as it is at its end: outside content, both.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Last {
+    /// A JPEG of it, if it has a picture.
+    pub picture: Option<Vec<u8>>,
+    /// Where it is, if it has an address.
+    pub place: Option<String>,
+}
+
+/// The most of a last picture kept: a larger one is not kept at all.
+pub const PICTURE_MAX: usize = 1024 * 1024;
+/// How many last pictures are kept a person; the oldest go first.
+pub const PICTURES_MAX: i64 = 200;
+/// The core's folder for them on the gateway's volume.
+const PICTURES: &str = "sessions";
+
+/// What the core keeps of `last`: the picture only as bounded JPEG
+/// bytes, the place only as a bounded web address, its host only as a
+/// valid host name. Nothing of either is read further.
+fn left_of(last: Option<Last>) -> (Left, Option<Vec<u8>>) {
+    let Some(last) = last else {
+        return (Left::default(), None);
+    };
+    let picture = last
+        .picture
+        .filter(|p| p.len() <= PICTURE_MAX && p.starts_with(&[0xff, 0xd8, 0xff]));
+    let address = last.place.filter(|a| {
+        a.len() <= ADDRESS_MAX
+            && !a.chars().any(char::is_control)
+            && (a.starts_with("https://") || a.starts_with("http://"))
+    });
+    let (site, address) = match address.as_deref().map(url::Url::parse) {
+        Some(Ok(u)) => (
+            u.host_str()
+                .and_then(super::cards::model::words::Host::new)
+                .map(|h| h.as_str().to_string()),
+            address,
+        ),
+        _ => (None, None),
+    };
+    (
+        Left {
+            site,
+            address,
+            picture: picture.is_some(),
+        },
+        picture,
+    )
 }
 
 /// What a viewer gets: JPEG pictures, and the marks the live view draws
@@ -367,8 +452,12 @@ const IN_CONTROL: Words =
     Words::new("Your owner is in control of this session right now; try again later.");
 const IN_USE: Words =
     Words::new("Another of your runs is using this session right now; try again later.");
+const STOPPED: Words = Words::new(
+    "Your owner stopped this browser session; they can start it again from its card.",
+);
 const NOT_A_SESSION: Words = Words::new("This feature opens no session.");
 const NOT_AN_AGENT: Words = Words::new("A session is an agent's.");
+const NOT_STARTED: Words = Words::new("The session could not be started; nothing was done.");
 
 /// Who drives a session now.
 #[derive(Clone, Debug, PartialEq)]
@@ -382,14 +471,43 @@ enum Control {
     },
 }
 
-/// The live sessions' control, by feature and agent: in memory (a
-/// restart ends every session, and hands every one back).
+/// Whose a live session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// The run that started it, while that run is in progress.
+    Run(RunId),
+    /// The person, who started it again: no run holds it.
+    Person,
+}
+
+/// The live session of one feature's container for one agent.
+#[derive(Clone, Debug)]
+pub(crate) struct Current {
+    pub id: String,
+    pub owner: Owner,
+    pub holder: Holder,
+    /// How many windows show it, and since when none does.
+    watchers: usize,
+    unwatched: Instant,
+}
+
+/// The live sessions, by feature and agent: who drives each, which
+/// record is live there and whose it is. In memory (a restart ends
+/// every session, and hands every one back).
 pub struct Live {
     control: Mutex<HashMap<(String, String), Control>>,
     back: Notify,
-    /// The run that last used each session, by feature and agent: the
-    /// session is that run's while it is in progress.
-    used: Mutex<HashMap<(String, String), RunId>>,
+    /// The live session there, if any (specs/126): a run's while that
+    /// run is in progress, or the person's.
+    current: Mutex<HashMap<(String, String), Current>>,
+    /// The session the container is still as it was left by: the last
+    /// to use it, until it is put away or used with no session.
+    left: Mutex<HashMap<(String, String), String>>,
+    /// One at a time there: a session's start, its end and its start
+    /// again each take the turn.
+    turn: Mutex<HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
+    /// Each session's id as it ends, for its open windows.
+    ended: broadcast::Sender<String>,
     /// The live view's refused hellos, counted by the minute (#256).
     refused: LoginLimiter,
 }
@@ -399,11 +517,22 @@ impl Default for Live {
         Live {
             control: Mutex::default(),
             back: Notify::default(),
-            used: Mutex::default(),
+            current: Mutex::default(),
+            left: Mutex::default(),
+            turn: Mutex::default(),
+            ended: broadcast::channel(64).0,
             refused: LoginLimiter::new(u32::MAX, Duration::from_secs(60)),
         }
     }
 }
+
+/// What a live grant is about: its feature's session `id`.
+fn about_of(feature: &str, id: &str) -> String {
+    format!("{feature}/{id}")
+}
+
+/// What a window is told of a session that is over.
+const OVER: &str = "This session has ended.";
 
 /// What the audit log says of a hello the live view refused.
 pub const HELLO_REFUSED: &str = "live view: expired or wrong secret";
@@ -437,30 +566,120 @@ impl Live {
             );
     }
 
-    /// The run that last used `f`'s session of `agent`.
-    fn used_by(&self, f: &str, agent: &str) -> Option<RunId> {
-        self.used
+    /// The live session of `f` for `agent`, if any.
+    pub(crate) fn current(&self, f: &str, agent: &str) -> Option<Current> {
+        self.current
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&(f.to_string(), agent.to_string()))
-            .copied()
+            .cloned()
     }
 
-    /// `run` uses `f`'s session of `agent` from now on.
-    fn uses(&self, f: &str, agent: &str, run: RunId) {
-        self.used
+    /// Every live session: its feature, its agent and itself.
+    fn currents(&self) -> Vec<(String, String, Current)> {
+        self.current
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert((f.to_string(), agent.to_string()), run);
+            .iter()
+            .map(|((f, a), c)| (f.clone(), a.clone(), c.clone()))
+            .collect()
     }
 
-    /// Whether the person drives any of `agent`'s sessions now.
+    /// Whether session `id` is the live one of `f` for `agent`.
+    fn is_current(&self, f: &str, agent: &str, id: &str) -> bool {
+        self.current(f, agent).is_some_and(|c| c.id == id)
+    }
+
+    /// Session `id` is the live one of `f` for `agent` from now on, and
+    /// what the container is left by.
+    fn begin(&self, f: &str, agent: &str, id: &str, owner: &Owner, holder: Holder) {
+        let k = (f.to_string(), agent.to_string());
+        self.current
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(
+                k.clone(),
+                Current {
+                    id: id.to_string(),
+                    owner: owner.clone(),
+                    holder,
+                    watchers: 0,
+                    unwatched: Instant::now(),
+                },
+            );
+        self.left
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(k, id.to_string());
+    }
+
+    /// Takes session `id` out of the live ones, if it is there: once.
+    fn finish(&self, f: &str, agent: &str, id: &str) -> Option<Current> {
+        let mut m = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        let k = (f.to_string(), agent.to_string());
+        match m.get(&k) {
+            Some(c) if c.id == id => m.remove(&k),
+            _ => None,
+        }
+    }
+
+    /// The container of `f` for `agent` is no longer as any session
+    /// left it (it was put away, or used with no session).
+    fn moved(&self, f: &str, agent: &str) {
+        self.left
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&(f.to_string(), agent.to_string()));
+    }
+
+    /// Whether the container of `f` for `agent` is still as session `id`
+    /// left it.
+    fn left_by(&self, f: &str, agent: &str, id: &str) -> bool {
+        self.left
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&(f.to_string(), agent.to_string()))
+            .is_some_and(|l| l == id)
+    }
+
+    /// The turn of `f`'s container for `agent`.
+    fn turn(&self, f: &str, agent: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.turn
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry((f.to_string(), agent.to_string()))
+            .or_default()
+            .clone()
+    }
+
+    /// A window shows session `id` (`by` is 1), or stopped showing it
+    /// (-1): from when none does, it is unwatched.
+    fn watched(&self, f: &str, agent: &str, id: &str, by: isize) {
+        let mut m = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = m.get_mut(&(f.to_string(), agent.to_string()))
+            && c.id == id
+        {
+            c.watchers = c.watchers.saturating_add_signed(by);
+            if c.watchers == 0 {
+                c.unwatched = Instant::now();
+            }
+        }
+    }
+
+    /// Whether the person drives any of `agent`'s sessions now: in
+    /// control of one, or holding one they started again.
     fn driven(&self, agent: &str) -> bool {
         self.control
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .keys()
             .any(|(_, a)| a == agent)
+            || self
+                .current
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|((_, a), c)| a == agent && c.holder == Holder::Person)
     }
 
     /// Hands control back if `grant` (any grant, when `None`) has it.
@@ -536,7 +755,9 @@ impl SessionHandle<'_> {
     /// the agent that is in progress has the session (up to
     /// `session_wait` in all); a takeover past `takeover_max` is handed
     /// back. Still theirs, or still that run's: refused. From then on
-    /// the session is this call's run's.
+    /// the session is this call's run's: its record is found or started
+    /// here (specs/126), the earlier one ended first. A run whose
+    /// session the person stopped is refused.
     pub async fn wait(&self) -> Result<(), Refusal> {
         let a = self.agent()?;
         if self.f.reaches.session.is_none() {
@@ -547,13 +768,20 @@ impl SessionHandle<'_> {
             .await
     }
 
-    /// The live view, for the run this call is in (an informing effect).
-    pub fn opened(&self) -> Result<Effect, Refusal> {
+    /// The live view of this call's run's session (an informing
+    /// effect), named by the session's id. None where [`Self::wait`]
+    /// gave the run none: a call that runs after its run has ended.
+    pub fn opened(&self) -> Result<Option<Effect>, Refusal> {
         let a = self.agent()?;
         if self.f.reaches.session.is_none() {
             return Err(Refusal::Invalid(NOT_A_SESSION));
         }
-        Ok(Effect::OpenSession(SessionRef(a.0.clone())))
+        Ok(self
+            .k
+            .live
+            .current(self.f.id, &a.0)
+            .filter(|c| self.run.is_some_and(|r| c.holder == Holder::Run(r)))
+            .map(|c| Effect::OpenSession(SessionRef(c.id))))
     }
 }
 
@@ -638,17 +866,12 @@ impl Kernel {
                 let Some(run) = run else {
                     return Ok(());
                 };
-                let free = match self.live.used_by(feature, &agent.0) {
-                    None => true,
-                    Some(by) if by == run => true,
-                    Some(by) => !super::runs::get(rows, by)
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some_and(|r| r.agent == *agent && r.running()),
+                let free = match self.live.current(feature, &agent.0).map(|c| c.holder) {
+                    Some(Holder::Run(by)) if by == run => return Ok(()),
+                    Some(Holder::Run(by)) => !self.run_goes_on(rows, by, agent).await,
+                    Some(Holder::Person) | None => true,
                 };
-                if free {
-                    self.live.uses(feature, &agent.0, run);
+                if free && self.session_take(feature, agent, run, rows).await? {
                     return Ok(());
                 }
             }
@@ -665,22 +888,115 @@ impl Kernel {
         }
     }
 
-    /// The live view's address for a session delivered to a run: a grant
-    /// bound to the person, the agent and the feature.
+    /// Whether `run` is `agent`'s and in progress.
+    async fn run_goes_on(&self, rows: &super::data::Rows<'_>, run: RunId, agent: &AgentId) -> bool {
+        super::runs::get(rows, run)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|r| r.agent == *agent && r.running())
+    }
+
+    /// `run` takes `feature`'s session of `agent`, under its turn: the
+    /// earlier session there is ended first, then the run's own record
+    /// is started. False if another run in progress took it meanwhile.
+    /// A run that is over (an ask's stored call) gets no record; a run
+    /// whose session the person stopped is refused.
+    async fn session_take(
+        &self,
+        feature: &'static str,
+        agent: &AgentId,
+        run: RunId,
+        rows: &super::data::Rows<'_>,
+    ) -> Result<bool, Refusal> {
+        let turn = self.live.turn(feature, &agent.0);
+        let _held = turn.lock().await;
+        let earlier = self.live.current(feature, &agent.0);
+        match earlier.as_ref().map(|c| c.holder) {
+            Some(Holder::Run(by)) if by == run => return Ok(true),
+            Some(Holder::Run(by)) if self.run_goes_on(rows, by, agent).await => return Ok(false),
+            _ => {}
+        }
+        if life::stopped_in(rows, feature, run).await? {
+            return Err(Refusal::Conflict(STOPPED));
+        }
+        if let Some(c) = earlier {
+            self.session_end_held(feature, &agent.0, &c.id, Why::Finished)
+                .await;
+        }
+        let mine = super::runs::get(rows, run)
+            .await?
+            .filter(|r| r.agent == *agent && r.running());
+        let Some(mine) = mine else {
+            // No record for a run that is over: what it does is no
+            // session's, and the container is as no session left it.
+            self.live.moved(feature, &agent.0);
+            return Ok(true);
+        };
+        let id = sesh_core::util::random_hex(16).map_err(|_| Refusal::Unavailable(NOT_STARTED))?;
+        let (i, o, a, chat, now) = (
+            id.clone(),
+            mine.owner.clone(),
+            agent.clone(),
+            mine.chat.clone(),
+            self.now(),
+        );
+        self.in_tx(&mine.owner, |rows| {
+            Box::pin(async move {
+                life::start(&rows, &i, &o, &a, feature, run, chat.as_deref(), now).await
+            })
+        })
+        .await?;
+        self.live
+            .begin(feature, &agent.0, &id, &mine.owner, Holder::Run(run));
+        Ok(true)
+    }
+
+    /// Ends session `id` of `feature` for `agent`, if it is the live one
+    /// there: the one way a session ends (specs/126, ADR 0119 d3).
+    /// Whether this call ended it.
+    pub(crate) async fn session_end(&self, feature: &str, agent: &str, id: &str, why: Why) -> bool {
+        let turn = self.live.turn(feature, agent);
+        let _held = turn.lock().await;
+        self.session_end_held(feature, agent, id, why).await
+    }
+
+    /// [`Self::session_end`], for a caller that holds the turn.
+    async fn session_end_held(&self, feature: &str, agent: &str, id: &str, why: Why) -> bool {
+        let Some(was) = self.live.finish(feature, agent, id) else {
+            return false;
+        };
+        let (i, now) = (id.to_string(), self.now());
+        let _ = self
+            .in_tx(&was.owner, |rows| {
+                Box::pin(async move { life::end(&rows, &i, why, now, &Left::default()).await })
+            })
+            .await;
+        true
+    }
+
+    /// The live view's address for session `id`, delivered to a run: a
+    /// grant bound to the person, the agent and that session, if the
+    /// session is the person's and that agent's.
     pub(crate) async fn live_link(
         &self,
         owner: &Owner,
         agent: Option<&AgentId>,
         feature: &str,
+        id: &str,
     ) -> Option<CardLink> {
         let f = self.registry.iter().find(|f| f.id == feature)?;
         f.reaches.session?;
         let agent = agent?;
+        let kept = self.session(owner, id).await?;
+        if kept.feature != f.id || kept.agent != *agent {
+            return None;
+        }
         self.grant_card(
             owner,
             CORE,
             LIVE,
-            Some(f.id),
+            Some(&about_of(f.id, &kept.id)),
             Some(agent),
             self.settings.live_secs,
             false,
@@ -689,19 +1005,38 @@ impl Kernel {
         .ok()
     }
 
-    /// The session a live grant opens: its feature, declaration and agent,
-    /// if the agent is still the person's. Each use moves its expiry on,
-    /// never past its cap ([`LIVE_MAX_SECS`] from when it was issued).
-    async fn live_of(&self, o: &Opened) -> Option<(&'static Feature, &'static Session, String)> {
-        let f = self
-            .registry
-            .iter()
-            .copied()
-            .find(|f| Some(f.id) == o.about.as_deref())?;
+    /// `owner`'s session `id`, as its record has it.
+    async fn session(&self, owner: &Owner, id: &str) -> Option<Kept> {
+        if !(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return None;
+        }
+        let i = id.to_string();
+        self.in_tx(owner, |rows| {
+            Box::pin(async move { life::get(&rows, &i).await })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// The session a live grant opens: its feature, declaration, agent
+    /// and record, if the agent is still the person's and the record is
+    /// theirs, that agent's and that feature's. Each use moves its expiry
+    /// on, never past its cap ([`LIVE_MAX_SECS`] from when it was issued).
+    async fn live_of(
+        &self,
+        o: &Opened,
+    ) -> Option<(&'static Feature, &'static Session, String, Kept)> {
+        let (feature, id) = o.about.as_deref()?.split_once('/')?;
+        let f = self.registry.iter().copied().find(|f| f.id == feature)?;
         let s = f.reaches.session?;
         let agent = o.agent.clone()?;
         let a = self.directory.agent(&agent)?;
         if a.owner != o.owner.0 {
+            return None;
+        }
+        let kept = self.session(&o.owner, id).await?;
+        if kept.feature != f.id || kept.agent.0 != agent {
             return None;
         }
         {
@@ -721,7 +1056,7 @@ impl Kernel {
                 })
                 .await;
         }
-        Some((f, s, agent))
+        Some((f, s, agent, kept))
     }
 
     /// The small view's "Open": a control grant for its larger window,
@@ -735,10 +1070,16 @@ impl Kernel {
                 message: "This card has no such button.".into(),
             });
         }
-        let (f, _, agent) = self.live_of(o).await.ok_or_else(|| Refused {
+        let (f, _, agent, kept) = self.live_of(o).await.ok_or_else(|| Refused {
             status: 404,
             message: "This live view has ended.".into(),
         })?;
+        if !self.live.is_current(f.id, &agent, &kept.id) {
+            return Err(Refused {
+                status: 404,
+                message: OVER.into(),
+            });
+        }
         let unavailable = || Refused {
             status: 503,
             message: "This live view is unavailable.".into(),
@@ -753,7 +1094,7 @@ impl Kernel {
             o,
             CORE,
             LIVE,
-            Some(f.id),
+            Some(&about_of(f.id, &kept.id)),
             Some(&AgentId(agent)),
             self.settings.live_secs,
             true,
@@ -772,7 +1113,7 @@ impl Kernel {
             status: 404,
             message: "This live view has ended.".into(),
         };
-        let (_, s, agent) = self.live_of(o).await.ok_or_else(gone)?;
+        let (_, s, agent, _) = self.live_of(o).await.ok_or_else(gone)?;
         let shown = self
             .agent_of(&o.owner, &agent)
             .map(|a| a.shown)
@@ -1115,7 +1456,7 @@ impl Kernel {
         };
         let secret = hello["secret"].as_str().unwrap_or("").to_string();
         let opened = self.open_card(CORE, LIVE, &grant, &secret).await;
-        let Some((o, (f, s, agent))) = (match opened {
+        let Some((o, (f, s, agent, _kept))) = (match opened {
             // A control grant opens one window.
             Ok(o) if o.control && !self.use_grant(&o).await.unwrap_or(false) => None,
             Ok(o) => self.live_of(&o).await.map(|l| (o, l)),
@@ -1310,7 +1651,7 @@ impl Kernel {
     #[cfg(any(test, feature = "testing"))]
     pub fn session_free_for_test(&self, feature: &str, agent: &str) {
         self.live
-            .used
+            .current
             .lock()
             .unwrap()
             .remove(&(feature.to_string(), agent.to_string()));

@@ -1621,7 +1621,8 @@ mod tests {
                 "chat_runs",
                 "sent_files",
                 "chat_files",
-                "whereabouts"
+                "whereabouts",
+                "sessions"
             ])
         );
     }
