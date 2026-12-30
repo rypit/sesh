@@ -47,11 +47,21 @@ What this spec holds: a browser session is one piece of work's use of
 the browser, with a start and an end; each has a card of its own that
 shows only that session; an ended session's card shows where the
 browser was when it ended; the person can stop a session from its card
-and start it again from where it stopped; and [NEEDS CLARIFICATION:
-several sessions at once, for one agent: in this spec, in the spec
-right after it, or by another design. Asked of the owner 2026-12-30;
-User Story 4 is written for the suggested answer, a page of its own for
-each chat and each background run in the agent's one browser.]
+and start it again from where it stopped. Several sessions at once are
+the spec right after this one (127), by the owner's answer below.
+
+## Clarifications
+
+### Session 2026-12-30
+
+- Q: How should several browser sessions run at once: a page of its
+  own for each chat and background run in the agent's one browser, as
+  the pull request after this one; the same in this pull request; or a
+  browser for each session? → A: "Tabs, as a second PR" (the owner,
+  6:17 PM ET): each chat and each background run gets a tab of its own
+  in the agent's one browser, with the same logins, in spec 127. This
+  spec holds the session, its card, stopping and starting again, and
+  leaves the browser at one page (Assumptions; FR-021).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -167,81 +177,39 @@ card shows the new last picture.
 
 **Acceptance Scenarios**:
 
-1. **Given** an ended session's card whose last site is known,
-   **When** the person presses "Start again", **Then** the browser
-   opens the address the session ended on and the card is live again.
-2. **Given** a session started again, **When** the person opens the
+1. **Given** an ended session's card, with the page still as the
+   session left it, **When** the person presses "Start again",
+   **Then** the card is live again on that page as it is: nothing is
+   loaded again, and what the page held is still there.
+2. **Given** an ended session's card whose page has since been used by
+   other work or closed, **When** the person presses "Start again",
+   **Then** the browser opens the address the session ended on and the
+   card is live again.
+3. **Given** a session started again, **When** the person opens the
    larger window, **Then** they can watch and take over exactly as
    with any live session.
-3. **Given** a session started again with nobody watching it, **When**
+4. **Given** a session started again with nobody watching it, **When**
    ten minutes pass, **Then** it ends on its own and its card shows
    where it was.
-4. **Given** a session started again in a chat, **When** the agent
+5. **Given** a session started again in a chat, **When** the agent
    next uses the browser, **Then** that is a new session with a new
    card, and the one started again ends and shows where the person
    left it.
-5. **Given** an ended session whose last address the person may no
+6. **Given** an ended session whose last address the person may no
    longer go to (the site check or the outbound check refuses it),
    **When** they press "Start again", **Then** the card says in sesh's
    words that the page can't be opened, and nothing is opened.
-6. **Given** an agent whose browser is in use by another session,
+7. **Given** an agent whose browser is in use by another session,
    **When** the person presses "Start again" on an older card,
    **Then** the card says the browser is in use and by what (a chat or
    a background run, by its name), and the live session is not
    disturbed.
-7. **Given** a session that ended with no site (it never opened a
+8. **Given** a session that ended with no site (it never opened a
    page), **When** its card is shown, **Then** it offers no "Start
    again".
-8. **Given** a "Start again" press, **When** the audit log is read,
-   **Then** it holds a row for it as the person's act, naming the site
-   only as a count, as a takeover's going somewhere is counted.
-
----
-
-### User Story 4 - Several sessions at once (Priority: P3)
-
-Sam has a chat open where her agent is half way through a shop's
-checkout, waiting for her. Her morning job starts and reads three news
-sites in the browser. The checkout page is untouched: the job has a
-page of its own. In another chat she asks the agent to look up a
-recipe; it does, on a third page, and when she goes back to the first
-chat and says "go on", the agent finds the checkout exactly where it
-was. Each chat's card shows its own page. She signed in to the shop
-once, and every page is signed in.
-
-**Why this priority**: "we should figure out how to support multiple
-concurrent sessions for a user". It is the larger change, and the
-first three stories are right without it.
-
-**Independent Test**: leave a chat's session on one page; run a
-background job that uses the browser on another site while it is
-there; then ask the first chat's agent for a snapshot: it is still on
-the first page, and each card showed only its own page throughout.
-
-**Acceptance Scenarios**:
-
-1. **Given** a chat whose last session ended on a page, **When**
-   another chat or a background run uses the browser, **Then** the
-   first chat's page is not moved, and the agent's next browser call
-   in the first chat finds it as it was.
-2. **Given** two background runs of one agent that both use the
-   browser, **When** they run at the same time, **Then** neither waits
-   for the other and neither sees the other's page.
-3. **Given** the person is signed in to a site in one session,
-   **When** another session of the same agent opens that site,
-   **Then** it is signed in too.
-4. **Given** an agent already has as many pages open as the install
-   allows, **When** one more piece of work needs the browser, **Then**
-   the page that has gone longest unused and has no session live is
-   closed to make room, and that chat's next session opens its last
-   address again.
-5. **Given** a session in one chat, **When** the person takes over
-   there, **Then** only that session's calls wait; the agent's other
-   sessions go on.
-6. **Given** any rule that holds for the agent's browser today (a new
-   site asks first, a page goes only where its chat opened, a send is
-   held), **When** several pages are open, **Then** the rule holds for
-   each page on its own, by its own chat's or run's sites.
+9. **Given** a "Start again" press, **When** the audit log is read,
+   **Then** it holds a row for it as the person's act, with no address
+   in it.
 
 ---
 
@@ -343,9 +311,12 @@ the first page, and each card showed only its own page throughout.
 
 - **FR-014**: The person MUST be able to start an ended session again
   from its card when it ended on a site and its agent is still theirs.
-  Starting again MUST open the kept address in the agent's browser, as
+  Starting again MUST make the same card live. Where the page is still
+  as the session left it (no other work has used it and it wasn't
+  closed), it MUST be shown as it is, with nothing loaded again;
+  otherwise the kept address MUST be opened in the agent's browser, as
   an address the person typed in a takeover is opened (the same site
-  check, the same outbound check), and make the same card live.
+  check, the same outbound check).
 - **FR-015**: A session started again is the person's: no agent call
   drives it. It MUST end when the person stops it, when nobody has
   watched it for ten minutes, or when the agent next uses the page it
@@ -371,24 +342,14 @@ the first page, and each card showed only its own page throughout.
   a new site still asks, a page still goes only to a site its chat
   opened, a send is still held, a login is still the person's.
 
-**Several at once** (User Story 4; in this spec only if the owner says
-so)
+**What is left for spec 127**
 
-- **FR-021**: Each chat and each background run of an agent MUST have
-  a page of its own in the agent's one browser, which keeps its place
-  between that chat's sessions. All of an agent's pages share its
-  stored logins.
-- **FR-022**: A session MUST wait only for the person's takeover of
-  its own page; an agent's sessions on different pages MUST NOT wait
-  for each other.
-- **FR-023**: An agent MUST have at most a set number of pages open
-  (an operator's setting, default 4). One more MUST close the page
-  longest unused that has no live session; the chat it belonged to
-  starts its next session from its last address.
-- **FR-024**: Every rule the browser applies to its one page today
-  MUST apply to each page by itself, with that page's own chat's or
-  run's opened sites; one page MUST NOT be able to read, move or send
-  through another.
+- **FR-021**: Until spec 127, an agent's browser MUST keep its one
+  page, and a piece of work that needs it while another's session is
+  live MUST wait for it as it does today. What this spec keeps of a
+  session (FR-001, FR-003) MUST name the session itself, never "the
+  agent's browser", so that an agent with several pages needs no
+  change to an ended session's facts or its card.
 
 ### Key Entities
 
@@ -400,9 +361,6 @@ so)
 - **Session card**: the one card a session has in its chat. Live, it
   is the live view as today with "Stop"; ended, it is the kept picture
   with one line and "Start again".
-- **Page** (User Story 4): where a chat's or a background run's
-  sessions happen in the agent's browser. It outlives a session and
-  keeps the place for the chat's next one.
 
 ## Success Criteria *(mandatory)*
 
@@ -429,9 +387,6 @@ so)
 - **SC-008**: Another signed-in person is refused the card, the
   picture and the larger window of a session that isn't theirs: 100%
   of attempts.
-- **SC-009** (User Story 4): a chat's page is where it was left after
-  another chat and a background run used the browser: 100% of the
-  time while the agent has no more pages than the limit.
 
 ## Assumptions
 
@@ -444,9 +399,10 @@ so)
 - The agent gets no tool to stop or start a session: its session
   starts with its first browser call and ends with its turn. The
   person's two buttons are the controls the owner asked for.
-- "Start again" opens the kept address afresh. What was typed into the
-  page and not sent is not brought back; a login is, because the
-  browser keeps it.
+- "Start again" on a page other work has used since, or that was
+  closed, opens the kept address afresh. What was typed into the page
+  and not sent is not brought back; a login is, because the browser
+  keeps it.
 - An ended picture is kept as the browser drew it, at the size the
   live view shows. It can show private things and is the person's
   own, kept on the gateway's volume as their sent files are.
@@ -455,6 +411,9 @@ so)
   operator settings if the plan finds a reason.
 - sesh has no installs to carry over: cards drawn before this change
   need no path forward (sesh is built as if fresh).
-- Until several sessions at once exist, an agent's browser has one
-  page and so one live session; a second piece of work waits for it as
-  it does today.
+- Several sessions at once are spec 127 (the owner's answer): a tab
+  for each chat and each background run in the agent's one browser,
+  sharing its logins. Until then an agent's browser has one page and
+  so one live session; a second piece of work waits for it as it does
+  today, and a chat finds the page where the last piece of work left
+  it.

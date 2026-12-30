@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,5 +31,5 @@
 
 ## Notes
 
-- One marker remains, in the Input: whether several sessions at once (User Story 4, FR-021 to FR-024, SC-009) are in this spec, in the spec right after it, or done by another design. Asked of the owner on 2026-12-30 with three answers: a page of its own for each chat and background run in the agent's one browser, as the next pull request (the suggested answer); the same in this pull request; a browser for each session. `/speckit-clarify` takes his answer.
+- The one marker (several sessions at once) was settled by the owner on 2026-12-30: "Tabs, as a second PR". User Story 4, its requirements and its outcome left this spec for spec 127; FR-021 says what this spec leaves in place for it. No markers remain.
 - The spec names what the person sees ("Stop", "Start again", "Open", the larger window) and sesh's own words to the agent; no language, crate, protocol or storage type is named.
