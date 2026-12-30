@@ -23,6 +23,13 @@ struct FakeScreen {
     watchers: AtomicUsize,
     /// The sessions handed back, by address, as the screen was told.
     back: Mutex<Vec<String>>,
+    /// What a session says it is at its end, by address, where a test
+    /// set it ([`DESK`] and [`JPEG`] otherwise), and each time it was
+    /// asked, put away or asked for an address again.
+    lasts: Mutex<HashMap<String, Option<Last>>>,
+    asked: Mutex<Vec<String>>,
+    closed: Mutex<Vec<String>>,
+    agains: Mutex<Vec<(String, String)>>,
 }
 
 static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| FakeScreen {
@@ -31,7 +38,16 @@ static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| Fak
     inputs: Mutex::new(vec![]),
     watchers: AtomicUsize::new(0),
     back: Mutex::new(vec![]),
+    lasts: Mutex::new(HashMap::new()),
+    asked: Mutex::new(vec![]),
+    closed: Mutex::new(vec![]),
+    agains: Mutex::new(vec![]),
 });
+
+/// Where the faked session is at its end, and its last picture: a
+/// JPEG's first bytes and no more.
+const DESK: &str = "https://bench.example/desk?drawer=2";
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0-the-last-picture";
 
 /// Where the faked session says it is: outside text, hostile and long.
 const PLACE: &str = "https://bench.example/a\u{0}<b>\n";
@@ -72,6 +88,46 @@ impl Screen for FakeScreen {
             self.back.lock().unwrap().push(at.to_string());
         })
     }
+
+    fn last<'a>(&'a self, at: &'a str) -> BoxFuture<'a, Option<Last>> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push(at.to_string());
+            if at.starts_with("closed") {
+                return None;
+            }
+            self.lasts
+                .lock()
+                .unwrap()
+                .get(at)
+                .cloned()
+                .unwrap_or_else(|| {
+                    Some(Last {
+                        picture: Some(JPEG.to_vec()),
+                        place: Some(DESK.into()),
+                    })
+                })
+        })
+    }
+
+    fn close<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.closed.lock().unwrap().push(at.to_string());
+        })
+    }
+
+    fn again<'a>(&'a self, at: &'a str, address: &'a str) -> BoxFuture<'a, Result<(), W>> {
+        Box::pin(async move {
+            self.agains
+                .lock()
+                .unwrap()
+                .push((at.to_string(), address.to_string()));
+            if address.contains("192.168.") {
+                Err(NOT_THERE)
+            } else {
+                Ok(())
+            }
+        })
+    }
 }
 
 static SESSION: Session = Session {
@@ -97,6 +153,15 @@ impl Screen for ScreenRef {
     }
     fn handed_back<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
         SCREEN.handed_back(at)
+    }
+    fn last<'a>(&'a self, at: &'a str) -> BoxFuture<'a, Option<Last>> {
+        SCREEN.last(at)
+    }
+    fn close<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        SCREEN.close(at)
+    }
+    fn again<'a>(&'a self, at: &'a str, address: &'a str) -> BoxFuture<'a, Result<(), W>> {
+        SCREEN.again(at, address)
     }
 }
 
@@ -1337,4 +1402,558 @@ async fn a_cards_grant_names_its_session_and_opens_no_other() {
         let mut ws = socket(&base, &bad, &bad.secret, false).await;
         assert_eq!(next_text(&mut ws).await["type"], "error", "{about}");
     }
+}
+
+/// A world whose workbench is at an address of its own (`tag`), so what
+/// the shared screen is told there is this test's alone.
+async fn bench_at(tag: &str) -> World {
+    let at = format!("{tag}-{{agent}}:9000");
+    world(REG, move |s| {
+        s.sessions.insert("bench".into(), at);
+        s.egress_at = "http://gw-box-{agent}:7004".into();
+        s.session_wait = Duration::from_millis(300);
+    })
+    .await
+}
+
+/// How often `list` holds `at`.
+fn times(list: &Mutex<Vec<String>>, at: &str) -> usize {
+    list.lock().unwrap().iter().filter(|a| *a == at).count()
+}
+
+/// The kept picture of `owner`'s session `id`, if one is on the volume.
+async fn picture_of(w: &World, owner: &str, id: &str) -> Option<Vec<u8>> {
+    w.kernel
+        .seams
+        .blobs
+        .under(PICTURES)
+        .load(owner, id)
+        .await
+        .unwrap()
+}
+
+/// What is kept of the sessions, oldest run first: site, address,
+/// picture, ended_at.
+async fn left(w: &World) -> Vec<(Option<String>, Option<String>, bool, Option<i64>)> {
+    w.db.admin_rows(
+        "SELECT site, address, picture, ended_at FROM sessions ORDER BY run, started_at, id",
+    )
+    .await
+    .iter()
+    .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+    .collect()
+}
+
+/// Ends `owner`'s `run` in the way `end` says.
+async fn end_run_as(w: &World, owner: &str, run: i64, end: crate::runs::End) {
+    let k = w.kernel.clone();
+    w.kernel
+        .in_tx(&Owner(owner.into()), |rows| {
+            Box::pin(async move {
+                crate::runs::ending::end(&k.reads, &k.places, &rows, RunId(run), &end, None, k.now())
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_session_ends_with_its_run_and_keeps_where_it_was() {
+    // specs/126 FR-002 to FR-004, SC-002 (ADR 0119 d3, d4): however its
+    // run ended, the tender's next look ends the session and keeps the
+    // screen's last picture, the site and the address.
+    assert!(TEND <= Duration::from_secs(2), "SC-002's three seconds");
+    let w = bench_at("ends").await;
+    let at = format!("ends-{A1}:9000");
+    for (run, end) in [
+        (1, crate::runs::End::Finished),
+        (2, crate::runs::End::Failed),
+        (3, crate::runs::End::Cancelled),
+    ] {
+        drive_in(&w, A1, run).await.unwrap();
+        w.kernel.sessions_tend().await;
+        assert_eq!(kept(&w).await.last().unwrap().6, "live", "its run goes on");
+        w.clock.set(START + 60 * run);
+        end_run_as(&w, "ana", run, end).await;
+        w.kernel.sessions_tend().await;
+        let rows = kept(&w).await;
+        let (id, state, why) = (
+            rows[run as usize - 1].0.clone(),
+            rows[run as usize - 1].6.clone(),
+            rows[run as usize - 1].7.clone(),
+        );
+        assert_eq!((state.as_str(), why.as_deref()), ("ended", Some("finished")));
+        let l = left(&w).await[run as usize - 1].clone();
+        assert_eq!(
+            l,
+            (
+                Some("bench.example".into()),
+                Some(DESK.into()),
+                true,
+                Some(START + 60 * run)
+            )
+        );
+        assert_eq!(picture_of(&w, "ana", &id).await.as_deref(), Some(JPEG));
+        assert_eq!(times(&SCREEN.asked, &at), run as usize, "asked once an end");
+        // Another look, later, changes nothing.
+        w.clock.set(START + 60 * run + 30);
+        w.kernel.sessions_tend().await;
+        assert_eq!(left(&w).await[run as usize - 1].3, Some(START + 60 * run));
+        assert_eq!(times(&SCREEN.asked, &at), run as usize);
+    }
+    // Each end is noted as the core's, with no site and no address.
+    let rows = w.db.audit_rows().await;
+    let ends: Vec<&Value> = rows.iter().filter(|r| r["action"] == "live.end").collect();
+    assert_eq!(ends.len(), 3, "{rows:?}");
+    assert!(
+        ends.iter()
+            .all(|r| r["owner"] == "ana" && r["feature"] == "bench" && r["reason"] == "finished")
+    );
+    let all = json!(rows).to_string();
+    assert!(!all.contains("bench.example") && !all.contains("drawer"), "{all}");
+    // Nothing the agent is given afterwards holds what was kept.
+    let o = drive_in(&w, A1, 4).await.unwrap();
+    let given = format!("{} {:?} {:?}", o.result, o.told, o.notices);
+    assert!(!given.contains("bench.example") && !given.contains("picture"), "{given}");
+    assert!(o.notices.is_empty());
+}
+
+#[tokio::test]
+async fn only_a_bounded_picture_and_a_web_address_are_kept() {
+    // specs/126 FR-004 (ADR 0119 d4): the screen's last is outside
+    // content; what doesn't fit is not kept at all.
+    let cases: Vec<(Option<Last>, Option<&str>, Option<&str>, bool)> = vec![
+        (None, None, None, false),
+        (
+            Some(Last {
+                picture: Some(vec![0xff; PICTURE_MAX + 1]),
+                place: Some("javascript:alert(1)".into()),
+            }),
+            None,
+            None,
+            false,
+        ),
+        (
+            Some(Last {
+                picture: Some(b"<svg onload=alert(1)>".to_vec()),
+                place: Some(PLACE.into()),
+            }),
+            None,
+            None,
+            false,
+        ),
+        (
+            Some(Last {
+                picture: None,
+                place: Some(format!("https://long.example/{}", "a".repeat(ADDRESS_MAX))),
+            }),
+            None,
+            None,
+            false,
+        ),
+        (
+            Some(Last {
+                picture: Some(JPEG.to_vec()),
+                place: Some("http://127.0.0.1:8080/x".into()),
+            }),
+            Some("127.0.0.1"),
+            Some("http://127.0.0.1:8080/x"),
+            true,
+        ),
+        (
+            Some(Last {
+                picture: Some(JPEG.to_vec()),
+                place: Some("about:blank".into()),
+            }),
+            None,
+            None,
+            true,
+        ),
+    ];
+    for (n, (last, site, address, picture)) in cases.into_iter().enumerate() {
+        let tag = format!("bounds{n}");
+        let w = bench_at(&tag).await;
+        SCREEN
+            .lasts
+            .lock()
+            .unwrap()
+            .insert(format!("{tag}-{A1}:9000"), last);
+        drive_in(&w, A1, 1).await.unwrap();
+        end_run(&w, "ana", 1).await;
+        w.kernel.sessions_tend().await;
+        let l = left(&w).await[0].clone();
+        assert_eq!(
+            (l.0.as_deref(), l.1.as_deref(), l.2),
+            (site, address, picture),
+            "case {n}"
+        );
+        let id = kept(&w).await[0].0.clone();
+        assert_eq!(picture_of(&w, "ana", &id).await.is_some(), picture, "case {n}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_ends_once_and_before_other_work_takes_it() {
+    // specs/126 FR-002 (ADR 0119 d3): the next run's first call ends
+    // the earlier session before it goes on; two endings make one; the
+    // gateway's start ends what was live; a run that is over gets none.
+    let w = bench_at("once").await;
+    let at = format!("once-{A1}:9000");
+    drive_in(&w, A1, 1).await.unwrap();
+    end_run(&w, "ana", 1).await;
+    // No look in between: the second run's call ends the first's.
+    drive_in(&w, A1, 2).await.unwrap();
+    let rows = kept(&w).await;
+    assert_eq!(
+        (rows[0].6.as_str(), rows[0].7.as_deref(), rows[1].6.as_str()),
+        ("ended", Some("finished"), "live")
+    );
+    assert!(left(&w).await[0].2, "its picture was taken first");
+    assert_eq!(times(&SCREEN.asked, &at), 1);
+    // Two endings of the live one at once: one wins, one picture.
+    let id = rows[1].0.clone();
+    let (a, b) = tokio::join!(
+        w.kernel.session_end("bench", A1, &id, Why::Finished),
+        w.kernel.session_end("bench", A1, &id, Why::Lost)
+    );
+    assert!(a ^ b, "{a} {b}");
+    assert_eq!(times(&SCREEN.asked, &at), 2);
+    assert!(!w.kernel.session_end("bench", A1, &id, Why::Finished).await);
+    // A run in progress while the person is in control: its end hands
+    // back first.
+    drive_in(&w, A1, 3).await.unwrap();
+    w.kernel.take_over_for_test("bench", A1, "g1");
+    let before = handed_back(&at);
+    end_run(&w, "ana", 3).await;
+    w.kernel.sessions_tend().await;
+    assert_eq!(handed_back(&at), before + 1);
+    assert!(w.kernel.live.now("bench", A1).is_none());
+    assert_eq!(kept(&w).await[2].6, "ended");
+    // A call of a run that is over (an ask's stored call) drives the
+    // session with no record of its own.
+    let agent = AgentId(A1.into());
+    let k = w.kernel.clone();
+    w.kernel
+        .in_tx(&ana(), |rows| {
+            Box::pin(async move {
+                Ok(k.session_wait("bench", &agent, Some(RunId(3)), &rows)
+                    .await
+                    .is_ok())
+            })
+        })
+        .await
+        .map(|went_on| assert!(went_on))
+        .unwrap();
+    assert_eq!(kept(&w).await.len(), 3);
+    assert!(w.kernel.live.current("bench", A1).is_none());
+    // The gateway starts again: what was live is ended, nothing kept.
+    drive_in(&w, A1, 4).await.unwrap();
+    w.kernel.recover().await.unwrap();
+    let rows = kept(&w).await;
+    assert_eq!(
+        (rows[3].6.as_str(), rows[3].7.as_deref()),
+        ("ended", Some("restarted"))
+    );
+    assert_eq!(left(&w).await[3].0, None);
+    assert!(!left(&w).await[3].2);
+}
+
+/// Reads `ws` until it says its session ended: the last picture sent
+/// before that, if any. The socket closes after it.
+async fn until_ended(ws: &mut Socket) -> Option<Vec<u8>> {
+    let mut picture = None;
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("a message")
+            .expect("open")
+            .unwrap();
+        match m {
+            Ws::Binary(b) => picture = Some(b.to_vec()),
+            Ws::Text(t) => {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                assert_ne!(v["type"], "error", "{v}");
+                if v["type"] == "ended" {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let rest = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        .await
+        .expect("the socket closes");
+    assert!(
+        matches!(rest, None | Some(Ok(Ws::Close(_))) | Some(Err(_))),
+        "{rest:?}"
+    );
+    picture
+}
+
+/// The HTML of the card behind `link`.
+async fn html_of(base: &str, link: &CardLink) -> String {
+    let (status, v) = state_of(base, link).await;
+    assert_eq!(status, 200, "{v}");
+    let html = v["html"].as_str().unwrap().to_string();
+    crate::cards::model::render::check(&html).unwrap();
+    html
+}
+
+const FRAME: &str =
+    "<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div>";
+
+#[tokio::test]
+async fn an_ended_sessions_card_shows_where_it_ended() {
+    // specs/126 FR-006 to FR-009, User Story 1 (ADR 0119 d5,
+    // contracts/session-card.md): the card is drawn from the record; the
+    // kept picture comes over the card's own socket.
+    let w = bench_at("card").await;
+    let base = serve(&w).await;
+    drive_in(&w, A1, 1).await.unwrap();
+    let link = link_of(&w, "ana", A1, 1).await;
+    let live = html_of(&base, &link).await;
+    assert!(live.contains("data-act=open") && live.contains(FRAME), "{live}");
+    // A window open while the session ends is told by itself: the kept
+    // picture, then that it ended.
+    let mut open = socket(&base, &link, &link.secret, false).await;
+    state_is(&mut open, "agent").await;
+    w.clock.set(START + 90);
+    end_run(&w, "ana", 1).await;
+    w.kernel.sessions_tend().await;
+    assert_eq!(until_ended(&mut open).await.as_deref(), Some(JPEG));
+    // The card now: the heading, the picture's frame, one line of the
+    // gateway's words with the time and the site; nothing to open or
+    // stop, and no address anywhere.
+    let html = html_of(&base, &link).await;
+    assert!(
+        html.contains("<bdi dir=auto>Robin</bdi>&#39;s workbench") && html.contains(FRAME),
+        "{html}"
+    );
+    assert!(
+        html.contains("<p class=state>") && html.contains("Ended <time") && html.contains(" on bench.example</p>"),
+        "{html}"
+    );
+    for gone in ["data-act=open", "data-act=stop", "desk", "drawer", "Open it to watch"] {
+        assert!(!html.contains(gone), "{gone}: {html}");
+    }
+    // Another opening of the chat (another device, another day) draws
+    // the same card and gets the same picture.
+    w.clock.set(START + 86_400);
+    let later = link_of(&w, "ana", A1, 1).await;
+    assert_ne!(later.path, link.path);
+    // (The time's own words follow the day; the moment is the same.)
+    let same = |h: &str| {
+        h.contains("data-at=2027-01-15T08:01:30Z")
+            && h.contains(" on bench.example</p>")
+            && h.contains(FRAME)
+            && !h.contains("<button")
+    };
+    assert!(same(&html), "{html}");
+    let drawn = html_of(&base, &later).await;
+    assert!(same(&drawn), "{drawn}");
+    let mut ws = socket(&base, &later, &later.secret, false).await;
+    assert_eq!(next_text(&mut ws).await["type"], "name");
+    assert_eq!(until_ended(&mut ws).await.as_deref(), Some(JPEG));
+    // Its larger window can't be opened.
+    let (status, said) = press_open(&base, &later).await;
+    assert_eq!((status, said["message"].as_str()), (404, Some(OVER)));
+    // With its picture gone from the volume, the card still draws and
+    // the socket sends none.
+    let id = kept(&w).await[0].0.clone();
+    w.kernel
+        .seams
+        .blobs
+        .under(PICTURES)
+        .drop_one("ana", &id)
+        .await
+        .unwrap();
+    let mut ws = socket(&base, &later, &later.secret, false).await;
+    assert_eq!(until_ended(&mut ws).await, None);
+    assert!(same(&html_of(&base, &later).await));
+}
+
+#[tokio::test]
+async fn each_card_shows_its_own_session_and_no_other() {
+    // specs/126 SC-001, SC-003 (User Story 1, scenarios 1, 3 and 4):
+    // three runs on three places; each card's site and picture are its
+    // own after each end and when drawn again later.
+    let w = bench_at("three").await;
+    let base = serve(&w).await;
+    let at = format!("three-{A1}:9000");
+    let pic = |n: i64| [JPEG, format!("-{n}").as_bytes()].concat();
+    let mut links = vec![];
+    for run in 1..=3 {
+        SCREEN.lasts.lock().unwrap().insert(
+            at.clone(),
+            Some(Last {
+                picture: Some(pic(run)),
+                place: Some(format!("https://site{run}.example/page")),
+            }),
+        );
+        drive_in(&w, A1, run).await.unwrap();
+        links.push(link_of(&w, "ana", A1, run).await);
+        end_run(&w, "ana", run).await;
+        w.kernel.sessions_tend().await;
+        for (n, link) in links.iter().enumerate() {
+            let n = n as i64 + 1;
+            let html = html_of(&base, link).await;
+            assert!(html.contains(&format!(" on site{n}.example</p>")), "{run}/{n}: {html}");
+            let mut ws = socket(&base, link, &link.secret, false).await;
+            assert_eq!(until_ended(&mut ws).await, Some(pic(n)), "{run}/{n}");
+        }
+    }
+    // Another chat's run of the same agent uses the session: no earlier
+    // card changes while it is live there.
+    drive_in(&w, A1, 4).await.unwrap();
+    for (n, _) in links.iter().enumerate() {
+        let n = n as i64 + 1;
+        let again = link_of(&w, "ana", A1, n).await;
+        assert!(html_of(&base, &again).await.contains(&format!(" on site{n}.example</p>")));
+    }
+    let live = link_of(&w, "ana", A1, 4).await;
+    assert!(html_of(&base, &live).await.contains("data-act=open"));
+}
+
+#[tokio::test]
+async fn an_ended_card_says_why_in_the_gateways_words() {
+    // contracts/session-card.md: the ended card's line, by why; a
+    // session whose screen has nothing open is ended as lost.
+    let name = Some("Robin");
+    let base = Kept {
+        id: "0".repeat(32),
+        owner: ana(),
+        agent: AgentId(A1.into()),
+        feature: "bench".into(),
+        run: RunId(1),
+        chat: None,
+        live: false,
+        why: Some(Why::Finished),
+        persons: false,
+        started_at: START,
+        ended_at: Some(START + 60),
+        site: None,
+        address: None,
+        picture: false,
+    };
+    let html = |k: &Kept| crate::cards::model::render::card(&draw_over(&SESSION, name, k));
+    let bare = html(&base);
+    assert!(bare.contains("Ended <time") && !bare.contains(" on "), "{bare}");
+    assert!(!bare.contains("<button"), "{bare}");
+    let restarted = html(&Kept {
+        why: Some(Why::Restarted),
+        ..base.clone()
+    });
+    assert!(restarted.contains("Ended when sesh restarted</p>"), "{restarted}");
+    let lost = html(&Kept {
+        why: Some(Why::Lost),
+        ..base.clone()
+    });
+    assert!(lost.contains("Ended: the browser stopped</p>"), "{lost}");
+    // A site that is no host name is not shown at all.
+    let hostile = html(&Kept {
+        site: Some("<script>alert(1)</script>".into()),
+        ..base.clone()
+    });
+    crate::cards::model::render::check(&hostile).unwrap();
+    assert!(!hostile.contains("alert") && !hostile.contains(" on "), "{hostile}");
+    // Lost: the screen has nothing open when a window comes.
+    let w = world(REG, |s| {
+        s.sessions.insert("bench".into(), "closed-{agent}:1".into());
+    })
+    .await;
+    let base = serve(&w).await;
+    drive_in(&w, A1, 1).await.unwrap();
+    let link = link_of(&w, "ana", A1, 1).await;
+    let mut ws = socket(&base, &link, &link.secret, false).await;
+    assert_eq!(until_ended(&mut ws).await, None);
+    let rows = kept(&w).await;
+    assert_eq!((rows[0].6.as_str(), rows[0].7.as_deref()), ("ended", Some("lost")));
+    assert!(html_of(&base, &link).await.contains("Ended: the browser stopped</p>"));
+}
+
+#[tokio::test]
+async fn a_sessions_record_and_picture_go_with_its_chat_and_its_run() {
+    // specs/126 FR-005 (ADR 0119 d8)
+    let w = bench_at("goes").await;
+    for run in 1..=3 {
+        drive_in(&w, A1, run).await.unwrap();
+        end_run(&w, "ana", run).await;
+        w.kernel.sessions_tend().await;
+    }
+    let ids: Vec<String> = kept(&w).await.into_iter().map(|r| r.0).collect();
+    for id in &ids {
+        assert!(picture_of(&w, "ana", id).await.is_some());
+    }
+    // Its chat is deleted: that chat's alone.
+    w.kernel.sessions_of_chat_gone(&ana(), "chat-a1-2").await;
+    let left: Vec<String> = kept(&w).await.into_iter().map(|r| r.0).collect();
+    assert_eq!(left, vec![ids[0].clone(), ids[2].clone()]);
+    assert!(picture_of(&w, "ana", &ids[1]).await.is_none());
+    assert!(picture_of(&w, "ana", &ids[0]).await.is_some());
+    // Another owner can't remove one by naming its chat.
+    w.kernel
+        .sessions_of_chat_gone(&Owner("ben".into()), "chat-a1-1")
+        .await;
+    assert_eq!(kept(&w).await.len(), 2);
+    // Its run is pruned (thirty days on): it goes with it.
+    w.clock.set(START + 31 * 86_400);
+    w.kernel.prune_runs().await.unwrap();
+    assert!(kept(&w).await.is_empty(), "{:?}", kept(&w).await);
+    assert!(picture_of(&w, "ana", &ids[0]).await.is_none());
+    assert!(picture_of(&w, "ana", &ids[2]).await.is_none());
+}
+
+#[tokio::test]
+async fn a_persons_oldest_pictures_go_past_the_limit() {
+    // specs/126 FR-005: at most PICTURES_MAX pictures a person.
+    let w = bench_at("limit").await;
+    let old = "0".repeat(32);
+    w.db.admin(&format!(
+        "INSERT INTO sessions (id, owner, agent, feature, run, state, why, started_at, \
+           ended_at, picture) \
+         SELECT lpad(to_hex(n), 32, '0'), 'ana', '{A1}'::uuid, 'bench', 1, 'ended', \
+           'finished', {START}, {START} - 1000 + n, true \
+         FROM generate_series(0, {}) AS n",
+        PICTURES_MAX - 1
+    ))
+    .await;
+    let blobs = w.kernel.seams.blobs.under(PICTURES);
+    blobs.save("ana", &old, JPEG.to_vec()).await.unwrap();
+    drive_in(&w, A1, 1).await.unwrap();
+    end_run(&w, "ana", 1).await;
+    w.kernel.sessions_tend().await;
+    let rows = w
+        .db
+        .admin_rows("SELECT count(*) FILTER (WHERE picture), count(*) FROM sessions")
+        .await;
+    assert_eq!(
+        (rows[0].get::<_, i64>(0), rows[0].get::<_, i64>(1)),
+        (PICTURES_MAX, PICTURES_MAX + 1)
+    );
+    let oldest = w
+        .db
+        .admin_rows(&format!("SELECT picture FROM sessions WHERE id = '{old}'"))
+        .await;
+    assert!(!oldest[0].get::<_, bool>(0), "the oldest lost its picture");
+    assert!(blobs.load("ana", &old).await.unwrap().is_none());
+}
+
+#[test]
+fn the_stream_knows_an_ended_session() {
+    // specs/126 FR-008 (research R7): the card's script redraws on
+    // `ended`, keeps its picture across a redraw, writes nothing over an
+    // ended card, and opens the window only where "Open" is.
+    for has in [
+        "m.type === 'ended'",
+        "load(",
+        "MutationObserver",
+        "button[data-act=open]",
+    ] {
+        assert!(STREAM_JS.contains(has), "{has}");
+    }
+    assert_eq!(STREAM_JS.matches("ws.send(").count(), 1);
+    assert!(!STREAM_JS.contains("textContent") && !STREAM_JS.contains("innerHTML"));
+    assert!(CONTROL_HTML.contains("This session has ended"));
+    assert!(CONTROL_HTML.contains("'ended'"));
 }

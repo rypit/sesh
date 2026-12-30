@@ -21,7 +21,7 @@ pub use super::index::Kind;
 pub use super::known::Knows;
 pub use super::refs::FileSource;
 pub use super::seams::model::Purpose;
-pub use super::sessions::{Screen, Session};
+pub use super::sessions::{Last, Screen, Session};
 
 /// One feature: one folder, one declaration, made of parts (specs/113,
 /// ADR 0108). A feature names its `id`, its `about` and the parts it

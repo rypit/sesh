@@ -63,7 +63,7 @@
 use super::agents::auth::{LoginLimiter, failed_row};
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::model::icon::Icon;
-use super::cards::model::words::{Line, Outside, Words};
+use super::cards::model::words::{Host, Line, Outside, Slot, Time, TimeStyle, Words};
 use super::cards::model::{Action, Block, Card, Style, Target};
 use super::cards::{CORE, CardLink, LIVE, OPENED_ENOUGH, Opened};
 use super::cx::{AgentId, Cx, Effect, Owner, Refusal, RunId, SessionRef};
@@ -156,6 +156,8 @@ pub const PICTURE_MAX: usize = 1024 * 1024;
 pub const PICTURES_MAX: i64 = 200;
 /// The core's folder for them on the gateway's volume.
 const PICTURES: &str = "sessions";
+/// How often the tender looks at the live sessions.
+pub const TEND: Duration = Duration::from_secs(2);
 
 /// What the core keeps of `last`: the picture only as bounded JPEG
 /// bytes, the place only as a bounded web address, its host only as a
@@ -175,7 +177,7 @@ fn left_of(last: Option<Last>) -> (Left, Option<Vec<u8>>) {
     let (site, address) = match address.as_deref().map(url::Url::parse) {
         Some(Ok(u)) => (
             u.host_str()
-                .and_then(super::cards::model::words::Host::new)
+                .and_then(Host::new)
                 .map(|h| h.as_str().to_string()),
             address,
         ),
@@ -961,18 +963,126 @@ impl Kernel {
         self.session_end_held(feature, agent, id, why).await
     }
 
-    /// [`Self::session_end`], for a caller that holds the turn.
+    /// The tender's look (specs/126, ADR 0119 d3): a run's session
+    /// whose run is over ends; the person's own ends once nobody has
+    /// watched it for long enough. Reads nothing while none is live.
+    pub async fn sessions_tend(&self) {
+        for (feature, agent, c) in self.live.currents() {
+            let why = match c.holder {
+                Holder::Run(run) => {
+                    let a = AgentId(agent.clone());
+                    let goes_on = self
+                        .in_tx(&c.owner, |rows| {
+                            Box::pin(async move {
+                                Ok(super::runs::get(&rows, run)
+                                    .await?
+                                    .is_some_and(|r| r.agent == a && r.running()))
+                            })
+                        })
+                        .await;
+                    match goes_on {
+                        Ok(false) => Why::Finished,
+                        // Still in progress, or unknown just now: the
+                        // next look asks again.
+                        _ => continue,
+                    }
+                }
+                Holder::Person
+                    if c.watchers == 0
+                        && c.unwatched.elapsed() >= self.settings.session_unwatched =>
+                {
+                    Why::Unwatched
+                }
+                Holder::Person => continue,
+            };
+            self.session_end(&feature, &agent, &c.id, why).await;
+        }
+    }
+
+    /// [`Self::session_end`], for a caller that holds the turn: control
+    /// is handed back, the screen is asked for the session as it is (and
+    /// told to put it away, for a stop), the picture is kept, then the
+    /// record, then the session's windows are told and the end noted.
     async fn session_end_held(&self, feature: &str, agent: &str, id: &str, why: Why) -> bool {
         let Some(was) = self.live.finish(feature, agent, id) else {
             return false;
         };
-        let (i, now) = (id.to_string(), self.now());
-        let _ = self
+        let f = self.registry.iter().copied().find(|f| f.id == feature);
+        if self.live.now(feature, agent).is_some() {
+            self.screen_handed_back(feature, agent).await;
+            if self.live.give(feature, agent, None)
+                && let Some(f) = f
+            {
+                self.session_given_back(&AgentId(agent.to_string()), f.id);
+                self.live_audit(
+                    Some(&was.owner),
+                    f.id,
+                    "live.hand_back",
+                    "the session ended",
+                    json!({}),
+                )
+                .await;
+            }
+        }
+        let screen = f.and_then(|f| Some((f.reaches.session?.screen, self.session_at(f, agent)?)));
+        let last = match (&screen, why) {
+            (_, Why::Restarted | Why::Lost) | (None, _) => None,
+            (Some((screen, at)), _) => screen.last(at).await,
+        };
+        if let (Some((screen, at)), Why::Stopped) = (&screen, why) {
+            screen.close(at).await;
+            self.live.moved(feature, agent);
+        }
+        let (mut left, picture) = left_of(last);
+        let blobs = self.seams.blobs.under(PICTURES);
+        match picture {
+            Some(bytes) => left.picture = blobs.save(was.owner.as_str(), id, bytes).await.is_ok(),
+            // One kept before it was started again is this one's no more.
+            None => {
+                let _ = blobs.drop_one(was.owner.as_str(), id).await;
+            }
+        }
+        let (i, now, l) = (id.to_string(), self.now(), left.clone());
+        let over = self
             .in_tx(&was.owner, |rows| {
-                Box::pin(async move { life::end(&rows, &i, why, now, &Left::default()).await })
+                Box::pin(async move {
+                    life::end(&rows, &i, why, now, &l).await?;
+                    life::pictures_over(&rows, PICTURES_MAX).await
+                })
             })
             .await;
+        match over {
+            Ok(over) => {
+                for gone in over {
+                    let _ = blobs.drop_one(was.owner.as_str(), &gone).await;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "a session's end could not be recorded");
+                let _ = blobs.drop_one(was.owner.as_str(), id).await;
+            }
+        }
+        let _ = self.live.ended.send(id.to_string());
+        // A stop's own row was written before it (ADR 0107 d4).
+        if why != Why::Stopped {
+            let mut e = Entry::new(Who::Core, Logged::Allowed);
+            e.owner = Some(was.owner.0.clone());
+            e.agent = Some(agent.to_string());
+            e.feature = Some(feature.to_string());
+            e.action = Some("live.end".into());
+            e.reason = Some(why.as_str().into());
+            self.audit.note(&e).await;
+        }
         true
+    }
+
+    /// The gateway started again: every session left live is ended,
+    /// with nothing more kept of it (specs/126 FR-002).
+    pub(crate) async fn sessions_recover(
+        &self,
+        rows: &super::data::Rows<'_>,
+    ) -> Result<u64, super::data::Error> {
+        life::recover(rows, self.now()).await
     }
 
     /// The live view's address for session `id`, delivered to a run: a
@@ -1107,18 +1217,91 @@ impl Kernel {
         })
     }
 
-    /// The live view's card.
+    /// The session's card, drawn from its record: live, or ended with
+    /// where it ended.
     pub(crate) async fn live_card(&self, o: &Opened) -> Result<Card, Refused> {
         let gone = || Refused {
             status: 404,
             message: "This live view has ended.".into(),
         };
-        let (_, s, agent, _) = self.live_of(o).await.ok_or_else(gone)?;
+        let (f, s, agent, kept) = self.live_of(o).await.ok_or_else(gone)?;
+        let kept = self.session_now(f, &agent, kept).await;
         let shown = self
             .agent_of(&o.owner, &agent)
             .map(|a| a.shown)
             .unwrap_or_default();
-        Ok(draw(s, Some(&shown)))
+        Ok(if kept.live {
+            draw(s, Some(&shown))
+        } else {
+            draw_over(s, Some(&shown), &kept)
+        })
+    }
+
+    /// `kept` as it stands now: a record still live that nothing holds
+    /// (the gateway started again without it being ended) is ended here.
+    async fn session_now(&self, f: &Feature, agent: &str, kept: Kept) -> Kept {
+        if !kept.live || self.live.is_current(f.id, agent, &kept.id) {
+            return kept;
+        }
+        let (i, now) = (kept.id.clone(), self.now());
+        let _ = self
+            .in_tx(&kept.owner, |rows| {
+                Box::pin(async move {
+                    life::end(&rows, &i, Why::Restarted, now, &Left::default()).await
+                })
+            })
+            .await;
+        self.session(&kept.owner, &kept.id).await.unwrap_or(kept)
+    }
+
+    /// Tells a window its session is over: the kept picture, if one is
+    /// there, then that it ended; then the socket closes.
+    async fn socket_over(&self, socket: &mut WebSocket, owner: &Owner, id: &str) {
+        let kept = self
+            .seams
+            .blobs
+            .under(PICTURES)
+            .load(owner.as_str(), id)
+            .await;
+        if let Ok(Some(picture)) = kept {
+            let _ = socket.send(Message::Binary(picture.into())).await;
+        }
+        let _ = send(socket, json!({"type": "ended"})).await;
+        let _ = socket.send(Message::Close(None)).await;
+    }
+
+    /// Removes the sessions of `owner`'s chat `chat`, with their
+    /// pictures: the chat was deleted (specs/126 FR-005).
+    pub(crate) async fn sessions_of_chat_gone(&self, owner: &Owner, chat: &str) {
+        let c = chat.to_string();
+        let gone = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { life::of_chat(&rows, &c).await })
+            })
+            .await
+            .unwrap_or_default();
+        let blobs = self.seams.blobs.under(PICTURES);
+        for id in gone {
+            let _ = blobs.drop_one(owner.as_str(), &id).await;
+        }
+    }
+
+    /// Removes, across owners, the sessions whose run was pruned, with
+    /// their pictures (specs/126 FR-005): in the pruning's transaction.
+    pub(crate) async fn sessions_of_gone_runs(
+        &self,
+        rows: &super::data::Rows<'_>,
+    ) -> Result<Vec<(String, String)>, super::data::Error> {
+        life::of_gone_runs(rows).await
+    }
+
+    /// Drops the pictures of sessions removed with their runs, once
+    /// that is committed.
+    pub(crate) async fn session_pictures_gone(&self, gone: Vec<(String, String)>) {
+        let blobs = self.seams.blobs.under(PICTURES);
+        for (owner, id) in gone {
+            let _ = blobs.drop_one(&owner, &id).await;
+        }
     }
 
     /// A row of the live view's: the person's, by the feature's name.
@@ -1158,14 +1341,8 @@ impl Kernel {
 /// stream fills, and "Open" for the larger window. `shown` is the agent's
 /// display name (the operator's); none says "the agent".
 pub(crate) fn draw(s: &Session, shown: Option<&str>) -> Card {
-    let head = match shown.filter(|n| !n.is_empty()) {
-        Some(n) => Line::from(Outside::new(n, 64))
-            .then("'s ")
-            .then(s.noun.clone()),
-        None => Line::from("The agent's ").then(s.noun.clone()),
-    };
     Card::new(s.icon, s.label.clone())
-        .with(Block::Heading(head))
+        .with(Block::Heading(head(s, shown)))
         .with(Block::Live)
         .with(Block::Note(Line::from(
             "Open it to watch closely or take over.",
@@ -1183,6 +1360,49 @@ pub(crate) fn draw(s: &Session, shown: Option<&str>) -> Card {
                 },
             }],
             expires: None,
+        })
+}
+
+/// Whose session it is, as the card's heading says it.
+fn head(s: &Session, shown: Option<&str>) -> Line {
+    match shown.filter(|n| !n.is_empty()) {
+        Some(n) => Line::from(Outside::new(n, 64))
+            .then("'s ")
+            .then(s.noun.clone()),
+        None => Line::from("The agent's ").then(s.noun.clone()),
+    }
+}
+
+/// The card of a session that ended (specs/126, contracts/
+/// session-card.md): whose it was, the frame its kept picture is put in
+/// (sent over the card's socket), and one line of the gateway's words
+/// with when it ended and the site it was on, as a checked host name.
+/// Never the address.
+pub(crate) fn draw_over(s: &Session, shown: Option<&str>, k: &Kept) -> Card {
+    let at = k
+        .ended_at
+        .map(|t| Slot::Time(Time::new(t, TimeStyle::DateTime)));
+    let site = k.site.as_deref().and_then(Host::new).map(Slot::Host);
+    let stopped = k.why == Some(Why::Stopped);
+    let said = match (k.why, at, site) {
+        (Some(Why::Restarted), ..) => Words::new("Ended when sesh restarted"),
+        (Some(Why::Lost), ..) => Words::new("Ended: the browser stopped"),
+        (_, Some(t), Some(h)) if stopped => Words::fill("You stopped it {} on {}", vec![t, h]),
+        (_, Some(t), None) if stopped => Words::fill("You stopped it {}", vec![t]),
+        (_, Some(t), Some(h)) => Words::fill("Ended {} on {}", vec![t, h]),
+        (_, Some(t), None) => Words::fill("Ended {}", vec![t]),
+        (_, None, _) => Words::new("Ended"),
+    };
+    Card::new(s.icon, s.label.clone())
+        .with(Block::Heading(head(s, shown)))
+        .with(Block::Live)
+        .with(Block::State {
+            icon: if stopped {
+                Icon::PauseCircle
+            } else {
+                Icon::Schedule
+            },
+            said: Line::from(said),
         })
 }
 
@@ -1456,7 +1676,7 @@ impl Kernel {
         };
         let secret = hello["secret"].as_str().unwrap_or("").to_string();
         let opened = self.open_card(CORE, LIVE, &grant, &secret).await;
-        let Some((o, (f, s, agent, _kept))) = (match opened {
+        let Some((o, (f, s, agent, kept))) = (match opened {
             // A control grant opens one window.
             Ok(o) if o.control && !self.use_grant(&o).await.unwrap_or(false) => None,
             Ok(o) => self.live_of(&o).await.map(|l| (o, l)),
@@ -1488,13 +1708,24 @@ impl Kernel {
         if let Some(a) = self.agent_of(&owner, &agent) {
             let _ = send(&mut socket, name_message(&a.shown)).await;
         }
+        // Told when the session ends, from before its state is read.
+        let mut ended = self.live.ended.subscribe();
+        let kept = self.session_now(f, &agent, kept).await;
+        if !kept.live {
+            self.socket_over(&mut socket, &owner, &kept.id).await;
+            return;
+        }
         let Some(at) = self.session_at(f, &agent) else {
             return;
         };
         let Some(mut w) = s.screen.watch(&at).await else {
-            let _ = send(&mut socket, json!({"type": "status", "state": "closed"})).await;
+            // Nothing is open there any more: the session is lost.
+            self.session_end(f.id, &agent, &kept.id, Why::Lost).await;
+            self.socket_over(&mut socket, &owner, &kept.id).await;
             return;
         };
+        self.live.watched(f.id, &agent, &kept.id, 1);
+        let mut over = false;
         self.live_audit(
             Some(&owner),
             f.id,
@@ -1511,6 +1742,15 @@ impl Kernel {
         }
         let status = |k: &Kernel| -> Value {
             match k.live.now(f.id, &agent) {
+                // Nobody drives a session the person started again
+                // until they take over.
+                None if k
+                    .live
+                    .current(f.id, &agent)
+                    .is_some_and(|c| c.holder == Holder::Person) =>
+                {
+                    json!({"type": "status", "state": "idle"})
+                }
                 None => json!({"type": "status", "state": "agent"}),
                 // The person's own window, or one their small view opened.
                 Some(Control::Person { grant: g, from, .. })
@@ -1542,6 +1782,17 @@ impl Kernel {
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
                 },
+                e = ended.recv() => {
+                    let mine = match e {
+                        Ok(id) => id == kept.id,
+                        // Behind: its own end may be among those missed.
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            !self.live.is_current(f.id, &agent, &kept.id)
+                        }
+                        Err(_) => true,
+                    };
+                    if mine { over = true; break; }
+                }
                 _ = tick.tick() => {
                     if self.open_card(CORE, LIVE, &grant, &secret).await.is_err() { break; }
                     if !send(&mut socket, status(&self)).await { break; }
@@ -1587,9 +1838,13 @@ impl Kernel {
             }
         }
         s.screen.unwatch(&at).await;
+        self.live.watched(f.id, &agent, &kept.id, -1);
         if control {
             self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "the window closed")
                 .await;
+        }
+        if over {
+            self.socket_over(&mut socket, &owner, &kept.id).await;
         }
     }
 

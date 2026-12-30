@@ -779,6 +779,17 @@ pub async fn start_core_jobs(
         });
     }
     {
+        // The sessions' tender (specs/126): a look at the live sessions
+        // in memory, which reads nothing while none is live.
+        let k = k.clone();
+        sup.every("sessions", super::sessions::TEND, move || {
+            let k = k.clone();
+            Box::pin(async move {
+                k.sessions_tend().await;
+            })
+        });
+    }
+    {
         // At start, then on its timer: `every` runs its job at once.
         let k = k.clone();
         sup.every("folders", p.folders, move || {

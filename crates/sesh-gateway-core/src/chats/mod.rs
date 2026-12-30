@@ -236,6 +236,8 @@ impl Kernel {
         };
         self.in_chats(owner, true, |cx, a| Box::pin(delete(cx, a)), args)
             .await?;
+        // What its runs' sessions kept goes with it (specs/126 FR-005).
+        self.sessions_of_chat_gone(owner, id).await;
         self.chat_events
             .send(owner, events::Event::chat(id, "deleted"));
         Ok(())
