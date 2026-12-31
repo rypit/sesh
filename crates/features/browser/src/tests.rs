@@ -3610,8 +3610,20 @@ async fn the_person_starts_a_session_again_at_an_address_checked_as_one_they_typ
             .iter()
             .any(|u| u.contains("tracker.evil.test"))
     );
-    // The leave lasts for that load: the agent's next call ends it.
+    // The leave lasts for that load, on that site and its subdomains,
+    // never a parent of it; the agent's next call ends it.
     assert!(p.may_go("https://news.example/next"));
+    assert!(p.may_go("https://www.news.example/next"));
+    assert!(!p.may_go("https://example/"));
+    screen
+        .again(&chrome.at, "https://www.news.example/article")
+        .await
+        .unwrap();
+    assert!(
+        p.may_go("https://news.example/"),
+        "a www address's bare name"
+    );
+    assert!(!p.may_go("https://other.news.example/"), "not its siblings");
     p.guard(vec!["shop.example".into()], vec![]);
     assert!(!p.may_go("https://news.example/next"));
     // A takeover after it is a takeover: the site is then the person's.

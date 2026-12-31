@@ -183,6 +183,20 @@ pub(crate) async fn end(
         == 1)
 }
 
+/// A row left live that nothing holds (its end could not be written):
+/// ended as the gateway's start ends one, with what it kept before.
+pub(crate) async fn lapse(rows: &Rows<'_>, id: &str, now: i64) -> Result<bool, data::Error> {
+    Ok(rows
+        .execute(
+            "UPDATE sessions SET state = 'ended', why = 'restarted', ended_at = $2, \
+               persons = false \
+             WHERE id = $1 AND state = 'live'",
+            &[&id, &now],
+        )
+        .await?
+        == 1)
+}
+
 /// The person starts an ended session again: live, and theirs. Whether
 /// it moved.
 pub(crate) async fn again(rows: &Rows<'_>, id: &str) -> Result<bool, data::Error> {

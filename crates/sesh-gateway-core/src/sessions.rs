@@ -491,10 +491,20 @@ pub(crate) struct Current {
     pub id: String,
     pub owner: Owner,
     pub holder: Holder,
+    /// Which beginning of it this is: a session started again has the
+    /// same id, and a window of its earlier time is none of this one's.
+    began: u64,
     /// How many windows show it, and since when none does.
     watchers: usize,
     unwatched: Instant,
 }
+
+/// Each beginning of a live session, counted.
+static BEGAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// How long a window is given to take what it is sent: one that takes
+/// nothing is no longer watching.
+const SEND_WAIT: Duration = Duration::from_secs(20);
 
 /// One at a time in a feature's container for an agent.
 type Hold = Arc<tokio::sync::Mutex<()>>;
@@ -614,6 +624,7 @@ impl Live {
                     id: id.to_string(),
                     owner: owner.clone(),
                     holder,
+                    began: BEGAN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                     watchers: 0,
                     unwatched: Instant::now(),
                 },
@@ -663,18 +674,40 @@ impl Live {
             .clone()
     }
 
-    /// A window shows session `id` (`by` is 1), or stopped showing it
-    /// (-1): from when none does, it is unwatched.
-    fn watched(&self, f: &str, agent: &str, id: &str, by: isize) {
+    /// A window shows session `id`: which beginning of it, to say when
+    /// it stops; none if the session isn't the live one there.
+    fn watch(&self, f: &str, agent: &str, id: &str) -> Option<u64> {
+        let mut m = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        let c = m
+            .get_mut(&(f.to_string(), agent.to_string()))
+            .filter(|c| c.id == id)?;
+        c.watchers += 1;
+        Some(c.began)
+    }
+
+    /// A window stopped showing the session that began as `began`: from
+    /// when none shows it, it is unwatched.
+    fn unwatch(&self, f: &str, agent: &str, began: u64) {
         let mut m = self.current.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(c) = m.get_mut(&(f.to_string(), agent.to_string()))
-            && c.id == id
+            && c.began == began
         {
-            c.watchers = c.watchers.saturating_add_signed(by);
+            c.watchers = c.watchers.saturating_sub(1);
             if c.watchers == 0 {
                 c.unwatched = Instant::now();
             }
         }
+    }
+
+    /// Whether the person's session `id` there has had no window for
+    /// `long`, as it stands now.
+    fn unwatched_for(&self, f: &str, agent: &str, id: &str, long: Duration) -> bool {
+        self.current(f, agent).is_some_and(|c| {
+            c.id == id
+                && c.holder == Holder::Person
+                && c.watchers == 0
+                && c.unwatched.elapsed() >= long
+        })
     }
 
     /// Whether the person drives any of `agent`'s sessions now: in
@@ -996,13 +1029,18 @@ impl Kernel {
                         _ => continue,
                     }
                 }
-                Holder::Person
-                    if c.watchers == 0
-                        && c.unwatched.elapsed() >= self.settings.session_unwatched =>
-                {
-                    Why::Unwatched
+                Holder::Person => {
+                    // Looked at again once the hold is this look's: a
+                    // window may have opened while an earlier end ran.
+                    let long = self.settings.session_unwatched;
+                    let hold = self.live.hold(&feature, &agent);
+                    let _held = hold.lock().await;
+                    if self.live.unwatched_for(&feature, &agent, &c.id, long) {
+                        self.session_end_held(&feature, &agent, &c.id, Why::Unwatched)
+                            .await;
+                    }
+                    continue;
                 }
-                Holder::Person => continue,
             };
             self.session_end(&feature, &agent, &c.id, why).await;
         }
@@ -1069,13 +1107,18 @@ impl Kernel {
         let over = self
             .in_tx(&was.owner, |rows| {
                 Box::pin(async move {
-                    life::end(&rows, &i, why, now, &l).await?;
-                    life::pictures_over(&rows, PICTURES_MAX).await
+                    let ended = life::end(&rows, &i, why, now, &l).await?;
+                    Ok((ended, life::pictures_over(&rows, PICTURES_MAX).await?))
                 })
             })
             .await;
         match over {
-            Ok(over) => {
+            Ok((ended, over)) => {
+                // No record took it (its chat or its run went meanwhile):
+                // no picture is kept of it either.
+                if !ended {
+                    let _ = blobs.drop_one(was.owner.as_str(), id).await;
+                }
                 for gone in over {
                     let _ = blobs.drop_one(was.owner.as_str(), &gone).await;
                 }
@@ -1350,6 +1393,24 @@ impl Kernel {
                 return Err(busy());
             }
         }
+        // The card's new grant first: with none to give (this card has
+        // opened enough), nothing is started.
+        let link = self
+            .grant_from(
+                o,
+                CORE,
+                LIVE,
+                Some(&about_of(f.id, &kept.id)),
+                Some(&AgentId(agent.clone())),
+                self.settings.live_secs,
+                false,
+            )
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(|| Refused {
+                status: 429,
+                message: OPENED_ENOUGH.into(),
+            })?;
         enum Not {
             Refused(Words),
             Recorded,
@@ -1367,7 +1428,15 @@ impl Kernel {
                 Some(_) => Some(s.screen.last(&at).await),
                 None => None,
             };
-            if !self.live.left_by(f.id, &agent, &kept.id) {
+            // As the session left it only if the screen says so too: a
+            // container that started again since has nothing open.
+            let as_left = self.live.left_by(f.id, &agent, &kept.id)
+                && s.screen
+                    .last(&at)
+                    .await
+                    .and_then(|l| l.place)
+                    .is_some_and(|p| p == address);
+            if !as_left {
                 s.screen.again(&at, &address).await.map_err(Not::Refused)?;
             }
             if let Some(c) = &other {
@@ -1414,21 +1483,7 @@ impl Kernel {
             }
             Err(Not::Recorded) => return Err(unavailable()),
         }
-        self.grant_from(
-            o,
-            CORE,
-            LIVE,
-            Some(&about_of(f.id, &kept.id)),
-            Some(&AgentId(agent)),
-            self.settings.live_secs,
-            false,
-        )
-        .await
-        .map_err(|_| unavailable())?
-        .ok_or_else(|| Refused {
-            status: 429,
-            message: OPENED_ENOUGH.into(),
-        })
+        Ok(link)
     }
 
     /// The session's card, drawn from its record: live, or ended with
@@ -1439,7 +1494,7 @@ impl Kernel {
             message: "This live view has ended.".into(),
         };
         let (f, s, agent, kept) = self.live_of(o).await.ok_or_else(gone)?;
-        let kept = self.session_now(f, &agent, kept).await;
+        let kept = self.session_now(f, &agent, kept).await.ok_or_else(gone)?;
         let shown = self
             .agent_of(&o.owner, &agent)
             .map(|a| a.shown)
@@ -1453,19 +1508,30 @@ impl Kernel {
 
     /// `kept` as it stands now: a record still live that nothing holds
     /// (the gateway started again without it being ended) is ended here.
-    async fn session_now(&self, f: &Feature, agent: &str, kept: Kept) -> Kept {
+    ///
+    /// A session that is ending is out of the live ones before its record
+    /// says so (its last picture is being taken): this waits for the
+    /// container's hold, which every end has, and reads the record again
+    /// before it ends anything. `None` if the record can't be read.
+    async fn session_now(&self, f: &Feature, agent: &str, kept: Kept) -> Option<Kept> {
         if !kept.live || self.live.is_current(f.id, agent, &kept.id) {
-            return kept;
+            return Some(kept);
+        }
+        let hold = self.live.hold(f.id, agent);
+        let _held = hold.lock().await;
+        let kept = self.session(&kept.owner, &kept.id).await?;
+        if !kept.live || self.live.is_current(f.id, agent, &kept.id) {
+            return Some(kept);
         }
         let (i, now) = (kept.id.clone(), self.now());
-        let _ = self
-            .in_tx(&kept.owner, |rows| {
-                Box::pin(async move {
-                    life::end(&rows, &i, Why::Restarted, now, &Left::default()).await
-                })
-            })
-            .await;
-        self.session(&kept.owner, &kept.id).await.unwrap_or(kept)
+        self.in_tx(&kept.owner, |rows| {
+            Box::pin(async move { life::lapse(&rows, &i, now).await })
+        })
+        .await
+        .ok()?;
+        self.session(&kept.owner, &kept.id)
+            .await
+            .filter(|k| !k.live)
     }
 
     /// Tells a window its session is over: the kept picture, if one is
@@ -2001,7 +2067,14 @@ impl Kernel {
         }
         // Told when the session ends, from before its state is read.
         let mut ended = self.live.ended.subscribe();
-        let kept = self.session_now(f, &agent, kept).await;
+        let Some(kept) = self.session_now(f, &agent, kept).await else {
+            let _ = send(
+                &mut socket,
+                json!({"type": "error", "error": "This live view is unavailable"}),
+            )
+            .await;
+            return;
+        };
         if !kept.live {
             self.socket_over(&mut socket, &owner, &kept.id).await;
             return;
@@ -2015,7 +2088,7 @@ impl Kernel {
             self.socket_over(&mut socket, &owner, &kept.id).await;
             return;
         };
-        self.live.watched(f.id, &agent, &kept.id, 1);
+        let began = self.live.watch(f.id, &agent, &kept.id);
         let mut over = false;
         self.live_audit(
             Some(&owner),
@@ -2059,7 +2132,9 @@ impl Kernel {
             tokio::select! {
                 pic = w.frames.recv() => match pic {
                     Ok(p) => {
-                        if socket.send(Message::Binary(p.as_ref().clone().into())).await.is_err() { break; }
+                        // A window that takes no picture in time is gone.
+                        let sent = tokio::time::timeout(SEND_WAIT, socket.send(Message::Binary(p.as_ref().clone().into()))).await;
+                        if !matches!(sent, Ok(Ok(()))) { break; }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
@@ -2101,7 +2176,12 @@ impl Kernel {
                             // d4).
                             let row = Self::live_row(Some(&owner), f.id, "live.take_over", "the person took over", json!({}));
                             if self.audit.write(&row).await.is_ok() {
-                                self.live.take(f.id, &agent, &gid, o.opened_by.as_deref());
+                                // Only the live session is taken over: one
+                                // that is ending has left the live ones
+                                // before control is handed back.
+                                if self.live.is_current(f.id, &agent, &kept.id) {
+                                    self.live.take(f.id, &agent, &gid, o.opened_by.as_deref());
+                                }
                             } else {
                                 let _ = send(&mut socket, json!({"type": "error", "error": TAKEOVER_UNAUDITED})).await;
                             }
@@ -2137,7 +2217,9 @@ impl Kernel {
             }
         }
         s.screen.unwatch(&at).await;
-        self.live.watched(f.id, &agent, &kept.id, -1);
+        if let Some(began) = began {
+            self.live.unwatch(f.id, &agent, began);
+        }
         if control {
             self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "the window closed")
                 .await;

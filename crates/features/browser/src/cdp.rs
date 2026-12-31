@@ -1309,9 +1309,12 @@ impl Page {
         let persons = self.person_sites();
         let g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
         // The load the person asked for again, on its own site.
+        // (That site, a subdomain of it, or the bare name a `www.`
+        // address goes on to: never another parent.)
         if let Some((site, until)) = &g.again
             && Instant::now() < *until
-            && sites::related(&host, site)
+            && (sites::covered(&host, std::slice::from_ref(site))
+                || site.strip_prefix("www.") == Some(host.as_str()))
         {
             return true;
         }

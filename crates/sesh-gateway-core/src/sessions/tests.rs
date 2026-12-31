@@ -1958,6 +1958,16 @@ async fn a_sessions_record_and_picture_go_with_its_chat_and_its_run() {
         .sessions_of_chat_gone(&Owner("ben".into()), "chat-a1-1")
         .await;
     assert_eq!(kept(&w).await.len(), 2);
+    // A chat deleted while its session is still live: the session's end
+    // finds no record, and keeps no picture of it.
+    drive_in(&w, A1, 4).await.unwrap();
+    let live = kept(&w).await.into_iter().find(|r| r.4 == 4).unwrap().0;
+    w.kernel.sessions_of_chat_gone(&ana(), "chat-a1-4").await;
+    assert_eq!(kept(&w).await.len(), 2);
+    end_run(&w, "ana", 4).await;
+    w.kernel.sessions_tend().await;
+    assert_eq!(kept(&w).await.len(), 2);
+    assert!(picture_of(&w, "ana", &live).await.is_none(), "no orphan");
     // Its run is pruned (thirty days on): it goes with it.
     w.clock.set(START + 31 * 86_400);
     w.kernel.prune_runs().await.unwrap();
@@ -2393,4 +2403,60 @@ async fn a_session_started_again_ends_when_nobody_watches_or_the_agent_takes_it(
     );
     assert_eq!(session_keys(&w, "ana", 1).await.len(), 2);
     assert!(!w.kernel.live.driven(A1));
+}
+
+#[tokio::test]
+async fn a_page_is_as_a_session_left_it_only_if_the_screen_says_so() {
+    // specs/126 FR-014: nothing is loaded again only where the page is
+    // still where the session ended. A container that started again
+    // since has nothing open, or is somewhere else: the kept address is
+    // opened.
+    let w = bench_at("left").await;
+    let base = serve(&w).await;
+    let at = format!("left-{A1}:9000");
+    let agains = || {
+        SCREEN
+            .agains
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(a, _)| *a == at)
+            .count()
+    };
+    let ended = |run: i64| {
+        let (w, base) = (&w, &base);
+        async move {
+            w.clock.set(START + 60 * run);
+            drive_in(w, A1, run).await.unwrap();
+            end_run(w, "ana", run).await;
+            w.kernel.sessions_tend().await;
+            let _ = base;
+            link_of(w, "ana", A1, run).await
+        }
+    };
+    // As it was left: nothing is loaded.
+    let card = ended(1).await;
+    let (status, said) = press(&base, &card, "again").await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(agains(), 0);
+    // Nothing is open there any more.
+    let card = ended(2).await;
+    SCREEN.lasts.lock().unwrap().insert(at.clone(), None);
+    let (status, said) = press(&base, &card, "again").await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(agains(), 1);
+    // Somewhere else than where it ended.
+    SCREEN.lasts.lock().unwrap().remove(&at);
+    let card = ended(3).await;
+    SCREEN.lasts.lock().unwrap().insert(
+        at.clone(),
+        Some(Last {
+            picture: None,
+            place: Some("https://elsewhere.example/".into()),
+        }),
+    );
+    let (status, said) = press(&base, &card, "again").await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(agains(), 2);
+    SCREEN.lasts.lock().unwrap().remove(&at);
 }
