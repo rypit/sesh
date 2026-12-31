@@ -164,7 +164,9 @@ and a yes to one is never a yes to the other.
 its own surface.
 *Today*: the browser (`gw/browser/session.rs`): the live window appears
 when it starts, the agent's calls drive it, and the person can take
-over.
+over. A session is one run's use of it (specs/126, ADR 0119): it has a
+record, a card of its own and an end, after which the card shows where
+it ended; the person can stop it and start it again.
 
 **Notice.** News the agent is given in its next result, in the
 gateway's words: an ask's outcome, or the person acting in a session.

@@ -1255,7 +1255,18 @@ Everything else is configuration.
     from file references after approval;
   - the egress proxy every browser request goes through;
   - the live view and takeover (screencast and input), a card in a
-    frame on the chat app's message (ADR 0014, ADR 0117).
+    frame on the chat app's message (ADR 0014, ADR 0117);
+  - a browser session is a record with an end (specs/126, ADR 0119): one
+    run's use of the browser, with a card of its own. The core keeps the
+    record (`core/sessions/life.rs`) and ends it when its run is over,
+    when other work takes the page, when the person stops it, when the
+    browser has no page and when the gateway starts. As it ends the
+    browser takes a picture of the page as it is (`Screen::last`); the
+    core keeps that picture on the gateway's volume, the site and the
+    address, and the ended card shows the picture and the site, never
+    the address. "Stop" puts the page away (the blank page, in the one
+    page); "Start again" opens the kept address, checked as an address
+    the person typed, as a session of the person's that no run drives.
 
 **Built:** the chat app (`app/`, served by the gateway image's `app`
 command; ADR 0117).
