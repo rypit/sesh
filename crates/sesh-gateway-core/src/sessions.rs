@@ -460,6 +460,10 @@ const STOPPED: Words = Words::new(
 const NOT_A_SESSION: Words = Words::new("This feature opens no session.");
 const NOT_AN_AGENT: Words = Words::new("A session is an agent's.");
 const NOT_STARTED: Words = Words::new("The session could not be started; nothing was done.");
+/// What a card is told when its session can't be started again now.
+const BUSY: &str = "Your agent's browser is in use right now.";
+/// What a card is told of a button it doesn't have in this state.
+const NO_BUTTON: &str = "This card has no such button.";
 
 /// Who drives a session now.
 #[derive(Clone, Debug, PartialEq)]
@@ -541,6 +545,9 @@ pub const HELLO_REFUSED: &str = "live view: expired or wrong secret";
 
 /// What the window says when a takeover's row could not be written.
 const TAKEOVER_UNAUDITED: &str = "The audit log is unavailable; you have not taken over.";
+
+/// What the window says when a stop's row could not be written.
+const STOP_UNAUDITED: &str = "The audit log is unavailable; nothing was stopped.";
 
 /// What the count of a minute's other refused hellos names as its source.
 const HELLOS: &str = "the live view";
@@ -1004,6 +1011,19 @@ impl Kernel {
     /// told to put it away, for a stop), the picture is kept, then the
     /// record, then the session's windows are told and the end noted.
     async fn session_end_held(&self, feature: &str, agent: &str, id: &str, why: Why) -> bool {
+        self.session_end_as(feature, agent, id, why, None).await
+    }
+
+    /// [`Self::session_end_held`], where the caller asked the screen for
+    /// the session as it was (`taken`) before moving it on.
+    async fn session_end_as(
+        &self,
+        feature: &str,
+        agent: &str,
+        id: &str,
+        why: Why,
+        taken: Option<Option<Last>>,
+    ) -> bool {
         let Some(was) = self.live.finish(feature, agent, id) else {
             return false;
         };
@@ -1025,9 +1045,10 @@ impl Kernel {
             }
         }
         let screen = f.and_then(|f| Some((f.reaches.session?.screen, self.session_at(f, agent)?)));
-        let last = match (&screen, why) {
-            (_, Why::Restarted | Why::Lost) | (None, _) => None,
-            (Some((screen, at)), _) => screen.last(at).await,
+        let last = match (taken, &screen, why) {
+            (Some(last), ..) => last,
+            (None, _, Why::Restarted | Why::Lost) | (None, None, _) => None,
+            (None, Some((screen, at)), _) => screen.last(at).await,
         };
         if let (Some((screen, at)), Why::Stopped) = (&screen, why) {
             screen.close(at).await;
@@ -1217,6 +1238,199 @@ impl Kernel {
         })
     }
 
+    /// The card's "Stop" (specs/126 FR-012, ADR 0119 d6): the session
+    /// ends as stopped, its row written first. A session that is over
+    /// already is left as it is.
+    pub(crate) async fn live_stop(&self, o: &Opened) -> Result<(), Refused> {
+        if o.control {
+            return Err(Refused {
+                status: 400,
+                message: NO_BUTTON.into(),
+            });
+        }
+        let (f, _, agent, kept) = self.live_of(o).await.ok_or_else(|| Refused {
+            status: 404,
+            message: "This live view has ended.".into(),
+        })?;
+        self.session_stop(&o.owner, f.id, &agent, &kept.id)
+            .await
+            .map(|_| ())
+            .map_err(|_| Refused {
+                status: 503,
+                message: STOP_UNAUDITED.into(),
+            })
+    }
+
+    /// The person stops session `id`, from its card or its larger
+    /// window: audited as theirs first, and not stopped without that row
+    /// (ADR 0107 d4); then ended, the container put away. Whether this
+    /// call stopped it.
+    async fn session_stop(
+        &self,
+        owner: &Owner,
+        feature: &str,
+        agent: &str,
+        id: &str,
+    ) -> Result<bool, super::audit::Unavailable> {
+        let turn = self.live.turn(feature, agent);
+        let _held = turn.lock().await;
+        if !self.live.is_current(feature, agent, id) {
+            return Ok(false);
+        }
+        let row = Self::live_row(
+            Some(owner),
+            feature,
+            "live.stop",
+            "the person stopped the session",
+            json!({}),
+        );
+        self.audit.write(&row).await?;
+        Ok(self
+            .session_end_held(feature, agent, id, Why::Stopped)
+            .await)
+    }
+
+    /// The card's "Start again" (specs/126 FR-014, ADR 0119 d7): an
+    /// ended session that kept an address is live again, as the
+    /// person's, and its card is opened afresh under a new grant. Where
+    /// the container is still as the session left it nothing is loaded;
+    /// otherwise the screen opens the kept address, and its refusal is
+    /// the card's message. Refused, with nothing changed, while a run in
+    /// progress has the container or the person is in control of it.
+    pub(crate) async fn live_again(&self, o: &Opened) -> Result<CardLink, Refused> {
+        let no_button = || Refused {
+            status: 400,
+            message: NO_BUTTON.into(),
+        };
+        let unavailable = || Refused {
+            status: 503,
+            message: "This live view is unavailable.".into(),
+        };
+        let busy = || Refused {
+            status: 409,
+            message: BUSY.into(),
+        };
+        if o.control {
+            return Err(no_button());
+        }
+        let (f, s, agent, kept) = self.live_of(o).await.ok_or_else(|| Refused {
+            status: 404,
+            message: "This live view has ended.".into(),
+        })?;
+        let at = self.session_at(f, &agent).ok_or_else(unavailable)?;
+        let turn = self.live.turn(f.id, &agent);
+        let _held = turn.lock().await;
+        // As it stands now that the turn is this press's.
+        let kept = self
+            .session(&o.owner, &kept.id)
+            .await
+            .ok_or_else(unavailable)?;
+        let Some(address) = kept.address.clone().filter(|_| !kept.live) else {
+            return Err(no_button());
+        };
+        if self.live.now(f.id, &agent).is_some() {
+            return Err(busy());
+        }
+        let other = self.live.current(f.id, &agent);
+        if let Some(Holder::Run(run)) = other.as_ref().map(|c| c.holder) {
+            let a = AgentId(agent.clone());
+            let goes_on = self
+                .in_tx(&o.owner, |rows| {
+                    Box::pin(async move {
+                        Ok(super::runs::get(&rows, run)
+                            .await?
+                            .is_some_and(|r| r.agent == a && r.running()))
+                    })
+                })
+                .await
+                .map_err(|_| unavailable())?;
+            if goes_on {
+                return Err(busy());
+            }
+        }
+        enum Not {
+            Refused(Words),
+            Recorded,
+        }
+        let entry = Self::live_row(
+            Some(&o.owner),
+            f.id,
+            "live.again",
+            "the person started the session again",
+            json!({}),
+        );
+        let step = async {
+            // The session there now, as it is, before anything moves it.
+            let taken = match &other {
+                Some(_) => Some(s.screen.last(&at).await),
+                None => None,
+            };
+            if !self.live.left_by(f.id, &agent, &kept.id) {
+                s.screen.again(&at, &address).await.map_err(Not::Refused)?;
+            }
+            if let Some(c) = &other {
+                self.session_end_as(f.id, &agent, &c.id, Why::Finished, taken)
+                    .await;
+            }
+            let i = kept.id.clone();
+            let moved = self
+                .in_tx(&o.owner, |rows| {
+                    Box::pin(async move { life::again(&rows, &i).await })
+                })
+                .await;
+            if !matches!(moved, Ok(true)) {
+                // Loaded, and nobody's: as no session left it.
+                self.live.moved(f.id, &agent);
+                return Err(Not::Recorded);
+            }
+            self.live
+                .begin(f.id, &agent, &kept.id, &o.owner, Holder::Person);
+            Ok(())
+        };
+        let done = self
+            .audit
+            .step(entry, step, |r| match r {
+                Ok(()) => (Logged::Allowed, None),
+                Err(Not::Refused(_)) => {
+                    (Logged::Refused, Some("the address was refused".into()))
+                }
+                Err(Not::Recorded) => (
+                    Logged::Failed,
+                    Some("the session could not be recorded".into()),
+                ),
+            })
+            .await
+            .map_err(|_| Refused {
+                status: 503,
+                message: "The audit log is unavailable; nothing was started.".into(),
+            })?;
+        match done {
+            Ok(()) => {}
+            Err(Not::Refused(why)) => {
+                return Err(Refused {
+                    status: 409,
+                    message: why.text(),
+                });
+            }
+            Err(Not::Recorded) => return Err(unavailable()),
+        }
+        self.grant_from(
+            o,
+            CORE,
+            LIVE,
+            Some(&about_of(f.id, &kept.id)),
+            Some(&AgentId(agent)),
+            self.settings.live_secs,
+            false,
+        )
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(|| Refused {
+            status: 429,
+            message: OPENED_ENOUGH.into(),
+        })
+    }
+
     /// The session's card, drawn from its record: live, or ended with
     /// where it ended.
     pub(crate) async fn live_card(&self, o: &Opened) -> Result<Card, Refused> {
@@ -1358,6 +1572,14 @@ pub(crate) fn draw(s: &Session, shown: Option<&str>) -> Card {
                     path: "",
                     collect: &[],
                 },
+            }, Action {
+                verb: "stop",
+                label: Words::new("Stop"),
+                style: Style::Alt,
+                target: Target::Post {
+                    path: "act",
+                    collect: &[],
+                },
             }],
             expires: None,
         })
@@ -1393,7 +1615,7 @@ pub(crate) fn draw_over(s: &Session, shown: Option<&str>, k: &Kept) -> Card {
         (_, Some(t), None) => Words::fill("Ended {}", vec![t]),
         (_, None, _) => Words::new("Ended"),
     };
-    Card::new(s.icon, s.label.clone())
+    let card = Card::new(s.icon, s.label.clone())
         .with(Block::Heading(head(s, shown)))
         .with(Block::Live)
         .with(Block::State {
@@ -1403,7 +1625,22 @@ pub(crate) fn draw_over(s: &Session, shown: Option<&str>, k: &Kept) -> Card {
                 Icon::Schedule
             },
             said: Line::from(said),
-        })
+        });
+    // Only where there is somewhere to start it again at.
+    if k.address.is_none() || k.why == Some(Why::Lost) {
+        return card;
+    }
+    card.with(Block::Buttons {
+        actions: vec![Action {
+            verb: "again",
+            label: Words::new("Start again"),
+            style: Style::Alt,
+            // The core answers with the same session's card under a new
+            // grant, which the card script puts in this one's place.
+            target: Target::Open,
+        }],
+        expires: None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1817,6 +2054,14 @@ impl Kernel {
                         }
                         Some("give") => {
                             self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "handed back").await;
+                        }
+                        // The window's "Stop", as the card's: its end
+                        // comes back here as every window's does.
+                        Some("stop") => {
+                            if self.session_stop(&owner, f.id, &agent, &kept.id).await.is_err() {
+                                let _ = send(&mut socket, json!({"type": "error", "error": STOP_UNAUDITED})).await;
+                            }
+                            continue;
                         }
                         _ => {
                             let mine = matches!(self.live.now(f.id, &agent), Some(Control::Person { grant: g, .. }) if g == gid);

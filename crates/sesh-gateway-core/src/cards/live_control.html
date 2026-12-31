@@ -31,6 +31,7 @@
   <span class="state" id="state">Connecting…</span>
   <button id="take">Take over</button>
   <button class="alt" id="give" hidden>Hand back to the agent</button>
+  <button class="alt" id="stop">Stop</button>
   <button class="alt" id="close">Close</button>
 </header>
 <nav aria-label="Where the browser is">
@@ -47,11 +48,11 @@
   const secret = location.hash.slice(1);
   const el = (id) => document.getElementById(id);
   const stage = el('stage'), img = el('frame'), ptr = el('pointer'), state = el('state'), said = el('said');
-  const take = el('take'), give = el('give'), addr = el('address');
+  const take = el('take'), give = el('give'), stop = el('stop'), addr = el('address');
   const nav = ['back', 'forward', 'reload'].map(el);
   let who = 'the agent', now = null, over = false;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-  const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is at work', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The session is closed' };
+  const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is at work', idle: () => 'Nobody is driving', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The session is closed' };
   const words = () => {
     give.textContent = 'Hand back to ' + who;
     el('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back. What you sign in to here stays signed in, and ' + who + ' asks you before using a site you were on.';
@@ -107,7 +108,7 @@
       const m = JSON.parse(e.data);
       if (m.type === 'error') { state.textContent = m.error; return; }
       // The session is over: nothing more to watch or drive here.
-      if (m.type === 'ended') { over = true; now = null; state.textContent = 'This session has ended'; drive(false); take.hidden = true; spot = null; place(); return; }
+      if (m.type === 'ended') { over = true; now = null; state.textContent = 'This session has ended'; drive(false); take.hidden = true; stop.hidden = true; spot = null; place(); return; }
       if (m.type === 'name' && typeof m.name === 'string' && m.name) {
         who = m.name;
         document.title = who + ' (live)';
@@ -134,8 +135,10 @@
     img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; place(); };
     img.src = u;
   };
-  ws.onclose = () => { if (!over) state.textContent = 'Live view ended'; drive(false); take.hidden = true; spot = null; place(); };
+  ws.onclose = () => { if (!over) state.textContent = 'Live view ended'; drive(false); take.hidden = true; stop.hidden = true; spot = null; place(); };
   take.onclick = () => send({ type: 'take' });
+  // Ends the session for everyone watching it; the gateway says so here.
+  stop.onclick = () => send({ type: 'stop' });
   give.onclick = () => send({ type: 'give' });
   el('close').onclick = () => { send({ type: 'give' }); ws.close(); window.close(); };
   window.addEventListener('pagehide', () => { send({ type: 'give' }); ws.close(); });

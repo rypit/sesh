@@ -143,6 +143,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         session_wait: Duration::from_secs(s.browser.wait_secs),
         takeover_max: Duration::from_secs(s.browser.takeover_max_secs),
         live_secs: s.browser.live_ttl_secs as i64,
+        session_unwatched: Duration::from_secs(s.browser.unwatched_secs),
         test_stack: env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"),
         bad_sites: sesh_gateway_core::links::BadSites::load(std::path::Path::new(
             &env("SESH_BAD_SITES_FILE").unwrap_or_else(|| sesh_core::BAD_SITES_MOUNT.into()),

@@ -648,6 +648,13 @@ impl Kernel {
             // The live view's one button issues its larger window a grant
             // of its own, which the stream opens (ADR 0077 d3).
             (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
+            // Its "Stop" ends the session, and the card is drawn again;
+            // its "Start again" opens the same session's card afresh
+            // (specs/126, ADR 0119 d6, d7).
+            (CORE, LIVE) if verb == "stop" => {
+                return self.live_stop(o).await.map(|()| Acted::Said(String::new()));
+            }
+            (CORE, LIVE) if verb == "again" => return self.live_again(o).await.map(Acted::Open),
             (CORE, LIVE) => {
                 return Err(Refused {
                     status: 400,
