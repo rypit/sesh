@@ -276,21 +276,21 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
             "browser/live-over",
             true,
             "Ended <time datetime=2026-01-15T09:42:00+01:00 data-at=2026-01-15T08:42:00Z \
-             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time> on library.example</p>",
+             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time> on library.example</span></p>",
             true,
         ),
         (
             "browser/live-over-stopped",
             true,
             "You stopped it <time datetime=2026-01-15T09:42:00+01:00 data-at=2026-01-15T08:42:00Z \
-             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time> on library.example</p>",
+             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time> on library.example</span></p>",
             true,
         ),
         (
             "browser/live-over-bare",
             false,
             "Ended <time datetime=2026-01-15T09:42:00+01:00 data-at=2026-01-15T08:42:00Z \
-             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time></p>",
+             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time></span></p>",
             false,
         ),
     ] {

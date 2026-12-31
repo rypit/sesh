@@ -1763,7 +1763,7 @@ async fn an_ended_sessions_card_shows_where_it_ended() {
     assert!(
         html.contains("<p class=state>")
             && html.contains("Ended <time")
-            && html.contains(" on bench.example</p>"),
+            && html.contains(" on bench.example</span></p>"),
         "{html}"
     );
     for gone in [
@@ -1783,7 +1783,7 @@ async fn an_ended_sessions_card_shows_where_it_ended() {
     // (The time's own words follow the day; the moment is the same.)
     let same = |h: &str| {
         h.contains("data-at=2027-01-15T08:01:30Z")
-            && h.contains(" on bench.example</p>")
+            && h.contains(" on bench.example</span></p>")
             && h.contains(FRAME)
             && h.matches("<button").count() == 1
             && h.contains(">Start again</button>")
@@ -1838,7 +1838,7 @@ async fn each_card_shows_its_own_session_and_no_other() {
             let n = n as i64 + 1;
             let html = html_of(&base, link).await;
             assert!(
-                html.contains(&format!(" on site{n}.example</p>")),
+                html.contains(&format!(" on site{n}.example</span></p>")),
                 "{run}/{n}: {html}"
             );
             let mut ws = socket(&base, link, &link.secret, false).await;
@@ -1854,7 +1854,7 @@ async fn each_card_shows_its_own_session_and_no_other() {
         assert!(
             html_of(&base, &again)
                 .await
-                .contains(&format!(" on site{n}.example</p>"))
+                .contains(&format!(" on site{n}.example</span></p>"))
         );
     }
     let live = link_of(&w, "ana", A1, 4).await;
@@ -1894,14 +1894,17 @@ async fn an_ended_card_says_why_in_the_gateways_words() {
         ..base.clone()
     });
     assert!(
-        restarted.contains("Ended when sesh restarted</p>"),
+        restarted.contains("Ended when sesh restarted</span></p>"),
         "{restarted}"
     );
     let lost = html(&Kept {
         why: Some(Why::Lost),
         ..base.clone()
     });
-    assert!(lost.contains("Ended: the browser stopped</p>"), "{lost}");
+    assert!(
+        lost.contains("Ended: the browser stopped</span></p>"),
+        "{lost}"
+    );
     // A site that is no host name is not shown at all.
     let hostile = html(&Kept {
         site: Some("<script>alert(1)</script>".into()),
@@ -1930,7 +1933,7 @@ async fn an_ended_card_says_why_in_the_gateways_words() {
     assert!(
         html_of(&base, &link)
             .await
-            .contains("Ended: the browser stopped</p>")
+            .contains("Ended: the browser stopped</span></p>")
     );
 }
 
@@ -2080,7 +2083,7 @@ async fn the_person_stops_a_session_from_its_card() {
     assert_eq!(status, 200, "{said}");
     let html = said["html"].as_str().unwrap();
     assert!(
-        html.contains("You stopped it <time") && html.contains(" on bench.example</p>"),
+        html.contains("You stopped it <time") && html.contains(" on bench.example</span></p>"),
         "{html}"
     );
     assert!(

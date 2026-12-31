@@ -75,7 +75,13 @@ fn block(b: &Block, ck: Ck) -> String {
         Block::Subheading(w) => format!("<h2>{}</h2>", w.html_at(ck)),
         Block::Note(l) => format!("<p class=note>{}</p>", l.html_at(ck)),
         Block::State { icon, said } => {
-            format!("<p class=state>{}{}</p>", icon.html(), said.html_at(ck))
+            // The words in one piece: the line is laid out as its icon
+            // and its words, never a column a part of them.
+            format!(
+                "<p class=state>{}<span>{}</span></p>",
+                icon.html(),
+                said.html_at(ck)
+            )
         }
         Block::Warn(w) => format!(
             "<p class=warn>{}{}</p>",
@@ -989,7 +995,26 @@ mod tests {
                 said: Line::from("You approved this."),
             }),
             "<p class=state><span class=\"ico ico-check_circle\" aria-hidden=true></span>\
-You approved this.</p>"
+<span>You approved this.</span></p>"
+        );
+        // Its words are one piece beside the icon, also where a time or
+        // outside text is among them: the line's parts never fall into
+        // columns of their own (specs/126).
+        let timed = one(Block::State {
+            icon: Icon::Schedule,
+            said: Line::from(Words::fill(
+                "Ended {} on {}",
+                vec![
+                    Slot::Time(Time::new(AT, TimeStyle::DateTime)),
+                    Slot::Host(Host::new("library.example").unwrap()),
+                ],
+            )),
+        });
+        assert!(
+            timed.starts_with(
+                "<p class=state><span class=\"ico ico-schedule\" aria-hidden=true></span><span>Ended <time "
+            ) && timed.ends_with("</time> on library.example</span></p>"),
+            "{timed}"
         );
         assert_eq!(
             one(Block::Warn("Check it".into())),
