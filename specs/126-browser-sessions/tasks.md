@@ -120,7 +120,7 @@ found, not only a rerun.
 - [X] T038 [P] Update `specs/037-features-and-core/contracts/core.md` §7a (the session's record, the grant's `about`, `Screen::last`, `close`, `again`, the ended card and socket), `specs/037-features-and-core/vocabulary.md` (Session), the checks named in `specs/037-features-and-core/ledger/checks.md` for L-CRD-043 to L-CRD-046 where a test's name changed, and `.claude/skills/create-feature/SKILL.md` where it describes a session
 - [X] T039 [P] Update `docs/architecture/solutions-architecture.md` (the core's sessions; the browser driver: a session's end, what is kept and where, stop and start again) and `AGENTS.md` (the core's map: `core/sessions.rs` and `core/sessions/life.rs`; the browser's rule: the kept picture and address, the two buttons); the diagram is unchanged (no component and no flow between components is added)
 - [X] T040 [P] Run `node --test app/test/*.test.js` (`make app-test`): the chat app's page is unchanged and its tests stay green
-- [ ] T041 Run `make check` and show its result; fix what it finds
+- [X] T041 Run `make check` and show its result; fix what it finds
 - [ ] T042 Walk quickstart.md § 1, and § 3 where Docker is at hand; say in the pull request what § 2 (by hand, on the owner's install) still needs
 - [ ] T043 Open the pull request (the repository's template; before and after; ADR 0119; that an install made before this change is made again; that several sessions at once are spec 127) and iterate until every check is green on its latest commit, also after a merge with main
 

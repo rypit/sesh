@@ -454,9 +454,8 @@ const IN_CONTROL: Words =
     Words::new("Your owner is in control of this session right now; try again later.");
 const IN_USE: Words =
     Words::new("Another of your runs is using this session right now; try again later.");
-const STOPPED: Words = Words::new(
-    "Your owner stopped this browser session; they can start it again from its card.",
-);
+const STOPPED: Words =
+    Words::new("Your owner stopped this browser session; they can start it again from its card.");
 const NOT_A_SESSION: Words = Words::new("This feature opens no session.");
 const NOT_AN_AGENT: Words = Words::new("A session is an agent's.");
 const NOT_STARTED: Words = Words::new("The session could not be started; nothing was done.");
@@ -497,6 +496,9 @@ pub(crate) struct Current {
     unwatched: Instant,
 }
 
+/// One at a time in a feature's container for an agent.
+type Hold = Arc<tokio::sync::Mutex<()>>;
+
 /// The live sessions, by feature and agent: who drives each, which
 /// record is live there and whose it is. In memory (a restart ends
 /// every session, and hands every one back).
@@ -511,7 +513,7 @@ pub struct Live {
     left: Mutex<HashMap<(String, String), String>>,
     /// One at a time there: a session's start, its end and its start
     /// again each take the hold.
-    holds: Mutex<HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
+    holds: Mutex<HashMap<(String, String), Hold>>,
     /// Each session's id as it ends, for its open windows.
     ended: broadcast::Sender<String>,
     /// The live view's refused hellos, counted by the minute (#256).
@@ -652,7 +654,7 @@ impl Live {
     }
 
     /// The hold of `f`'s container for `agent`: one at a time there.
-    fn hold(&self, f: &str, agent: &str) -> Arc<tokio::sync::Mutex<()>> {
+    fn hold(&self, f: &str, agent: &str) -> Hold {
         self.holds
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -1391,9 +1393,7 @@ impl Kernel {
             .audit
             .step(entry, step, |r| match r {
                 Ok(()) => (Logged::Allowed, None),
-                Err(Not::Refused(_)) => {
-                    (Logged::Refused, Some("the address was refused".into()))
-                }
+                Err(Not::Refused(_)) => (Logged::Refused, Some("the address was refused".into())),
                 Err(Not::Recorded) => (
                     Logged::Failed,
                     Some("the session could not be recorded".into()),
@@ -1562,25 +1562,28 @@ pub(crate) fn draw(s: &Session, shown: Option<&str>) -> Card {
             "Open it to watch closely or take over.",
         )))
         .with(Block::Buttons {
-            actions: vec![Action {
-                verb: "open",
-                label: Words::new("Open"),
-                style: Style::Main,
-                // The stream posts it, for the window's own grant, and
-                // opens the window (ADR 0077 d3).
-                target: Target::Post {
-                    path: "",
-                    collect: &[],
+            actions: vec![
+                Action {
+                    verb: "open",
+                    label: Words::new("Open"),
+                    style: Style::Main,
+                    // The stream posts it, for the window's own grant, and
+                    // opens the window (ADR 0077 d3).
+                    target: Target::Post {
+                        path: "",
+                        collect: &[],
+                    },
                 },
-            }, Action {
-                verb: "stop",
-                label: Words::new("Stop"),
-                style: Style::Alt,
-                target: Target::Post {
-                    path: "act",
-                    collect: &[],
+                Action {
+                    verb: "stop",
+                    label: Words::new("Stop"),
+                    style: Style::Alt,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
                 },
-            }],
+            ],
             expires: None,
         })
 }

@@ -911,7 +911,13 @@ mod tests {
         let set: GatewaySettings = toml::from_str("[browser]\nunwatched_secs = 60").unwrap();
         assert_eq!(set.browser.unwatched_secs, 60);
         assert!(set.validate().is_ok());
-        for (n, ok) in [(0, false), (59, false), (60, true), (86_400, true), (86_401, false)] {
+        for (n, ok) in [
+            (0, false),
+            (59, false),
+            (60, true),
+            (86_400, true),
+            (86_401, false),
+        ] {
             let mut g = GatewaySettings::default();
             g.browser.unwatched_secs = n;
             match g.validate() {

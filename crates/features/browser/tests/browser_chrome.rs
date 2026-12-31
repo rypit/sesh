@@ -707,7 +707,11 @@ async fn session_ends(p: &Arc<Page>, gate: &PageGate, at: &str, base: &str, t: D
     }
     assert!(p.place().ends_with("/article"), "{}", p.place());
     assert!(
-        gate.reached.lock().unwrap().iter().any(|h| h == "localhost"),
+        gate.reached
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|h| h == "localhost"),
         "the load left through the egress port: {:?}",
         gate.reached.lock().unwrap()
     );
@@ -717,10 +721,22 @@ async fn session_ends(p: &Arc<Page>, gate: &PageGate, at: &str, base: &str, t: D
 
     // An address on the home network is refused in the browser's words,
     // before any browser is asked: the page stays where it is.
-    let screen = sesh_feature_browser::BROWSER.reaches.session.unwrap().screen;
-    for private in ["http://192.168.1.1/admin", "http://10.0.0.1/", "http://127.0.0.1:7002/"] {
+    let screen = sesh_feature_browser::BROWSER
+        .reaches
+        .session
+        .unwrap()
+        .screen;
+    for private in [
+        "http://192.168.1.1/admin",
+        "http://10.0.0.1/",
+        "http://127.0.0.1:7002/",
+    ] {
         let refused = screen.again(at, private).await.unwrap_err();
-        assert!(refused.text().contains("home network"), "{private}: {}", refused.text());
+        assert!(
+            refused.text().contains("home network"),
+            "{private}: {}",
+            refused.text()
+        );
     }
     assert!(p.place().ends_with("/article"), "{}", p.place());
 }

@@ -26,7 +26,8 @@ type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
 // ---------------------------------------------------------------------------
 // The words a refusal says
 
-pub(crate) const BROWSER_DOWN: Words = Words::new("The browser can't be reached right now; nothing was done.");
+pub(crate) const BROWSER_DOWN: Words =
+    Words::new("The browser can't be reached right now; nothing was done.");
 const NOT_LOADED: Words = Words::new("The page didn't load.");
 const UNREADABLE: Words = Words::new("The page couldn't be read.");
 const GONE: Words = Words::new("That element isn't on the page any more; take a new snapshot.");

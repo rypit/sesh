@@ -3453,11 +3453,17 @@ async fn a_sessions_last_picture_is_taken_when_it_is_asked_for() {
     // as it is now, never the live view's kept frame, with its address.
     let (w, chrome) = bw().await;
     let screen = BROWSER.reaches.session.unwrap().screen;
-    assert!(screen.last(&chrome.at).await.is_none(), "none open there yet");
+    assert!(
+        screen.last(&chrome.at).await.is_none(),
+        "none open there yet"
+    );
     call(&w, "open", json!({"url": "https://shop.example/form"}))
         .await
         .unwrap();
-    assert!(screen.last("127.0.0.1:1").await.is_none(), "none open there");
+    assert!(
+        screen.last("127.0.0.1:1").await.is_none(),
+        "none open there"
+    );
     let shots = |c: &Chrome| {
         c.st()
             .methods
@@ -3509,14 +3515,20 @@ async fn a_stopped_session_is_put_away_in_the_browsers_one_page() {
         .await
         .expect("open while the person drives");
     let p = super::cdp::HUB.existing(&chrome.at).await.unwrap();
-    assert!(p.may_go("https://anywhere.example/"), "the person's sends are open");
+    assert!(
+        p.may_go("https://anywhere.example/"),
+        "the person's sends are open"
+    );
     let made = chrome.st().methods.len();
     screen.close(&chrome.at).await;
     assert_eq!(
         chrome.st().navigated.last().map(String::as_str),
         Some("about:blank")
     );
-    assert!(!p.may_go("https://anywhere.example/"), "nothing is open to send");
+    assert!(
+        !p.may_go("https://anywhere.example/"),
+        "nothing is open to send"
+    );
     tokio::time::timeout(Duration::from_secs(1), socket.closed())
         .await
         .expect("its socket closed");
@@ -3586,7 +3598,9 @@ async fn the_person_starts_a_session_again_at_an_address_checked_as_one_they_typ
         .await
         .unwrap();
     until(&chrome, "the redirect away stopped", |s| {
-        s.fetch[made..].iter().any(|(m, _)| m == "Fetch.failRequest")
+        s.fetch[made..]
+            .iter()
+            .any(|(m, _)| m == "Fetch.failRequest")
     })
     .await;
     assert!(

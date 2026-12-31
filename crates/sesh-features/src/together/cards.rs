@@ -307,7 +307,9 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
             "{state}: {html}"
         );
         assert_eq!(
-            html.contains("data-act=again data-replace=/c/ data-path=act class=alt>Start again</button>"),
+            html.contains(
+                "data-act=again data-replace=/c/ data-path=act class=alt>Start again</button>"
+            ),
             again,
             "{state}: {html}"
         );

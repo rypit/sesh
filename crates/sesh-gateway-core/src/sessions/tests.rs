@@ -454,10 +454,8 @@ async fn state_of(base: &str, link: &CardLink) -> (u16, Value) {
 /// What a live grant is about, by its id (the last part of its path).
 async fn about_of(w: &World, link: &CardLink) -> String {
     let id = link.path.rsplit('/').next().unwrap().to_string();
-    w.db.admin_rows(&format!(
-        "SELECT about FROM card_grants WHERE id = '{id}'"
-    ))
-    .await[0]
+    w.db.admin_rows(&format!("SELECT about FROM card_grants WHERE id = '{id}'"))
+        .await[0]
         .get(0)
 }
 
@@ -1450,8 +1448,16 @@ async fn end_run_as(w: &World, owner: &str, run: i64, end: crate::runs::End) {
     w.kernel
         .in_tx(&Owner(owner.into()), |rows| {
             Box::pin(async move {
-                crate::runs::ending::end(&k.reads, &k.places, &rows, RunId(run), &end, None, k.now())
-                    .await
+                crate::runs::ending::end(
+                    &k.reads,
+                    &k.places,
+                    &rows,
+                    RunId(run),
+                    &end,
+                    None,
+                    k.now(),
+                )
+                .await
             })
         })
         .await
@@ -1483,7 +1489,10 @@ async fn a_session_ends_with_its_run_and_keeps_where_it_was() {
             rows[run as usize - 1].6.clone(),
             rows[run as usize - 1].7.clone(),
         );
-        assert_eq!((state.as_str(), why.as_deref()), ("ended", Some("finished")));
+        assert_eq!(
+            (state.as_str(), why.as_deref()),
+            ("ended", Some("finished"))
+        );
         let l = left(&w).await[run as usize - 1].clone();
         assert_eq!(
             l,
@@ -1511,11 +1520,17 @@ async fn a_session_ends_with_its_run_and_keeps_where_it_was() {
             .all(|r| r["owner"] == "ana" && r["feature"] == "bench" && r["reason"] == "finished")
     );
     let all = json!(rows).to_string();
-    assert!(!all.contains("bench.example") && !all.contains("drawer"), "{all}");
+    assert!(
+        !all.contains("bench.example") && !all.contains("drawer"),
+        "{all}"
+    );
     // Nothing the agent is given afterwards holds what was kept.
     let o = drive_in(&w, A1, 4).await.unwrap();
     let given = format!("{} {:?} {:?}", o.result, o.told, o.notices);
-    assert!(!given.contains("bench.example") && !given.contains("picture"), "{given}");
+    assert!(
+        !given.contains("bench.example") && !given.contains("picture"),
+        "{given}"
+    );
     assert!(o.notices.is_empty());
 }
 
@@ -1523,7 +1538,15 @@ async fn a_session_ends_with_its_run_and_keeps_where_it_was() {
 async fn only_a_bounded_picture_and_a_web_address_are_kept() {
     // specs/126 FR-004 (ADR 0119 d4): the screen's last is outside
     // content; what doesn't fit is not kept at all.
-    let cases: Vec<(Option<Last>, Option<&str>, Option<&str>, bool)> = vec![
+    /// What the screen said, and what is kept of it: the site, the
+    /// address and whether a picture.
+    type Case = (
+        Option<Last>,
+        Option<&'static str>,
+        Option<&'static str>,
+        bool,
+    );
+    let cases: Vec<Case> = vec![
         (None, None, None, false),
         (
             Some(Last {
@@ -1589,7 +1612,11 @@ async fn only_a_bounded_picture_and_a_web_address_are_kept() {
             "case {n}"
         );
         let id = kept(&w).await[0].0.clone();
-        assert_eq!(picture_of(&w, "ana", &id).await.is_some(), picture, "case {n}");
+        assert_eq!(
+            picture_of(&w, "ana", &id).await.is_some(),
+            picture,
+            "case {n}"
+        );
     }
 }
 
@@ -1713,7 +1740,10 @@ async fn an_ended_sessions_card_shows_where_it_ended() {
     drive_in(&w, A1, 1).await.unwrap();
     let link = link_of(&w, "ana", A1, 1).await;
     let live = html_of(&base, &link).await;
-    assert!(live.contains("data-act=open") && live.contains(FRAME), "{live}");
+    assert!(
+        live.contains("data-act=open") && live.contains(FRAME),
+        "{live}"
+    );
     // A window open while the session ends is told by itself: the kept
     // picture, then that it ended.
     let mut open = socket(&base, &link, &link.secret, false).await;
@@ -1731,10 +1761,18 @@ async fn an_ended_sessions_card_shows_where_it_ended() {
         "{html}"
     );
     assert!(
-        html.contains("<p class=state>") && html.contains("Ended <time") && html.contains(" on bench.example</p>"),
+        html.contains("<p class=state>")
+            && html.contains("Ended <time")
+            && html.contains(" on bench.example</p>"),
         "{html}"
     );
-    for gone in ["data-act=open", "data-act=stop", "desk", "drawer", "Open it to watch"] {
+    for gone in [
+        "data-act=open",
+        "data-act=stop",
+        "desk",
+        "drawer",
+        "Open it to watch",
+    ] {
         assert!(!html.contains(gone), "{gone}: {html}");
     }
     // Another opening of the chat (another device, another day) draws
@@ -1799,7 +1837,10 @@ async fn each_card_shows_its_own_session_and_no_other() {
         for (n, link) in links.iter().enumerate() {
             let n = n as i64 + 1;
             let html = html_of(&base, link).await;
-            assert!(html.contains(&format!(" on site{n}.example</p>")), "{run}/{n}: {html}");
+            assert!(
+                html.contains(&format!(" on site{n}.example</p>")),
+                "{run}/{n}: {html}"
+            );
             let mut ws = socket(&base, link, &link.secret, false).await;
             assert_eq!(until_ended(&mut ws).await, Some(pic(n)), "{run}/{n}");
         }
@@ -1810,7 +1851,11 @@ async fn each_card_shows_its_own_session_and_no_other() {
     for (n, _) in links.iter().enumerate() {
         let n = n as i64 + 1;
         let again = link_of(&w, "ana", A1, n).await;
-        assert!(html_of(&base, &again).await.contains(&format!(" on site{n}.example</p>")));
+        assert!(
+            html_of(&base, &again)
+                .await
+                .contains(&format!(" on site{n}.example</p>"))
+        );
     }
     let live = link_of(&w, "ana", A1, 4).await;
     assert!(html_of(&base, &live).await.contains("data-act=open"));
@@ -1839,13 +1884,19 @@ async fn an_ended_card_says_why_in_the_gateways_words() {
     };
     let html = |k: &Kept| crate::cards::model::render::card(&draw_over(&SESSION, name, k));
     let bare = html(&base);
-    assert!(bare.contains("Ended <time") && !bare.contains(" on "), "{bare}");
+    assert!(
+        bare.contains("Ended <time") && !bare.contains(" on "),
+        "{bare}"
+    );
     assert!(!bare.contains("<button"), "{bare}");
     let restarted = html(&Kept {
         why: Some(Why::Restarted),
         ..base.clone()
     });
-    assert!(restarted.contains("Ended when sesh restarted</p>"), "{restarted}");
+    assert!(
+        restarted.contains("Ended when sesh restarted</p>"),
+        "{restarted}"
+    );
     let lost = html(&Kept {
         why: Some(Why::Lost),
         ..base.clone()
@@ -1857,7 +1908,10 @@ async fn an_ended_card_says_why_in_the_gateways_words() {
         ..base.clone()
     });
     crate::cards::model::render::check(&hostile).unwrap();
-    assert!(!hostile.contains("alert") && !hostile.contains(" on "), "{hostile}");
+    assert!(
+        !hostile.contains("alert") && !hostile.contains(" on "),
+        "{hostile}"
+    );
     // Lost: the screen has nothing open when a window comes.
     let w = world(REG, |s| {
         s.sessions.insert("bench".into(), "closed-{agent}:1".into());
@@ -1869,8 +1923,15 @@ async fn an_ended_card_says_why_in_the_gateways_words() {
     let mut ws = socket(&base, &link, &link.secret, false).await;
     assert_eq!(until_ended(&mut ws).await, None);
     let rows = kept(&w).await;
-    assert_eq!((rows[0].6.as_str(), rows[0].7.as_deref()), ("ended", Some("lost")));
-    assert!(html_of(&base, &link).await.contains("Ended: the browser stopped</p>"));
+    assert_eq!(
+        (rows[0].6.as_str(), rows[0].7.as_deref()),
+        ("ended", Some("lost"))
+    );
+    assert!(
+        html_of(&base, &link)
+            .await
+            .contains("Ended: the browser stopped</p>")
+    );
 }
 
 #[tokio::test]
@@ -1924,18 +1985,16 @@ async fn a_persons_oldest_pictures_go_past_the_limit() {
     drive_in(&w, A1, 1).await.unwrap();
     end_run(&w, "ana", 1).await;
     w.kernel.sessions_tend().await;
-    let rows = w
-        .db
-        .admin_rows("SELECT count(*) FILTER (WHERE picture), count(*) FROM sessions")
-        .await;
+    let rows =
+        w.db.admin_rows("SELECT count(*) FILTER (WHERE picture), count(*) FROM sessions")
+            .await;
     assert_eq!(
         (rows[0].get::<_, i64>(0), rows[0].get::<_, i64>(1)),
         (PICTURES_MAX, PICTURES_MAX + 1)
     );
-    let oldest = w
-        .db
-        .admin_rows(&format!("SELECT picture FROM sessions WHERE id = '{old}'"))
-        .await;
+    let oldest =
+        w.db.admin_rows(&format!("SELECT picture FROM sessions WHERE id = '{old}'"))
+            .await;
     assert!(!oldest[0].get::<_, bool>(0), "the oldest lost its picture");
     assert!(blobs.load("ana", &old).await.unwrap().is_none());
 }
@@ -1993,7 +2052,10 @@ async fn the_person_stops_a_session_from_its_card() {
     drive_in(&w, A1, 1).await.unwrap();
     let link = link_of(&w, "ana", A1, 1).await;
     let live = html_of(&base, &link).await;
-    assert!(live.contains("data-act=open") && live.contains("data-act=stop"), "{live}");
+    assert!(
+        live.contains("data-act=open") && live.contains("data-act=stop"),
+        "{live}"
+    );
     assert!(live.contains(">Stop</button>"), "{live}");
     // Not without its audit row.
     audit_log(&w, false).await;
@@ -2011,11 +2073,23 @@ async fn the_person_stops_a_session_from_its_card() {
         html.contains("You stopped it <time") && html.contains(" on bench.example</p>"),
         "{html}"
     );
-    assert!(!html.contains("data-act=open") && !html.contains("data-act=stop"), "{html}");
+    assert!(
+        !html.contains("data-act=open") && !html.contains("data-act=stop"),
+        "{html}"
+    );
     let rows = kept(&w).await;
-    assert_eq!((rows[0].6.as_str(), rows[0].7.as_deref()), ("ended", Some("stopped")));
-    assert_eq!((times(&SCREEN.asked, &at), times(&SCREEN.closed, &at)), (1, 1));
-    assert_eq!(picture_of(&w, "ana", &rows[0].0).await.as_deref(), Some(JPEG));
+    assert_eq!(
+        (rows[0].6.as_str(), rows[0].7.as_deref()),
+        ("ended", Some("stopped"))
+    );
+    assert_eq!(
+        (times(&SCREEN.asked, &at), times(&SCREEN.closed, &at)),
+        (1, 1)
+    );
+    assert_eq!(
+        picture_of(&w, "ana", &rows[0].0).await.as_deref(),
+        Some(JPEG)
+    );
     // Audited as the person's, with no site or address; no second row
     // for the end.
     let log = w.db.audit_rows().await;
@@ -2035,7 +2109,10 @@ async fn the_person_stops_a_session_from_its_card() {
     // The same run's next call is refused in the gateway's words, and
     // gets no new card; a later run starts a new session.
     let e = drive_in(&w, A1, 1).await.unwrap_err();
-    assert_eq!((e.status, e.message.as_str()), (409, STOPPED.text().as_str()));
+    assert_eq!(
+        (e.status, e.message.as_str()),
+        (409, STOPPED.text().as_str())
+    );
     assert_eq!(session_keys(&w, "ana", 1).await.len(), 1);
     assert_eq!(kept(&w).await.len(), 1);
     drive_in(&w, A1, 2).await.unwrap();
@@ -2060,7 +2137,10 @@ async fn the_person_stops_a_session_from_its_card() {
     assert!(handed_back(&at) > before, "handed back first");
     assert!(w.kernel.live.now("bench", A1).is_none());
     let rows = kept(&w).await;
-    assert_eq!((rows[1].6.as_str(), rows[1].7.as_deref()), ("ended", Some("stopped")));
+    assert_eq!(
+        (rows[1].6.as_str(), rows[1].7.as_deref()),
+        ("ended", Some("stopped"))
+    );
     assert_eq!(times(&SCREEN.closed, &at), 2);
 }
 
@@ -2098,7 +2178,10 @@ async fn the_person_starts_an_ended_session_again() {
     end_run(&w, "ana", 1).await;
     w.kernel.sessions_tend().await;
     let ended = html_of(&base, &first).await;
-    assert!(ended.contains("data-act=again") && ended.contains(">Start again</button>"), "{ended}");
+    assert!(
+        ended.contains("data-act=again") && ended.contains(">Start again</button>"),
+        "{ended}"
+    );
     // As the session left it: nothing is loaded again.
     let (status, said) = press(&base, &first, "again").await;
     assert_eq!(status, 200, "{said}");
@@ -2106,16 +2189,25 @@ async fn the_person_starts_an_ended_session_again() {
     assert_ne!(card.path, first.path);
     assert!(agains().is_empty(), "{:?}", agains());
     let rows = kept(&w).await;
-    assert_eq!((rows.len(), rows[0].6.as_str(), rows[0].7.as_deref()), (1, "live", None));
+    assert_eq!(
+        (rows.len(), rows[0].6.as_str(), rows[0].7.as_deref()),
+        (1, "live", None)
+    );
     let persons = w.db.admin_rows("SELECT persons FROM sessions").await;
     assert!(persons[0].get::<_, bool>(0));
     // The same session's card, live, with nobody driving; its larger
     // window takes over as any does (three presses: SC-005).
     let html = html_of(&base, &card).await;
-    assert!(html.contains("data-act=open") && html.contains("data-act=stop"), "{html}");
+    assert!(
+        html.contains("data-act=open") && html.contains("data-act=stop"),
+        "{html}"
+    );
     let mut small = socket(&base, &card, &card.secret, false).await;
     state_is(&mut small, "idle").await;
-    assert!(w.kernel.live.driven(A1), "what it reaches is counted, not named");
+    assert!(
+        w.kernel.live.driven(A1),
+        "what it reaches is counted, not named"
+    );
     let window = control_link(&base, &card).await;
     let mut win = socket(&base, &window, &window.secret, true).await;
     win.send(Ws::Text(json!({"type": "take"}).to_string().into()))
@@ -2128,7 +2220,11 @@ async fn the_person_starts_an_ended_session_again() {
     let log = w.db.audit_rows().await;
     let rows_again: Vec<&Value> = log.iter().filter(|r| r["action"] == "live.again").collect();
     assert_eq!(rows_again.len(), 2, "{log:?}");
-    assert!(rows_again.iter().all(|r| r["actor"] == "person" && r["owner"] == "ana"));
+    assert!(
+        rows_again
+            .iter()
+            .all(|r| r["actor"] == "person" && r["owner"] == "ana")
+    );
     assert!(!json!(log).to_string().contains("bench.example"));
     // Stopped by the person: ended as stopped, the session put away.
     win.send(Ws::Text(json!({"type": "stop"}).to_string().into()))
@@ -2136,7 +2232,10 @@ async fn the_person_starts_an_ended_session_again() {
         .unwrap();
     until_ended(&mut win).await;
     let rows = kept(&w).await;
-    assert_eq!((rows[0].6.as_str(), rows[0].7.as_deref()), ("ended", Some("stopped")));
+    assert_eq!(
+        (rows[0].6.as_str(), rows[0].7.as_deref()),
+        ("ended", Some("stopped"))
+    );
     // Put away since: starting again opens the kept address.
     let (status, said) = press(&base, &card, "again").await;
     assert_eq!(status, 200, "{said}");
@@ -2215,7 +2314,10 @@ async fn starting_again_is_refused_in_the_gateways_or_the_features_words() {
     w.kernel.sessions_tend().await;
     let home = link_of(&w, "ana", A1, 2).await;
     let (status, said) = press(&base, &home, "again").await;
-    assert_eq!((status, said["message"].as_str()), (409, Some("The workbench can't go there.")));
+    assert_eq!(
+        (status, said["message"].as_str()),
+        (409, Some("The workbench can't go there."))
+    );
     assert_eq!(kept(&w).await[1].6, "ended");
     assert!(w.kernel.live.current("bench", A1).is_none());
     let log = w.db.audit_rows().await;
@@ -2224,7 +2326,11 @@ async fn starting_again_is_refused_in_the_gateways_or_the_features_words() {
         .filter(|r| r["action"] == "live.again")
         .map(|r| &r["outcome"])
         .collect();
-    assert_eq!(outcomes, vec![&json!("attempted"), &json!("refused")], "{log:?}");
+    assert_eq!(
+        outcomes,
+        vec![&json!("attempted"), &json!("refused")],
+        "{log:?}"
+    );
     assert!(!json!(log).to_string().contains("192.168"));
     // With the audit log down, nothing is started.
     audit_log(&w, false).await;
@@ -2243,7 +2349,8 @@ async fn starting_again_is_refused_in_the_gateways_or_the_features_words() {
 async fn a_session_started_again_ends_when_nobody_watches_or_the_agent_takes_it() {
     // specs/126 FR-015, SC-006
     let w = world(REG, |s| {
-        s.sessions.insert("bench".into(), "watch-{agent}:9000".into());
+        s.sessions
+            .insert("bench".into(), "watch-{agent}:9000".into());
         s.session_wait = Duration::from_millis(300);
         s.session_unwatched = Duration::from_millis(400);
     })
@@ -2269,7 +2376,10 @@ async fn a_session_started_again_ends_when_nobody_watches_or_the_agent_takes_it(
     tokio::time::sleep(Duration::from_millis(500)).await;
     w.kernel.sessions_tend().await;
     let rows = kept(&w).await;
-    assert_eq!((rows[0].6.as_str(), rows[0].7.as_deref()), ("ended", Some("unwatched")));
+    assert_eq!(
+        (rows[0].6.as_str(), rows[0].7.as_deref()),
+        ("ended", Some("unwatched"))
+    );
     // Started again after a stop, the stopped run may use the session:
     // its call ends the person's and starts its own, with its own card.
     assert_eq!(press(&base, &card, "again").await.0, 200);
