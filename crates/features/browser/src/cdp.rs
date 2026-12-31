@@ -459,11 +459,19 @@ fn documents() -> Value {
 struct Guard {
     opened: Vec<String>,
     persons: Vec<String>,
+    /// The site the person asked for again, and until when its load may
+    /// take the main frame there (specs/126 FR-014): the agent's next
+    /// call ends it.
+    again: Option<(String, Instant)>,
     stopped: Vec<String>,
     /// The hosts a request with too long an address went to, failed
     /// (specs/079 FR-002).
     long: Vec<String>,
 }
+
+/// How long a load the person asked for again may take the main frame to
+/// its own site (its redirects within the site come inside it).
+const AGAIN: Duration = Duration::from_secs(30);
 
 /// The most addresses kept stopped; past it, the oldest go.
 const STOPPED_KEPT: usize = 16;
@@ -1279,6 +1287,7 @@ impl Page {
         let mut g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
         g.opened = opened;
         g.persons = persons;
+        g.again = None;
     }
 
     /// Whether the main frame may go to `url` now: the page may send
@@ -1299,6 +1308,13 @@ impl Page {
         }
         let persons = self.person_sites();
         let g = self.guard.lock().unwrap_or_else(|p| p.into_inner());
+        // The load the person asked for again, on its own site.
+        if let Some((site, until)) = &g.again
+            && Instant::now() < *until
+            && sites::related(&host, site)
+        {
+            return true;
+        }
         !persons
             .iter()
             .chain(g.persons.iter())
@@ -1776,6 +1792,28 @@ impl Page {
         });
     }
 
+    /// The person asks for `url` again (specs/126 FR-014): the main
+    /// frame may go to its site for this load, whatever the agent's
+    /// chat has opened, and it is opened without waiting. No sends are
+    /// opened and no site is noted as the person's: they typed nothing.
+    pub fn again(self: &Arc<Self>, url: &url::Url) {
+        let site = host_of(url.as_str());
+        self.guard.lock().unwrap_or_else(|p| p.into_inner()).again =
+            Some((site, Instant::now() + AGAIN));
+        self.go(url.as_str());
+    }
+
+    /// The page is put away (specs/126 FR-012): what it could send is
+    /// closed and it loads the blank page. The browser keeps its one
+    /// page (ADR 0050 d3).
+    pub async fn blank(&self) {
+        self.close_sends();
+        self.guard.lock().unwrap_or_else(|p| p.into_inner()).again = None;
+        let _ = self
+            .page_call("Page.navigate", json!({"url": "about:blank"}))
+            .await;
+    }
+
     /// The history entry `by` steps from this one (-1 is back): its id
     /// and address, or none there.
     pub async fn history(&self, by: i64) -> Result<Option<(i64, String)>, String> {
@@ -2039,6 +2077,13 @@ impl Page {
         {
             return Some(f.as_ref().clone());
         }
+        self.shot().await
+    }
+
+    /// A picture of the page as it is now, taken now (specs/126
+    /// FR-003): never the live view's kept frame, which is as old as the
+    /// last time someone watched.
+    pub async fn shot(&self) -> Option<Vec<u8>> {
         let v = self
             .page_call(
                 "Page.captureScreenshot",

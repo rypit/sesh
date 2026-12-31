@@ -26,7 +26,7 @@ type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
 // ---------------------------------------------------------------------------
 // The words a refusal says
 
-const BROWSER_DOWN: Words = Words::new("The browser can't be reached right now; nothing was done.");
+pub(crate) const BROWSER_DOWN: Words = Words::new("The browser can't be reached right now; nothing was done.");
 const NOT_LOADED: Words = Words::new("The page didn't load.");
 const UNREADABLE: Words = Words::new("The page couldn't be read.");
 const GONE: Words = Words::new("That element isn't on the page any more; take a new snapshot.");
@@ -1050,7 +1050,7 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         if !plain {
             return Ok(Outcome::with(
                 json!({"ok": false, "filled": true, "note": NOT_PLAIN}),
-                vec![opened],
+                opened.into_iter().collect(),
             ));
         }
         // A login sends to its own site only (F1).
@@ -1074,7 +1074,7 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         if ok {
             store::approve(&cx.rows, host.as_str(), cx.now).await?;
         }
-        let mut effects = vec![opened];
+        let mut effects: Vec<Effect> = opened.into_iter().collect();
         // The site didn't take it: the person may replace it.
         if !ok {
             effects.push(Effect::NeedCredential(host));

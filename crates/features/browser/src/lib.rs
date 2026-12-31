@@ -73,7 +73,7 @@ use sesh_gateway_core::declare::{
 };
 use sesh_gateway_core::declare::{SampleAbout, Shows};
 use sesh_gateway_core::policy::{Kind, ScopeField, Source};
-use sesh_gateway_core::sessions::{Input, Until, Watching};
+use sesh_gateway_core::sessions::{Input, Last, Until, Watching};
 
 /// The person's site logins: one a site, in the secret store.
 pub const LOGIN: &str = "LOGIN";
@@ -81,6 +81,9 @@ pub const LOGIN: &str = "LOGIN";
 pub const LOGINS: &str = "logins";
 
 /// A standing rule's scope: the site the call names.
+/// How long a session's last picture is waited for as it ends.
+const LAST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 const SITE: &[ScopeField] = &[ScopeField {
     name: "site",
     kind: Kind::Host,
@@ -785,6 +788,46 @@ impl Screen for Live {
             if let Some(p) = cdp::HUB.existing(at).await {
                 p.close_person_sends();
             }
+        })
+    }
+
+    /// The page as it is now, for a session that is ending (specs/126
+    /// FR-003): a picture taken now, and where it is.
+    fn last<'a>(&'a self, at: &'a str) -> BoxFuture<'a, Option<Last>> {
+        Box::pin(async move {
+            let p = cdp::HUB.existing(at).await?;
+            // A browser that doesn't answer keeps no session waiting.
+            let picture = tokio::time::timeout(LAST_WAIT, p.shot())
+                .await
+                .ok()
+                .flatten();
+            Some(Last {
+                picture,
+                place: Some(p.place()),
+            })
+        })
+    }
+
+    /// The person stopped the session: the page is put away (specs/126
+    /// FR-012).
+    fn close<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(p) = cdp::HUB.existing(at).await {
+                p.blank().await;
+            }
+        })
+    }
+
+    /// The person starts a session again at the address it kept
+    /// (specs/126 FR-014): checked as an address they typed in a
+    /// takeover, before the browser sees it; what the page then asks for
+    /// leaves through the egress port, as ever.
+    fn again<'a>(&'a self, at: &'a str, address: &'a str) -> BoxFuture<'a, Result<(), Words>> {
+        Box::pin(async move {
+            let url = sites::typed(address)?;
+            let p = cdp::HUB.page(at).await.map_err(|_| actions::BROWSER_DOWN)?;
+            p.again(&url);
+            Ok(())
         })
     }
 
