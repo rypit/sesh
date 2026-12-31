@@ -122,7 +122,7 @@ found, not only a rerun.
 - [X] T040 [P] Run `node --test app/test/*.test.js` (`make app-test`): the chat app's page is unchanged and its tests stay green
 - [X] T041 Run `make check` and show its result; fix what it finds
 - [X] T042 Walk quickstart.md § 1, and § 3 where Docker is at hand; say in the pull request what § 2 (by hand, on the owner's install) still needs
-- [ ] T043 Open the pull request (the repository's template; before and after; ADR 0119; that an install made before this change is made again; that several sessions at once are spec 127) and iterate until every check is green on its latest commit, also after a merge with main
+- [X] T043 Open the pull request (the repository's template; before and after; ADR 0119; that an install made before this change is made again; that several sessions at once are spec 127) and iterate until every check is green on its latest commit, also after a merge with main
 
 ## Dependencies
 
