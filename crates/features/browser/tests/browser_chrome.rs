@@ -656,6 +656,73 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     seen.0.lock().unwrap().clear();
 
     headed(&p, &base, &refusals, t).await;
+    session_ends(&p, &gate, &at, &base, t).await;
+}
+
+/// specs/126 (ADR 0119), on real Chromium: what the core asks the screen
+/// as a session ends, is stopped and is started again. A last picture
+/// with nobody watching is a JPEG of the page; a page put away is blank,
+/// in the browser's one page; a kept address is opened again through the
+/// egress port though the agent's chat never opened its site, and an
+/// address on the home network never reaches the browser.
+async fn session_ends(p: &Arc<Page>, gate: &PageGate, at: &str, base: &str, t: Duration) {
+    p.guard(vec!["localhost".into()], vec![]);
+    p.navigate(&format!("{base}/article"), t).await.unwrap();
+    // Nobody watches (no screencast runs): the picture is taken now.
+    let shot = p.shot().await.expect("a picture of the page as it is");
+    assert_eq!(&shot[..3], &[0xff, 0xd8, 0xff], "a JPEG picture");
+    assert!(
+        shot.len() > 2000 && shot.len() < sesh_gateway_core::sessions::PICTURE_MAX,
+        "a page's picture, within what the core keeps: {} bytes",
+        shot.len()
+    );
+    assert!(p.place().ends_with("/article"), "{}", p.place());
+
+    // Put away: the blank page, in the same one page.
+    let before = pages(&p.cdp.call("Target.getTargets", json!({})).await.unwrap());
+    p.blank().await;
+    for _ in 0..25 {
+        if p.place() == "about:blank" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(p.place(), "about:blank");
+    let after = pages(&p.cdp.call("Target.getTargets", json!({})).await.unwrap());
+    assert_eq!(before, after, "the browser keeps its one page");
+    assert!(!p.is_closed());
+
+    // Started again at a kept address whose site this chat never opened:
+    // it loads, through the egress port.
+    p.guard(vec!["elsewhere.example".into()], vec![]);
+    let kept = url::Url::parse(&format!("{base}/article")).unwrap();
+    assert!(!p.may_go(kept.as_str()), "not a site this chat opened");
+    gate.reached.lock().unwrap().clear();
+    p.again(&kept);
+    for _ in 0..50 {
+        if p.place().ends_with("/article") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(p.place().ends_with("/article"), "{}", p.place());
+    assert!(
+        gate.reached.lock().unwrap().iter().any(|h| h == "localhost"),
+        "the load left through the egress port: {:?}",
+        gate.reached.lock().unwrap()
+    );
+    // The agent's next call ends that leave.
+    p.guard(vec!["elsewhere.example".into()], vec![]);
+    assert!(!p.may_go(kept.as_str()));
+
+    // An address on the home network is refused in the browser's words,
+    // before any browser is asked: the page stays where it is.
+    let screen = sesh_feature_browser::BROWSER.reaches.session.unwrap().screen;
+    for private in ["http://192.168.1.1/admin", "http://10.0.0.1/", "http://127.0.0.1:7002/"] {
+        let refused = screen.again(at, private).await.unwrap_err();
+        assert!(refused.text().contains("home network"), "{private}: {}", refused.text());
+    }
+    assert!(p.place().ends_with("/article"), "{}", p.place());
 }
 
 /// The test's own look into the page: a second CDP session on the page's

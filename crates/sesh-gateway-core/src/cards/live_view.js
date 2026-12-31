@@ -15,7 +15,7 @@
   let who = 'the agent', now = null, other = '', last = null, over = false;
   const labels = { agent: () => 'Live: ' + who + ' is at work', idle: () => 'Live: nobody is driving', person: () => 'Someone has taken over', you: () => 'You have taken over', closed: () => 'The session is closed' };
   // The line's text, and its state from the fixed set the style draws an
-  // icon for (`agent`, `person`, `you`, `closed`, `ended`, `error`); with
+  // icon for (`agent`, `idle`, `person`, `you`, `closed`, `ended`, `error`); with
   // none, the icon's slot stays blank.
   const said = (text, state) => {
     say(text);

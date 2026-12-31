@@ -29,6 +29,10 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         "browser/live-waiting",
         "browser/live-taken-over",
         "browser/live-ended",
+        "browser/live-idle",
+        "browser/live-over",
+        "browser/live-over-stopped",
+        "browser/live-over-bare",
         "browser/ask-submit-form",
         "browser/ask-upload-file",
         "browser/ask-login-first",
@@ -237,6 +241,8 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
             "The session is closed",
         ),
         ("browser/live-ended", true, "ended", "Live view ended"),
+        // A session the person started again (specs/126 FR-015).
+        ("browser/live-idle", true, "idle", "Live: nobody is driving"),
     ] {
         let s = shot(state);
         let html = s.html();
@@ -250,6 +256,64 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
             )),
             "{state}: {html}"
         );
+        let page = gallery_page(s, b"font");
+        assert_eq!(page.contains("image/svg+xml"), picture, "{state}");
+    }
+    // A live card has "Open" and "Stop", and nothing else to press.
+    let live = shot("browser/live").html();
+    assert_eq!(live.matches("<button").count(), 2, "{live}");
+    assert!(
+        live.contains("data-act=open>Open</button>")
+            && live.contains("data-act=stop data-path=act class=alt>Stop</button>"),
+        "{live}"
+    );
+    // An ended session's card (specs/126 FR-006 to FR-010): the same
+    // frame, its kept picture, one line of the gateway's words with a
+    // checked host name, the stream's own line empty, and "Start again"
+    // only where there is somewhere to start it at.
+    for (state, picture, says, again) in [
+        (
+            "browser/live-over",
+            true,
+            "Ended <time datetime=2026-01-15T09:42:00+01:00 data-at=2026-01-15T08:42:00Z \
+             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time> on library.example</p>",
+            true,
+        ),
+        (
+            "browser/live-over-stopped",
+            true,
+            "You stopped it <time datetime=2026-01-15T09:42:00+01:00 data-at=2026-01-15T08:42:00Z \
+             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time> on library.example</p>",
+            true,
+        ),
+        (
+            "browser/live-over-bare",
+            false,
+            "Ended <time datetime=2026-01-15T09:42:00+01:00 data-at=2026-01-15T08:42:00Z \
+             data-zone=Europe/Oslo data-style=datetime>today at 08:42 UTC</time></p>",
+            false,
+        ),
+    ] {
+        let s = shot(state);
+        let html = s.html();
+        assert!(
+            html.contains("<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div><p id=result role=status></p><p class=state>"),
+            "{state}: {html}"
+        );
+        assert!(html.contains(says), "{state}: {html}");
+        assert_eq!(
+            html.matches("<button").count(),
+            usize::from(again),
+            "{state}: {html}"
+        );
+        assert_eq!(
+            html.contains("data-act=again data-replace=/c/ data-path=act class=alt>Start again</button>"),
+            again,
+            "{state}: {html}"
+        );
+        for no in ["https://", "http://", "data-state", "Open it to watch"] {
+            assert!(!html.contains(no), "{state} has {no}: {html}");
+        }
         let page = gallery_page(s, b"font");
         assert_eq!(page.contains("image/svg+xml"), picture, "{state}");
     }
@@ -272,6 +336,7 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
         "'Live: ' + who + ' is at work'",
         "you: () => 'You have taken over'",
         "closed: () => 'The session is closed'",
+        "idle: () => 'Live: nobody is driving'",
         "said('Live view ended', 'ended')",
         "said(m.error, 'error')",
         "Object.hasOwn(labels, m.state) ? m.state : null",

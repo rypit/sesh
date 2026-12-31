@@ -510,8 +510,8 @@ pub struct Live {
     /// to use it, until it is put away or used with no session.
     left: Mutex<HashMap<(String, String), String>>,
     /// One at a time there: a session's start, its end and its start
-    /// again each take the turn.
-    turn: Mutex<HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
+    /// again each take the hold.
+    holds: Mutex<HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
     /// Each session's id as it ends, for its open windows.
     ended: broadcast::Sender<String>,
     /// The live view's refused hellos, counted by the minute (#256).
@@ -525,7 +525,7 @@ impl Default for Live {
             back: Notify::default(),
             current: Mutex::default(),
             left: Mutex::default(),
-            turn: Mutex::default(),
+            holds: Mutex::default(),
             ended: broadcast::channel(64).0,
             refused: LoginLimiter::new(u32::MAX, Duration::from_secs(60)),
         }
@@ -651,9 +651,9 @@ impl Live {
             .is_some_and(|l| l == id)
     }
 
-    /// The turn of `f`'s container for `agent`.
-    fn turn(&self, f: &str, agent: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.turn
+    /// The hold of `f`'s container for `agent`: one at a time there.
+    fn hold(&self, f: &str, agent: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.holds
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .entry((f.to_string(), agent.to_string()))
@@ -906,7 +906,7 @@ impl Kernel {
             .is_some_and(|r| r.agent == *agent && r.running())
     }
 
-    /// `run` takes `feature`'s session of `agent`, under its turn: the
+    /// `run` takes `feature`'s session of `agent`, under its hold: the
     /// earlier session there is ended first, then the run's own record
     /// is started. False if another run in progress took it meanwhile.
     /// A run that is over (an ask's stored call) gets no record; a run
@@ -918,8 +918,8 @@ impl Kernel {
         run: RunId,
         rows: &super::data::Rows<'_>,
     ) -> Result<bool, Refusal> {
-        let turn = self.live.turn(feature, &agent.0);
-        let _held = turn.lock().await;
+        let hold = self.live.hold(feature, &agent.0);
+        let _held = hold.lock().await;
         let earlier = self.live.current(feature, &agent.0);
         match earlier.as_ref().map(|c| c.holder) {
             Some(Holder::Run(by)) if by == run => return Ok(true),
@@ -965,8 +965,8 @@ impl Kernel {
     /// there: the one way a session ends (specs/126, ADR 0119 d3).
     /// Whether this call ended it.
     pub(crate) async fn session_end(&self, feature: &str, agent: &str, id: &str, why: Why) -> bool {
-        let turn = self.live.turn(feature, agent);
-        let _held = turn.lock().await;
+        let hold = self.live.hold(feature, agent);
+        let _held = hold.lock().await;
         self.session_end_held(feature, agent, id, why).await
     }
 
@@ -1006,7 +1006,7 @@ impl Kernel {
         }
     }
 
-    /// [`Self::session_end`], for a caller that holds the turn: control
+    /// [`Self::session_end`], for a caller that has the hold: control
     /// is handed back, the screen is asked for the session as it is (and
     /// told to put it away, for a stop), the picture is kept, then the
     /// record, then the session's windows are told and the end noted.
@@ -1272,8 +1272,8 @@ impl Kernel {
         agent: &str,
         id: &str,
     ) -> Result<bool, super::audit::Unavailable> {
-        let turn = self.live.turn(feature, agent);
-        let _held = turn.lock().await;
+        let hold = self.live.hold(feature, agent);
+        let _held = hold.lock().await;
         if !self.live.is_current(feature, agent, id) {
             return Ok(false);
         }
@@ -1318,9 +1318,9 @@ impl Kernel {
             message: "This live view has ended.".into(),
         })?;
         let at = self.session_at(f, &agent).ok_or_else(unavailable)?;
-        let turn = self.live.turn(f.id, &agent);
-        let _held = turn.lock().await;
-        // As it stands now that the turn is this press's.
+        let hold = self.live.hold(f.id, &agent);
+        let _held = hold.lock().await;
+        // As it stands now that the hold is this press's.
         let kept = self
             .session(&o.owner, &kept.id)
             .await
@@ -1655,7 +1655,8 @@ pub struct Streamed {
     /// The status line, in the stream's own words (`STREAM_JS`).
     pub status: Line,
     /// The state the stream marks the line with (`data-state`), which
-    /// picks its icon: one of `STREAM_JS`'s fixed set.
+    /// picks its icon: one of `STREAM_JS`'s fixed set. Empty where the
+    /// stream says nothing (an ended session's card).
     pub state: &'static str,
     /// Where the stream had put the pointer over the picture, in
     /// hundredths of its width and height; none where it shows none.
@@ -1669,6 +1670,12 @@ const AT_WORK: (&str, &str) = ("Live: ", " is at work");
 const TAKEN: &str = "You have taken over";
 const CLOSED: &str = "The session is closed";
 const ENDED: &str = "Live view ended";
+const IDLE: &str = "Live: nobody is driving";
+
+/// When the stills' ended session ended (eighteen minutes before the
+/// gallery's clock), and the site it was on: invented, no one's.
+const STILL_ENDED: i64 = super::cards::GALLERY_NOW - 18 * 60;
+const STILL_SITE: &str = "library.example";
 
 /// What the live view's stills show in their picture: a page in an
 /// agent's browser, drawn from shapes alone (no text, so no font), 1280
@@ -1718,8 +1725,11 @@ pub const STILL: &str = concat!(
 /// The live view of session `s` in each state a person sees it, with
 /// `t`'s outside text as the agent's display name: the agent at work, at
 /// work with no picture yet (`waiting`), the person in control
-/// (`taken-over`), the session closed (`closed`) and the stream ended
-/// (`ended`), each with its last picture kept.
+/// (`taken-over`), the session closed (`closed`), the stream ended
+/// (`ended`) and a session the person started again that nobody drives
+/// (`idle`), each with its last picture kept; then the card of a session
+/// that ended (`over`), that the person stopped (`over-stopped`) and that
+/// kept nothing (`over-bare`).
 pub fn fixtures(
     s: &Session,
     t: &super::cards::Texts,
@@ -1746,6 +1756,8 @@ pub fn fixtures(
         ),
         (Some("closed"), Some(STILL), line(CLOSED), "closed", None),
         (Some("ended"), Some(STILL), line(ENDED), "ended", None),
+        // The person started it again, and nobody drives.
+        (Some("idle"), Some(STILL), line(IDLE), "idle", None),
     ]
     .into_iter()
     .map(|(stem, picture, status, state, pointer)| {
@@ -1760,6 +1772,45 @@ pub fn fixtures(
             },
         )
     })
+    // A session that ended (specs/126): with its kept picture, stopped
+    // by the person, and with nothing kept. The stream says nothing on
+    // these: the gateway's line does.
+    .chain(
+        [
+            ("over", Why::Finished, Some(STILL), true),
+            ("over-stopped", Why::Stopped, Some(STILL), true),
+            ("over-bare", Why::Finished, None, false),
+        ]
+        .into_iter()
+        .map(|(stem, why, picture, on_a_site)| {
+            let kept = Kept {
+                id: "0".repeat(32),
+                owner: Owner("gallery".into()),
+                agent: AgentId(String::new()),
+                feature: String::new(),
+                run: RunId(0),
+                chat: None,
+                live: false,
+                why: Some(why),
+                persons: false,
+                started_at: STILL_ENDED - 240,
+                ended_at: Some(STILL_ENDED),
+                site: on_a_site.then(|| STILL_SITE.to_string()),
+                address: on_a_site.then(|| format!("https://{STILL_SITE}/")),
+                picture: picture.is_some(),
+            };
+            (
+                Some(stem),
+                draw_over(s, Some(&name), &kept),
+                Streamed {
+                    picture,
+                    status: Line::from(""),
+                    state: "",
+                    pointer: None,
+                },
+            )
+        }),
+    )
     .collect()
 }
 

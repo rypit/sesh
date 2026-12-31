@@ -1353,6 +1353,7 @@ mod tests {
                 "index",
                 "grants",
                 "runs",
+                "sessions",
                 "folders",
                 "retention"
             ]

@@ -243,7 +243,7 @@ jobs:
           fi
           base=$(git merge-base origin/main HEAD)
           files=$(git diff --name-only "$base" HEAD)
-          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway-core/src/cards/|crates/sesh-gateway-core/assets/|crates/features/[^/]+/src/cards\.rs$|crates/features/files/assets/|crates/sesh-features/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|app/|deploy/app/theme\.css$|docs/screenshots/app/|Makefile$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway-core/src/cards/|crates/sesh-gateway-core/src/sessions\.rs$|crates/sesh-gateway-core/src/sessions/|crates/sesh-gateway-core/assets/|crates/features/[^/]+/src/cards\.rs$|crates/features/files/assets/|crates/sesh-features/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|app/|deploy/app/theme\.css$|docs/screenshots/app/|Makefile$)'; then
             echo "cards=true" >> "$GITHUB_OUTPUT"
           else
             echo "cards=false" >> "$GITHUB_OUTPUT"

@@ -1074,6 +1074,8 @@ impl Shot {
     pub fn html(&self) -> String {
         let html = render::card(&self.card);
         match &self.streamed {
+            // An ended session's card: the stream says nothing on it.
+            Some(s) if s.state.is_empty() => html,
             Some(s) => html.replacen(
                 "<p id=result role=status></p>",
                 &format!(
