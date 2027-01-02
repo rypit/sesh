@@ -4,7 +4,7 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test test-db test-db-stop deny npm-check app-test vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check app-test vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program stack-test images setup screenshots screenshots-check
 
 check: fmt clippy test deny npm-check app-test vulnhunter-check pinned-skills-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production no-test-kit-in-the-program
 
@@ -125,6 +125,18 @@ no-instance-data:
 IMAGES ?=
 images:
 	scripts/dev-images.sh $(IMAGES)
+
+# Builds every one of sesh's images and the `sesh` command from this
+# checkout with one build stamp, then runs that command's guided setup
+# (specs/125): after a pull, the way to set up or upgrade. `make setup
+# STUB=1` sets up stub mode. A failed build stops it before the setup.
+STUB ?=
+SESH_BIN ?= $(or $(CARGO_HOME),$(HOME)/.cargo)/bin/sesh
+setup: STAMP := $(shell scripts/build-stamp.sh)
+setup:
+	SESH_BUILD="$(STAMP)" scripts/dev-images.sh
+	SESH_BUILD="$(STAMP)" cargo install --locked --force --path crates/sesh-cli
+	"$(SESH_BIN)" setup$(if $(STUB), --stub)
 
 # Card screenshots (specs/035 US6, contracts/screenshots.md): the
 # gateway's example writes every card fixture as a page into target/,

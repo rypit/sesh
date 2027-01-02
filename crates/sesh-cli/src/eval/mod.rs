@@ -1328,6 +1328,13 @@ static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// Runs the suite; returns the verdict (contracts/cli.md). Interrupted,
 /// the handler owns the exit: taking the project down makes the run
 /// itself fail meanwhile, and its error must not exit first (1, not 130).
+/// specs/125: the images the eval's stack runs and this command come
+/// from one build, or the run stops before it starts anything.
+fn same_build(compose: &dyn Compose) -> Result<()> {
+    crate::build::check_images(&crate::build::images_an_eval_runs(compose), compose)
+        .map_err(|e| prereq(e.to_string()))
+}
+
 pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
     let r = run_suite(dir, opts);
     if INTERRUPTED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1380,6 +1387,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         }
     }
 
+    same_build(&eval_compose(dir))?;
     let _lock = Lock::take(dir)?;
     // What the gateway image serves; a feature that returns what it didn't
     // write and has no adversarial task stops the run (specs/013 FR-013).
@@ -2419,5 +2427,44 @@ mod tests {
         let chat = start_chat(&http, "admin", "hello").unwrap();
         assert_eq!(chat.run, 12);
         assert!(ended.load(Ordering::SeqCst));
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+    use crate::host::fake::FakeCompose;
+
+    #[test]
+    fn an_eval_stops_when_its_images_come_from_another_build() {
+        // specs/125 US2, contracts/build-check.md (sesh eval).
+        for image in [
+            "sesh-gateway:dev",
+            "sesh-stub-llm:dev",
+            "sesh-browser:dev",
+            "sesh-executor:dev",
+        ] {
+            let c = FakeCompose::default();
+            c.labels
+                .borrow_mut()
+                .push((image.into(), Some("another".into())));
+            let e = same_build(&c).unwrap_err();
+            assert!(e.downcast_ref::<Prerequisite>().is_some(), "{e}");
+            let e = e.to_string();
+            assert!(
+                e.contains(&format!("{image} was built from another")),
+                "{e}"
+            );
+            assert!(e.contains("make setup"), "{e}");
+            assert!(c.calls.borrow().is_empty());
+        }
+        // The household's converter isn't the eval's.
+        let c = FakeCompose::default();
+        c.labels
+            .borrow_mut()
+            .push(("sesh-converter:dev".into(), Some("another".into())));
+        if crate::build::this_command() != "none" {
+            same_build(&c).unwrap();
+        }
     }
 }

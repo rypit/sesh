@@ -138,10 +138,14 @@ Deferred (2026-12-03): a phone channel (Telegram or another) and voice.
 With Docker and Rust installed:
 
 ```bash
-make images                       # sesh's own images
-cargo install --path crates/sesh-cli
-sesh setup                        # asks, then starts everything
+make setup                        # builds sesh's images and the `sesh` command, then `sesh setup`
 ```
+
+Run it again after each pull: it rebuilds the images and the command
+from the checkout, together, so they agree. Each carries the build it
+came from, and `sesh setup`, `sesh up`, `sesh eval` and `sesh doctor`
+say so, naming `make setup`, when an image and the command come from
+different builds.
 
 `sesh setup` checks Docker first, opens with a short animated banner
 (a still one under `NO_COLOR`, none in a pipe), then asks a few
@@ -154,9 +158,9 @@ size, and offers each model's context limit where the server reports
 one. It shows the whole plan, and on your yes writes it, starts the
 stack, runs `sesh doctor` and says where to sign in. Nothing is
 written before the yes; run it again at any time and it keeps what is
-there and carries on. `sesh setup --stub` does the same with no
-model: a stub model server stands in, to try sesh without one (it
-needs `make images IMAGES="stub gateway executor"`).
+there and carries on. `make setup STUB=1` (`sesh setup --stub`) does the
+same with no model: a stub model server stands in, to try sesh without
+one.
 
 The same by hand, for a script (stub mode shown):
 

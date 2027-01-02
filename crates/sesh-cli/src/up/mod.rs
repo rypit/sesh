@@ -218,6 +218,15 @@ pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<Str
             crate::setup::MINIMUM_ENGINE
         );
     }
+    // specs/125: the images this stack runs and this command, from one
+    // build, before anything is written or started.
+    // An agents file that doesn't read is preflight's to explain.
+    let agents = agent::load(dir).unwrap_or_default();
+    let stack = crate::build::Stack {
+        stub: is_stub(&Config::load(dir)?),
+        agents: Some(&agents),
+    };
+    crate::build::check(&stack, compose)?;
     let mut stages = Stages::default();
     let mut up = Up::preflight(dir, compose, http)?;
     let files = up.write_files()?;
@@ -1152,6 +1161,36 @@ mod tests {
             "{:?}",
             compose.calls.borrow()
         );
+    }
+
+    #[test]
+    fn images_from_another_build_stop_up_before_anything_changes() {
+        // specs/125 US2, contracts/build-check.md.
+        let dir = ready("other-build");
+        let compose = fake();
+        compose
+            .labels
+            .borrow_mut()
+            .push(("sesh-converter:dev".into(), Some("another".into())));
+        let before = std::fs::read_dir(&dir).unwrap().count();
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(
+            e.contains("come from different builds")
+                && e.contains("sesh-converter:dev was built from another"),
+            "{e}"
+        );
+        assert!(e.contains("make setup"), "{e}");
+        assert!(
+            compose.calls.borrow().is_empty(),
+            "{:?}",
+            compose.calls.borrow()
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before);
+        // The same images from this build start.
+        compose.labels.borrow_mut().clear();
+        if crate::build::this_command() != "none" {
+            run(&dir, &compose, &router()).unwrap();
+        }
     }
 
     #[test]

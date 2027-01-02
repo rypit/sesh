@@ -7,6 +7,7 @@ mod admin;
 mod agent;
 mod audit;
 mod backup;
+mod build;
 mod commands;
 mod config;
 mod doctor;
@@ -473,7 +474,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 env_file: dir.join(secrets::FILE_NAME),
                 vars: vec![],
             };
-            let served = match setup::prerequisites(&probe) {
+            let served = match setup::prerequisites(&probe, stub) {
                 Ok(served) => served,
                 Err(e) => {
                     eprintln!("{e}");
