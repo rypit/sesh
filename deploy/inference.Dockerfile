@@ -31,7 +31,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
  && get ggml-org/SmolVLM-256M-Instruct-GGUF b9e4379657e1450d04d02eec8e345667265b0a00 mmproj-SmolVLM-256M-Instruct-Q8_0.gguf \
  && grep -v '^#' /models.sha256 | sha256sum -c -
 
-FROM ghcr.io/ggml-org/llama.cpp:server@sha256:0bdbfe8a95b3dfb83830697b688eaf14dbd2ca890eab3eb88626d7d42e28d1e9
+FROM ghcr.io/ggml-org/llama.cpp:server@sha256:32ba20005892c83df1b9f609a27b5ccf58aa45e2f7539694a95c7dc971548461
 COPY --from=models /models /models
 COPY deploy/inference/start.sh /start.sh
 ENV HOME=/tmp LLAMA_CACHE=/tmp
