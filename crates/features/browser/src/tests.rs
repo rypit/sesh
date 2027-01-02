@@ -3446,3 +3446,205 @@ async fn a_tab_whose_page_is_never_caught_is_closed_not_let_go() {
         o.result
     );
 }
+
+#[tokio::test]
+async fn a_sessions_last_picture_is_taken_when_it_is_asked_for() {
+    // specs/126 FR-003 (research R5, contracts/screen-seam.md): the page
+    // as it is now, never the live view's kept frame, with its address.
+    let (w, chrome) = bw().await;
+    let screen = BROWSER.reaches.session.unwrap().screen;
+    assert!(
+        screen.last(&chrome.at).await.is_none(),
+        "none open there yet"
+    );
+    call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    assert!(
+        screen.last("127.0.0.1:1").await.is_none(),
+        "none open there"
+    );
+    let shots = |c: &Chrome| {
+        c.st()
+            .methods
+            .iter()
+            .filter(|m| *m == "Page.captureScreenshot")
+            .count()
+    };
+    // With nobody watching: no screencast is started for it.
+    let before = shots(&chrome);
+    let last = screen.last(&chrome.at).await.unwrap();
+    assert_eq!(last.picture.as_deref(), Some(fake::PICTURE));
+    assert_eq!(last.place.as_deref(), Some("https://shop.example/form"));
+    assert_eq!(shots(&chrome), before + 1);
+    assert!(!chrome.st().screencast);
+    // While someone watches and a frame is kept: still taken now.
+    let mut watching = screen.watch(&chrome.at).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), watching.frames.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = shots(&chrome);
+    let last = screen.last(&chrome.at).await.unwrap();
+    assert_eq!(last.picture.as_deref(), Some(fake::PICTURE));
+    assert_eq!(shots(&chrome), before + 1, "not the kept frame");
+    screen.unwatch(&chrome.at).await;
+}
+
+#[tokio::test]
+async fn a_stopped_session_is_put_away_in_the_browsers_one_page() {
+    // specs/126 FR-012 (research R5): the page loads the blank page,
+    // what it could send is closed, and the browser keeps its one page
+    // (ADR 0050 d3).
+    use sesh_gateway_core::egress::Gate;
+    use sesh_gateway_core::sessions::Input;
+    let (w, chrome) = bw().await;
+    let screen = BROWSER.reaches.session.unwrap().screen;
+    // Nothing open there: nothing to put away, and nothing fails.
+    screen.close("127.0.0.1:1").await;
+    call(&w, "open", json!({"url": "https://shop.example/settings"}))
+        .await
+        .unwrap();
+    screen
+        .input(&chrome.at, Input::Text("x".into()))
+        .await
+        .unwrap();
+    let mut socket = w
+        .kernel
+        .socket(A1, "chat.example")
+        .await
+        .expect("open while the person drives");
+    let p = super::cdp::HUB.existing(&chrome.at).await.unwrap();
+    assert!(
+        p.may_go("https://anywhere.example/"),
+        "the person's sends are open"
+    );
+    let made = chrome.st().methods.len();
+    screen.close(&chrome.at).await;
+    assert_eq!(
+        chrome.st().navigated.last().map(String::as_str),
+        Some("about:blank")
+    );
+    assert!(
+        !p.may_go("https://anywhere.example/"),
+        "nothing is open to send"
+    );
+    tokio::time::timeout(Duration::from_secs(1), socket.closed())
+        .await
+        .expect("its socket closed");
+    let after = chrome.st().methods[made..].to_vec();
+    assert!(
+        !after.iter().any(|m| m.starts_with("Target.")),
+        "no page is closed or made: {after:?}"
+    );
+    assert!(!p.is_closed());
+    // Asked now, it is on no site: the core keeps no address of it.
+    let last = screen.last(&chrome.at).await.unwrap();
+    assert_eq!(last.place.as_deref(), Some("about:blank"));
+}
+
+#[tokio::test]
+async fn the_person_starts_a_session_again_at_an_address_checked_as_one_they_typed() {
+    // specs/126 FR-014, FR-016 (research R5, R9): the kept address is
+    // checked as an address typed in a takeover; the main frame may go
+    // to its own site for that load, whatever the chat has opened; no
+    // sends are opened and no site is noted as the person's.
+    use sesh_gateway_core::sessions::Input;
+    let (w, chrome) = bw_asking(|_| {}).await;
+    let o = call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    approve(&w).await;
+    let screen = BROWSER.reaches.session.unwrap().screen;
+    let p = super::cdp::HUB.existing(&chrome.at).await.unwrap();
+    // What the person may not type, they may not start again at, in the
+    // same words; the browser is never asked.
+    let before = chrome.st().navigated.len();
+    for (address, why) in [
+        ("http://192.168.1.1/admin", sites::HOME_NETWORK),
+        ("javascript:alert(1)", sites::ONLY_HTTP),
+        ("https://ana:pw@shop.example/", sites::NO_LOGIN_IN_ADDRESS),
+        ("", sites::NOT_AN_ADDRESS),
+    ] {
+        let refused = screen.again(&chrome.at, address).await.unwrap_err();
+        assert_eq!(refused.text(), why.text(), "{address}");
+    }
+    assert_eq!(chrome.st().navigated.len(), before);
+    // A site this chat never opened: it loads, and its own redirect to
+    // its subdomain goes on.
+    assert!(!p.may_go("https://news.example/hop"));
+    let made = chrome.st().fetch.len();
+    screen
+        .again(&chrome.at, "https://news.example/hop")
+        .await
+        .unwrap();
+    until(&chrome, "the kept address opened", |s| {
+        s.fetch[made..]
+            .iter()
+            .any(|(m, _)| m == "Fetch.continueRequest")
+            && s.navigated.last().map(String::as_str) == Some("https://www.news.example/article")
+    })
+    .await;
+    // Nothing is open to send, no other site may be gone to, and the
+    // site is not the person's: they typed nothing.
+    assert!(!p.may_go("https://tracker.evil.test/in"));
+    assert!(!p.may_go("https://shop.evil.test/"));
+    assert!(p.person_sites().is_empty(), "{:?}", p.person_sites());
+    // A redirect off that site is stopped, as the agent's is.
+    let made = chrome.st().fetch.len();
+    screen
+        .again(&chrome.at, "https://news.example/away")
+        .await
+        .unwrap();
+    until(&chrome, "the redirect away stopped", |s| {
+        s.fetch[made..]
+            .iter()
+            .any(|(m, _)| m == "Fetch.failRequest")
+    })
+    .await;
+    assert!(
+        !chrome
+            .st()
+            .navigated
+            .iter()
+            .any(|u| u.contains("tracker.evil.test"))
+    );
+    // The leave lasts for that load, on that site and its subdomains,
+    // never a parent of it; the agent's next call ends it.
+    assert!(p.may_go("https://news.example/next"));
+    assert!(p.may_go("https://www.news.example/next"));
+    assert!(!p.may_go("https://example/"));
+    screen
+        .again(&chrome.at, "https://www.news.example/article")
+        .await
+        .unwrap();
+    assert!(
+        p.may_go("https://news.example/"),
+        "a www address's bare name"
+    );
+    assert!(!p.may_go("https://other.news.example/"), "not its siblings");
+    p.guard(vec!["shop.example".into()], vec![]);
+    assert!(!p.may_go("https://news.example/next"));
+    // A takeover after it is a takeover: the site is then the person's.
+    screen
+        .again(&chrome.at, "https://news.example/hop")
+        .await
+        .unwrap();
+    until(&chrome, "opened once more", |s| {
+        s.navigated.last().map(String::as_str) == Some("https://www.news.example/article")
+            && s.navigated.len() > before + 3
+    })
+    .await;
+    screen
+        .input(&chrome.at, Input::Text("x".into()))
+        .await
+        .unwrap();
+    assert_eq!(p.person_sites(), vec!["www.news.example".to_string()]);
+    // A browser that can't be reached refuses in the browser's words.
+    let down = screen
+        .again("127.0.0.1:1", "https://news.example/")
+        .await
+        .unwrap_err();
+    assert!(down.text().contains("can't be reached"), "{}", down.text());
+}

@@ -1080,7 +1080,7 @@ fn the_live_views_line_shows_an_icon_for_each_state_from_the_card_font() {
     for r in [
         rule(&["agent"], Icon::SmartToy, "--live"),
         rule(&["you", "person"], Icon::TouchApp, "--check"),
-        rule(&["closed", "ended"], Icon::LinkOff, "--label"),
+        rule(&["closed", "idle", "ended"], Icon::LinkOff, "--label"),
         rule(&["error"], Icon::Warning, "--bad"),
     ] {
         assert!(STYLE.contains(&r), "no {r}");

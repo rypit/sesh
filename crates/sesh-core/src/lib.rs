@@ -905,6 +905,36 @@ mod tests {
     }
 
     #[test]
+    fn a_session_started_again_ends_unwatched_after_ten_minutes_by_default() {
+        // specs/126 FR-015 (research R10; ADR 0119 d7).
+        assert_eq!(GatewaySettings::default().browser.unwatched_secs, 600);
+        let set: GatewaySettings = toml::from_str("[browser]\nunwatched_secs = 60").unwrap();
+        assert_eq!(set.browser.unwatched_secs, 60);
+        assert!(set.validate().is_ok());
+        for (n, ok) in [
+            (0, false),
+            (59, false),
+            (60, true),
+            (86_400, true),
+            (86_401, false),
+        ] {
+            let mut g = GatewaySettings::default();
+            g.browser.unwatched_secs = n;
+            match g.validate() {
+                Ok(()) => assert!(ok, "{n} was accepted"),
+                Err(e) => {
+                    assert!(!ok, "{n} was refused");
+                    assert_eq!(
+                        e.to_string(),
+                        "gateway.browser.unwatched_secs must be 1 minute-1 day",
+                        "the refusal names the setting and its bounds"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_agents_background_runs_at_once_are_three_and_one_to_eight() {
         // specs/117 FR-007 (contracts/settings.md; ADR 0111 d5).
         assert_eq!(GatewaySettings::default().schedules.runs_at_once, 3);
@@ -1392,6 +1422,9 @@ pub struct BrowserSettings {
     pub wait_secs: u64,
     pub takeover_max_secs: u64,
     pub live_ttl_secs: u64,
+    /// How long a session the person started again stays live with no
+    /// window of it open (specs/126 FR-015): 1 minute to 1 day.
+    pub unwatched_secs: u64,
     /// Stub mode only: hosts whose (private) addresses the egress port
     /// allows.
     pub egress_allow: Vec<String>,
@@ -1410,6 +1443,7 @@ impl Default for BrowserSettings {
             wait_secs: 60,
             takeover_max_secs: 900,
             live_ttl_secs: 1800,
+            unwatched_secs: 600,
             egress_allow: vec![],
             chat_upstream: "http://runtime-{agent}:8642".into(),
             chat_alias: String::new(),
@@ -1623,6 +1657,9 @@ impl GatewaySettings {
         }
         if !(1..=8).contains(&d.runs_at_once) {
             bail!("gateway.schedules.runs_at_once must be 1-8");
+        }
+        if !(60..=86_400).contains(&self.browser.unwatched_secs) {
+            bail!("gateway.browser.unwatched_secs must be 1 minute-1 day");
         }
         let i = &self.identity;
         if !(1..=2000).contains(&i.persona_max_chars) {

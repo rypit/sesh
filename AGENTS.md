@@ -56,7 +56,7 @@ sesh is developed spec-first. Before changing anything:
 - Four things of the core's each have one place (ADR 0107), and
   `crates/sesh-cli/tests/principles.rs` holds each: a state's words
   live in its module (`core/asks.rs`, `core/lists.rs`,
-  `core/confirm.rs`, `core/operations.rs`), which says where a row
+  `core/confirm.rs`, `core/operations.rs`, `core/sessions/life.rs`), which says where a row
   stands and makes every move; a call that runs later on the person's
   yes runs only through `Kernel::stored`; a feature's context is built
   only by `Kernel::with_cx` (or, inside one, `Cx::within`); and a core
@@ -188,6 +188,17 @@ sesh is developed spec-first. Before changing anything:
   browsing does; nothing they type, point at or go to is audited but as
   a count. The live view's pointer is drawn by the live view, never in
   the page.
+- A browser session is a record with an end (specs/126, ADR 0119): a row
+  of `sessions`, whose words live in `core/sessions/life.rs` and which
+  ends only through `Kernel::session_end`. Its id is what a live view's
+  delivery, grant and socket name, so a card shows its own session and
+  no other. Of an ended session the core keeps one picture the screen
+  took as it ended (a JPEG of at most 1 MiB, in `Blobs::under
+  ("sessions")`), the site as a checked host name and the address; the
+  address is for "Start again" alone and is never drawn, logged, audited
+  or given to an agent. "Stop" is audited before it acts; "Start again"
+  goes through `Audit::step`, and the address it opens passes
+  `features/browser/sites.rs` as one the person typed.
 - A person's grant (their OAuth client, refresh token, access token)
   is the core's: a feature gets `cx.mcp` or `cx.rest`, never a token, and none is
   logged, audited, drawn on a card or returned to an agent. The client
@@ -331,7 +342,8 @@ caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`) and its
 sibling for a REST request with the grant (`core/rest_out.rs`:
 `cx.rest`), a service's
 own confirmation, stored and answered only by the person on the core's
-card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
+card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`, with a
+session's record and its states in `core/sessions/life.rs`; ADR 0119;
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, the
 runtimes, the executor, the converter, OAuth, and the map lookup (Nominatim) that

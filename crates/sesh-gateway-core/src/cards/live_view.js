@@ -6,14 +6,16 @@
 // the gateway says it is (specs/049, ADR 0050 d6: numbers only, and
 // nothing in the page itself), and opens the larger window. It runs only
 // from events, after the card script has started, and writes text only
-// as text.
+// as text. A session that has ended (specs/126) sends its kept picture
+// and `ended`: the card is asked for again, drawn by the gateway as
+// ended, and the picture put back into its frame.
 (() => {
   const secret = location.hash.slice(1);
   if (!secret) return;
-  let who = 'the agent', now = null, other = '', last = null;
-  const labels = { agent: () => 'Live: ' + who + ' is at work', person: () => 'Someone has taken over', you: () => 'You have taken over', closed: () => 'The session is closed' };
+  let who = 'the agent', now = null, other = '', last = null, over = false;
+  const labels = { agent: () => 'Live: ' + who + ' is at work', idle: () => 'Live: nobody is driving', person: () => 'Someone has taken over', you: () => 'You have taken over', closed: () => 'The session is closed' };
   // The line's text, and its state from the fixed set the style draws an
-  // icon for (`agent`, `person`, `you`, `closed`, `ended`, `error`); with
+  // icon for (`agent`, `idle`, `person`, `you`, `closed`, `ended`, `error`); with
   // none, the icon's slot stays blank.
   const said = (text, state) => {
     say(text);
@@ -60,10 +62,18 @@
     if (w) w.location.replace(u.href);
     else window.open(u.href, name, 'popup,width=1320,height=900');
   }
-  // "Open" and the picture open the window; the card script never posts
-  // for them.
+  // The card script draws the card again whole: the picture held here
+  // goes back into its new frame.
+  const put = () => {
+    const i = document.getElementById('live');
+    if (i && last && i.dataset.shown !== last) { i.dataset.shown = last; i.src = last; }
+  };
+  new MutationObserver(put).observe(document.body, { childList: true, subtree: true });
+  // "Open" and the picture open the window, while the card has "Open";
+  // the card script never posts for them.
   document.addEventListener('click', (e) => {
     if (!(e.target instanceof Element) || !e.target.closest('.live, button[data-act=open]')) return;
+    if (!document.querySelector('button[data-act=open]')) return;
     e.stopPropagation();
     e.preventDefault();
     open();
@@ -87,13 +97,15 @@
       }
       if (m.type === 'pointer') point(m);
       if (m.type === 'error') said(m.error, 'error');
+      // The session is over: the gateway draws its card as ended.
+      if (m.type === 'ended') { over = true; now = null; unpoint(); load(); }
       return;
     }
-    const img = document.getElementById('live');
-    if (!img) return;
-    const u = URL.createObjectURL(e.data);
-    img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; tell(); };
-    img.src = u;
+    const was = last;
+    last = URL.createObjectURL(e.data);
+    if (was) setTimeout(() => URL.revokeObjectURL(was), 1000);
+    put();
+    tell();
   };
-  ws.onclose = () => { said('Live view ended', 'ended'); unpoint(); };
+  ws.onclose = () => { if (!over) said('Live view ended', 'ended'); unpoint(); };
 })();

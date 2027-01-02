@@ -1716,6 +1716,21 @@ const STATES: &[Stated] = &[
         words: &["started", "settled", "failed"],
         module: "core/folders/changes.rs",
     },
+    // specs/126: whether a session is live, and why it ended.
+    Stated {
+        table: "sessions",
+        columns: &["state", "why"],
+        words: &[
+            "live",
+            "ended",
+            "finished",
+            "stopped",
+            "unwatched",
+            "restarted",
+            "lost",
+        ],
+        module: "core/sessions/life.rs",
+    },
 ];
 
 /// The values a state's module reads a row into, by the field that

@@ -769,6 +769,10 @@ pub trait Screen: Sync {
     fn watch(&self, at) -> Option<Watching>;   // the latest picture and place; pictures and marks from now on
     fn unwatch(&self, at);
     fn input(&self, at, Input) -> Result<(), Words>; // refused in the feature's words, for the person
+    // specs/126 (ADR 0119), each with a default:
+    fn last(&self, at) -> Option<Last>;        // the session as it is now, taken now: Last { picture, place }
+    fn close(&self, at);                       // put away: the person stopped it
+    fn again(&self, at, address) -> Result<(), Words>; // the person asks for a kept address again
 }
 // Input (specs/049, ADR 0050 d4), a fixed set: Move | Down | Up (Left or
 // Right, a count of 1 to 3, Mods) | Scroll (dx, dy) | Text | Key (one of
@@ -778,17 +782,52 @@ pub trait Screen: Sync {
 // Mark, beside the pictures: Pointer { fx, fy, click } | Place(address).
 // cx.session(): at() (the operator's `Settings::sessions` wins), egress()
 // (the egress port as the container reaches it), refused() (hosts the port
-// refused for the agent, once), wait() (while the person controls it),
-// opened() (Effect::OpenSession for the run).
+// refused for the agent, once), wait() (while the person controls it;
+// then the calling run's session is found or started, and a run whose
+// session the person stopped is refused), opened() (Effect::OpenSession
+// naming the run's live session; none for a call with no session).
 ```
+
+- A session is a record (specs/126, ADR 0119): a row of `sessions`
+  (its owner, agent, feature, run and chat; `live` or `ended`, and why:
+  `finished`, `stopped`, `unwatched`, `restarted`, `lost`), written
+  only by `core/sessions/life.rs`. Its id names it everywhere: the
+  `OpenSession` delivery's key, the live grant's `about`
+  (`<feature>/<session id>`) and what a socket serves. It starts on a
+  run's first `wait()` and ends in one function, `Kernel::session_end`:
+  when its run is over (the core's job `sessions`, every two seconds),
+  when other work takes the container, on the person's "Stop", when the
+  screen has nothing open, and at the gateway's start.
+- As it ends the core asks `Screen::last` and keeps a picture (a JPEG
+  of at most 1 MiB, on the gateway's volume under `Blobs::under
+  ("sessions")`, 200 a person), the place's host as the site (a checked
+  host name) and the place as the address (`http(s)`, at most 2048
+  characters; never drawn, logged, audited or given to an agent). They
+  go with the session's chat and its run.
+- The card is drawn from the record: live, with "Open" and "Stop"; or
+  ended, with the same frame, one `Block::State` line of the gateway's
+  words (when, and the site) and "Start again" where an address is
+  kept. An ended session's socket sends the kept picture as one binary
+  message, then `{"type":"ended"}`, and closes; a live one's does the
+  same when its session ends.
+- "Stop" (`stop`, audited first as the person's, `live.stop`) ends the
+  session as stopped and calls `Screen::close`; the same run's next
+  call is refused in the gateway's words. "Start again" (`again`,
+  through `Audit::step`, `live.again`) makes the session live again as
+  the person's: nothing is loaded where the container is as the session
+  left it, otherwise `Screen::again` opens the kept address and its
+  refusal is the card's message. It answers the same session's card
+  under a new grant. No run holds it: it ends on "Stop", when no window
+  of it has been open for `Settings::session_unwatched`, or when the
+  agent next takes the container.
 
 - The live view is the core's own card, `/c/core/live/<grant>`, the one
   card with a script of its own (its stream, before the card script): a
-  grant bound to the person, the agent and the feature, moved on with
+  grant bound to the person, the agent and the session, moved on with
   each use (`Settings::live_secs` after the last). Its larger window,
   `…/control`, is never framed; both open `…/ws` with the secret first.
   An `OpenSession` delivery is that card (`Kernel::card_address`), added
-  once a run, with no word on a later call.
+  once a session, with no word on a later call.
 - Control is the core's, in memory: the person takes over from the
   larger window only; input is passed on only while that window's grant
   has control; it returns when they give it back, the window closes or

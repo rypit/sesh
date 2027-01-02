@@ -149,6 +149,10 @@ pub struct Settings {
     /// session, and how long a takeover lasts at most.
     pub session_wait: Duration,
     pub takeover_max: Duration,
+    /// How long a session the person started again may go unwatched (no
+    /// card and no larger window of it open) before it ends (specs/126
+    /// FR-015).
+    pub session_unwatched: Duration,
     /// How long a live view's grant lasts after its last use.
     pub live_secs: i64,
     /// A test stack's gateway (`SESH_GATEWAY_TEST_FEATURES=1`, stub
@@ -195,6 +199,7 @@ impl Default for Settings {
             egress_allow: vec![],
             session_wait: Duration::from_secs(60),
             takeover_max: Duration::from_secs(900),
+            session_unwatched: Duration::from_secs(600),
             live_secs: 1800,
             test_stack: false,
             bad_sites: Default::default(),
@@ -2512,7 +2517,16 @@ impl Kernel {
         let n = asks::recover(&tx.rows(), self.now()).await?;
         // What was under way outside is unknown now (specs/105 FR-003).
         super::operations::recover(&tx.rows(), self.now()).await?;
+        // A session left live is over (specs/126 FR-002).
+        let sessions = self.sessions_recover(&tx.rows()).await?;
         tx.commit().await?;
+        if sessions > 0 {
+            let mut e = Entry::new(Who::Core, Logged::Allowed);
+            e.action = Some("live.end".into());
+            e.reason = Some("restarted".into());
+            e.args = serde_json::json!({"sessions": sessions});
+            self.audit.note(&e).await;
+        }
         Ok(n)
     }
 }

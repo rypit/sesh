@@ -420,7 +420,7 @@ impl Kernel {
                 let host = super::cards::model::words::Host::new(&d.key)?;
                 self.login_link(owner, &d.feature, &host, agent).await
             }
-            DeliveryKind::Session => self.live_link(owner, agent, &d.feature).await,
+            DeliveryKind::Session => self.live_link(owner, agent, &d.feature, &d.key).await,
             DeliveryKind::Connect => self.connect_link(owner, &d.feature, agent).await,
             DeliveryKind::Confirm => {
                 let c = self.confirmation(owner, &d.key).await.ok().flatten()?;
@@ -648,6 +648,13 @@ impl Kernel {
             // The live view's one button issues its larger window a grant
             // of its own, which the stream opens (ADR 0077 d3).
             (CORE, LIVE) if verb == "open" => return self.live_open(o).await.map(Acted::Control),
+            // Its "Stop" ends the session, and the card is drawn again;
+            // its "Start again" opens the same session's card afresh
+            // (specs/126, ADR 0119 d6, d7).
+            (CORE, LIVE) if verb == "stop" => {
+                return self.live_stop(o).await.map(|()| Acted::Said(String::new()));
+            }
+            (CORE, LIVE) if verb == "again" => return self.live_again(o).await.map(Acted::Open),
             (CORE, LIVE) => {
                 return Err(Refused {
                     status: 400,
@@ -1067,6 +1074,8 @@ impl Shot {
     pub fn html(&self) -> String {
         let html = render::card(&self.card);
         match &self.streamed {
+            // An ended session's card: the stream says nothing on it.
+            Some(s) if s.state.is_empty() => html,
             Some(s) => html.replacen(
                 "<p id=result role=status></p>",
                 &format!(

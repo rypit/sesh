@@ -683,7 +683,11 @@ impl Kernel {
             .await?;
         // So are the records of what was made outside (specs/105 FR-008).
         super::operations::prune(&tx.rows(), before).await?;
+        // And the sessions those runs started, with their pictures
+        // (specs/126 FR-005).
+        let sessions = self.sessions_of_gone_runs(&tx.rows()).await?;
         tx.commit().await?;
+        self.session_pictures_gone(sessions).await;
         Ok(n)
     }
 }

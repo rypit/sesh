@@ -240,8 +240,14 @@ label and noun, and its `Screen` (the pictures and the person's input,
 through its own seam). A handler that drives it calls
 `cx.session().wait()` first (the person may be in control), reaches the
 container at `cx.session().at()`, and returns
-`cx.session().opened()?` among its effects: the core puts the live view
-on the run once and tells the agent when the person gave it back. Its
+`cx.session().opened()?` among its effects (an `Option`: a call with no
+session of its own opens none): the core puts the live view on the run
+once a session and tells the agent when the person gave it back. A
+session has an end (specs/126, ADR 0119): its `Screen` may also say how
+the session stands as it ends (`last`: a picture and a place), put it
+away when the person stops it (`close`) and open a kept address again
+at the person's ask, checked as its own input is (`again`); each has a
+default, so a session that keeps nothing still conforms. Its
 container goes out only through the core's egress port
 (`cx.session().egress()`); `cx.session().refused()` says which hosts it
 refused since. A change whose ask depends on the owner's rows (a site's
